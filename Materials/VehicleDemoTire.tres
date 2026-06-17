@@ -1,0 +1,5 @@
+[gd_resource type="PhysicsMaterial" format=3 uid="uid://dg4s0aadpno8h"]
+
+[resource]
+rough = true
+bounce = 1.0

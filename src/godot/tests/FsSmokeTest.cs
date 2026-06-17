@@ -1,0 +1,65 @@
+using System;
+using BusDriver.Core;
+using BusDriver.Core.fs;
+using Godot;
+
+namespace BusDriver.Godot;
+
+public partial class FsSmokeTest : Node3D {
+    [Export] public string DefPath = "/def/world/prefab.def";
+    [Export] public string SiiPath = "";
+    [Export] public string PmdPath = "";
+    [Export] public string MapPath = "/map/bus1.mbd";
+    [Export] public bool RunMbdLoad = true;
+    [Export] public bool RunPmdLoad = false;
+
+    public override void _Ready() {
+        RunSmokeTests();
+    }
+
+    void RunSmokeTests() {
+        if (!GamePaths.ValidateBase(out var baseMsg)) {
+            GD.PushError(baseMsg);
+            return;
+        }
+        GD.Print(baseMsg);
+
+        try {
+            var def = new DefReader(DefPath);
+            GD.Print($"DefReader OK: {DefPath} keys={def.keys.Count}");
+        } catch (Exception e) {
+            GD.PushError($"DefReader failed: {e.Message}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(SiiPath)) {
+            try {
+                var sii = new SiiNunit(SiiPath);
+                GD.Print($"SiiNunit OK: units={sii.unitMap.Count} roots={sii.root.Count}");
+            } catch (Exception e) {
+                GD.PushError($"SiiNunit failed: {e.Message}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(PmdPath)) {
+            try {
+                var pmd = Cache.LoadPmd(PmdPath);
+                GD.Print($"PMD OK: meshes={pmd.pmgFile.meshCount} groups={pmd.pmgFile.groupCount}");
+                var model = PmgMeshBuilder.Build(PmdPath, this);
+                GD.Print($"PMG mesh built: {model.Name}");
+                RunPmdLoad = true;
+            } catch (Exception e) {
+                GD.PushError($"PMD failed: {e.Message}");
+            }
+        }
+
+        if (RunMbdLoad) {
+            var builder = new MbdSceneBuilder {
+                MapPath = MapPath,
+                MaxOrigins = 300,
+                SpawnRoadMeshes = true,
+            };
+            AddChild(builder);
+            builder.LoadMapAsync();
+        }
+    }
+}

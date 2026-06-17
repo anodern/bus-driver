@@ -1,0 +1,1205 @@
+using BusDriver.Core;
+using System;
+using System.IO;
+using System.Text;
+
+
+// ReSharper disable MemberCanBePrivate.Global
+
+namespace BusDriver.Core.fs {
+public abstract class Origin {
+    public OriginType nodeType;
+    public NodeBoundData dataHead;
+    public uint flag;
+    public byte distance;
+    public abstract void Read(BinaryReader br);
+    public abstract void Write(BinaryWriter bw);
+}
+
+public class MbdNode {
+    public Vec3 position;  // 位置
+    public Vec3 direction; // 方向
+    public uint backOrigin;  // 上一点原点号
+    public uint thisOrigin;  // 下一点原点号(自身编号)
+    public uint flag;        // 存储位信息
+    public byte divF;        // F分割
+    
+    public MbdNode() : this(0x00) { }
+    
+    public MbdNode(uint index) {
+        position = Vec3.Zero;
+        direction = Vec3.Zero;
+        backOrigin = 0xFFFFFFFF;
+        thisOrigin = index;
+        flag = 0x01;
+        divF = 0xFF;
+    }
+    
+    public MbdNode(BinaryReader br) {
+        position = Util.ReadVector3(br);
+        position.z = -position.z;
+        direction = Util.ReadVector3(br);
+        direction.z = -direction.z;
+        backOrigin = br.ReadUInt32();
+        thisOrigin = br.ReadUInt32();
+        flag = br.ReadUInt32();
+        divF = br.ReadByte();
+    }
+    
+    public void Write(BinaryWriter bw) {
+        Vec3 writePosition = position;
+        writePosition.z = -writePosition.z;
+        Util.WriteVector3(bw, writePosition);
+        
+        Vec3 writeDirection = direction;
+        writeDirection.z = -writeDirection.z;
+        Util.WriteVector3(bw, writeDirection);
+        
+        bw.Write(backOrigin);
+        bw.Write(thisOrigin);
+        bw.Write(flag);
+        bw.Write(divF);
+    }
+
+}
+
+public enum OriginType: uint {
+    Road=0x02, Prefab=0x03, Building=0x01, Model=0x04, CutPlane=0x07,
+    Mover=0x08, City=0x0B, QuestPoint=0x0D, NoWeather=0x0A, BusStop=0x0E, MissionModel=0x10
+}
+
+public class MbdFile {
+    public const uint fileHead = 0xD4;
+    public uint nodeCount;
+    public uint originCount;
+    public Origin[] origins;
+    public MbdNode[] nodes;
+
+    public MbdNode GetNode(uint i) => nodes[i];
+    public Origin GetOrigin(uint i) => origins[i];
+    public Origin GetThisOrigin(MbdNode MbdNode) => origins[MbdNode.thisOrigin];
+    public Origin GetBackOrigin(MbdNode MbdNode) => origins[MbdNode.backOrigin];
+
+    public MbdFile() {
+        // 默认构造函数，用于创建新的MBD文件
+        nodeCount = 0;
+        originCount = 0;
+        origins = [];
+        nodes = [];
+    }
+
+    public MbdFile(string mapPath) {
+        BinaryReader br = new(new FileStream(mapPath, FileMode.Open));
+        if (br.ReadUInt32() != fileHead) {
+            CoreLog.Error("MBD文件格式错误");
+        }
+        nodeCount = br.ReadUInt32();
+        originCount = br.ReadUInt32();
+
+        // DefLib.Load();
+        Cache.PreLoadPrefabDef();
+        origins = new Origin[originCount];
+        nodes = new MbdNode[nodeCount];
+        ReadFile(br);
+        br.Close();
+    }
+
+    public void ReadFile(BinaryReader br) {
+        for(uint i = 0;i<originCount;i++) {
+            uint nodeType = br.ReadUInt32();
+            switch(nodeType) {
+                case 0x02: origins[i] = new Road(br); break;
+                case 0x03: origins[i] = new Prefab(br); break;
+                case 0x01: origins[i] = new Building(br); break;
+                case 0x04: origins[i] = new Model(br); break;
+                case 0x07: origins[i] = new CutPlane(br); break;
+                case 0x08: origins[i] = new Mover(br); break;
+                case 0x0B: origins[i] = new City(br); break;
+                case 0x0D: origins[i] = new QuestPoint(br); break;
+                case 0x0A: origins[i] = new NoWeather(br); break;
+                case 0x0E: origins[i] = new BusStop(br); break;
+                case 0x0F: CoreLog.Warn($"原点:{i:D}|AnimatedModel:{nodeType}"); break;
+                case 0x10: origins[i] = new MissionModel(br); break;
+                default: {
+                    CoreLog.Error($"原点:{i:D}|错误的原点类型:{nodeType}");
+                    continue;
+                }
+            }
+        }
+        for (uint i = 0; i < nodeCount; i++) {
+            nodes[i] = new MbdNode(br);
+            
+        }
+        br.Close();
+    }
+
+    public void WriteFile(BinaryWriter bw) {
+        // Write origins
+        for (uint i = 0; i < originCount; i++) {
+            if (origins[i] != null) {
+                bw.Write((uint)origins[i].nodeType);
+                origins[i].Write(bw);
+            }
+        }
+        
+        // Write nodes
+        for (uint i = 0; i < nodeCount; i++) {
+            if (nodes[i] != null) {
+                nodes[i].Write(bw);
+            }
+        }
+    }
+    
+    public void SaveToFile(string mapPath) {
+        using (BinaryWriter bw = new BinaryWriter(new FileStream(mapPath, FileMode.Create))) {
+            // Write file header
+            bw.Write(fileHead);
+            bw.Write(nodeCount);
+            bw.Write(originCount);
+            
+            // Write file content
+            WriteFile(bw);
+        }
+        CoreLog.Info($"MBD文件已保存到: {mapPath}");
+    }
+
+    public sealed class Road: Origin {
+        public uint roadNum;
+        public uint matNum;
+        public uint startIndex;
+        public uint endIndex;
+        public RoadData dataLeft;
+        public RoadData dataRight;
+        public ushort centerNum;
+        public float tangent;
+        public uint unknown;
+        public uint signCount;
+        public SignData[] signs;
+        public uint brushCount;
+        public BrushData[] brushs;
+        public Road() : this(0x00) { }
+        public Road(uint index) {
+            nodeType = (OriginType)0x02;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            roadNum = 0x00;
+            matNum = 0x00;
+            startIndex = index;
+            endIndex = index + 1;
+            dataRight = new RoadData();
+            dataLeft = new RoadData();
+            centerNum = 0x00;
+            tangent = 10.0f;
+            unknown = 0x000186A0;
+            signCount = 0x00;
+            signs = [];
+            brushCount = 0x00;
+            brushs = [];
+        }
+        
+        public Road(BinaryReader br) {
+            nodeType = (OriginType)0x02;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            roadNum = br.ReadUInt32();
+            matNum = br.ReadUInt32();
+            startIndex = br.ReadUInt32();
+            endIndex = br.ReadUInt32();
+            dataRight = new RoadData(br);
+            dataLeft = new RoadData(br);
+            centerNum = br.ReadUInt16();
+            tangent = br.ReadSingle();
+            unknown = br.ReadUInt32();
+            signCount = br.ReadUInt32();
+            if (signCount > 0) {
+                signs = new SignData[signCount];
+                for(int i = 0; i < signCount; i++) {
+                    signs[i] = new SignData(br);
+                }
+            }
+            brushCount = br.ReadUInt32();
+            
+            if (brushCount > 0) {
+                brushs = new BrushData[brushCount];
+                for(int i = 0; i < brushCount; i++) {
+                    brushs[i] = new BrushData(br);
+                }
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(roadNum);
+            bw.Write(matNum);
+            bw.Write(startIndex);
+            bw.Write(endIndex);
+            dataRight.Write(bw);
+            dataLeft.Write(bw);
+            bw.Write(centerNum);
+            bw.Write(tangent);
+            bw.Write(unknown);
+            bw.Write(signCount);
+            if (signCount > 0 && signs != null) {
+                for(int i = 0; i < signCount; i++) {
+                    signs[i].Write(bw);
+                }
+            }
+            bw.Write(brushCount);
+            if (brushCount > 0 && brushs != null) {
+                for(int i = 0; i < brushCount; i++) {
+                    brushs[i].Write(bw);
+                }
+            }
+        }
+        
+        public override string ToString() {
+            return $"Road(编号:{roadNum:g},材质:{matNum:g}";
+        }
+        
+        public float SidewalkWidthL {
+            get {
+                float width = 8f;
+                bool left12 = GameFlags.GetFlag(flag, (uint)Flag.LeftSidewalk12);
+                bool left02 = GameFlags.GetFlag(flag, (uint)Flag.LeftSidewalk02);
+                if(left02 && left12) width = 0f;
+                else if(left12) width = 12f;
+                else if(left02) width = 2f;
+                return width;
+            }
+        }
+        
+        public float SidewalkWidthR {
+            get {
+                float width = 8f;
+                bool left12 = GameFlags.GetFlag(flag, (uint)Flag.RightSidewalk12);
+                bool left02 = GameFlags.GetFlag(flag, (uint)Flag.RightSidewalk02);
+                if(left02 && left12) width = 0f;
+                else if(left12) width = 12f;
+                else if(left02) width = 2f;
+                return width;
+            }
+        }
+
+        public enum Flag: uint {
+            LeftNoise50 = 0x01,
+            LeftNoise00 = 0x02,
+            RightNoise50 = 0x04,
+            RightNoise00 = 0x08,
+            LeftTrans8 = 0x10,
+            LeftTrans4 = 0x20,
+            RightTrans8 = 0x40,
+            RightTrans4 = 0x80,
+
+            LeftSidewalk12 = 0x0100,
+            LeftSidewalk02 = 0x0200,
+            RightSidewalk12 = 0x0400,
+            RightSidewalk02 = 0x0800,
+            NoRandomSign = 0x2000,   //无随机物体?
+            Cracks = 0x4000,
+
+            Terrain = 0x010000,  //TODO: 道路模型 or 模型 ? railing/model
+            RightShiftModels = 0x020000,
+            LeftShiftModels = 0x040000,
+            CityRoad = 0x080000,
+            RightInvertRailing = 0x100000,
+            LeftInvertRailing = 0x200000,
+            NoTraffic = 0x400000,
+
+            HalfRoadStep = 0x01000000,
+            ShowInUiMap = 0x02000000,  //关gps?
+            NoSpeedSigns = 0x04000000, //无随机标志?
+            NoBoundary = 0x08000000
+        }
+    }
+
+    public class RoadData {
+        public ushort railNum;
+        public short railOffset;
+        public ushort modelNum;
+        public short modelOffset;
+        public ushort modelDistance;
+        public ushort terrMatNum;
+        public ushort terrQuad;
+        public ushort terrType;
+        public float terrCoef;
+        public ushort tree;
+        public ushort sidewalk;
+        public uint height;
+        
+        public RoadData() {
+            railNum = 0xFFFF;
+            railOffset = 0x00;
+            modelNum = 0xFFFF;
+            modelOffset = 0x00;
+            modelDistance = 0x28;
+            terrMatNum = 0x00;
+            terrQuad = 0x08;
+            terrType = 0x00;
+            terrCoef = 1.0f;
+            tree = 0xFFFF;
+            sidewalk = 0xFFFF;
+            height = 0x00;
+        }
+        
+        public RoadData(BinaryReader br) {
+            railNum = br.ReadUInt16();
+            railOffset = br.ReadInt16();
+            modelNum = br.ReadUInt16();
+            modelOffset = br.ReadInt16();
+            modelDistance = br.ReadUInt16();
+            terrMatNum = br.ReadUInt16();
+            terrQuad = br.ReadUInt16();
+            terrType = br.ReadUInt16();
+            terrCoef = br.ReadSingle();
+            tree = br.ReadUInt16();
+            sidewalk = br.ReadUInt16();
+            height = br.ReadUInt32();
+        }
+        
+        public void Write(BinaryWriter bw) {
+            bw.Write(railNum);
+            bw.Write(railOffset);
+            bw.Write(modelNum);
+            bw.Write(modelOffset);
+            bw.Write(modelDistance);
+            bw.Write(terrMatNum);
+            bw.Write(terrQuad);
+            bw.Write(terrType);
+            bw.Write(terrCoef);
+            bw.Write(tree);
+            bw.Write(sidewalk);
+            bw.Write(height);
+        }
+    }
+    
+    public class SignData {
+        public uint signNum;
+        public float offset;
+        public uint flag;
+        public float posCoef;
+        public float height;
+        public float rotation;
+        public SignSubData data1;
+        public SignSubData data2;
+        public SignSubData data3;
+        public SignData() {
+            signNum = 0x00;
+            offset = 0.0f;
+            flag = 0x00;
+            posCoef = 0.5f;
+            height = 0.0f;
+            rotation = 0.0f;
+            data1 = new SignSubData();
+            data2 = new SignSubData();
+            data3 = new SignSubData();
+        }
+        
+        public SignData(BinaryReader br) {
+            signNum = br.ReadUInt32();
+            offset = br.ReadSingle();
+            flag = br.ReadUInt32();
+            posCoef = br.ReadSingle();
+            height = br.ReadSingle();
+            rotation = br.ReadSingle();
+            data1 = new SignSubData(br);
+            data2 = new SignSubData(br);
+            data3 = new SignSubData(br);
+        }
+        
+        public void Write(BinaryWriter bw) {
+            bw.Write(signNum);
+            bw.Write(offset);
+            bw.Write(flag);
+            bw.Write(posCoef);
+            bw.Write(height);
+            bw.Write(rotation);
+            data1.Write(bw);
+            data2.Write(bw);
+            data3.Write(bw);
+        }
+
+        public class SignSubData {
+            public ulong road;
+            public Token text1;
+            public Token text2;
+            public SignSubData() {
+                road = 0x00;
+                text1 = new Token(0x00);
+                text2 = new Token(0x00);
+            }
+            
+            public SignSubData(BinaryReader br) {
+                road = br.ReadUInt64();
+                text1 = new Token(br.ReadUInt64());
+                text2 = new Token(br.ReadUInt64());
+            }
+            
+            public void Write(BinaryWriter bw) {
+                bw.Write(road);
+                bw.Write(text1.Value);
+                bw.Write(text2.Value);
+            }
+        }
+
+        public enum Flag {
+            _1Left = 0x01,
+            _1Right = 0x02,
+            _2Left = 0x04,
+            _2Right = 0x08,
+            _3Left = 0x10,
+            _3Right = 0x20,
+
+            _1N = 0x0100,
+            _1E = 0x0200,
+            _1W = 0x0400,
+            _2N = 0x1000,
+            _2E = 0x2000,
+            _2W = 0x4000,
+
+            _3N = 0x010000,
+            _3E = 0x020000,
+            _3W = 0x040000,
+
+            FollowRoad = 0x01000000
+        }
+    }
+    
+    public class BrushData {
+        public uint matNum;
+        public uint stampNum;
+        public int tIndex;
+        public int nIndex;
+        public BrushData(uint matNum, uint stampNum, int tIndex, int nIndex) {
+            this.matNum = matNum;
+            this.stampNum = stampNum;
+            this.tIndex = tIndex;
+            this.nIndex = nIndex;
+        }
+        public BrushData(BinaryReader br) {
+            matNum = br.ReadUInt32();
+            stampNum = br.ReadUInt32();
+            tIndex = br.ReadInt32();
+            nIndex = br.ReadInt32();
+        }
+        
+        public void Write(BinaryWriter bw) {
+            bw.Write(matNum);
+            bw.Write(stampNum);
+            bw.Write(tIndex);
+            bw.Write(nIndex);
+        }
+    }
+
+    public sealed class Prefab: Origin {
+        public uint prefabNum;     //路口表中编号
+        public uint lookNum;       //look编号
+        //public uint redIndex;      //原点编号
+        public uint[] indexs;     //点编号数组
+        public short unknown;      //0分隔符
+        public short nodeIndex;   //pdd内原点号
+        public short rotY;        //Y旋转
+        public short rotZ;        //Z旋转
+        public PrefabTerrain[] terrain;//地形数组
+        public Prefab() : this(0x00) { }
+        
+        public Prefab(uint index) {
+            nodeType = (OriginType)0x03;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            prefabNum = 0x00;
+            lookNum = 0x00;
+
+            indexs = new[] {index, index + 1, index + 2, index + 3};
+
+            unknown=0x00;
+            nodeIndex=0x00;
+            rotY=0x00;
+            rotZ=0x00;
+            terrain = new PrefabTerrain[4];
+            for (uint i = 0; i < terrain.Length; i++) {
+                terrain[i] = new PrefabTerrain();
+            }
+        }
+        
+        public Prefab(BinaryReader br) {
+            nodeType = (OriginType)0x03;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            prefabNum = br.ReadUInt32();
+            lookNum = br.ReadUInt32();
+
+            int prefabNodeCount = Cache.GetPdd(prefabNum).nodeCount;
+            indexs = new uint[prefabNodeCount];
+            for (uint i = 0; i < prefabNodeCount; i++) {
+                indexs[i] = br.ReadUInt32();
+            }
+
+            unknown = br.ReadInt16();
+            nodeIndex = br.ReadInt16();
+            rotY = (short)-br.ReadInt16();
+            rotZ = br.ReadInt16();
+            terrain = new PrefabTerrain[prefabNodeCount];
+            for (uint i = 0; i<prefabNodeCount; i++) {
+                terrain[i] = new PrefabTerrain(br);
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(prefabNum);
+            bw.Write(lookNum);
+            
+            for (uint i = 0; i < indexs.Length; i++) {
+                bw.Write(indexs[i]);
+            }
+            
+            bw.Write(unknown);
+            bw.Write(nodeIndex);
+            bw.Write((short)-rotY);
+            bw.Write(rotZ);
+            
+            for (uint i = 0; i < terrain.Length; i++) {
+                terrain[i].Write(bw);
+            }
+        }
+        
+        public override string ToString() {
+            return $"Prefab(编号:{prefabNum:D},外观:{lookNum:D})";
+        }
+    }
+    
+    public class PrefabTerrain {
+        public byte terLength; // 地形长度,平方
+        public byte terNum;    // 地形表中编号
+        public uint empty;     // 0分隔符
+        public float terCoef;  // 地形变形系数
+        public ushort tree;    // 植物
+        
+        public PrefabTerrain() {
+            terLength=0x00;
+            terNum=0x00;
+            empty=0x00;
+            terCoef=1.0f;
+            tree=0xFF;
+        }
+        
+        public PrefabTerrain(BinaryReader br) {
+            terLength = br.ReadByte();
+            terNum = br.ReadByte();
+            empty = br.ReadUInt32();
+            terCoef = br.ReadSingle();
+            tree = br.ReadUInt16();
+        }
+        
+        public void Write(BinaryWriter bw) {
+            bw.Write(terLength);
+            bw.Write(terNum);
+            bw.Write(empty);
+            bw.Write(terCoef);
+            bw.Write(tree);
+        }
+    }
+
+    public sealed class Building: Origin {
+        public uint buildingNum;
+        public uint index0;
+        public uint index1;
+        public uint index2;
+        public uint index3;
+        public float length;
+        public uint firstBuilding;
+        public uint fbLook;
+        public uint seed;
+        public float float1;
+        public uint modelCount;
+        public ModelData[] models;
+        public uint addCount;
+        public AddData[] adds;
+        
+        public Building(uint index) {
+            nodeType = (OriginType)0x01;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            buildingNum = 0x00;
+            index0 = index;
+            index1 = index + 1;
+            index2 = index + 2;
+            index3 = index + 3;
+            length = 10.0f;
+            firstBuilding = 0xFFFFFFFF;
+            fbLook = 0xFFFFFFFF;
+            seed = 0x02;
+            float1 = 0.0f;
+            modelCount = 0x00;
+            models = [];
+            addCount = 0x00;
+            adds = [];
+        }
+        
+        public Building(BinaryReader br) {
+            nodeType = (OriginType)0x01;
+            Read(br);
+        }
+        
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            buildingNum = br.ReadUInt32();
+            index0 = br.ReadUInt32();
+            index1 = br.ReadUInt32();
+            index2 = br.ReadUInt32();
+            index3 = br.ReadUInt32();
+            length = br.ReadSingle();
+            firstBuilding = br.ReadUInt32();
+            fbLook = br.ReadUInt32();
+            seed = br.ReadUInt32();
+            float1 = br.ReadSingle();
+            modelCount = br.ReadUInt32();
+            models = new ModelData[modelCount];
+            for(uint i = 0; i < modelCount; i++) {
+                models[i].modelNum = br.ReadByte();
+                models[i].baseLook = br.ReadByte();
+                models[i].topLook = br.ReadByte();
+                models[i].accLook = br.ReadByte();
+            }
+
+            addCount = br.ReadUInt32();
+            adds = new AddData[addCount];
+            for(uint i = 0;i<addCount;i++) {
+                adds[i].baseModel = br.ReadByte();
+                adds[i].topModel = br.ReadByte();
+                adds[i].accModel = br.ReadByte();
+                adds[i].unbyte = br.ReadByte();
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(buildingNum);
+            bw.Write(index0);
+            bw.Write(index1);
+            bw.Write(index2);
+            bw.Write(index3);
+            bw.Write(length);
+            bw.Write(firstBuilding);
+            bw.Write(fbLook);
+            bw.Write(seed);
+            bw.Write(float1);
+            bw.Write(modelCount);
+            if (models != null) {
+                for(uint i = 0; i < modelCount; i++) {
+                    bw.Write(models[i].modelNum);
+                    bw.Write(models[i].baseLook);
+                    bw.Write(models[i].topLook);
+                    bw.Write(models[i].accLook);
+                }
+            }
+            bw.Write(addCount);
+            if (adds != null) {
+                for(uint i = 0; i < addCount; i++) {
+                    bw.Write(adds[i].baseModel);
+                    bw.Write(adds[i].topModel);
+                    bw.Write(adds[i].accModel);
+                    bw.Write(adds[i].unbyte);
+                }
+            }
+        }
+        
+        public override string ToString() {
+            return $"Building(编号:{buildingNum:D},长度:{length:D})";
+        }
+
+        public struct ModelData {
+            public byte modelNum;
+            public byte baseLook;
+            public byte topLook;
+            public byte accLook;
+        }
+        
+        public struct AddData {
+            public byte baseModel;
+            public byte topModel;
+            public byte accModel;
+            public byte unbyte;
+        }
+    }
+    
+    public sealed class Model:Origin {
+        public uint modelNum;     //模型表中编号
+        public uint matNum;       //模型变体
+        public uint nodeIndex;    //原点号
+        public Vec3 rotation;  //旋转
+        public Vec3 scale;     //缩放
+        public Model() : this(0x00) { }
+        
+        public Model(uint index) {
+            nodeType = (OriginType)0x04;
+            dataHead = new NodeBoundData();
+            flag=0x00;
+            distance=0x00;
+            modelNum =0x00;
+            matNum=0x00;
+            nodeIndex=index;
+            rotation = Vec3.Zero;
+            scale = Vec3.One;
+        }
+        
+        public Model(BinaryReader br) {
+            nodeType = (OriginType)0x04;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            modelNum = br.ReadUInt32();
+            matNum = br.ReadUInt32();
+            nodeIndex = br.ReadUInt32();
+            rotation = Util.ReadVector3(br);
+            rotation.y = -rotation.y;
+            scale = Util.ReadVector3(br);
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(modelNum);
+            bw.Write(matNum);
+            bw.Write(nodeIndex);
+            Vec3 writeRotation = rotation;
+            writeRotation.y = -writeRotation.y;
+            Util.WriteVector3(bw, writeRotation);
+            Util.WriteVector3(bw, scale);
+        }
+        public override string ToString() {
+            return $"Model(编号:{modelNum:D},外观:{matNum:D})";
+        }
+    }
+
+    public sealed class CutPlane: Origin {
+        public uint index1;  //起点编号
+        public uint index2;  //终点编号
+        public CutPlane(uint index) {
+            nodeType = (OriginType)0x07;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            index1 = index;
+            index2 = index+1;
+        }
+        public CutPlane(BinaryReader br) {
+            nodeType = (OriginType)0x07;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            index1 = br.ReadUInt32();
+            index2 = br.ReadUInt32();
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(index1);
+            bw.Write(index2);
+        }
+        public override string ToString() {
+            return $"CutPlane(起点:{index1:D},终点:{index2:D})";
+        }
+    }
+
+    public sealed class Mover:Origin {
+        public ushort moverNum;   //mover表中编号
+        public float speed;       //速度
+        public float delay;       //delay at end,延迟时间
+        public uint tangentCount; //控制线数量
+        public float[] tangents;  //控制线长度
+        public uint nodeCount;    //节点数量
+        public uint[] nodeIndexs; //节点编号
+
+        /*bits
+        白天移动 06 0000 0010
+        白天移动 04 0000 0100
+        往返移动 08 0000 1000
+        直线移动 10 0001 0000
+        曲线移动 01 0000 0001
+        */
+        public enum Flag : byte {
+            UseCurve = 0x01,
+            ActiveDay = 0x02,
+            ActiveNight = 0x04,
+            BounceAtEnd = 0x08,
+            FollowDir = 0x10
+        }
+
+        public Mover() : this(0x00) { }
+        public Mover(uint index) {
+            nodeType = (OriginType)0x08;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            moverNum = 0x00;
+            speed = 1.0f;
+            delay = 0.0f;
+            tangentCount = 0x01;
+            tangents = new float[tangentCount];
+            for (uint i = 0; i < tangentCount; i++) {
+                tangents[i] = 2.0f;
+            }
+            nodeCount = 0x02;
+            nodeIndexs = new uint[nodeCount];
+            for(uint i = 0; i < nodeCount; i++) {
+                nodeIndexs[i] = index + i;
+            }
+        }
+        public Mover(BinaryReader br) {
+            nodeType = (OriginType)0x08;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            moverNum = br.ReadUInt16();
+            speed = br.ReadSingle();
+            delay = br.ReadSingle();
+            tangentCount = br.ReadUInt32();
+            tangents = new float[tangentCount];
+            for (uint i = 0; i<tangentCount; i++) {
+                tangents[i] = br.ReadSingle();
+            }
+            nodeCount = br.ReadUInt32();
+            nodeIndexs = new uint[nodeCount];
+            for (uint i = 0; i < nodeCount; i++) {
+                nodeIndexs[i] = br.ReadUInt32();
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(moverNum);
+            bw.Write(speed);
+            bw.Write(delay);
+            bw.Write(tangentCount);
+            if (tangents != null) {
+                for (uint i = 0; i < tangentCount; i++) {
+                    bw.Write(tangents[i]);
+                }
+            }
+            bw.Write(nodeCount);
+            if (nodeIndexs != null) {
+                for (uint i = 0; i < nodeCount; i++) {
+                    bw.Write(nodeIndexs[i]);
+                }
+            }
+        }
+        public override string ToString() {
+            return $"Mover(编号:{moverNum:D},节点数量:{nodeCount:D})";
+        }
+    }
+
+    public sealed class City: Origin {
+        public Token cityName; //城市名,long存储字符串
+        public float width;    //宽度
+        public float height;   //高度
+        public uint nodeIndex; //原点号
+        public City() : this(0x00) { }
+        public City(uint index) {
+            nodeType = (OriginType)0x0B;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            cityName = new Token(0x00);
+            width = 100.0f;
+            height = 100.0f;
+            nodeIndex = index;
+        }
+        public City(BinaryReader br) {
+            nodeType = (OriginType)0x0B;
+            Read(br);
+        }
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            cityName = new Token(br.ReadUInt64());
+            width = br.ReadSingle();
+            height = br.ReadSingle();
+            nodeIndex = br.ReadUInt32();
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(cityName.Value);
+            bw.Write(width);
+            bw.Write(height);
+            bw.Write(nodeIndex);
+        }
+        public override string ToString() {
+            return $"City(城市名:{cityName},宽度:{width:F},高度:{height:F})";
+        }
+    }
+
+    public sealed class QuestPoint: Origin {
+        public ulong missionName;  // 线路名,long存储字符串
+        public uint nodeCount;     // 节点数
+        public uint[] nodeIndexs;  // 节点编号数组
+        public QuestPoint() : this(0x00) { }
+        public QuestPoint(uint index) {
+            nodeType = (OriginType)0x0D;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            missionName = 0x00;
+            nodeCount = 0x02;
+            nodeIndexs = new uint[nodeCount];
+            for(uint i = 0;i<nodeCount;i++) {
+                nodeIndexs[i]=index+i;
+            }
+        }
+        public QuestPoint(BinaryReader br) {
+            nodeType = (OriginType)0x0D;
+            Read(br);
+        }
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            missionName  = br.ReadUInt64();
+            nodeCount = br.ReadUInt32();
+            nodeIndexs = new uint[nodeCount];
+            for(int i = 0; i<nodeCount; i++) {
+                nodeIndexs[i] = br.ReadUInt32();
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(missionName);
+            bw.Write(nodeCount);
+            if (nodeIndexs != null) {
+                for(int i = 0; i < nodeCount; i++) {
+                    bw.Write(nodeIndexs[i]);
+                }
+            }
+        }
+        public override string ToString() {
+            return $"QuestPoint(线路名:{Token.GetString(missionName)},节点数量:{nodeCount:D})";
+        }
+    }
+
+    public sealed class NoWeather: Origin {
+        public float width;     // 宽度
+        public float height;    // 高度
+        public uint nodeIndex;  // 原点号
+        public NoWeather() : this(0x0) { }
+        public NoWeather(uint index) {
+            nodeType = (OriginType)0x0A;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            width = 100.0f;
+            height = 100.0f;
+            nodeIndex = index;
+        }
+        public NoWeather(BinaryReader br) {
+            nodeType = (OriginType)0x0A;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            width  = br.ReadSingle();
+            height = br.ReadSingle();
+            nodeIndex = br.ReadUInt32();
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(width);
+            bw.Write(height);
+            bw.Write(nodeIndex);
+        }
+        
+        public override string ToString() {
+            return $"NoWeather(宽度:{width:F},高度:{height:F})";
+        }
+    }
+
+    public sealed class BusStop: Origin {
+        public ushort stopNum; //车站表中号
+        public uint stopID;    //站点号
+        public uint nodeIndex; //原点编号
+        public BusStop() : this(0x00) { }
+        public BusStop(uint index) {
+            nodeType = (OriginType)0x0E;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            stopNum = 0x00;
+            stopID = 0x00;
+            nodeIndex=index;
+        }
+        public BusStop(BinaryReader br) {
+            nodeType = (OriginType)0x0E;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            stopNum = br.ReadUInt16();
+            stopID = br.ReadUInt32();
+            nodeIndex = br.ReadUInt32();
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(stopNum);
+            bw.Write(stopID);
+            bw.Write(nodeIndex);
+        }
+        public override string ToString() {
+            return $"BusStop(编号:{stopNum:D},站点编号:{stopID:D})";
+        }
+    }
+
+    public sealed class AnimatedModel: Origin {
+
+        public override void Read(BinaryReader br) {
+            nodeType = (OriginType)0x0F;
+            throw new NotImplementedException();
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            throw new NotImplementedException();
+        }
+    }
+    
+    public sealed class MissionModel: Origin {
+        public uint modelNum;       //模型表中编号
+        public uint matNum;         //模型变体号
+        public uint nodeIndex;      //原点编号
+        public Vec3 rotation;    //旋转
+        public Vec3 scale;       //缩放
+        public uint missionCount;   //线路数量
+        public ulong[] missionName; //线路名,long存储字符串
+        public MissionModel() : this(0x00) { }
+        public MissionModel(uint index) {
+            nodeType = (OriginType)0x10;
+            dataHead = new NodeBoundData();
+            flag=0x00;
+            distance=0x00;
+            modelNum =0x00;
+            matNum=0x00;
+            nodeIndex=index;
+            rotation = Vec3.Zero;
+            scale = Vec3.One;
+            missionCount=0x00;
+            missionName = [];
+        }
+        public MissionModel(BinaryReader br) {
+            nodeType = (OriginType)0x10;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            modelNum = br.ReadUInt32();
+            matNum = br.ReadUInt32();
+            nodeIndex = br.ReadUInt32();
+            rotation = Util.ReadVector3(br);
+            rotation.y=-rotation.y;
+            scale = Util.ReadVector3(br);
+            missionCount = br.ReadUInt32();
+            missionName = new ulong[missionCount];
+            for(int i = 0;i<missionCount;i++) {
+                missionName[i] = br.ReadUInt64();
+            }
+        }
+        
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(modelNum);
+            bw.Write(matNum);
+            bw.Write(nodeIndex);
+            Vec3 writeRotation = rotation;
+            writeRotation.y = -writeRotation.y;
+            Util.WriteVector3(bw, writeRotation);
+            Util.WriteVector3(bw, scale);
+            bw.Write(missionCount);
+            if (missionName != null) {
+                for(int i = 0; i < missionCount; i++) {
+                    bw.Write(missionName[i]);
+                }
+            }
+        }
+        public override string ToString() {
+            return $"MissionModel(编号:{modelNum:g},外观:{matNum:g},线路数量:{missionCount:g}";
+        }
+    }
+
+    public class MapData {
+        public Vec3 runmap;    // runmap位置
+        public uint str1, str2, str3; // 固定串3d1t0rh34d3r
+        public Vec3 camera;    // 视角位置
+        
+        public MapData() {
+            runmap = Vec3.Zero;
+            camera = Vec3.Zero;
+        }
+        
+        public MapData(BinaryReader br) {
+            runmap = Util.ReadVector3(br);
+            str1 = br.ReadUInt32();
+            str2 = br.ReadUInt32();
+            str3 = br.ReadUInt32();
+            camera = Util.ReadVector3(br);
+        }
+    }
+}
+}

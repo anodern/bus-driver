@@ -1,0 +1,82 @@
+using System;
+using BusDriver.Core;
+
+namespace BusDriver.Core.fs;
+
+public sealed class RoadLookData {
+    public float roadSize;
+    public float roadOffset;
+    public float textureLeft;
+    public float textureRight;
+    public string name = "";
+}
+
+public static class RoadDefLoader {
+    static RoadLookData[] _looks = [];
+    static string[][] _materialPairs = [];
+    static bool _loaded;
+
+    public static void EnsureLoaded() {
+        if (_loaded) {
+            return;
+        }
+        _loaded = true;
+
+        var def = new DefReader("/def/world/road.def");
+        if (!def.keys.TryGetValue("road_look_count", out var temp)) {
+            return;
+        }
+        int lookCount = int.Parse(temp);
+        _looks = new RoadLookData[lookCount];
+        for (int i = 0; i < lookCount; i++) {
+            if (!def.keys.TryGetValue("road_look_data" + i, out temp) || temp == "\"\"") {
+                continue;
+            }
+            temp = temp.Trim('"').Trim();
+            var parts = temp.Split(';');
+            if (parts.Length < 12) {
+                CoreLog.Warn($"[road.def] road_look_data{i} 字段不足");
+                continue;
+            }
+            _looks[i] = new RoadLookData {
+                roadSize = float.Parse(parts[0].Trim()),
+                roadOffset = float.Parse(parts[1].Trim()),
+                textureLeft = float.Parse(parts[2].Trim()),
+                textureRight = float.Parse(parts[3].Trim()),
+                name = parts[11].Trim(),
+            };
+        }
+
+        if (!def.keys.TryGetValue("material_count", out temp)) {
+            return;
+        }
+        int matCount = int.Parse(temp);
+        _materialPairs = new string[matCount][];
+        for (int i = 0; i < matCount; i++) {
+            if (!def.keys.TryGetValue("material" + i, out temp) || temp == "\"\"") {
+                continue;
+            }
+            temp = temp.Trim('"').Trim();
+            var pair = temp.Split('|');
+            if (pair.Length >= 2) {
+                _materialPairs[i] = new[] { pair[0].Trim(), pair[1].Trim() };
+            }
+        }
+    }
+
+    public static RoadLookData GetLook(uint roadNum) {
+        EnsureLoaded();
+        if (roadNum < _looks.Length && _looks[roadNum] != null) {
+            return _looks[roadNum];
+        }
+        return new RoadLookData { roadSize = 4f, roadOffset = 0f, textureLeft = 0f, textureRight = 1f };
+    }
+
+    public static string? GetRoadMaterialPath(uint matNum) {
+        EnsureLoaded();
+        if (matNum < _materialPairs.Length && _materialPairs[matNum] is { Length: > 0 } pair) {
+            return pair[0];
+        }
+        return null;
+    }
+}

@@ -1,0 +1,108 @@
+# Godot 4+ 编辑器缓存与导入数据
+.godot/
+.import/
+
+# Godot Mono / C# 运行时生成
+.mono/
+data_*/
+mono_crash.*.json
+
+# 本地化（由导入器生成）
+*.translation
+
+# 导出配置（常含本机路径；凭据见 export_credentials.cfg）
+export_presets.cfg
+export_credentials.cfg
+
+# .NET 构建产物
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+artifacts/
+*.dll
+*.exe
+*.pdb
+*.cache
+project.lock.json
+project.fragment.lock.json
+*.nupkg
+*.snupkg
+
+# NuGet
+*.nuget.props
+*.nuget.targets
+packages/
+!packages/build/
+
+# MSBuild / Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+[Dd]ebugPublic/
+[Rr]eleases/
+*.ilk
+*.iobj
+*.ipdb
+*.pgc
+*.pgd
+*.rsp
+*.sbr
+*.tlb
+*.tli
+*.tlh
+*.tmp
+*.tmp_proj
+*_wpftmp.csproj
+*.log
+*.tlog
+*.vspscc
+*.vssscc
+.builds
+*.pidb
+*.svclog
+*.scc
+
+# JetBrains Rider
+.idea/
+*.sln.iml
+
+# Visual Studio Code
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# 本机构建/调试输出
+build-output.txt
+
+# 操作系统
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# 压缩包与临时文件
+*.zip
+*.7z
+*.rar
+*.tmp
+*.bak
+*.swp
+*~
+
+base/*
+addons/godot-git-plugin
