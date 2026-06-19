@@ -54,7 +54,6 @@ public static class GamePaths {
         var candidates = new[] {
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "base")),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "base")),
-            @"E:\Unity\Bus Driver Unity\base",
             Path.Combine(Environment.CurrentDirectory, "base"),
         };
 

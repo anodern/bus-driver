@@ -1,0 +1,48 @@
+using System;
+using System.Collections.Generic;
+using BusDriver.Core;
+using BusDriver.Core.fs;
+using Godot;
+
+namespace BusDriver.Godot;
+
+public static class MbdModelSpawner {
+    static readonly Dictionary<string, Node3D> Templates = new();
+
+    public static Node3D? Spawn(MbdFile mbd, MbdFile.Model model, uint originIndex) {
+        var entry = ModelDefLoader.GetModel(model.modelNum);
+        if (entry == null) {
+            return null;
+        }
+
+        if (model.nodeIndex >= mbd.nodes.Length) {
+            CoreLog.Warn($"Model origin {originIndex}: invalid nodeIndex {model.nodeIndex}");
+            return null;
+        }
+
+        string cacheKey = $"{entry.PmdPath}|{model.matNum}";
+        if (!Templates.TryGetValue(cacheKey, out var template)) {
+            try {
+                template = PmgMeshBuilder.Build(entry.PmdPath, (int)model.matNum);
+                Templates[cacheKey] = template;
+            } catch (Exception e) {
+                CoreLog.Warn($"Model origin {originIndex} pmd={entry.PmdPath}: {e.Message}");
+                return null;
+            }
+        }
+
+        var instance = template.Duplicate() as Node3D;
+        if (instance == null) {
+            return null;
+        }
+
+        var node = mbd.nodes[model.nodeIndex];
+        instance.Name = $"model_{originIndex}_{model.modelNum}";
+        instance.Position = FsVec.ToGodot(node.position);
+        instance.RotationDegrees = FsVec.ToGodot(model.rotation);
+        instance.Scale = FsVec.ToGodot(model.scale);
+        return instance;
+    }
+
+    public static void ClearTemplateCache() => Templates.Clear();
+}

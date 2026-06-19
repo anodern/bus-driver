@@ -12,7 +12,7 @@ public static class PmgMeshBuilder {
         "startcol5m", "startcol15m", "endcol5m", "endcol15m",
     };
 
-    public static Node3D Build(string pmdPath, Node3D? parent = null) {
+    public static Node3D Build(string pmdPath, int lookIndex = 0, Node3D? parent = null) {
         var pmd = Cache.LoadPmd(pmdPath);
         var pmg = pmd.pmgFile;
         var rootName = pmdPath.Substring(pmdPath.LastIndexOf('/') + 1).Replace(".pmd", "");
@@ -36,24 +36,25 @@ public static class PmgMeshBuilder {
                 }
 
                 var arrayMesh = BuildArrayMesh(pmgMesh);
-                var meshInstance = new MeshInstance3D {
-                    Mesh = arrayMesh,
-                    Name = "mesh",
-                };
-                meshNode.AddChild(meshInstance);
 
                 if (IsCollider(group.name.Text)) {
-                    var shape = arrayMesh.CreateTrimeshShape();
-                    var body = new StaticBody3D { Name = "collider" };
-                    body.AddChild(new CollisionShape3D { Shape = shape });
+                    var body = new StaticBody3D { Name = "mesh" };
+                    body.AddChild(new CollisionShape3D {
+                        Shape = arrayMesh.CreateTrimeshShape(),
+                    });
                     meshNode.AddChild(body);
                 } else {
+                    var meshInstance = new MeshInstance3D {
+                        Mesh = arrayMesh,
+                        Name = "mesh",
+                    };
+                    meshNode.AddChild(meshInstance);
+
                     int materialId = pmgMesh.material;
-                    string matPath = pmd.matPath[materialId];
-                    if (matPath.IndexOf('/') < 0) {
-                        matPath = pmdPath.Substring(0, pmdPath.LastIndexOf('/') + 1) + matPath;
+                    string matPath = ResolveMatPath(pmd, lookIndex, materialId, pmdPath);
+                    if (!string.IsNullOrEmpty(matPath)) {
+                        meshInstance.MaterialOverride = MatMaterialFactory.Create(Cache.LoadMat(matPath));
                     }
-                    meshInstance.MaterialOverride = MatMaterialFactory.Create(Cache.LoadMat(matPath));
                 }
             }
 
@@ -80,7 +81,7 @@ public static class PmgMeshBuilder {
             vertices[i] = new Vector3(
                 pmgMesh.vertex[i].x,
                 pmgMesh.vertex[i].y,
-                -pmgMesh.vertex[i].z);
+                pmgMesh.vertex[i].z);
             uvs[i] = new Vector2(pmgMesh.uv[i].x, -pmgMesh.uv[i].y);
         }
 
@@ -98,6 +99,21 @@ public static class PmgMeshBuilder {
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
+    }
+
+    static string ResolveMatPath(PmdFile pmd, int lookIndex, int materialSlot, string pmdPath) {
+        int index = lookIndex * (int)pmd.materialCount + materialSlot;
+        string matPath = index >= 0 && index < pmd.matPath.Length ? pmd.matPath[index] : "";
+        if (string.IsNullOrEmpty(matPath) && materialSlot >= 0 && materialSlot < pmd.matPath.Length) {
+            matPath = pmd.matPath[materialSlot];
+        }
+        if (string.IsNullOrEmpty(matPath)) {
+            return "";
+        }
+        if (matPath.IndexOf('/') < 0) {
+            matPath = pmdPath.Substring(0, pmdPath.LastIndexOf('/') + 1) + matPath;
+        }
+        return matPath;
     }
 
     static bool IsCollider(string groupName) => ColliderGroups.Contains(groupName);

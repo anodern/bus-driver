@@ -14,6 +14,7 @@ public sealed class RoadLookData {
 public static class RoadDefLoader {
     static RoadLookData[] _looks = [];
     static string[][] _materialPairs = [];
+    static string[] _sidewalkMaterials = [];
     static bool _loaded;
 
     public static void EnsureLoaded() {
@@ -23,7 +24,19 @@ public static class RoadDefLoader {
         _loaded = true;
 
         var def = new DefReader("/def/world/road.def");
-        if (!def.keys.TryGetValue("road_look_count", out var temp)) {
+
+        if (def.keys.TryGetValue("sidewalk_material_count", out var temp)) {
+            int sidewalkCount = int.Parse(temp);
+            _sidewalkMaterials = new string[sidewalkCount];
+            for (int i = 0; i < sidewalkCount; i++) {
+                if (!def.keys.TryGetValue("sidewalk" + i, out temp) || temp == "\"\"") {
+                    continue;
+                }
+                _sidewalkMaterials[i] = temp.Trim('"').Trim();
+            }
+        }
+
+        if (!def.keys.TryGetValue("road_look_count", out temp)) {
             return;
         }
         int lookCount = int.Parse(temp);
@@ -78,5 +91,22 @@ public static class RoadDefLoader {
             return pair[0];
         }
         return null;
+    }
+
+    public static string? GetRoadSideMaterialPath(uint matNum) {
+        EnsureLoaded();
+        if (matNum < _materialPairs.Length && _materialPairs[matNum] is { Length: > 1 } pair) {
+            return pair[1];
+        }
+        return null;
+    }
+
+    public static string? GetSidewalkMaterialPath(ushort sidewalk) {
+        EnsureLoaded();
+        if (sidewalk == 0xFFFF || sidewalk >= _sidewalkMaterials.Length) {
+            return null;
+        }
+        var path = _sidewalkMaterials[sidewalk];
+        return string.IsNullOrEmpty(path) ? null : path;
     }
 }

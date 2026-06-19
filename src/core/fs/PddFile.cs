@@ -85,7 +85,6 @@ namespace BusDriver.Core.fs {
                 uData0 = br.ReadInt32();
                 uData1 = br.ReadInt32();
                 pos = Util.ReadVector3(br);
-                pos.z = -pos.z;
                 dir = Util.ReadVector3(br);
                 br.BaseStream.Seek(1280, SeekOrigin.Current);
                 inLane = new int[8];
@@ -122,9 +121,7 @@ namespace BusDriver.Core.fs {
                 uData3 = br.ReadInt32();
                 uData4 = br.ReadInt32();
                 startPos = Util.ReadVector3(br);
-                startPos.z = -startPos.z;
                 endPos = Util.ReadVector3(br);
-                endPos.z = -endPos.z;
                 startDir = Util.ReadVector3(br);
                 endDir = Util.ReadVector3(br);
                 length = br.ReadSingle();
@@ -148,7 +145,6 @@ namespace BusDriver.Core.fs {
             public int lightNum;
             public Light(BinaryReader br) {
                 pos = Util.ReadVector3(br);
-                pos.z = -pos.z;
                 dir = Util.ReadVector3(br);
                 uData0 = br.ReadInt32();
                 lightNum = br.ReadInt32();

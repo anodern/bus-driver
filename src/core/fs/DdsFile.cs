@@ -4,11 +4,11 @@ using BusDriver.Core;
 
 namespace BusDriver.Core.fs;
 
-public class DDSFile {
+public class DdsFile {
     public string DdsPath { get; }
     public DdsImageData? Image { get; private set; }
 
-    public DDSFile(string path) {
+    public DdsFile(string path) {
         DdsPath = path;
         try {
             Read(GamePaths.CombineBase(path));
@@ -47,8 +47,15 @@ public class DDSFile {
         var length = (int)(br.BaseStream.Length - br.BaseStream.Position);
         var data = br.ReadBytes(length);
 
-        if (format == DdsPixelFormat.Rgba8) {
+        int mipMapCount = header.dwMipMapCount > 0 ? (int)header.dwMipMapCount : 1;
+
+        if (format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt5) {
+            (data, mipMapCount) = ExtractCompressedMipData(header, format, data, mipMapCount);
+            data = DdsCompressedFlip.FlipVertical(format, (int)header.dwWidth, (int)header.dwHeight, data, mipMapCount);
+        } else if (format == DdsPixelFormat.Rgba8) {
             data = DecodeUncompressedRgba(header, data);
+            data = FlipRgbaVertical((int)header.dwWidth, (int)header.dwHeight, data);
+            mipMapCount = 1;
         }
 
         Image = new DdsImageData {
@@ -56,8 +63,79 @@ public class DDSFile {
             Height = (int)header.dwHeight,
             Format = format,
             Data = data,
-            FlipY = true,
+            FlipY = false,
+            MipMapCount = mipMapCount,
         };
+    }
+
+    const uint DdsdLinearSize = 0x00080000;
+
+    static (byte[] data, int mipMapCount) ExtractCompressedMipData(
+        DDSHeader header, DdsPixelFormat format, byte[] data, int mipMapCount) {
+        int w = (int)header.dwWidth;
+        int h = (int)header.dwHeight;
+        int topMip = CompressedTopMipSize(w, h, format);
+        if ((header.dwFlags & DdsdLinearSize) != 0 && header.dwPitchOrLinearSize > 0) {
+            topMip = (int)Math.Min(header.dwPitchOrLinearSize, topMip);
+        }
+
+        int chainSize = CompressedMipChainSize(w, h, format);
+        if (mipMapCount > 1 && data.Length >= chainSize) {
+            if (data.Length > chainSize) {
+                var chain = new byte[chainSize];
+                Array.Copy(data, 0, chain, 0, chainSize);
+                data = chain;
+            }
+            return (data, mipMapCount);
+        }
+
+        if (data.Length > topMip) {
+            var slice = new byte[topMip];
+            Array.Copy(data, 0, slice, 0, topMip);
+            return (slice, 1);
+        }
+
+        return (data, 1);
+    }
+
+    static int CompressedBlockSize(DdsPixelFormat format) => format switch {
+        DdsPixelFormat.Dxt1 => 8,
+        DdsPixelFormat.Dxt5 => 16,
+        _ => 0,
+    };
+
+    static int CompressedTopMipSize(int width, int height, DdsPixelFormat format) {
+        int blockSize = CompressedBlockSize(format);
+        int blocksW = Math.Max(1, (width + 3) / 4);
+        int blocksH = Math.Max(1, (height + 3) / 4);
+        return blocksW * blocksH * blockSize;
+    }
+
+    static int CompressedMipChainSize(int width, int height, DdsPixelFormat format) {
+        int blockSize = CompressedBlockSize(format);
+        int total = 0;
+        int w = width;
+        int h = height;
+        while (true) {
+            int blocksW = Math.Max(1, (w + 3) / 4);
+            int blocksH = Math.Max(1, (h + 3) / 4);
+            total += blocksW * blocksH * blockSize;
+            if (w == 1 && h == 1) {
+                break;
+            }
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+        }
+        return total;
+    }
+
+    static byte[] FlipRgbaVertical(int width, int height, byte[] src) {
+        int stride = width * 4;
+        var dst = new byte[src.Length];
+        for (int y = 0; y < height; y++) {
+            Array.Copy(src, y * stride, dst, (height - 1 - y) * stride, stride);
+        }
+        return dst;
     }
 
     static byte[] DecodeUncompressedRgba(DDSHeader header, byte[] src) {

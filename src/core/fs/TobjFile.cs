@@ -66,7 +66,7 @@ public class TobjFile {
             texPath = tobjPath.Substring(0, tobjPath.LastIndexOf('/') + 1) + texPath;
         }
         try {
-            return new DDSFile(texPath).Image;
+            return new DdsFile(texPath).Image;
         } catch (Exception e) {
             CoreLog.Error($"DDS({texPath})读取错误:{e}");
             return null;

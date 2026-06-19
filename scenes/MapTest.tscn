@@ -1,0 +1,94 @@
+[gd_scene format=3 uid="uid://ds0acyridxjk0"]
+
+[ext_resource type="PackedScene" uid="uid://bktwx4fqtchol" path="res://ui.tscn" id="1_1h37v"]
+[ext_resource type="Material" uid="uid://cd3k34l1418vk" path="res://material/gray_material.tres" id="2_hq075"]
+[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/godot/loaders/MbdSceneBuilder.cs" id="3_hq075"]
+[ext_resource type="Script" uid="uid://bjcs63y3u43gw" path="res://Scripts/FreeDebugCamera.gd" id="3_uwhlk"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_uwhlk"]
+size = Vector3(40, 0.1, 40)
+
+[sub_resource type="BoxMesh" id="BoxMesh_vbiv0"]
+size = Vector3(40, 0.1, 40)
+
+[sub_resource type="BoxMesh" id="BoxMesh_mo1ya"]
+size = Vector3(0.949, 0.984, 1.064)
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1h37v"]
+
+[sub_resource type="Sky" id="Sky_1h37v"]
+sky_material = SubResource("ProceduralSkyMaterial_1h37v")
+
+[sub_resource type="Environment" id="Environment_hq075"]
+background_mode = 2
+sky = SubResource("Sky_1h37v")
+ambient_light_color = Color(0.50271857, 0.50271857, 0.5027185, 1)
+ssr_enabled = true
+ssao_enabled = true
+sdfgi_enabled = true
+glow_enabled = true
+adjustment_enabled = true
+
+[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_uwhlk"]
+
+[sub_resource type="Compositor" id="Compositor_vbiv0"]
+
+[node name="MapTest" type="Node3D" unique_id=1674561128]
+
+[node name="Control" parent="." unique_id=1025050002 instance=ExtResource("1_1h37v")]
+visible = false
+
+[node name="MbdFile" parent="Control" index="4" unique_id=1673203511]
+MapRootPath = NodePath("../../Mbd")
+
+[node name="Ground1" type="StaticBody3D" parent="." unique_id=768056657]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ground1" unique_id=570845039]
+shape = SubResource("BoxShape3D_uwhlk")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Ground1" unique_id=290294986]
+material_override = ExtResource("2_hq075")
+mesh = SubResource("BoxMesh_vbiv0")
+skeleton = NodePath("../..")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Ground1/MeshInstance3D" unique_id=1868480115]
+mesh = SubResource("BoxMesh_mo1ya")
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=175870080]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4620309, 1.1729808, 10.421673)
+script = ExtResource("3_uwhlk")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1847688199]
+transform = Transform3D(0.6841017, 0.714043, -0.14882028, 0, 0.20403484, 0.9789636, 0.7293867, -0.6697107, 0.13958056, -10.148474, 8.715998, 8.228069)
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=487226163]
+environment = SubResource("Environment_hq075")
+camera_attributes = SubResource("CameraAttributesPractical_uwhlk")
+compositor = SubResource("Compositor_vbiv0")
+
+[node name="Mbd" type="Node3D" parent="." unique_id=793536873]
+script = ExtResource("3_hq075")
+MapRootPath = NodePath("../MapRoot")
+
+[node name="Control2" type="Control" parent="." unique_id=534453067]
+layout_mode = 3
+anchors_preset = 0
+offset_left = 71.0
+offset_top = 87.0
+offset_right = 111.0
+offset_bottom = 127.0
+
+[node name="Button" type="Button" parent="Control2" unique_id=1920846300]
+layout_mode = 0
+offset_left = -9.0
+offset_top = -60.0
+offset_right = 93.0
+offset_bottom = -22.0
+text = "mbd
+"
+
+[node name="MapRoot" type="Node3D" parent="." unique_id=2116931640]
+
+[connection signal="pressed" from="Control2/Button" to="Mbd" method="LoadMapAsync"]
+
+[editable path="Control"]

@@ -12,4 +12,5 @@ public sealed class DdsImageData {
     public DdsPixelFormat Format { get; init; }
     public byte[] Data { get; init; } = Array.Empty<byte>();
     public bool FlipY { get; init; } = true;
+    public int MipMapCount { get; init; } = 1;
 }

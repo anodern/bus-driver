@@ -37,9 +37,7 @@ public class MbdNode {
     
     public MbdNode(BinaryReader br) {
         position = Util.ReadVector3(br);
-        position.z = -position.z;
         direction = Util.ReadVector3(br);
-        direction.z = -direction.z;
         backOrigin = br.ReadUInt32();
         thisOrigin = br.ReadUInt32();
         flag = br.ReadUInt32();
@@ -47,13 +45,8 @@ public class MbdNode {
     }
     
     public void Write(BinaryWriter bw) {
-        Vec3 writePosition = position;
-        writePosition.z = -writePosition.z;
-        Util.WriteVector3(bw, writePosition);
-        
-        Vec3 writeDirection = direction;
-        writeDirection.z = -writeDirection.z;
-        Util.WriteVector3(bw, writeDirection);
+        Util.WriteVector3(bw, position);
+        Util.WriteVector3(bw, direction);
         
         bw.Write(backOrigin);
         bw.Write(thisOrigin);
@@ -777,7 +770,6 @@ public class MbdFile {
             matNum = br.ReadUInt32();
             nodeIndex = br.ReadUInt32();
             rotation = Util.ReadVector3(br);
-            rotation.y = -rotation.y;
             scale = Util.ReadVector3(br);
         }
         
@@ -788,9 +780,7 @@ public class MbdFile {
             bw.Write(modelNum);
             bw.Write(matNum);
             bw.Write(nodeIndex);
-            Vec3 writeRotation = rotation;
-            writeRotation.y = -writeRotation.y;
-            Util.WriteVector3(bw, writeRotation);
+            Util.WriteVector3(bw, rotation);
             Util.WriteVector3(bw, scale);
         }
         public override string ToString() {

@@ -12,25 +12,19 @@ namespace BusDriver.Core.fs {
         
         public NodeBoundData(BinaryReader br) {
             bound1 = Util.ReadVector3(br);
-            bound1.z = -bound1.z;
             bound1A = br.ReadSingle();
             bound1B = br.ReadSingle();
             bound2 = Util.ReadVector3(br);
-            bound2.z = -bound2.z;
             bound2A = br.ReadSingle();
             bound2B = br.ReadSingle();
         }
         
         public void Write(BinaryWriter bw) {
-            Vec3 writeBound1 = bound1;
-            writeBound1.z = -writeBound1.z;
-            Util.WriteVector3(bw, writeBound1);
+            Util.WriteVector3(bw, bound1);
             bw.Write(bound1A);
             bw.Write(bound1B);
             
-            Vec3 writeBound2 = bound2;
-            writeBound2.z = -writeBound2.z;
-            Util.WriteVector3(bw, writeBound2);
+            Util.WriteVector3(bw, bound2);
             bw.Write(bound2A);
             bw.Write(bound2B);
         }

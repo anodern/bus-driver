@@ -44,7 +44,7 @@ public partial class FsSmokeTest : Node3D {
             try {
                 var pmd = Cache.LoadPmd(PmdPath);
                 GD.Print($"PMD OK: meshes={pmd.pmgFile.meshCount} groups={pmd.pmgFile.groupCount}");
-                var model = PmgMeshBuilder.Build(PmdPath, this);
+                var model = PmgMeshBuilder.Build(PmdPath, parent: this);
                 GD.Print($"PMG mesh built: {model.Name}");
                 RunPmdLoad = true;
             } catch (Exception e) {
@@ -55,8 +55,7 @@ public partial class FsSmokeTest : Node3D {
         if (RunMbdLoad) {
             var builder = new MbdSceneBuilder {
                 MapPath = MapPath,
-                MaxOrigins = 300,
-                SpawnRoadMeshes = true,
+                MaxOrigins = 300
             };
             AddChild(builder);
             builder.LoadMapAsync();
