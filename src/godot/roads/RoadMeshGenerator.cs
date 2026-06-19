@@ -115,9 +115,10 @@ public static class RoadMeshGenerator {
                     meshRoad.Add(thisPos - (roadOffset + roadSize) * right);
                     meshRoad.Add(thisPos + roadOffset * right);
                     meshRoad.Add(thisPos + (roadOffset + roadSize) * right);
-                    meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
+                    // 与 Unity 一致：每侧车道 inner→textureLeft, outer→textureRight
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
+                    meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                 } else {
                     meshRoad!.Add(thisPos - (totalWidth * 0.5f) * right);
