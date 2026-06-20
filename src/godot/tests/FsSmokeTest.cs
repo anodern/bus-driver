@@ -3,7 +3,7 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public partial class FsSmokeTest : Node3D {
     [Export] public string DefPath = "/def/world/prefab.def";

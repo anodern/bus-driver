@@ -1,7 +1,7 @@
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public static class MatMaterialFactory {
     public static StandardMaterial3D Create(MatFile mat) {

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://busdriver_tractor_trailer_test"]
+
+[ext_resource type="Script" path="res://src/godot/vehicle/physics/dev/TractorTrailerTestScene.cs" id="1_scene"]
+
+[node name="TractorTrailerTest" type="Node3D"]
+script = ExtResource("1_scene")

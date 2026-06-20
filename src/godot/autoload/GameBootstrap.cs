@@ -2,7 +2,7 @@ using System.Text;
 using BusDriver.Core;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public partial class GameBootstrap : Node {
     [Export] public string BasePathOverride = "";

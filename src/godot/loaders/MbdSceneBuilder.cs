@@ -3,7 +3,7 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 /// <summary>可从 UI 下的 Node 挂载；道路网格挂到场景 MapRoot（Node3D）下。</summary>
 public partial class MbdSceneBuilder : Node {

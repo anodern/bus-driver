@@ -4,7 +4,7 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public static class MbdModelSpawner {
     static readonly Dictionary<string, Node3D> Templates = new();

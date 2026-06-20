@@ -4,7 +4,7 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public static class PmgMeshBuilder {
     static readonly HashSet<string> ColliderGroups = new(StringComparer.OrdinalIgnoreCase) {
@@ -90,7 +90,7 @@ public static class PmgMeshBuilder {
             indices[index] = pmgMesh.triangle[index];
         }
 
-        var arrays = new global::Godot.Collections.Array();
+        var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;

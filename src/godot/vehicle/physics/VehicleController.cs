@@ -1,0 +1,280 @@
+using System.Collections.Generic;
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// Root of a single vehicle unit (tractor, truck or trailer). Owns the chassis <see cref="RigidBody3D"/>
+/// and drives the wheel controllers, steering, brakes and powertrain each physics step.
+///
+/// Forces are applied to this one rigid body; the wheels are logical (cast-based) and never simulate
+/// as separate bodies, which keeps a multi-axle articulated rig stable.
+///
+/// Local frame convention: +Z forward, +X right, +Y up.
+/// </summary>
+[GlobalClass]
+public partial class VehicleController : RigidBody3D {
+    [Export] public VehiclePreset Preset;
+
+    /// <summary>Physics layers treated as drivable ground.</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint GroundMask = 0xFFFFFFFF;
+
+    /// <summary>When true this unit reads player input; trailers leave this false.</summary>
+    [Export] public bool ReadPlayerInput = true;
+
+    /// <summary>Auto-spawn wheel controllers and a box collider from the preset on ready.</summary>
+    [Export] public bool AutoBuild = true;
+
+    /// <summary>Optional packed scene used as the visual mesh for each wheel.</summary>
+    [Export] public PackedScene WheelVisualScene;
+
+    public readonly VehicleInputState Input = new();
+    public IReadOnlyList<VehicleAxle> Axles => _axles;
+    public Powertrain Powertrain => _powertrain;
+    public float ForwardSpeed { get; private set; }
+
+    private readonly List<VehicleAxle> _axles = new();
+    private readonly List<WheelController> _wheels = new();
+    private SteeringController _steering;
+    private BrakeController _brakes;
+    private Powertrain _powertrain;
+    private FrictionPreset _defaultFriction;
+    private Godot.Collections.Array<Rid> _exclude;
+    private float _combinedLoad = 1f;
+    private int _groundedWheelCount;
+
+    public override void _Ready() {
+        if (Preset == null) {
+            GD.PushWarning($"{Name}: no VehiclePreset assigned; vehicle physics disabled.");
+            SetPhysicsProcess(false);
+            return;
+        }
+
+        ConfigureBody();
+        _defaultFriction = Preset.DefaultFriction ?? FrictionPreset.Tarmac();
+        _exclude = new Godot.Collections.Array<Rid> { GetRid() };
+
+        if (AutoBuild) {
+            BuildColliderIfNeeded();
+            BuildWheels();
+        } else {
+            CollectExistingWheels();
+        }
+
+        _steering = new SteeringController(Preset);
+        _brakes = new BrakeController(Preset);
+        if (!Preset.IsTrailer && Preset.Engine != null) {
+            _powertrain = new Powertrain(Preset, _axles);
+        }
+
+        foreach (WheelController wheel in _wheels) {
+            wheel.Configure(GroundMask, _exclude);
+            wheel.SetFrictionPreset(wheel.Preset?.Friction ?? _defaultFriction);
+        }
+    }
+
+    private void ConfigureBody() {
+        Mass = Preset.Mass;
+        CenterOfMassMode = CenterOfMassModeEnum.Custom;
+        CenterOfMass = Preset.CenterOfMass;
+        CanSleep = false;
+        ContinuousCd = true;
+        LinearDamp = 0.05f;
+        AngularDamp = 0.35f;
+    }
+
+    private void BuildColliderIfNeeded() {
+        foreach (Node child in GetChildren()) {
+            if (child is CollisionShape3D) {
+                return;
+            }
+        }
+        if (Preset.BodyColliderExtents.LengthSquared() < 1e-4f) {
+            return;
+        }
+        var shape = new BoxShape3D { Size = Preset.BodyColliderExtents * 2f };
+        var cs = new CollisionShape3D {
+            Name = "BodyCollider",
+            Shape = shape,
+            Position = Preset.BodyColliderOffset,
+        };
+        AddChild(cs);
+    }
+
+    private void CollectExistingWheels() {
+        // Group WheelControllers found in the tree by matching them to axle presets in order.
+        var found = new List<WheelController>();
+        CollectWheelsRecursive(this, found);
+        for (int i = 0; i + 1 < found.Count; i += 2) {
+            AxlePreset ap = i / 2 < Preset.Axles.Count ? Preset.Axles[i / 2] : new AxlePreset();
+            RegisterAxle(ap, found[i], found[i + 1]);
+        }
+    }
+
+    private void CollectWheelsRecursive(Node node, List<WheelController> output) {
+        foreach (Node child in node.GetChildren()) {
+            if (child is WheelController wc) {
+                output.Add(wc);
+            }
+            CollectWheelsRecursive(child, output);
+        }
+    }
+
+    private void BuildWheels() {
+        foreach (AxlePreset axle in Preset.Axles) {
+            WheelPreset wheelPreset = axle.Wheel ?? new WheelPreset();
+            float halfTrack = axle.TrackWidth * 0.5f;
+            WheelController left = CreateWheel($"{axle.Name}_L", new Vector3(-halfTrack, axle.MountHeight, axle.PositionZ), wheelPreset);
+            WheelController right = CreateWheel($"{axle.Name}_R", new Vector3(halfTrack, axle.MountHeight, axle.PositionZ), wheelPreset);
+            RegisterAxle(axle, left, right);
+        }
+    }
+
+    private WheelController CreateWheel(string name, Vector3 localPos, WheelPreset preset) {
+        var wheel = new WheelController {
+            Name = name,
+            Preset = preset,
+            Position = localPos,
+        };
+        AddChild(wheel);
+
+        var visual = new Node3D { Name = "Visual" };
+        wheel.AddChild(visual);
+
+        if (WheelVisualScene != null) {
+            Node inst = WheelVisualScene.Instantiate();
+            visual.AddChild(inst);
+        } else {
+            visual.AddChild(BuildDefaultWheelMesh(preset));
+        }
+        wheel.SetVisual(visual);
+        wheel.ApplyPreset();
+        return wheel;
+    }
+
+    private static MeshInstance3D BuildDefaultWheelMesh(WheelPreset preset) {
+        var mesh = new CylinderMesh {
+            TopRadius = preset.Radius,
+            BottomRadius = preset.Radius,
+            Height = Mathf.Max(preset.Width, 0.15f),
+            RadialSegments = 20,
+        };
+        var mi = new MeshInstance3D {
+            Name = "Mesh",
+            Mesh = mesh,
+            // Align the cylinder axis (Y) with the wheel axle (X).
+            Basis = new Basis(Vector3.Back, Mathf.Pi * 0.5f),
+        };
+        return mi;
+    }
+
+    private void RegisterAxle(AxlePreset preset, WheelController left, WheelController right) {
+        var axle = new VehicleAxle(preset, left, right);
+        _axles.Add(axle);
+        _wheels.Add(left);
+        _wheels.Add(right);
+    }
+
+    public override void _PhysicsProcess(double delta) {
+        float dt = (float)delta;
+        if (dt < 1e-6f) {
+            return;
+        }
+
+        if (ReadPlayerInput) {
+            ReadInput();
+        }
+
+        PhysicsDirectSpaceState3D space = GetWorld3D().DirectSpaceState;
+        PhysicsDirectBodyState3D bodyState = PhysicsServer3D.BodyGetDirectState(GetRid());
+        if (bodyState == null) {
+            return;
+        }
+        Vector3 linVel = bodyState.LinearVelocity;
+        Vector3 angVel = bodyState.AngularVelocity;
+        // center_of_mass is an offset from the body origin in global axes — not a world position.
+        Vector3 com = bodyState.Transform.Origin + bodyState.Transform.Basis * bodyState.CenterOfMassLocal;
+
+        Vector3 forward = GlobalTransform.Basis.Z.Normalized();
+        ForwardSpeed = linVel.Dot(forward);
+
+        _steering.Update(Input.Steer, ForwardSpeed, _axles, dt);
+
+        foreach (WheelController wheel in _wheels) {
+            wheel.MotorTorque = 0f;
+        }
+
+        _powertrain?.Update(Input.Throttle, Input.Clutch, Input.ShiftUp, Input.ShiftDown, ForwardSpeed, dt);
+        _brakes.Update(Input.Brake, Input.Handbrake, _axles, dt);
+
+        // No drive torque while fully airborne (prevents in-air wheel spin feeding landing impulses).
+        if (_groundedWheelCount == 0) {
+            foreach (WheelController wheel in _wheels) {
+                wheel.MotorTorque = 0f;
+            }
+        }
+
+        foreach (WheelController wheel in _wheels) {
+            wheel.Step(space, this, linVel, angVel, com, Mass, _combinedLoad, dt);
+        }
+
+        foreach (VehicleAxle axle in _axles) {
+            axle.ApplyAntiRollBar(this);
+        }
+
+        ApplyAeroDrag(linVel);
+
+        float load = 0f;
+        int grounded = 0;
+        foreach (WheelController wheel in _wheels) {
+            load += wheel.Load;
+            if (wheel.IsGrounded) {
+                grounded++;
+            }
+        }
+        _combinedLoad = load > 1f ? load : 1f;
+        _groundedWheelCount = grounded;
+
+        // Consume edge-triggered inputs.
+        Input.ShiftUp = false;
+        Input.ShiftDown = false;
+    }
+
+    private void ApplyAeroDrag(Vector3 linVel) {
+        float speed = linVel.Length();
+        if (speed < 0.1f || Preset.DragArea <= 0f) {
+            return;
+        }
+        // F = 0.5 * rho * Cd*A * v^2, rho(air) ~ 1.2 kg/m^3.
+        Vector3 drag = -linVel.Normalized() * (0.5f * 1.2f * Preset.DragArea * speed * speed);
+        ApplyCentralForce(drag);
+    }
+
+    private void ReadInput() {
+        Input.Throttle = Godot.Input.GetActionStrength("throttle");
+        Input.Brake = Godot.Input.GetActionStrength("brake");
+        Input.Clutch = Godot.Input.GetActionStrength("clutch");
+        Input.Handbrake = Godot.Input.GetActionStrength("handbrake");
+        Input.Steer = Godot.Input.GetActionStrength("steer_right") - Godot.Input.GetActionStrength("steer_left");
+        if (Godot.Input.IsActionJustPressed("gear_up")) {
+            Input.ShiftUp = true;
+        }
+        if (Godot.Input.IsActionJustPressed("gear_down")) {
+            Input.ShiftDown = true;
+        }
+        if (Godot.Input.IsActionJustPressed("rapid_action")) {
+            Input.TrailerAttachDetach = true;
+        }
+    }
+
+    /// <summary>Adds a body RID to the wheel ground-cast exclusion list (e.g. an attached unit).</summary>
+    public void AddExclusion(Rid rid) {
+        if (_exclude != null && !_exclude.Contains(rid)) {
+            _exclude.Add(rid);
+        }
+    }
+
+    public void RemoveExclusion(Rid rid) {
+        _exclude?.Remove(rid);
+    }
+}

@@ -4,7 +4,7 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
-namespace BusDriver.Godot;
+namespace BusDriver;
 
 public static class RoadMeshGenerator {
     public static Node3D? BuildRoadSegment(MbdFile mbd, MbdFile.Road originRoad) {
@@ -505,7 +505,7 @@ public static class RoadMeshGenerator {
     }
 
     static ArrayMesh CreateArrayMesh(List<Vector3> vertices, List<Vector2> uvs, List<int> indices) {
-        var arrays = new global::Godot.Collections.Array();
+        var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();

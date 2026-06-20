@@ -196,6 +196,21 @@ namespace BusDriver.Core.fs {
                     int index = temp.IndexOf(':');
                     string keyName = temp[..index].Trim();
                     string value = temp.Substring(index + 1, temp.Length - index - 1).Trim();
+
+                    // Aggregate indexed array entries (e.g. "a[0]: 1.0") into a JSON array under "a".
+                    int bracket = keyName.IndexOf('[');
+                    if (bracket > 0 && keyName.EndsWith("]")) {
+                        string arrName = keyName[..bracket];
+                        string idxStr = keyName.Substring(bracket + 1, keyName.Length - bracket - 2);
+                        if (int.TryParse(idxStr, out int arrIdx) && arrIdx >= 0) {
+                            if (keys[arrName] is not JSONArray) {
+                                keys[arrName] = new JSONArray();
+                            }
+                            keys[arrName][arrIdx] = value;
+                            continue;
+                        }
+                    }
+
                     keys[keyName] = value;
                 }
             }

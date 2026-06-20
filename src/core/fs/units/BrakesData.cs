@@ -21,7 +21,21 @@ namespace BusDriver.Core.fs.units {
         public float price;
 
         public override void Init(Dictionary<string, Unit> unit) {
-
+            if (rawData == null) {
+                return;
+            }
+            if (rawData.HasKey("torque")) {
+                torque = rawData["torque"].AsFloat;
+            }
+            if (rawData.HasKey("balance")) {
+                balance = rawData["balance"].AsFloat;
+            }
+            if (rawData.HasKey("game_points")) {
+                gamePoints = rawData["game_points"].AsFloat;
+            }
+            if (rawData.HasKey("price")) {
+                price = rawData["price"].AsFloat;
+            }
         }
     }
 }

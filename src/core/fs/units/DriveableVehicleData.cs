@@ -88,11 +88,11 @@ namespace BusDriver.Core.fs.units {
 
             wheelMass = rawData["wheel_mass"].AsFloat;
 
-            //chasisData = rawData["chasis_data"];
-            //wheelData = rawData["wheel_data"];
-            //engineData = rawData["engine_data"];
-            //transmissionData = rawData["transmission_data"];
-            //brakesData = rawData["brakes_data"];
+            chasisData = Resolve<ChasisData>("chasis_data", unit);
+            wheelData = Resolve<WheelData>("wheel_data", unit);
+            engineData = Resolve<EngineData>("engine_data", unit);
+            transmissionData = Resolve<TransmissionData>("transmission_data", unit);
+            brakesData = Resolve<BrakesData>("brakes_data", unit);
             //sdataExt = rawData["sdata_ext"];
             //sdataInt = rawData["sdata_int"];
 
@@ -108,6 +108,22 @@ namespace BusDriver.Core.fs.units {
 
             capacitySitting = rawData["capacity_sitting"].AsInt;
             capacityStanding = rawData["capacity_standing"].AsInt;
+        }
+
+        /// <summary>
+        /// Resolves a referenced nested unit by name from the unit map. Returns null when the key is
+        /// absent or the referenced unit cannot be found / is the wrong type (defensive: never throws).
+        /// </summary>
+        private T Resolve<T>(string key, Dictionary<string, Unit> unit) where T : Unit {
+            if (rawData == null || !rawData.HasKey(key)) {
+                return null;
+            }
+            string name = rawData[key];
+            if (string.IsNullOrWhiteSpace(name)) {
+                return null;
+            }
+            name = name.Trim().Trim('"');
+            return unit != null && unit.TryGetValue(name, out Unit u) ? u as T : null;
         }
     }
 }

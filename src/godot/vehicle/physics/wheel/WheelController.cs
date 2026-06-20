@@ -1,0 +1,439 @@
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// Single logical wheel: adaptive ground detection, suspension and a decoupled Pacejka friction
+/// solver. The wheel does NOT participate in the rigid-body simulation as its own body; instead it
+/// applies suspension and friction forces to the chassis <see cref="RigidBody3D"/>.
+///
+/// Local frame convention: +Z forward, +X right (axle), +Y up (suspension).
+///
+/// Ported in spirit from NWH WheelController3D (Step / UpdateSpringAndDamper / UpdateFriction). The
+/// longitudinal solver keeps friction force and angular velocity independent so it converges in a
+/// single step and stays stable at common physics rates.
+/// </summary>
+[GlobalClass]
+public partial class WheelController : Node3D {
+    [Export] public WheelPreset Preset;
+
+    /// <summary>Optional child to receive the spinning/steering visual transform.</summary>
+    [Export] public NodePath VisualPath;
+
+    /// <summary>How far up (as a fraction of max travel) friction is applied; reduces body roll.</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float ForceApplicationPointDistance = 0.5f;
+
+    /// <summary>Speed (m/s) at which the suspension extends when airborne, fraction of travel/sec.</summary>
+    [Export] public float SuspensionExtensionSpeedCoeff = 6f;
+
+    // ---- Inputs set by the controller each step ----
+    public float SteerAngle;      // degrees
+    public float MotorTorque;     // Nm
+    public float BrakeTorque;     // Nm (>= 0)
+
+    // ---- Outputs / state ----
+    public bool IsGrounded { get; private set; }
+    public float Load { get; private set; }
+    public float AngularVelocity { get; private set; }
+    public float Rpm => AngularVelocity * 60f / Mathf.Tau;
+    public float CounterTorque { get; private set; }
+    public WheelHit Hit => _hit;
+    public float Radius => _radius;
+    public float Inertia => _inertia;
+    public float SpringLength => _spring.Length;
+    public float ForwardSlip => _forward.Slip;
+    public float SidewaysSlip => _side.Slip;
+
+    public readonly IGroundDetection GroundDetection = new AdaptiveGroundDetection();
+
+    private readonly Spring _spring = new();
+    private readonly Damper _damper = new();
+    private readonly WheelFrictionState _forward = new();
+    private readonly WheelFrictionState _side = new();
+
+    private FrictionPreset _friction;
+    private WheelHit _hit;
+
+    private float _radius = 0.52f;
+    private float _width = 0.32f;
+    private float _inertia = 10f;
+    private float _rollingResistanceTorque = 60f;
+    private float _loadRating = 40000f;
+    private float _frictionCircleStrength = 1f;
+    private float _frictionCircleShape = 0.9f;
+
+    private float _wheelLocalPosY;
+    private float _prevAngularVelocity;
+    private float _axleAngle;
+
+    private bool _lowSpeedRefSet;
+    private Vector3 _lowSpeedRefPos;
+
+    private Node3D _visual;
+    private uint _collisionMask = 0xFFFFFFFF;
+    private Godot.Collections.Array<Rid> _exclude;
+
+    public override void _Ready() {
+        ApplyPreset();
+        if (VisualPath != null && !VisualPath.IsEmpty) {
+            _visual = GetNodeOrNull<Node3D>(VisualPath);
+        }
+        _wheelLocalPosY = -_spring.MaxLength;
+    }
+
+    /// <summary>(Re)reads geometry, suspension and friction values from <see cref="Preset"/>.</summary>
+    public void ApplyPreset() {
+        if (Preset == null) {
+            Preset = new WheelPreset();
+        }
+        _radius = Mathf.Max(Preset.Radius, 1e-3f);
+        _width = Mathf.Max(Preset.Width, 0f);
+        _inertia = Mathf.Max(Preset.Inertia, 1e-3f);
+        _rollingResistanceTorque = Preset.RollingResistanceTorque;
+        _loadRating = Mathf.Max(Preset.LoadRating, 1f);
+        _frictionCircleStrength = Preset.FrictionCircleStrength;
+        _frictionCircleShape = Mathf.Max(Preset.FrictionCircleShape, 1e-3f);
+
+        _spring.MaxLength = Mathf.Max(Preset.SuspensionTravel, 1e-3f);
+        _spring.MaxForce = Preset.SpringMaxForce;
+        _damper.BumpSlow = Preset.DamperBumpSlow;
+        _damper.BumpFast = Preset.DamperBumpFast;
+        _damper.ReboundSlow = Preset.DamperReboundSlow;
+        _damper.ReboundFast = Preset.DamperReboundFast;
+        _damper.DivisionVelocity = Preset.DamperDivisionVelocity;
+
+        _forward.Grip = Preset.ForwardGrip;
+        _forward.Stiffness = Preset.ForwardStiffness;
+        _side.Grip = Preset.SidewaysGrip;
+        _side.Stiffness = Preset.SidewaysStiffness;
+    }
+
+    public void SetFrictionPreset(FrictionPreset preset) {
+        _friction = preset;
+    }
+
+    /// <summary>Binds the visual node directly (used when wheels are built in code).</summary>
+    public void SetVisual(Node3D visual) {
+        _visual = visual;
+    }
+
+    public void Configure(uint collisionMask, Godot.Collections.Array<Rid> exclude) {
+        _collisionMask = collisionMask;
+        _exclude = exclude;
+    }
+
+    /// <summary>
+    /// Advances the wheel one physics step: detection, suspension and friction.
+    /// </summary>
+    public void Step(
+        PhysicsDirectSpaceState3D space,
+        RigidBody3D body,
+        Vector3 bodyLinearVel,
+        Vector3 bodyAngularVel,
+        Vector3 bodyComGlobal,
+        float bodyMass,
+        float combinedLoad,
+        float dt) {
+        if (dt < 1e-6f) {
+            dt = 1e-6f;
+        }
+        if (_friction == null) {
+            _friction = FrictionPreset.Tarmac();
+        }
+
+        Transform3D xf = GlobalTransform;
+        Vector3 up = xf.Basis.Y.Normalized();
+        Vector3 pos = xf.Origin;
+
+        _prevAngularVelocity = AngularVelocity;
+        _spring.PrevLength = _spring.Length;
+
+        IsGrounded = FindHitPoint(space, xf, up, pos);
+        UpdateSpringAndDamper(body, xf, up, pos, dt);
+        UpdateHitVariables(bodyLinearVel, bodyAngularVel, bodyComGlobal, xf);
+        UpdateFriction(body, bodyLinearVel, up, pos, bodyMass, combinedLoad, dt);
+        ApplyChassisTorque(body, xf, dt);
+        UpdateVisual(dt);
+    }
+
+    /// <summary>Wheel basis after steer (about local Y), excluding spin.</summary>
+    private Basis GetSteeredBasis(Transform3D xf) {
+        // Godot positive Y rotation turns +Z toward +X (right); negate so +SteerAngle = turn right.
+        return xf.Basis.Rotated(xf.Basis.Y.Normalized(), -Mathf.DegToRad(SteerAngle));
+    }
+
+    private Transform3D GetSteeredTransform(Transform3D xf, Vector3 pos) {
+        return new Transform3D(GetSteeredBasis(xf), pos);
+    }
+
+    private bool FindHitPoint(PhysicsDirectSpaceState3D space, Transform3D xf, Vector3 up, Vector3 pos) {
+        float offset = _radius * 1.1f;
+        float length = _radius * 2.2f + _spring.MaxLength;
+        Vector3 origin = pos + up * offset;
+        Vector3 direction = -up;
+
+        Transform3D steeredXf = GetSteeredTransform(xf, pos);
+        return GroundDetection.WheelCast(space, steeredXf, origin, direction, length, _radius, _width,
+            0f, _collisionMask, _exclude, ref _hit);
+    }
+
+    private void UpdateSpringAndDamper(RigidBody3D body, Transform3D xf, Vector3 up, Vector3 pos, float dt) {
+        float localAirY = _wheelLocalPosY - dt * _spring.MaxLength * SuspensionExtensionSpeedCoeff;
+
+        if (IsGrounded) {
+            Transform3D steeredXf = GetSteeredTransform(xf, pos);
+            Vector3 local = steeredXf.AffineInverse() * _hit.Point;
+            float sine = Mathf.Clamp(local.Z / _radius, -1f, 1f);
+            float hitAngle = Mathf.Asin(sine);
+            float localGroundedY = local.Y + _radius * Mathf.Cos(hitAngle);
+            _wheelLocalPosY = localGroundedY > localAirY ? localGroundedY : localAirY;
+        } else {
+            _wheelLocalPosY = localAirY;
+        }
+
+        _spring.Length = -_wheelLocalPosY;
+
+        if (_spring.Length <= 0f) {
+            _spring.State = Spring.ExtensionState.BottomedOut;
+            _spring.Length = 0f;
+        } else if (_spring.Length >= _spring.MaxLength) {
+            _spring.State = Spring.ExtensionState.OverExtended;
+            _spring.Length = _spring.MaxLength;
+            IsGrounded = false;
+        } else {
+            _spring.State = Spring.ExtensionState.Normal;
+        }
+
+        _spring.CompressionVelocity = (_spring.PrevLength - _spring.Length) / dt;
+        _spring.Compression = (_spring.MaxLength - _spring.Length) / _spring.MaxLength;
+        _spring.Force = IsGrounded ? _spring.MaxForce * _spring.EvaluateForceFactor(_spring.Compression) : 0f;
+        _damper.Force = IsGrounded ? _damper.CalculateDamperForce(_spring.CompressionVelocity) : 0f;
+
+        if (IsGrounded) {
+            float springForce = _spring.Force;
+            float damperForce = _damper.Force;
+            Load = springForce + damperForce;
+            if (Load < 0f) {
+                Load = 0f;
+            }
+            // Apply at the contact point to avoid a large pitch moment from mount-offset forces.
+            Vector3 contactOffset = _hit.Point - body.GlobalPosition;
+            if (springForce > 0f) {
+                body.ApplyForce(_hit.Normal * springForce, contactOffset);
+            }
+            if (damperForce != 0f) {
+                body.ApplyForce(_hit.Normal * damperForce, contactOffset);
+            }
+        } else {
+            Load = 0f;
+        }
+    }
+
+    private void UpdateHitVariables(Vector3 bodyLinearVel, Vector3 bodyAngularVel, Vector3 bodyComGlobal, Transform3D xf) {
+        if (!IsGrounded) {
+            _forward.Speed = 0f;
+            _side.Speed = 0f;
+            return;
+        }
+
+        // Steered axle (no spin), matching NWH wheel.right used for friction directions.
+        Vector3 right = GetSteeredBasis(xf).X.Normalized();
+        Vector3 contactVel = bodyLinearVel + bodyAngularVel.Cross(_hit.Point - bodyComGlobal);
+
+        _hitForwardDir = _hit.Normal.Cross(-right).Normalized();
+        _hitSideDir = _hitForwardDir.Rotated(_hit.Normal, Mathf.Pi * 0.5f);
+
+        _forward.Speed = contactVel.Dot(_hitForwardDir);
+        _side.Speed = contactVel.Dot(_hitSideDir);
+    }
+
+    private Vector3 _hitForwardDir;
+    private Vector3 _hitSideDir;
+
+    private void UpdateFriction(RigidBody3D body, Vector3 bodyLinearVel, Vector3 up, Vector3 pos, float bodyMass, float combinedLoad, float dt) {
+        CounterTorque = 0f;
+        _forward.Force = 0f;
+        _side.Force = 0f;
+
+        float invDt = 1f / dt;
+        float invRadius = 1f / _radius;
+        float inertia = _inertia;
+        float invInertia = 1f / inertia;
+
+        float loadContribution = combinedLoad <= 0f ? 1f : Load / combinedLoad;
+
+        float loadClamped = Mathf.Clamp(Load, 0f, _loadRating);
+        float forwardLoadFactor = loadClamped * 1.35f;
+        float sideLoadFactor = loadClamped * 1.9f;
+
+        float loadPercent = Mathf.Clamp(Load / _loadRating, 0f, 1f);
+        float slipLoadModifier = 1f - loadPercent * 0.4f;
+
+        float absForwardSpeed = Mathf.Abs(_forward.Speed);
+        float absSideSpeed = Mathf.Abs(_side.Speed);
+        float forwardForceClamp = bodyMass * loadContribution * absForwardSpeed * invDt;
+        float sideForceClamp = bodyMass * loadContribution * absSideSpeed * invDt;
+
+        float forwardSpeedClamp = Mathf.Clamp(1.5f * (dt / 0.005f), 1.5f, 10f);
+        float clampedAbsForwardSpeed = absForwardSpeed < forwardSpeedClamp ? forwardSpeedClamp : absForwardSpeed;
+
+        // ---- Longitudinal force (independent of angular velocity for stability) ----
+        float peakForwardForce = _friction.D * forwardLoadFactor * _forward.Grip;
+        float absCombinedBrakeTorque = BrakeTorque + _rollingResistanceTorque;
+        if (absCombinedBrakeTorque < 0f) {
+            absCombinedBrakeTorque = 0f;
+        }
+        float signedCombinedBrakeTorque = absCombinedBrakeTorque * (_forward.Speed < 0f ? 1f : -1f);
+        float signedCombinedBrakeForce = signedCombinedBrakeTorque * invRadius;
+        float motorForce = MotorTorque * invRadius;
+        float forwardInputForce = motorForce + signedCombinedBrakeForce;
+        float absMotorTorque = Mathf.Abs(MotorTorque);
+        float absBrakeTorque = Mathf.Abs(BrakeTorque);
+        float maxForwardForce = peakForwardForce < forwardForceClamp ? peakForwardForce : forwardForceClamp;
+        maxForwardForce = absMotorTorque < absBrakeTorque ? maxForwardForce : peakForwardForce;
+        _forward.Force = Mathf.Clamp(forwardInputForce, -maxForwardForce, maxForwardForce);
+
+        // ---- Angular velocity integration ----
+        bool wheelIsBlocked = false;
+        if (IsGrounded) {
+            float absCombinedBrakeForce = absCombinedBrakeTorque * invRadius;
+            float brakeForceSign = AngularVelocity < 0f ? 1f : -1f;
+            float signedWheelBrakeForce = absCombinedBrakeForce * brakeForceSign;
+            float combinedWheelForce = motorForce + signedWheelBrakeForce;
+            float wheelForceClampOverflow = 0f;
+            if ((combinedWheelForce >= 0f && AngularVelocity < 0f) || (combinedWheelForce < 0f && AngularVelocity > 0f)) {
+                float absAngVel = Mathf.Abs(AngularVelocity);
+                float absWheelForceClamp = absAngVel * inertia * invRadius * invDt;
+                float absCombinedWheelForce = Mathf.Abs(combinedWheelForce);
+                float combinedWheelForceSign = combinedWheelForce < 0f ? -1f : 1f;
+                float diff = absCombinedWheelForce - absWheelForceClamp;
+                wheelForceClampOverflow = (diff < 0f ? 0f : diff) * combinedWheelForceSign;
+                combinedWheelForce = Mathf.Clamp(combinedWheelForce, -absWheelForceClamp, absWheelForceClamp);
+            }
+            AngularVelocity += combinedWheelForce * _radius * invInertia * dt;
+
+            float noSlipAngularVelocity = _forward.Speed * invRadius;
+            float angularVelocityError = AngularVelocity - noSlipAngularVelocity;
+            float angularVelocityCorrectionForce = Mathf.Clamp(
+                -angularVelocityError * inertia * invRadius * invDt, -maxForwardForce, maxForwardForce);
+
+            float absOverflow = Mathf.Abs(wheelForceClampOverflow);
+            float absCorrection = Mathf.Abs(angularVelocityCorrectionForce);
+            if (absMotorTorque < absBrakeTorque && absOverflow > absCorrection) {
+                wheelIsBlocked = true;
+                AngularVelocity = (AngularVelocity + _forward.Speed) > 0f ? 1e-10f : -1e-10f;
+            } else {
+                AngularVelocity += angularVelocityCorrectionForce * _radius * invInertia * dt;
+            }
+        } else {
+            float maxBrakeTorque = Mathf.Abs(AngularVelocity * inertia * invDt + MotorTorque);
+            float brakeTorqueSign = AngularVelocity < 0f ? -1f : 1f;
+            float clampedBrakeTorque = Mathf.Clamp(absCombinedBrakeTorque, -maxBrakeTorque, maxBrakeTorque);
+            AngularVelocity += (MotorTorque - brakeTorqueSign * clampedBrakeTorque) * invInertia * dt;
+        }
+
+        float absAngularVelocity = Mathf.Abs(AngularVelocity);
+
+        CounterTorque = Mathf.Clamp(
+            (signedCombinedBrakeForce - _forward.Force) * _radius,
+            -inertia * absAngularVelocity, inertia * absAngularVelocity);
+
+        _forward.Slip = (_forward.Speed - AngularVelocity * _radius) / clampedAbsForwardSpeed;
+        _forward.Slip *= _forward.Stiffness * slipLoadModifier;
+
+        // ---- Lateral force ----
+        _side.Slip = (Mathf.RadToDeg(Mathf.Atan2(_side.Speed, clampedAbsForwardSpeed))) * 0.01111f;
+        _side.Slip *= _side.Stiffness * slipLoadModifier;
+        float sideSlipSign = _side.Slip < 0f ? -1f : 1f;
+        float absSideSlip = Mathf.Abs(_side.Slip);
+        float peakSideForce = _friction.D * sideLoadFactor * _side.Grip;
+        float sideForce = -sideSlipSign * _friction.Evaluate(absSideSlip) * sideLoadFactor * _side.Grip;
+        _side.Force = Mathf.Clamp(sideForce, -sideForceClamp, sideForceClamp);
+
+        // ---- Anti-creep (low speed position hold) ----
+        float verticalSpeed = Mathf.Abs(bodyLinearVel.Dot(up));
+        if (IsGrounded && verticalSpeed < 0.25f && absForwardSpeed < 0.12f && absSideSpeed < 0.12f && Mathf.Abs(SteerAngle) < 1f) {
+            float verticalOffset = _spring.Length + _radius;
+            Vector3 currentPosition = pos - up * verticalOffset;
+            if (!_lowSpeedRefSet) {
+                _lowSpeedRefSet = true;
+                _lowSpeedRefPos = currentPosition;
+            } else {
+                Vector3 referenceError = _lowSpeedRefPos - currentPosition;
+                Vector3 correctiveForce = referenceError * (invDt * loadContribution * bodyMass);
+                float maxCreepForce = bodyMass * loadContribution * 4f;
+                if (correctiveForce.Length() > maxCreepForce) {
+                    correctiveForce = correctiveForce.Normalized() * maxCreepForce;
+                }
+                if (wheelIsBlocked && absAngularVelocity < 0.5f) {
+                    _forward.Force += correctiveForce.Dot(_hitForwardDir);
+                }
+                _side.Force += correctiveForce.Dot(_hitSideDir);
+            }
+        } else {
+            _lowSpeedRefSet = false;
+        }
+
+        _forward.Force = Mathf.Clamp(_forward.Force, -peakForwardForce, peakForwardForce);
+        _side.Force = Mathf.Clamp(_side.Force, -peakSideForce, peakSideForce);
+
+        // ---- Friction circle (combined slip coupling) ----
+        if (_frictionCircleStrength > 0f && (absForwardSpeed > 2f || absAngularVelocity > 4f)) {
+            float peakSlip = _friction.GetPeakSlip();
+            if (peakSlip < 1e-4f) {
+                peakSlip = 0.12f;
+            }
+            float forwardSlipPercent = _forward.Slip / peakSlip;
+            float sideSlipPercent = _side.Slip / peakSlip;
+            float slipCircleLimit = Mathf.Sqrt(forwardSlipPercent * forwardSlipPercent + sideSlipPercent * sideSlipPercent);
+            if (slipCircleLimit > 1f) {
+                float forwardBeforeCircle = _forward.Force;
+                float beta = Mathf.Atan2(sideSlipPercent, forwardSlipPercent * _frictionCircleShape);
+                float sinBeta = Mathf.Sin(beta);
+                float cosBeta = Mathf.Cos(beta);
+                float absForwardForce = Mathf.Abs(_forward.Force);
+                float absSideForce = Mathf.Abs(_side.Force);
+                float f = absForwardForce * cosBeta * cosBeta + absSideForce * sinBeta * sinBeta;
+                float invCoeff = 1f - _frictionCircleStrength;
+                _forward.Force = invCoeff * _forward.Force - _frictionCircleStrength * f * cosBeta;
+                _side.Force = invCoeff * _side.Force - _frictionCircleStrength * f * sinBeta;
+                // Under power, do not slash the motor-driven longitudinal force due to lateral slip.
+                if (absMotorTorque > absBrakeTorque) {
+                    _forward.Force = forwardBeforeCircle;
+                }
+            }
+        }
+
+        if (IsGrounded) {
+            Vector3 frictionForce = _hitSideDir * _side.Force + _hitForwardDir * _forward.Force;
+            Vector3 forcePos = _hit.Point + up * (ForceApplicationPointDistance * _spring.MaxLength);
+            body.ApplyForce(frictionForce, forcePos - body.GlobalPosition);
+        }
+    }
+
+    private void ApplyChassisTorque(RigidBody3D body, Transform3D xf, float dt) {
+        // Reaction torque from changing wheel angular velocity, applied about the steered axle.
+        // Skip when airborne: otherwise spinning wheels in the air impart unrealistic roll torque.
+        if (!IsGrounded) {
+            return;
+        }
+        Vector3 axle = GetSteeredBasis(xf).X.Normalized();
+        float chassisTorqueMag = (_prevAngularVelocity - AngularVelocity) * _inertia / dt;
+        // Cap per-wheel reaction torque — uncapped spikes from slip correction can flip the chassis.
+        float maxReactionTorque = 2500f;
+        chassisTorqueMag = Mathf.Clamp(chassisTorqueMag, -maxReactionTorque, maxReactionTorque);
+        body.ApplyTorque(axle * chassisTorqueMag);
+    }
+
+    private void UpdateVisual(float dt) {
+        if (_visual == null) {
+            return;
+        }
+        _axleAngle = Mathf.Wrap(_axleAngle + AngularVelocity * dt, -Mathf.Tau, Mathf.Tau);
+        // NWH order: roll about the axle first, then steer the assembly (steer * roll).
+        var roll = new Basis(Vector3.Right, _axleAngle);
+        var steer = new Basis(Vector3.Up, -Mathf.DegToRad(SteerAngle));
+        Basis b = steer * roll;
+        _visual.Transform = new Transform3D(b, new Vector3(0f, -_spring.Length, 0f));
+    }
+}
