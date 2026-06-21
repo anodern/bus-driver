@@ -33,6 +33,8 @@ public partial class VehicleController : RigidBody3D {
     public Powertrain Powertrain => _powertrain;
     public float ForwardSpeed { get; private set; }
 
+    public VehicleCameraProfile CameraProfile { get; set; }
+
     private readonly List<VehicleAxle> _axles = new();
     private readonly List<WheelController> _wheels = new();
     private SteeringController _steering;

@@ -9,6 +9,7 @@ namespace BusDriver.Vehicle;
 /// </summary>
 public partial class VehicleDebugHud : CanvasLayer {
     public VehicleController Target;
+    public VehicleMultiViewCamera Camera;
 
     private Label _label;
     private Label _warning;
@@ -54,6 +55,10 @@ public partial class VehicleDebugHud : CanvasLayer {
             sb.AppendLine($"RPM:   {Target.Powertrain.EngineRpm,6:0} | Gear: {gear} | Clutch: {Target.Powertrain.ClutchEngagement:0.00}");
         }
         sb.AppendLine($"Throttle {Target.Input.Throttle:0.00}  Brake {Target.Input.Brake:0.00}  Steer {Target.Input.Steer:+0.00;-0.00}");
+        if (Camera != null) {
+            sb.AppendLine($"Camera: {Camera.GetModeLabel()} [1-7,0=Free]");
+            sb.AppendLine(Camera.GetProfileStatusLine());
+        }
         sb.AppendLine("--- Wheels (G=ground | load N | cmp% | fSlip | sSlip) ---");
         foreach (VehicleAxle axle in Target.Axles) {
             sb.AppendLine(

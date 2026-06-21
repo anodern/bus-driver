@@ -8,6 +8,8 @@ namespace BusDriver.Vehicle;
 public partial class VehicleLoadTestScene : Node3D {
     [Export] public string SiiPath = "/vehicle/driveable/XMQ61271.sii";
     [Export] public Vector3 SpawnPosition = new(0f, 0f, 0f);
+    [Export] public Vector3 CockpitLocalPosition = new(0.7f, 1.5f, 2.0f);
+    [Export] public Vector3 CockpitLocalRotationDegrees = Vector3.Zero;
 
     public override void _Ready() {
         VehicleTestWorld.BuildEnvironment(this);
@@ -19,10 +21,21 @@ public partial class VehicleLoadTestScene : Node3D {
             readPlayerInput: true);
         vehicle.Position = new Vector3(SpawnPosition.X, vehicle.Position.Y, SpawnPosition.Z);
 
-        var cam = new ChaseCamera { Name = "ChaseCamera", Target = vehicle, Current = true };
+        var cam = new VehicleMultiViewCamera {
+            Name = "MultiViewCamera",
+            Target = vehicle,
+            Profile = vehicle.CameraProfile,
+            CockpitLocalPosition = CockpitLocalPosition,
+            CockpitLocalRotationDegrees = CockpitLocalRotationDegrees,
+            Current = true,
+        };
         AddChild(cam);
 
-        var hud = new VehicleDebugHud { Name = "Hud", Target = vehicle };
+        var hud = new VehicleDebugHud {
+            Name = "Hud",
+            Target = vehicle,
+            Camera = cam,
+        };
         AddChild(hud);
     }
 }

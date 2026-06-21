@@ -72,6 +72,7 @@ public static class VehicleLoader {
         }
 
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);
+        vehicle.CameraProfile = VehicleCameraProfile.FromSii(data);
         VehicleLoadLog.Info(
             $"Spawned at Y={vehicle.Position.Y:F3} (groundY={groundY}), wheels={vehicle.GetWheels().Count}");
         VehicleLoadLog.Section("Done");

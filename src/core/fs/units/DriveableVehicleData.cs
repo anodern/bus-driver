@@ -106,11 +106,11 @@ namespace BusDriver.Core.fs.units {
             doorClose = rawData["door_close"];
             wipers = rawData["wipers"];
 
-            //camera_behind = rawData["camera_behind"];
-            //camera_front = rawData["camera_front"];
-            //camera_door = rawData["camera_door"];
-            //camera_start = rawData["camera_start"];
-            //camera_driver = rawData["camera_driver"];
+            cameraBehind = Resolve<ActorBehindCamera>("camera_behind", unit);
+            cameraFront = Resolve<ActorBehindCamera>("camera_front", unit);
+            camera_door = Resolve<ActorBehindCamera>("camera_door", unit);
+            camera_start = Resolve<ActorBehindCamera>("camera_start", unit);
+            camera_driver = Resolve<ActorDriverCamera>("camera_driver", unit);
 
             capacitySitting = rawData["capacity_sitting"].AsInt;
             capacityStanding = rawData["capacity_standing"].AsInt;
