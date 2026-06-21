@@ -20,15 +20,34 @@ public static class GamePaths {
     static string? _basePath;
     static string? _dataPath;
 
-    public static string CombineBase(string relativePath) {
-        if (string.IsNullOrEmpty(relativePath)) {
-            return BasePath;
+    public static string CombineBase(string relativePath) => CombineUnder(BasePath, relativePath);
+
+    /// <summary>Joins a base directory with a game-relative path (quotes and leading slashes stripped).</summary>
+    public static string CombineUnder(string baseDirectory, string relativePath) {
+        if (string.IsNullOrWhiteSpace(relativePath)) {
+            return baseDirectory;
         }
-        var p = relativePath.Replace('\\', '/');
-        if (p.StartsWith('/')) {
+        var p = NormalizeRelativePath(relativePath);
+        if (p.Length == 0) {
+            return baseDirectory;
+        }
+        return Path.Combine(baseDirectory, p.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    /// <summary>Strips SII quotes/whitespace and leading slashes from game-relative paths.</summary>
+    public static string NormalizeRelativePath(string relativePath) {
+        if (string.IsNullOrWhiteSpace(relativePath)) {
+            return "";
+        }
+        var p = relativePath.Trim();
+        if (p.Length >= 2 && p[0] == '"' && p[^1] == '"') {
+            p = p[1..^1].Trim();
+        }
+        p = p.Replace('\\', '/');
+        while (p.StartsWith('/')) {
             p = p[1..];
         }
-        return Path.Combine(BasePath, p.Replace('/', Path.DirectorySeparatorChar));
+        return p;
     }
 
     public static bool ValidateBase(out string message) {

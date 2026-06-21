@@ -18,10 +18,6 @@ public partial class GameBootstrap : Node {
             GamePaths.DataPath = DataPathOverride;
         }
 
-        CoreLog.InfoHandler = msg => GD.Print(msg);
-        CoreLog.WarnHandler = msg => GD.PushWarning(msg);
-        CoreLog.ErrorHandler = msg => GD.PushError(msg);
-
         if (!GamePaths.ValidateBase(out var message)) {
             GD.PushError(message);
             GD.PushWarning("Set BUS_DRIVER_BASE env var or BasePathOverride on GameBootstrap.");

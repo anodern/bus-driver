@@ -34,10 +34,13 @@ public class DdsFile {
             case 0x0:
                 format = header.ddspf.dwABitMask != 0 ? DdsPixelFormat.Rgba8 : DdsPixelFormat.Rgba8;
                 break;
-            case 0x31545844:
+            case 0x31545844: // 'DXT1'
                 format = DdsPixelFormat.Dxt1;
                 break;
-            case 0x35545844:
+            case 0x33545844: // 'DXT3'
+                format = DdsPixelFormat.Dxt3;
+                break;
+            case 0x35545844: // 'DXT5'
                 format = DdsPixelFormat.Dxt5;
                 break;
             default:
@@ -49,7 +52,7 @@ public class DdsFile {
 
         int mipMapCount = header.dwMipMapCount > 0 ? (int)header.dwMipMapCount : 1;
 
-        if (format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt5) {
+        if (format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5) {
             (data, mipMapCount) = ExtractCompressedMipData(header, format, data, mipMapCount);
             data = DdsCompressedFlip.FlipVertical(format, (int)header.dwWidth, (int)header.dwHeight, data, mipMapCount);
         } else if (format == DdsPixelFormat.Rgba8) {
@@ -100,6 +103,7 @@ public class DdsFile {
 
     static int CompressedBlockSize(DdsPixelFormat format) => format switch {
         DdsPixelFormat.Dxt1 => 8,
+        DdsPixelFormat.Dxt3 => 16,
         DdsPixelFormat.Dxt5 => 16,
         _ => 0,
     };

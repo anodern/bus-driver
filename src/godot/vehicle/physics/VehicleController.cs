@@ -277,4 +277,33 @@ public partial class VehicleController : RigidBody3D {
     public void RemoveExclusion(Rid rid) {
         _exclude?.Remove(rid);
     }
+
+    /// <summary>Attaches the PMG body model as a visual-only child.</summary>
+    public void AttachVisualBody(Node3D bodyModel) {
+        bodyModel.Name = "VisualBody";
+        AddChild(bodyModel);
+    }
+
+    /// <summary>Replaces or creates the chassis box collider from PMC data.</summary>
+    public void ApplyBodyCollider(BoxShape3D shape, Vector3 position, Vector3 rotationDegrees) {
+        CollisionShape3D collider = GetNodeOrNull<CollisionShape3D>("BodyCollider");
+        if (collider == null) {
+            foreach (Node child in GetChildren()) {
+                if (child is CollisionShape3D cs) {
+                    collider = cs;
+                    break;
+                }
+            }
+        }
+        if (collider == null) {
+            collider = new CollisionShape3D { Name = "BodyCollider" };
+            AddChild(collider);
+        }
+        collider.Shape = shape;
+        collider.Position = position;
+        collider.Rotation = rotationDegrees;
+    }
+
+    /// <summary>Returns wheels in axle order (left then right per axle).</summary>
+    public IReadOnlyList<WheelController> GetWheels() => _wheels;
 }

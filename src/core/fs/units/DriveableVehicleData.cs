@@ -1,3 +1,4 @@
+using BusDriver.Core;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -80,11 +81,11 @@ namespace BusDriver.Core.fs.units {
         public override void Init(Dictionary<string, Unit> unit) {
             //throw new NotImplementedException();
 
-            model = rawData["model"];
-            animatedModel = rawData["animated_model"];
-            collision = rawData["collision"];
-            fwheelModel = rawData["fwheel_model"];
-            rwheelModel = rawData["rwheel_model"];
+            model = SiiPath(rawData["model"]);
+            animatedModel = SiiPath(rawData["animated_model"]);
+            collision = SiiPath(rawData["collision"]);
+            fwheelModel = SiiPath(rawData["fwheel_model"]);
+            rwheelModel = SiiPath(rawData["rwheel_model"]);
 
             wheelMass = rawData["wheel_mass"].AsFloat;
 
@@ -124,6 +125,13 @@ namespace BusDriver.Core.fs.units {
             }
             name = name.Trim().Trim('"');
             return unit != null && unit.TryGetValue(name, out Unit u) ? u as T : null;
+        }
+
+        static string SiiPath(string value) {
+            if (string.IsNullOrWhiteSpace(value)) {
+                return value;
+            }
+            return GamePaths.NormalizeRelativePath(value);
         }
     }
 }

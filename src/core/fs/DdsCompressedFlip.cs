@@ -3,11 +3,11 @@ using System;
 namespace BusDriver.Core.fs;
 
 /// <summary>
-/// 在不解压的情况下垂直翻转 DXT1/DXT5 纹理（算法来自 nv_dds）。
+/// 在不解压的情况下垂直翻转 DXT1/DXT3/DXT5 纹理（算法来自 nv_dds）。
 /// </summary>
 public static class DdsCompressedFlip {
     public static byte[] FlipVertical(DdsPixelFormat format, int width, int height, byte[] data, int mipMapCount) {
-        if (format is not (DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt5)) {
+        if (format is not (DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5)) {
             return data;
         }
 
@@ -66,7 +66,11 @@ public static class DdsCompressedFlip {
 
         for (int i = 0; i < blockCount; i++) {
             int blockOffset = offset + i * 16;
-            FlipDxt5AlphaBlock(data, blockOffset);
+            if (format == DdsPixelFormat.Dxt3) {
+                FlipDxt3AlphaBlock(data, blockOffset);
+            } else {
+                FlipDxt5AlphaBlock(data, blockOffset);
+            }
             FlipDxt1ColorBlock(data, blockOffset + 8);
         }
     }
@@ -74,6 +78,14 @@ public static class DdsCompressedFlip {
     static void FlipDxt1ColorBlock(byte[] data, int offset) {
         (data[offset + 4], data[offset + 7]) = (data[offset + 7], data[offset + 4]);
         (data[offset + 5], data[offset + 6]) = (data[offset + 6], data[offset + 5]);
+    }
+
+    /// <summary>DXT3 alpha: 8 bytes = four rows of two bytes (4 explicit 4-bit alphas each).</summary>
+    static void FlipDxt3AlphaBlock(byte[] data, int offset) {
+        (data[offset + 0], data[offset + 6]) = (data[offset + 6], data[offset + 0]);
+        (data[offset + 1], data[offset + 7]) = (data[offset + 7], data[offset + 1]);
+        (data[offset + 2], data[offset + 4]) = (data[offset + 4], data[offset + 2]);
+        (data[offset + 3], data[offset + 5]) = (data[offset + 5], data[offset + 3]);
     }
 
     static void FlipDxt5AlphaBlock(byte[] data, int offset) {

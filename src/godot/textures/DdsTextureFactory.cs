@@ -12,6 +12,7 @@ public static class DdsTextureFactory {
         bool useMipmaps = data.MipMapCount > 1;
         Image? image = data.Format switch {
             DdsPixelFormat.Dxt1 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Dxt1, data.Data),
+            DdsPixelFormat.Dxt3 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Dxt3, data.Data),
             DdsPixelFormat.Dxt5 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Dxt5, data.Data),
             DdsPixelFormat.Rgba8 => Image.CreateFromData(data.Width, data.Height, false, Image.Format.Rgba8, data.Data),
             _ => null,

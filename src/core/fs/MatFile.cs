@@ -19,17 +19,17 @@ public class MatFile {
     public float[]? tint;
 
     public MatFile(string path) {
-        matPath = path;
+        matPath = GamePaths.NormalizeRelativePath(path);
         DefReader reader;
         try {
-            reader = new DefReader(path);
+            reader = new DefReader(matPath);
         } catch (FileNotFoundException e) {
-            CoreLog.Error("[fs] Unable to open file for reading. (" + path + ") |" + e);
+            CoreLog.Error("[fs] Unable to open file for reading. (" + matPath + ") |" + e);
             throw;
         }
 
         if (!reader.keys.TryGetValue("material", out var temp)) {
-            CoreLog.Error("[material] Can not open '" + path + "'");
+            CoreLog.Error("[material] Can not open '" + matPath + "'");
             return;
         }
         shader = temp[1..temp.LastIndexOf('"')];
@@ -37,15 +37,18 @@ public class MatFile {
         var tobjPath = new List<string>(3);
         for (int i = 0; reader.keys.ContainsKey("texture[" + i + "]"); i++) {
             if (reader.keys.TryGetValue("texture[" + i + "]", out temp)) {
-                tobjPath.Add(temp[1..^1]);
+                tobjPath.Add(GamePaths.NormalizeRelativePath(temp[1..^1]));
             }
         }
 
         texturePaths = [.. tobjPath];
         if (texturePaths.Length < 1 && reader.keys.TryGetValue("texture", out temp)) {
-            texturePaths = [temp[1..^1]];
-            if (!texturePaths[0].Contains('/')) {
-                texturePaths[0] = path[..(path.LastIndexOf('/') + 1)] + texturePaths[0];
+            texturePaths = [GamePaths.NormalizeRelativePath(temp[1..^1])];
+            if (texturePaths[0].IndexOf('/') < 0) {
+                string matDir = matPath.Contains('/')
+                    ? matPath[..(matPath.LastIndexOf('/') + 1)]
+                    : "";
+                texturePaths[0] = GamePaths.NormalizeRelativePath(matDir + texturePaths[0]);
             }
         }
 
@@ -61,7 +64,12 @@ public class MatFile {
             tobjs = new TobjFile[texturePaths.Length];
             for (int i = 0; i < texturePaths.Length; i++) {
                 if (texturePaths[i].IndexOf('/') < 0) {
-                    texturePaths[i] = matPath[..(matPath.LastIndexOf('/') + 1)] + texturePaths[i];
+                    string matDir = matPath.Contains('/')
+                        ? matPath[..(matPath.LastIndexOf('/') + 1)]
+                        : "";
+                    texturePaths[i] = GamePaths.NormalizeRelativePath(matDir + texturePaths[i]);
+                } else {
+                    texturePaths[i] = GamePaths.NormalizeRelativePath(texturePaths[i]);
                 }
                 tobjs[i] = Cache.LoadTobj(texturePaths[i]);
             }

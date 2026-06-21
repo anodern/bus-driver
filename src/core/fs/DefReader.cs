@@ -18,7 +18,7 @@ namespace BusDriver.Core.fs {
         }
 
         private void LoadFile(string path, string basePath) {
-            path = basePath + path;
+            path = GamePaths.CombineUnder(basePath, path);
             Encoding encoding = GetEncoding(path);
             StreamReader sr = new StreamReader(path,encoding);
             System.Diagnostics.Debug.WriteLine(path + "|" + encoding);

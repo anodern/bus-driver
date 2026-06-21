@@ -117,6 +117,21 @@ public partial class WheelController : Node3D {
         _visual = visual;
     }
 
+    /// <summary>Replaces default wheel mesh with a loaded PMG visual.</summary>
+    public void ReplaceVisualMesh(Node3D visualRoot) {
+        if (_visual == null) {
+            _visual = GetNodeOrNull<Node3D>("Visual");
+        }
+        if (_visual == null) {
+            _visual = new Node3D { Name = "Visual" };
+            AddChild(_visual);
+        }
+        foreach (Node child in _visual.GetChildren()) {
+            child.QueueFree();
+        }
+        _visual.AddChild(visualRoot);
+    }
+
     public void Configure(uint collisionMask, Godot.Collections.Array<Rid> exclude) {
         _collisionMask = collisionMask;
         _exclude = exclude;

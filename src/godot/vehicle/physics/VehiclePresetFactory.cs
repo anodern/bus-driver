@@ -139,4 +139,46 @@ public static class VehiclePresetFactory {
 
         return preset;
     }
+
+    /// <summary>Two-axle city bus: front steer, rear drive. Default geometry until PMG locators override.</summary>
+    public static VehiclePreset CityBus2Axle() {
+        var preset = new VehiclePreset {
+            DisplayName = "City Bus",
+            Mass = 13500f,
+            CenterOfMass = new Vector3(0f, 0.15f, -0.3f),
+            BodyColliderExtents = new Vector3(1.3f, 1.35f, 6.0f),
+            BodyColliderOffset = new Vector3(0f, 1.1f, 0f),
+            DragArea = 7.5f,
+            DefaultFriction = FrictionPreset.Tarmac(),
+            Engine = new EnginePreset { MaxTorque = 1800f, IdleRpm = 600f, MaxRpm = 2200f, PeakTorqueRpm = 1200f },
+            Transmission = new TransmissionPreset(),
+            MaxSteerAngle = 48f,
+            MaxBrakeTorque = 20000f,
+        };
+
+        preset.Axles.Add(new AxlePreset {
+            Name = "Front",
+            PositionZ = 3.2f,
+            MountHeight = 0.75f,
+            TrackWidth = 2.06f,
+            Wheel = SteerWheel(),
+            IsSteering = true,
+            SteerCoefficient = 1f,
+            BrakeCoefficient = 0.85f,
+        });
+        preset.Axles.Add(new AxlePreset {
+            Name = "Rear",
+            PositionZ = -2.8f,
+            MountHeight = 0.75f,
+            TrackWidth = 1.86f,
+            Wheel = DriveWheel(),
+            IsPowered = true,
+            PowerBias = 1f,
+            Differential = DifferentialType.Open,
+            BrakeCoefficient = 1f,
+            HandbrakeCoefficient = 1f,
+        });
+
+        return preset;
+    }
 }

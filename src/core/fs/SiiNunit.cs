@@ -69,7 +69,7 @@ namespace BusDriver.Core.fs {
                 string className = cName[..ind].Trim();
 
                 Unit a = GetEmptyUnit(className);
-                a.UnitName = cName.Substring(ind + 1, cName.Length - ind - 1).Trim();
+                a.UnitName = cName.Substring(ind + 1, cName.Length - ind - 1).Trim().Trim('"');
                 a.rawData = GetKeyValues(detail);
                 unitMap.Add(a.UnitName, a);
             }

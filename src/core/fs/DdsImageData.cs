@@ -3,6 +3,7 @@ namespace BusDriver.Core.fs;
 public enum DdsPixelFormat {
     Rgba8,
     Dxt1,
+    Dxt3,
     Dxt5,
 }
 

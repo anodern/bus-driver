@@ -56,9 +56,9 @@ public static class PmgGroupMeshExtractor {
         if (string.IsNullOrEmpty(path)) {
             return "";
         }
-        if (path.IndexOf('/') < 0) {
+        if (path.IndexOf('/') < 0 && path.IndexOf('\\') < 0) {
             path = pmdPath.Substring(0, pmdPath.LastIndexOf('/') + 1) + path;
         }
-        return path;
+        return GamePaths.NormalizeRelativePath(path);
     }
 }

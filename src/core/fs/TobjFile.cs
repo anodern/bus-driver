@@ -21,14 +21,14 @@ public class TobjFile {
     public DdsImageData? ImageData { get; private set; }
 
     public TobjFile(string path) {
-        tobjPath = path;
+        tobjPath = GamePaths.NormalizeRelativePath(path);
         try {
-            using var br = new BinaryReader(new FileStream(GamePaths.CombineBase(path), FileMode.Open));
+            using var br = new BinaryReader(new FileStream(GamePaths.CombineBase(tobjPath), FileMode.Open));
             Read(br);
         } catch (FileNotFoundException e) {
-            CoreLog.Warn($"[fs] Unable to open file for reading. ({path}) |{e.Message}");
+            CoreLog.Warn($"[fs] Unable to open file for reading. ({tobjPath}) |{e.Message}");
         } catch (Exception e) {
-            CoreLog.Error($"[tobj] Can not open '{path}' |{e.Message}");
+            CoreLog.Error($"[tobj] Can not open '{tobjPath}' |{e.Message}");
         }
     }
 
@@ -61,10 +61,15 @@ public class TobjFile {
             CoreLog.Warn($"空纹理路径:tobj({tobjPath})");
             return null;
         }
-        var texPath = path;
+
+        string texPath = GamePaths.NormalizeRelativePath(path);
         if (texPath.IndexOf('/') < 0) {
-            texPath = tobjPath.Substring(0, tobjPath.LastIndexOf('/') + 1) + texPath;
+            string tobjDir = tobjPath.Contains('/')
+                ? tobjPath[..(tobjPath.LastIndexOf('/') + 1)]
+                : "";
+            texPath = GamePaths.NormalizeRelativePath(tobjDir + path);
         }
+
         try {
             return new DdsFile(texPath).Image;
         } catch (Exception e) {
