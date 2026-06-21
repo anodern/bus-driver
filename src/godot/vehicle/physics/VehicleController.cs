@@ -42,6 +42,8 @@ public partial class VehicleController : RigidBody3D {
     private Godot.Collections.Array<Rid> _exclude;
     private float _combinedLoad = 1f;
     private int _groundedWheelCount;
+    private float _prevForwardSpeed;
+    private float _smoothedLongAccel;
 
     public override void _Ready() {
         if (Preset == null) {
@@ -80,7 +82,7 @@ public partial class VehicleController : RigidBody3D {
         CanSleep = false;
         ContinuousCd = true;
         LinearDamp = 0.05f;
-        AngularDamp = 0.35f;
+        AngularDamp = 0.2f;
     }
 
     private void BuildColliderIfNeeded() {
@@ -198,7 +200,16 @@ public partial class VehicleController : RigidBody3D {
         Vector3 forward = GlobalTransform.Basis.Z.Normalized();
         ForwardSpeed = linVel.Dot(forward);
 
-        _steering.Update(Input.Steer, ForwardSpeed, _axles, dt);
+        _steering.Update(
+            Input.Steer,
+            ReadPlayerInput ? Godot.Input.GetActionStrength("steer_left") : 0f,
+            ReadPlayerInput ? Godot.Input.GetActionStrength("steer_right") : 0f,
+            ForwardSpeed,
+            linVel.Length(),
+            _axles,
+            dt,
+            ReadPlayerInput);
+        Input.Steer = _steering.CurrentSteer;
 
         foreach (WheelController wheel in _wheels) {
             wheel.MotorTorque = 0f;
@@ -222,6 +233,8 @@ public partial class VehicleController : RigidBody3D {
             axle.ApplyAntiRollBar(this);
         }
 
+        ApplyWeightTransferPitch(dt, bodyState);
+
         ApplyAeroDrag(linVel);
 
         float load = 0f;
@@ -238,6 +251,74 @@ public partial class VehicleController : RigidBody3D {
         // Consume edge-triggered inputs.
         Input.ShiftUp = false;
         Input.ShiftDown = false;
+
+        _prevForwardSpeed = ForwardSpeed;
+    }
+
+    /// <summary>
+    /// Supplements suspension load transfer with a pitch torque from longitudinal acceleration.
+    /// Traction/brake forces at the tyre contact patch are horizontal and do not produce a
+    /// wheelbase pitch moment; stiff springs also hide the vertical load shift.
+    /// </summary>
+    private void ApplyWeightTransferPitch(float dt, PhysicsDirectBodyState3D bodyState) {
+        if (Preset.PitchTransferGain <= 0f || _groundedWheelCount == 0) {
+            return;
+        }
+
+        float longAccel = (ForwardSpeed - _prevForwardSpeed) / dt;
+        float smooth = 1f - Mathf.Exp(-dt / 0.1f);
+        _smoothedLongAccel = Mathf.Lerp(_smoothedLongAccel, longAccel, smooth);
+
+        float cgHeight = EstimateCgHeightAboveGround(bodyState);
+        float pitchTorque = Mass * _smoothedLongAccel * cgHeight * Preset.PitchTransferGain;
+
+        // Cap to avoid instability on spikes (wheel spin, hitch snaps, etc.).
+        float wheelbase = EstimateWheelbase();
+        float maxTorque = Mass * wheelbase * 4.5f;
+        pitchTorque = Mathf.Clamp(pitchTorque, -maxTorque, maxTorque);
+
+        Vector3 pitchAxis = GlobalTransform.Basis.X.Normalized();
+        ApplyTorque(pitchAxis * pitchTorque);
+    }
+
+    private float EstimateCgHeightAboveGround(PhysicsDirectBodyState3D bodyState) {
+        Vector3 comLocal = Preset.CenterOfMass;
+        float sum = 0f;
+        int count = 0;
+        foreach (WheelController wheel in _wheels) {
+            if (!wheel.IsGrounded) {
+                continue;
+            }
+            Vector3 contactLocal = GlobalTransform.AffineInverse() * wheel.Hit.Point;
+            sum += comLocal.Y - contactLocal.Y;
+            count++;
+        }
+        if (count > 0) {
+            return Mathf.Max(sum / count, 0.4f);
+        }
+
+        float contactY = 0f;
+        foreach (VehicleAxle axle in _axles) {
+            WheelPreset wp = axle.Preset.Wheel ?? new WheelPreset();
+            float travel = Mathf.Max(wp.SuspensionTravel, 1e-3f);
+            float springLen = travel * (1f - VehicleSpawnHelper.RestCompression);
+            contactY += axle.Preset.MountHeight - wp.Radius - springLen;
+        }
+        contactY /= Mathf.Max(_axles.Count, 1);
+        return Mathf.Max(comLocal.Y - contactY, 0.6f);
+    }
+
+    private float EstimateWheelbase() {
+        if (_axles.Count < 2) {
+            return 3.5f;
+        }
+        float minZ = float.PositiveInfinity;
+        float maxZ = float.NegativeInfinity;
+        foreach (VehicleAxle axle in _axles) {
+            minZ = Mathf.Min(minZ, axle.Preset.PositionZ);
+            maxZ = Mathf.Max(maxZ, axle.Preset.PositionZ);
+        }
+        return Mathf.Max(maxZ - minZ, 1f);
     }
 
     private void ApplyAeroDrag(Vector3 linVel) {
@@ -306,4 +387,13 @@ public partial class VehicleController : RigidBody3D {
 
     /// <summary>Returns wheels in axle order (left then right per axle).</summary>
     public IReadOnlyList<WheelController> GetWheels() => _wheels;
+
+    /// <summary>Updates custom centre of mass on the preset and this rigid body (e.g. after load).</summary>
+    public void ApplyCenterOfMass(Vector3 localOffset) {
+        if (Preset != null) {
+            Preset.CenterOfMass = localOffset;
+        }
+        CenterOfMassMode = CenterOfMassModeEnum.Custom;
+        CenterOfMass = localOffset;
+    }
 }

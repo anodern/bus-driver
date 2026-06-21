@@ -30,8 +30,8 @@ public static class VehicleLoader {
         VehicleLoadLog.Path("fwheel_model", data.fwheelModel);
         VehicleLoadLog.Path("rwheel_model", data.rwheelModel);
         VehicleLoadLog.Info(
-            $"physics: wheel_mass={data.wheelMass} engine={data.engineData?.torque} " +
-            $"brakes={data.brakesData?.torque}");
+            $"physics: wheel_mass={data.wheelMass} wheel_radius={data.wheelRadius} " +
+            $"engine={data.engineData?.torque} brakes={data.brakesData?.torque}");
 
         VehicleModelGeometry.LoadResult geometry = LoadBodyGeometry(data);
 
@@ -61,6 +61,15 @@ public static class VehicleLoader {
         }
         AlignWheels(vehicle, axles);
         AttachWheelVisuals(vehicle, data.fwheelModel, data.rwheelModel, axles);
+
+        if (preset.AutoCenterOfMass) {
+            VehicleLoadLog.Section("Center of mass");
+            Node3D visualBody = vehicle.GetNodeOrNull<Node3D>("VisualBody");
+            if (!VehicleCenterOfMassEstimator.TryApply(vehicle, visualBody, preset)) {
+                VehicleLoadLog.Warn(
+                    $"Keeping preset CoM ({preset.CenterOfMass.X:F3}, {preset.CenterOfMass.Y:F3}, {preset.CenterOfMass.Z:F3})");
+            }
+        }
 
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);
         VehicleLoadLog.Info(
@@ -95,29 +104,16 @@ public static class VehicleLoader {
     }
 
     static void ApplyWheelRadii(VehiclePreset preset, DriveableVehicleData data) {
-        float frontRadius = EstimateRadius(data.fwheelModel, 0.48f, "front");
-        float rearRadius = EstimateRadius(data.rwheelModel, 0.48f, "rear");
+        const float fallback = 0.48f;
+        float siiRadius = data.wheelRadius;
+        float frontRadius = VehicleModelGeometry.ResolveWheelRadius(siiRadius, data.fwheelModel, fallback, "front");
+        float rearRadius = VehicleModelGeometry.ResolveWheelRadius(siiRadius, data.rwheelModel, fallback, "rear");
 
         for (int i = 0; i < preset.Axles.Count; i++) {
             if (preset.Axles[i].Wheel == null) {
                 continue;
             }
             preset.Axles[i].Wheel.Radius = i == 0 ? frontRadius : rearRadius;
-        }
-    }
-
-    static float EstimateRadius(string pmdPath, float fallback, string label) {
-        if (string.IsNullOrWhiteSpace(pmdPath)) {
-            VehicleLoadLog.Warn($"Wheel radius ({label}): path empty, using {fallback}");
-            return fallback;
-        }
-        try {
-            float r = VehicleModelGeometry.EstimateWheelRadius(pmdPath);
-            VehicleLoadLog.Info($"Wheel radius ({label}) from '{pmdPath}': {r:F3} m");
-            return r;
-        } catch (Exception e) {
-            VehicleLoadLog.Warn($"Wheel radius ({label}) failed ({pmdPath}): {e.Message}, using {fallback}");
-            return fallback;
         }
     }
 

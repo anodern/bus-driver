@@ -17,6 +17,26 @@ public partial class VehiclePreset : Resource {
     /// <summary>Centre of mass offset from body origin, metres (+Z forward, +Y up).</summary>
     [Export] public Vector3 CenterOfMass = new(0f, -0.2f, 0f);
 
+    /// <summary>
+    /// When auto-estimating CoM from the visual mesh, height = bbox bottom + size.Y × this ratio.
+    /// ~0.42 matches legacy EVP bus tuning (passenger floor / lower body).
+    /// </summary>
+    [Export(PropertyHint.Range, "0.15,0.85,0.01")] public float CenterOfMassHeightRatio = 0.42f;
+
+    /// <summary>
+    /// Longitudinal CoM between rear and front axle (0 = rear, 1 = front). Used by auto estimate.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,1,0.01")] public float CenterOfMassLongitudinalRatio = 0.42f;
+
+    /// <summary>When true, <see cref="VehicleLoader"/> overwrites CoM from visual / wheels.</summary>
+    [Export] public bool AutoCenterOfMass = true;
+
+    /// <summary>
+    /// Extra pitch torque from longitudinal weight transfer (0 = suspension only).
+    /// Heavy vehicles with stiff springs need ~0.8–1.2 for visible squat/dive.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,2,0.05")] public float PitchTransferGain = 1.0f;
+
     /// <summary>Half-extents of an auto-generated box collider (set to zero to skip).</summary>
     [Export] public Vector3 BodyColliderExtents = new(1.25f, 1.2f, 4.5f);
 
@@ -34,6 +54,9 @@ public partial class VehiclePreset : Resource {
     [Export] public TransmissionPreset Transmission;
 
     [ExportGroup("Steering")]
+    /// <summary>Keyboard = ETS2 sim (hold, no centering at standstill). Direct = follow analog axis.</summary>
+    [Export] public SteeringInputMode SteeringMode = SteeringInputMode.KeyboardSimulation;
+
     /// <summary>Maximum steer angle at the road wheels, degrees.</summary>
     [Export] public float MaxSteerAngle = 35f;
 
@@ -43,11 +66,32 @@ public partial class VehiclePreset : Resource {
     /// <summary>Speed (m/s) at which the high-speed steer factor is fully applied.</summary>
     [Export] public float SteerSpeedReference = 25f;
 
-    /// <summary>Steering wheel slew rate, degrees per second.</summary>
+    /// <summary>Steering wheel slew rate, degrees per second (Direct mode).</summary>
     [Export] public float SteerRate = 90f;
 
     /// <summary>Enable Ackermann geometry on steering axles.</summary>
     [Export] public bool UseAckermann = true;
+
+    /// <summary>Keyboard mode: wheel position slew rate when holding A/D, 1/s.</summary>
+    [Export] public float SteerKeyboardRate = 2.2f;
+
+    /// <summary>Keyboard mode: faster rate when reversing steer direction.</summary>
+    [Export] public float SteerCountersteerRate = 4.5f;
+
+    /// <summary>Keyboard mode: max normalized wheel position at low speed (ETS2 allows &gt;1 feel).</summary>
+    [Export] public float SteerKeyboardMaxPosition = 1.0f;
+
+    /// <summary>Keyboard mode: held steer cap above <see cref="SteerKeyboardLowSpeedReference"/>.</summary>
+    [Export(PropertyHint.Range, "0.05,1,0.01")] public float SteerKeyboardHighSpeedCap = 0.45f;
+
+    /// <summary>Speed (m/s) below which full <see cref="SteerKeyboardMaxPosition"/> is used when holding.</summary>
+    [Export] public float SteerKeyboardLowSpeedReference = 20f;
+
+    /// <summary>Keyboard mode: no auto-center below this speed (m/s).</summary>
+    [Export] public float SteerAutoCenterMinSpeed = 0.4f;
+
+    /// <summary>Keyboard mode: auto-center lerp divisor (legacy ETS2-style uses ~350).</summary>
+    [Export] public float SteerAutoCenterDivisor = 350f;
 
     [ExportGroup("Brakes")]
     /// <summary>Maximum service brake torque per wheel, Nm.</summary>

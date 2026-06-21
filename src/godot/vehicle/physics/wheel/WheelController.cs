@@ -41,6 +41,12 @@ public partial class WheelController : Node3D {
     public float Radius => _radius;
     public float Inertia => _inertia;
     public float SpringLength => _spring.Length;
+    public float SpringCompression => _spring.Compression;
+    public Spring.ExtensionState SpringState => _spring.State;
+    /// <summary>True when travel is fully used (bottomed out or over-extended).</summary>
+    public bool IsSuspensionAtLimit =>
+        _spring.State == Spring.ExtensionState.BottomedOut
+        || _spring.State == Spring.ExtensionState.OverExtended;
     public float ForwardSlip => _forward.Slip;
     public float SidewaysSlip => _side.Slip;
 

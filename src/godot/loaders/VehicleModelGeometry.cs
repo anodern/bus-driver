@@ -381,18 +381,60 @@ public static class VehicleModelGeometry {
     }
 
     public static float EstimateWheelRadius(string pmdPath) {
+        return EstimateWheelRadius(pmdPath, 0.48f);
+    }
+
+    /// <summary>Estimates rolling radius from a built Godot wheel visual; returns fallback on failure.</summary>
+    public static float EstimateWheelRadius(string pmdPath, float fallback) {
+        return VehicleWheelVisualBuilder.EstimateRollingRadiusFromPmd(pmdPath, fallback);
+    }
+
+    /// <summary>
+    /// Resolves wheel radius: SII <c>wheel_radius</c> when &gt; 0, otherwise visual mesh AABB.
+    /// </summary>
+    public static float ResolveWheelRadius(float siiRadius, string pmdPath, float fallback, string label) {
+        if (siiRadius > 0f) {
+            float clamped = Mathf.Clamp(siiRadius, 0.2f, 1.2f);
+            VehicleLoadLog.Info($"Wheel radius ({label}) from SII wheel_radius: {clamped:F3} m");
+            return clamped;
+        }
+        return EstimateWheelRadiusWithLog(pmdPath, fallback, label);
+    }
+
+    static float EstimateWheelRadiusWithLog(string pmdPath, float fallback, string label) {
+        if (string.IsNullOrWhiteSpace(pmdPath)) {
+            VehicleLoadLog.Warn($"Wheel radius ({label}): no SII value and model path empty, using {fallback:F3} m");
+            return fallback;
+        }
         try {
-            PmdFile pmd = Cache.LoadPmd(pmdPath);
-            if (pmd.pmgFile.meshCount == 0) {
-                return 0.48f;
+            Node3D visual = VehicleWheelVisualBuilder.BuildWheelVisual(pmdPath, isLeftSide: true, out PmgMeshBuilder.BuildReport report);
+            try {
+                if (report.VisualMeshInstances == 0) {
+                    VehicleLoadLog.Warn(
+                        $"Wheel radius ({label}): no visual meshes in '{pmdPath}', using {fallback:F3} m");
+                    return fallback;
+                }
+                if (!VehicleWheelVisualBuilder.TryComputeMeshAabbInRootSpace(visual, out Aabb aabb)) {
+                    VehicleLoadLog.Warn(
+                        $"Wheel radius ({label}): empty visual AABB for '{pmdPath}', using {fallback:F3} m");
+                    return fallback;
+                }
+                float r = VehicleWheelVisualBuilder.EstimateRollingRadiusFromVisual(visual);
+                if (r <= 0f) {
+                    VehicleLoadLog.Warn($"Wheel radius ({label}): invalid visual measure, using {fallback:F3} m");
+                    return fallback;
+                }
+                Vector3 size = aabb.Size;
+                VehicleLoadLog.Info(
+                    $"Wheel radius ({label}) from visual AABB '{pmdPath}': {r:F3} m " +
+                    $"(bounds {size.X:F3}×{size.Y:F3}×{size.Z:F3})");
+                return r;
+            } finally {
+                visual.Free();
             }
-            float maxExtent = 0f;
-            foreach (PmgFile.Mesh mesh in pmd.pmgFile.meshes) {
-                maxExtent = Mathf.Max(maxExtent, mesh.boundInfo.diagonalSize);
-            }
-            return Mathf.Clamp(maxExtent * 0.5f, 0.35f, 0.65f);
-        } catch {
-            return 0.48f;
+        } catch (Exception e) {
+            VehicleLoadLog.Warn($"Wheel radius ({label}) visual estimate failed ({pmdPath}): {e.Message}, using {fallback:F3} m");
+            return fallback;
         }
     }
 }

@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3 uid="uid://busdriver_vehicle_load_test"]
+[gd_scene format=3 uid="uid://dwu7xotr2ano6"]
 
-[ext_resource type="Script" path="res://src/godot/vehicle/physics/dev/VehicleLoadTestScene.cs" id="1_scene"]
+[ext_resource type="Script" uid="uid://btnypxpk34fm5" path="res://src/godot/vehicle/physics/dev/VehicleLoadTestScene.cs" id="1_scene"]
 
-[node name="VehicleLoadTest" type="Node3D"]
+[node name="VehicleLoadTest" type="Node3D" unique_id=195528647]
 script = ExtResource("1_scene")

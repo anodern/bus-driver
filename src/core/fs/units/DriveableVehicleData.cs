@@ -27,6 +27,10 @@ namespace BusDriver.Core.fs.units {
         [UnitValue("wheel_mass")]
         public float wheelMass;
 
+        /// <summary>Rolling radius in metres from SII; 0 when absent or unset.</summary>
+        [UnitValue("wheel_radius")]
+        public float wheelRadius;
+
         [UnitValue("chasis_data")]
         public ChasisData chasisData;
 
@@ -87,7 +91,8 @@ namespace BusDriver.Core.fs.units {
             fwheelModel = SiiPath(rawData["fwheel_model"]);
             rwheelModel = SiiPath(rawData["rwheel_model"]);
 
-            wheelMass = rawData["wheel_mass"].AsFloat;
+            wheelMass = rawData.HasKey("wheel_mass") ? rawData["wheel_mass"].AsFloat : 0f;
+            wheelRadius = rawData.HasKey("wheel_radius") ? rawData["wheel_radius"].AsFloat : 0f;
 
             chasisData = Resolve<ChasisData>("chasis_data", unit);
             wheelData = Resolve<WheelData>("wheel_data", unit);

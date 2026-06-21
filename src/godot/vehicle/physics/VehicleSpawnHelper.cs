@@ -32,13 +32,41 @@ public static class VehicleSpawnHelper {
         return bodyY;
     }
 
+    /// <summary>
+    /// Body origin Y from actual <see cref="WheelController"/> mount positions (after PMG align).
+    /// Use this when front/rear axle mount heights differ — preset-only math can bury one axle.
+    /// </summary>
+    public static float ComputeRestBodyY(VehicleController vehicle, float groundY = 0f) {
+        if (vehicle == null) {
+            return groundY;
+        }
+
+        IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
+        if (wheels.Count > 0) {
+            float bodyY = groundY;
+            foreach (WheelController wheel in wheels) {
+                WheelPreset preset = wheel.Preset ?? new WheelPreset();
+                float travel = Mathf.Max(preset.SuspensionTravel, 1e-3f);
+                float springLength = travel * (1f - RestCompression);
+                float mountY = wheel.Position.Y;
+                float needY = groundY + wheel.Radius + springLength - mountY;
+                if (needY > bodyY) {
+                    bodyY = needY;
+                }
+            }
+            return bodyY;
+        }
+
+        return ComputeRestBodyY(vehicle.Preset, groundY);
+    }
+
     /// <summary>Places the vehicle at rest on the ground and clears velocities.</summary>
     public static void PlaceAtRest(VehicleController vehicle, float groundY = 0f) {
         if (vehicle?.Preset == null) {
             return;
         }
         Vector3 pos = vehicle.Position;
-        pos.Y = ComputeRestBodyY(vehicle.Preset, groundY);
+        pos.Y = ComputeRestBodyY(vehicle, groundY);
         vehicle.Position = pos;
         vehicle.LinearVelocity = Vector3.Zero;
         vehicle.AngularVelocity = Vector3.Zero;

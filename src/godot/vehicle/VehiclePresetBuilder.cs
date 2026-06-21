@@ -38,7 +38,61 @@ public static class VehiclePresetBuilder {
             ApplyAxleGeometry(preset, axles);
         }
 
+        ScaleSuspensionForMass(preset);
         return preset;
+    }
+
+    /// <summary>
+    /// Raises per-wheel spring capacity from vehicle mass and axle layout. The tractor defaults
+    /// assume many wheels sharing load; a two-axle bus puts ~60% of weight on the rear pair.
+    /// </summary>
+    static void ScaleSuspensionForMass(VehiclePreset preset) {
+        if (preset?.Axles == null || preset.Axles.Count == 0 || preset.Mass <= 0f) {
+            return;
+        }
+
+        const float gravity = 9.81f;
+        const float springHeadroom = 2.6f;
+        const float loadRatingHeadroom = 2.0f;
+        float totalWeight = preset.Mass * gravity;
+
+        for (int i = 0; i < preset.Axles.Count; i++) {
+            AxlePreset axle = preset.Axles[i];
+            if (axle.Wheel == null) {
+                continue;
+            }
+
+            float axleWeight = EstimateAxleWeight(preset, i, totalWeight);
+            float perWheel = axleWeight * 0.5f;
+            axle.Wheel.SpringMaxForce = Mathf.Max(axle.Wheel.SpringMaxForce, perWheel * springHeadroom);
+            axle.Wheel.LoadRating = Mathf.Max(axle.Wheel.LoadRating, perWheel * loadRatingHeadroom);
+        }
+    }
+
+    static float EstimateAxleWeight(VehiclePreset preset, int axleIndex, float totalWeight) {
+        int count = preset.Axles.Count;
+        if (count <= 1) {
+            return totalWeight;
+        }
+
+        if (count == 2) {
+            float zCom = preset.CenterOfMass.Z;
+            float z0 = preset.Axles[0].PositionZ;
+            float z1 = preset.Axles[1].PositionZ;
+            float zFront = z0 > z1 ? z0 : z1;
+            float zRear = z0 > z1 ? z1 : z0;
+            float span = zFront - zRear;
+            if (span < 0.1f) {
+                return totalWeight * 0.5f;
+            }
+
+            float rearWeight = totalWeight * (zFront - zCom) / span;
+            float frontWeight = totalWeight - rearWeight;
+            bool isFrontAxle = preset.Axles[axleIndex].PositionZ >= (zFront + zRear) * 0.5f;
+            return isFrontAxle ? frontWeight : rearWeight;
+        }
+
+        return totalWeight / count;
     }
 
     static void ApplyAxleGeometry(VehiclePreset preset, AxleGeometry[] axles) {

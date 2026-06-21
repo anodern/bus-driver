@@ -140,12 +140,29 @@ public static class VehiclePresetFactory {
         return preset;
     }
 
+    private static WheelPreset BusRearWheel() => new() {
+        Radius = 0.52f,
+        Width = 0.55f,
+        Mass = 110f,
+        SuspensionTravel = 0.34f,
+        SpringMaxForce = 100000f,
+        DamperBumpSlow = 24000f,
+        DamperBumpFast = 34000f,
+        DamperReboundSlow = 28000f,
+        DamperReboundFast = 36000f,
+        LoadRating = 95000f,
+        RollingResistanceTorque = 85f,
+    };
+
     /// <summary>Two-axle city bus: front steer, rear drive. Default geometry until PMG locators override.</summary>
     public static VehiclePreset CityBus2Axle() {
         var preset = new VehiclePreset {
             DisplayName = "City Bus",
             Mass = 13500f,
-            CenterOfMass = new Vector3(0f, 0.15f, -0.3f),
+            CenterOfMass = new Vector3(0f, 1.0f, -0.3f),
+            CenterOfMassHeightRatio = 0.42f,
+            CenterOfMassLongitudinalRatio = 0.42f,
+            AutoCenterOfMass = true,
             BodyColliderExtents = new Vector3(1.3f, 1.35f, 6.0f),
             BodyColliderOffset = new Vector3(0f, 1.1f, 0f),
             DragArea = 7.5f,
@@ -171,7 +188,8 @@ public static class VehiclePresetFactory {
             PositionZ = -2.8f,
             MountHeight = 0.75f,
             TrackWidth = 1.86f,
-            Wheel = DriveWheel(),
+            // Bus rear axle carries most of the mass — use a stiffer wheel than the 6×4 drive tire.
+            Wheel = BusRearWheel(),
             IsPowered = true,
             PowerBias = 1f,
             Differential = DifferentialType.Open,
