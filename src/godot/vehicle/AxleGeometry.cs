@@ -12,4 +12,6 @@ public sealed class AxleGeometry {
     public bool IsPowered;
     public Vector3 LeftPosition;
     public Vector3 RightPosition;
+    public string LeftLocatorName = "";
+    public string RightLocatorName = "";
 }

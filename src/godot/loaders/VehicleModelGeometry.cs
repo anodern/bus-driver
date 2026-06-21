@@ -34,14 +34,20 @@ public static class VehicleModelGeometry {
         Node3D body = LoadVisual(modelPmdPath, out PmgMeshBuilder.BuildReport modelReport);
         LogBuildReport("model", modelReport);
 
+        LogPmgWheelLocators(modelPmdPath);
+
         List<WheelMount> mounts = CollectWheelMounts(body);
-        VehicleLoadLog.Info($"Wheel locators matched: {mounts.Count}");
+        VehicleLoadLog.Section("Wheel locators (model → vehicle, Y π via ModelPointToVehicle)");
+        VehicleLoadLog.Info($"Matched: {mounts.Count}");
         foreach (WheelMount m in mounts) {
-            VehicleLoadLog.Info($"  {m.Name} pos=({m.Position.X:F2}, {m.Position.Y:F2}, {m.Position.Z:F2})");
+            VehicleLoadLog.Info(
+                $"  {m.Name}: modelRoot=({m.ModelRootPosition.X:F3},{m.ModelRootPosition.Y:F3},{m.ModelRootPosition.Z:F3}) " +
+                $"vehicle=({m.Position.X:F3},{m.Position.Y:F3},{m.Position.Z:F3}) path={m.NodePath}");
+            LogWheelMountRotation(m);
         }
 
         AxleGeometry[] axles = ClusterMountsToAxles(mounts);
-        VehicleLoadLog.Info($"Axles clustered: {axles.Length}");
+        VehicleLoadLog.Info($"Axles clustered (pre-attach estimate): {axles.Length}");
 
         PmgMeshBuilder.BuildReport animatedReport = null;
         if (!string.IsNullOrWhiteSpace(animatedPmdPath)
@@ -113,8 +119,65 @@ public static class VehicleModelGeometry {
 
     sealed class WheelMount {
         public string Name = "";
+        public string NodePath = "";
+        public Vector3 ModelRootPosition;
+        public Vector3 GlobalPosition;
         public Vector3 Position;
+        public Quaternion Rotation = Quaternion.Identity;
+        public Vector3 EulerDegrees;
+        public bool HasRotation;
         public bool IsFront;
+    }
+
+    public static void LogWheelLocatorRotation(string label, Node3D node) {
+        if (node == null) {
+            VehicleLoadLog.Info($"  {label}: (null)");
+            return;
+        }
+        FillRotationFields(node, out Quaternion q, out Vector3 euler, out bool hasRot);
+        VehicleLoadLog.Info(
+            $"  {label}: quat=({q.X:F4},{q.Y:F4},{q.Z:F4},{q.W:F4}) " +
+            $"euler=({euler.X:F1},{euler.Y:F1},{euler.Z:F1})° hasRotation={hasRot}");
+    }
+
+    static void FillRotationFields(Node3D node, out Quaternion q, out Vector3 eulerDeg, out bool hasRotation) {
+        q = node.Quaternion;
+        eulerDeg = node.RotationDegrees;
+        hasRotation = HasNonIdentityRotation(q);
+    }
+
+    static bool HasNonIdentityRotation(Quaternion q) {
+        const float eps = 0.02f;
+        return Mathf.Abs(q.X) > eps || Mathf.Abs(q.Y) > eps || Mathf.Abs(q.Z) > eps || Mathf.Abs(q.W - 1f) > eps;
+    }
+
+    static bool HasNonIdentityRotation(float x, float y, float z, float w) {
+        return HasNonIdentityRotation(new Quaternion(x, y, z, w));
+    }
+
+    static void LogWheelMountRotation(WheelMount m) {
+        VehicleLoadLog.Info(
+            $"    rot quat=({m.Rotation.X:F4},{m.Rotation.Y:F4},{m.Rotation.Z:F4},{m.Rotation.W:F4}) " +
+            $"euler=({m.EulerDegrees.X:F1},{m.EulerDegrees.Y:F1},{m.EulerDegrees.Z:F1})° hasRotation={m.HasRotation}");
+    }
+
+    static void LogPmgWheelLocators(string pmdPath) {
+        try {
+            PmdFile pmd = Cache.LoadPmd(pmdPath);
+            VehicleLoadLog.Section("Wheel locators (PMG file raw — position used for align, rot is mount frame)");
+            foreach (PmgFile.Locator loc in pmd.pmgFile.locators) {
+                if (!WheelLocatorPattern.IsMatch(loc.name.Text)) {
+                    continue;
+                }
+                var r = loc.rotation;
+                bool hasRot = HasNonIdentityRotation(r.x, r.y, r.z, r.w);
+                VehicleLoadLog.Info(
+                    $"  {loc.name.Text}: pos=({loc.position.x:F3},{loc.position.y:F3},{loc.position.z:F3}) " +
+                    $"quat=({r.x:F4},{r.y:F4},{r.z:F4},{r.w:F4}) hasRotation={hasRot}");
+            }
+        } catch (Exception e) {
+            VehicleLoadLog.Warn($"PMG wheel locator dump failed: {e.Message}");
+        }
     }
 
     static List<WheelMount> CollectWheelMounts(Node3D root) {
@@ -123,18 +186,67 @@ public static class VehicleModelGeometry {
         return mounts;
     }
 
-    static void CollectWheelMountsRecursive(Node3D spaceRoot, Node node, List<WheelMount> output) {
+    static void CollectWheelMountsRecursive(Node3D modelRoot, Node node, List<WheelMount> output) {
         string nodeName = node.Name;
         if (node is Node3D n3 && WheelLocatorPattern.IsMatch(nodeName)) {
+            Vector3 modelLocal = TransformUnderModelRoot(modelRoot, n3).Origin;
+            FillRotationFields(n3, out Quaternion q, out Vector3 euler, out bool hasRot);
             output.Add(new WheelMount {
                 Name = nodeName,
-                Position = spaceRoot.ToLocal(n3.GlobalTransform.Origin),
+                NodePath = BuildNodePath(n3, modelRoot),
+                ModelRootPosition = modelLocal,
+                Position = VehicleCoordinateFix.ModelPointToVehicle(modelLocal),
+                Rotation = q,
+                EulerDegrees = euler,
+                HasRotation = hasRot,
                 IsFront = nodeName.Contains("wheel_f", StringComparison.OrdinalIgnoreCase),
             });
         }
         foreach (Node child in node.GetChildren()) {
-            CollectWheelMountsRecursive(spaceRoot, child, output);
+            CollectWheelMountsRecursive(modelRoot, child, output);
         }
+    }
+
+    static void CollectWheelMountsFromScene(VehicleController vehicle, Node node, List<WheelMount> output) {
+        Node3D visualRoot = vehicle.GetNode<Node3D>("VisualBody");
+        string nodeName = node.Name;
+        if (node is Node3D n3 && WheelLocatorPattern.IsMatch(nodeName)) {
+            Vector3 global = n3.GlobalTransform.Origin;
+            FillRotationFields(n3, out Quaternion q, out Vector3 euler, out bool hasRot);
+            output.Add(new WheelMount {
+                Name = nodeName,
+                NodePath = BuildNodePath(n3, visualRoot),
+                GlobalPosition = global,
+                Position = vehicle.ToLocal(global),
+                Rotation = q,
+                EulerDegrees = euler,
+                HasRotation = hasRot,
+                IsFront = nodeName.Contains("wheel_f", StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        foreach (Node child in node.GetChildren()) {
+            CollectWheelMountsFromScene(vehicle, child, output);
+        }
+    }
+
+    /// <summary>Transform under model root, excluding the root's Y π rotation.</summary>
+    static Transform3D TransformUnderModelRoot(Node3D modelRoot, Node3D node) {
+        if (node == modelRoot) {
+            return Transform3D.Identity;
+        }
+        if (node.GetParent() is Node3D parent) {
+            return TransformUnderModelRoot(modelRoot, parent) * node.Transform;
+        }
+        return node.Transform;
+    }
+
+    static string BuildNodePath(Node3D node, Node3D stopAt) {
+        var parts = new List<string>();
+        for (Node? n = node; n != null && n != stopAt; n = n.GetParent()) {
+            parts.Add(n.Name);
+        }
+        parts.Reverse();
+        return string.Join("/", parts);
     }
 
     static AxleGeometry[] ClusterMountsToAxles(List<WheelMount> mounts) {
@@ -168,15 +280,34 @@ public static class VehicleModelGeometry {
     }
 
     static AxleGeometry BuildAxleFromCluster(List<WheelMount> cluster, int index) {
-        WheelMount left = cluster[0];
-        WheelMount right = cluster[0];
+        WheelMount left = null;
+        WheelMount right = null;
         foreach (WheelMount m in cluster) {
-            if (m.Position.X < left.Position.X) {
+            if (IsScsLeftWheelLocator(m.Name)) {
                 left = m;
-            }
-            if (m.Position.X > right.Position.X) {
+            } else if (IsScsRightWheelLocator(m.Name)) {
                 right = m;
             }
+        }
+
+        if (left == null || right == null) {
+            left = cluster[0];
+            right = cluster[0];
+            foreach (WheelMount m in cluster) {
+                if (m.Position.X < left.Position.X) {
+                    left = m;
+                }
+                if (m.Position.X > right.Position.X) {
+                    right = m;
+                }
+            }
+            if (left == right && cluster.Count >= 2) {
+                left = cluster[0];
+                right = cluster[1];
+            }
+            VehicleLoadLog.Warn(
+                $"Axle cluster {index}: no _0/_1 locators; fell back to X sort " +
+                $"(L={left.Name}, R={right.Name})");
         }
 
         float track = Mathf.Abs(right.Position.X - left.Position.X);
@@ -193,7 +324,60 @@ public static class VehicleModelGeometry {
             IsPowered = !cluster.Exists(m => m.IsFront) && index > 0,
             LeftPosition = left.Position,
             RightPosition = right.Position,
+            LeftLocatorName = left.Name,
+            RightLocatorName = right.Name,
         };
+    }
+
+    /// <summary>SCS PMG naming: <c>wheel_*_0</c> = left, <c>wheel_*_1</c> = right (see legacy VehicleLoader.gd).</summary>
+    public static bool IsScsLeftWheelLocator(string locatorName) =>
+        locatorName.EndsWith("_0", StringComparison.Ordinal);
+
+    public static bool IsScsRightWheelLocator(string locatorName) =>
+        locatorName.EndsWith("_1", StringComparison.Ordinal);
+
+    public static Node3D FindWheelLocator(Node root, string locatorName) {
+        if (root.Name == locatorName && root is Node3D n3) {
+            return n3;
+        }
+        foreach (Node child in root.GetChildren()) {
+            Node3D found = FindWheelLocator(child, locatorName);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Locator basis expressed in <see cref="WheelController"/> local space (rotation only).</summary>
+    public static Basis GetLocatorBasisInWheelSpace(WheelController wheel, Node3D locator) {
+        Transform3D locInWheel = wheel.GlobalTransform.AffineInverse() * locator.GlobalTransform;
+        return locInWheel.Basis;
+    }
+
+    /// <summary>
+    /// Reads wheel locators after VisualBody is on the vehicle (legacy GDScript: global_transform → body local).
+    /// </summary>
+    public static AxleGeometry[] CollectAxlesInVehicleSpace(VehicleController vehicle) {
+        Node3D visual = vehicle.GetNodeOrNull<Node3D>("VisualBody");
+        if (visual == null) {
+            VehicleLoadLog.Warn("CollectAxlesInVehicleSpace: VisualBody missing.");
+            return Array.Empty<AxleGeometry>();
+        }
+
+        var mounts = new List<WheelMount>();
+        CollectWheelMountsFromScene(vehicle, visual, mounts);
+
+        VehicleLoadLog.Section("Wheel locators (scene GlobalTransform → vehicle)");
+        VehicleLoadLog.Info($"Matched: {mounts.Count}");
+        foreach (WheelMount m in mounts) {
+            VehicleLoadLog.Info(
+                $"  {m.Name}: vehicle=({m.Position.X:F3},{m.Position.Y:F3},{m.Position.Z:F3}) " +
+                $"path={m.NodePath}");
+            LogWheelMountRotation(m);
+        }
+
+        return ClusterMountsToAxles(mounts);
     }
 
     public static float EstimateWheelRadius(string pmdPath) {

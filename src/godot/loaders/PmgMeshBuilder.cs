@@ -135,9 +135,11 @@ public static class PmgMeshBuilder {
 
             for (int i = 0; i < group.locatorCount; i++) {
                 var locator = pmg.locators[group.locatorID + i];
+                var r = locator.rotation;
                 var locNode = new Node3D {
                     Name = locator.name.Text,
                     Position = FsVec.ToGodot(locator.position),
+                    Quaternion = new Quaternion(r.x, r.y, r.z, r.w),
                     Scale = Vector3.One * locator.scale,
                 };
                 groupNode.AddChild(locNode);

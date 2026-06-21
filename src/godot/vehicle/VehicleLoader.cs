@@ -14,7 +14,7 @@ public static class VehicleLoader {
     public static VehicleController LoadFromSii(
         string siiPath,
         Node parent,
-        float groundY = 0f,
+        float groundY = 2f,
         bool readPlayerInput = true) {
         VehicleLoadLog.Section($"LoadFromSii {siiPath}");
 
@@ -53,8 +53,14 @@ public static class VehicleLoader {
 
         AttachBodyVisual(vehicle, geometry);
         ApplyPmcCollider(vehicle, data.collision);
-        AlignWheels(vehicle, geometry.Axles);
-        AttachWheelVisuals(vehicle, data.fwheelModel, data.rwheelModel);
+
+        AxleGeometry[] axles = VehicleModelGeometry.CollectAxlesInVehicleSpace(vehicle);
+        if (axles.Length == 0) {
+            VehicleLoadLog.Warn("Scene wheel collection empty; using pre-attach PMG estimate.");
+            axles = geometry.Axles;
+        }
+        AlignWheels(vehicle, axles);
+        AttachWheelVisuals(vehicle, data.fwheelModel, data.rwheelModel, axles);
 
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);
         VehicleLoadLog.Info(
@@ -146,7 +152,7 @@ public static class VehicleLoader {
         VehicleLoadLog.Path("collision", pmcPath);
         try {
             var pmc = new PmcFile(pmcPath);
-            VehicleLoadLog.Info($"PMC blocks parsed: {pmc.Collisions.Length}");
+            VehicleLoadLog.Info($"PMC v{pmc.Version}: box locators={pmc.Collisions.Length}");
             if (pmc.Collisions.Length == 0) {
                 VehicleLoadLog.Warn("PMC has no collision blocks; keeping preset collider.");
                 return;
@@ -157,7 +163,10 @@ public static class VehicleLoader {
                 out Vector3 center, out Vector3 size, out Vector3 rotationDegrees);
 
             VehicleLoadLog.Info(
-                $"PMC box: center=({center.X:F2},{center.Y:F2},{center.Z:F2}) " +
+                $"PMC box[0]: model center=({block.Center.x:F2},{block.Center.y:F2},{block.Center.z:F2}) " +
+                $"scale=({block.Size.x:F2},{block.Size.y:F2},{block.Size.z:F2})");
+            VehicleLoadLog.Info(
+                $"PMC box[0]: vehicle center=({center.X:F2},{center.Y:F2},{center.Z:F2}) " +
                 $"size=({size.X:F2},{size.Y:F2},{size.Z:F2})");
             var shape = new BoxShape3D { Size = size };
             vehicle.ApplyBodyCollider(shape, center, rotationDegrees);
@@ -187,18 +196,27 @@ public static class VehicleLoader {
             wheels[i * 2].Position = axles[i].LeftPosition;
             wheels[i * 2 + 1].Position = axles[i].RightPosition;
             VehicleLoadLog.Info(
-                $"  axle {axles[i].Name}: L=({axles[i].LeftPosition.X:F2},{axles[i].LeftPosition.Y:F2},{axles[i].LeftPosition.Z:F2}) " +
-                $"R=({axles[i].RightPosition.X:F2},{axles[i].RightPosition.Y:F2},{axles[i].RightPosition.Z:F2})");
+                $"  axle {axles[i].Name}: L=({axles[i].LeftPosition.X:F3},{axles[i].LeftPosition.Y:F3},{axles[i].LeftPosition.Z:F3}) " +
+                $"R=({axles[i].RightPosition.X:F3},{axles[i].RightPosition.Y:F3},{axles[i].RightPosition.Z:F3})");
+            VehicleLoadLog.Info(
+                $"    WheelController {wheels[i * 2].Name}=({wheels[i * 2].Position.X:F3},{wheels[i * 2].Position.Y:F3},{wheels[i * 2].Position.Z:F3}) " +
+                $"{wheels[i * 2 + 1].Name}=({wheels[i * 2 + 1].Position.X:F3},{wheels[i * 2 + 1].Position.Y:F3},{wheels[i * 2 + 1].Position.Z:F3})");
         }
     }
 
-    static void AttachWheelVisuals(VehicleController vehicle, string frontPmd, string rearPmd) {
+    static void AttachWheelVisuals(
+        VehicleController vehicle,
+        string frontPmd,
+        string rearPmd,
+        AxleGeometry[] axles) {
         VehicleLoadLog.Section("Wheel visuals");
         var wheels = vehicle.GetWheels();
         VehicleLoadLog.Info($"Logical wheels: {wheels.Count}");
         if (wheels.Count == 0) {
             return;
         }
+
+        Node3D visualBody = vehicle.GetNodeOrNull<Node3D>("VisualBody");
 
         for (int i = 0; i < wheels.Count; i += 2) {
             string pmd = i == 0 ? frontPmd : rearPmd;
@@ -208,17 +226,53 @@ public static class VehicleLoader {
                 continue;
             }
             VehicleLoadLog.Path($"wheel {label}", pmd);
+
+            int axleIndex = i / 2;
+            string leftLocator = axleIndex < axles?.Length ? axles[axleIndex].LeftLocatorName : "";
+            string rightLocator = axleIndex < axles?.Length ? axles[axleIndex].RightLocatorName : "";
+
             try {
-                Node3D leftVisual = VehicleWheelVisualBuilder.BuildWheelVisual(pmd, out PmgMeshBuilder.BuildReport report);
-                Node3D rightVisual = VehicleWheelVisualBuilder.BuildWheelVisual(pmd, out _);
-                VehicleLoadLog.Info($"  {label} wheel PMG visual meshes={report.VisualMeshInstances}");
-                wheels[i].ReplaceVisualMesh(leftVisual);
+                AttachWheelVisualAtLocator(visualBody, wheels[i], leftLocator, pmd, label, "L");
                 if (i + 1 < wheels.Count) {
-                    wheels[i + 1].ReplaceVisualMesh(rightVisual);
+                    AttachWheelVisualAtLocator(visualBody, wheels[i + 1], rightLocator, pmd, label, "R");
                 }
             } catch (Exception e) {
                 VehicleLoadLog.Warn($"Wheel visual ({label}) failed ({pmd}): {e.Message}");
             }
         }
+    }
+
+    static void AttachWheelVisualAtLocator(
+        Node3D visualBody,
+        WheelController wheel,
+        string locatorName,
+        string pmd,
+        string axleLabel,
+        string sideLabel) {
+        // Mirror follows SCS locator suffix (_0 raw, _1 Y π), same as VehicleLoader.gd.
+        bool isLeftSide = !string.IsNullOrEmpty(locatorName)
+            ? VehicleModelGeometry.IsScsLeftWheelLocator(locatorName)
+            : wheel.Name.ToString().EndsWith("_L", StringComparison.Ordinal);
+        Node3D visual = VehicleWheelVisualBuilder.BuildWheelVisual(pmd, isLeftSide, out PmgMeshBuilder.BuildReport report);
+
+        Node3D locator = null;
+        if (visualBody != null && !string.IsNullOrEmpty(locatorName)) {
+            locator = VehicleModelGeometry.FindWheelLocator(visualBody, locatorName);
+        }
+
+        if (locator != null) {
+            VehicleModelGeometry.LogWheelLocatorRotation($"locator '{locatorName}' (scene)", locator);
+            string visualMode = isLeftSide ? "raw PMG (_0)" : "Y π (_1 mirror)";
+            VehicleLoadLog.Info(
+                $"  {axleLabel} {sideLabel} {wheel.Name} ← '{locatorName}': PMG meshes={report.VisualMeshInstances}, " +
+                $"visual={visualMode} (locator rot is mount frame only, not applied)");
+        } else {
+            VehicleLoadLog.Warn(
+                $"  {axleLabel} {sideLabel} {wheel.Name}: locator '{locatorName}' not found; " +
+                $"{(isLeftSide ? "raw PMG" : "Y π")}");
+            VehicleLoadLog.Info($"  {axleLabel} {sideLabel}: PMG meshes={report.VisualMeshInstances}");
+        }
+
+        wheel.ReplaceVisualMesh(visual);
     }
 }
