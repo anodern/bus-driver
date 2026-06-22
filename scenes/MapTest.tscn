@@ -2,7 +2,7 @@
 
 [ext_resource type="PackedScene" uid="uid://bktwx4fqtchol" path="res://ui.tscn" id="1_1h37v"]
 [ext_resource type="Material" uid="uid://cd3k34l1418vk" path="res://material/gray_material.tres" id="2_hq075"]
-[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/godot/loaders/MbdSceneBuilder.cs" id="3_hq075"]
+[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/loaders/MbdSceneBuilder.cs" id="3_hq075"]
 [ext_resource type="Script" uid="uid://bjcs63y3u43gw" path="res://Scripts/FreeDebugCamera.gd" id="3_uwhlk"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_uwhlk"]

@@ -21,7 +21,7 @@ config/icon="res://shezhi.png"
 [autoload]
 
 G="*res://G.gd"
-GameBootstrap="*res://src/godot/autoload/GameBootstrap.cs"
+GameBootstrap="*res://src/autoload/GameBootstrap.cs"
 
 [display]
 

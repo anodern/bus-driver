@@ -25,6 +25,6 @@ Or set `BUS_DRIVER_BASE` and run `dotnet run` from the `smoke` folder.
 
 ## Layout
 
-- `scripts/core/` — engine-agnostic parsers (`fs`, `GamePaths`)
-- `scripts/godot/` — Godot mesh/map loaders
-- `scripts/third_party/SimpleJSON/` — copied from Unity project
+- `src/core/` — engine-agnostic parsers (`fs`, `GamePaths`)
+- `src/loaders/`, `src/vehicle/`, `src/roads/`, … — Godot integration (mesh/map loaders, vehicle physics)
+- `src/third_party/SimpleJSON/` — copied from Unity project

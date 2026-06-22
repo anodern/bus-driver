@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://bktwx4fqtchol"]
 
 [ext_resource type="Script" uid="uid://cjjpw7nq22qw7" path="res://test.gd" id="1"]
-[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/godot/loaders/MbdSceneBuilder.cs" id="2_m6e0p"]
+[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/loaders/MbdSceneBuilder.cs" id="2_m6e0p"]
 
 [node name="Control" type="Control" unique_id=1025050002]
 layout_mode = 3
