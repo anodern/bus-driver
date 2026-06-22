@@ -1,4 +1,5 @@
 using BusDriver.Core;
+using BusDriver.Core.fs;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -16,7 +17,7 @@ public static class VehicleCoordinateFix {
 
     /// <summary>Maps a point from un-corrected model local space to vehicle body local space.</summary>
     public static Vector3 ModelPointToVehicle(Vector3 modelLocal) =>
-        new(-modelLocal.X, modelLocal.Y, -modelLocal.Z);
+        SiiVehicleCoordinates.PointToVehicle(modelLocal);
 
     /// <summary>Maps PMC box data (model space) to vehicle body local space after Y correction.</summary>
     public static void MapBoxToVehicle(Vec3 center, Vec3 size, Vec4 rotationQuat,

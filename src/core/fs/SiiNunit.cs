@@ -106,7 +106,6 @@ namespace BusDriver.Core.fs {
                 case "high_score_data": a = new HighScoreData(); break;
                 case "actor_behind_camera": a = new ActorBehindCamera(); break;
                 case "actor_driver_camera": a = new ActorDriverCamera(); break;
-                case "actor_cockpit_camera": a = new ActorCockpitCamera(); break;
                 case "city_data": a = new CityData(); break;
                 case "menu_scene_data": a = new MenuSceneData(); break;
                 case "driver_recorder": a = new DriverRecorder(); break;

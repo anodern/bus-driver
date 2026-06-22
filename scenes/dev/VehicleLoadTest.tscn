@@ -4,3 +4,4 @@
 
 [node name="VehicleLoadTest" type="Node3D" unique_id=195528647]
 script = ExtResource("1_scene")
+SiiPath = "/vehicle/driveable/remark1.sii"

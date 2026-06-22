@@ -48,8 +48,8 @@ public partial class VehicleMultiViewCamera : Camera3D {
     float _orbitDistanceTarget = 10f;
     float _followDistance = 12f;
     float _followDistanceTarget = 12f;
-    float _siiViewDistance = 10f;
-    float _siiViewDistanceTarget = 10f;
+    float _siiViewBlend;
+    float _siiViewBlendTarget;
     bool _orbitRotating;
 
     bool _freeRotating;
@@ -155,9 +155,10 @@ public partial class VehicleMultiViewCamera : Camera3D {
             _freeViewDistance = 10f;
             _freeHasOrbitPivot = false;
         } else if (mode is VehicleCameraMode.Front or VehicleCameraMode.Door or VehicleCameraMode.Start) {
-            ResetSiiViewDistance(ResolveBehindData(mode));
+            ResetSiiViewBlend();
         }
 
+        LogCameraModeSwitch(mode);
         UpdateMouseMode();
     }
 
@@ -180,7 +181,8 @@ public partial class VehicleMultiViewCamera : Camera3D {
         }
 
         return
-            $"SII bumper:{Mark(Profile.Bumper != null)} behind:{Mark(Profile.Behind != null)} " +
+            $"SII cabin:{Mark(Profile.Cabin != null)} orbit:{Mark(Profile.Orbit != null)} " +
+            $"bumper:{Mark(Profile.Bumper != null)} behind:{Mark(Profile.Behind != null)} " +
             $"front:{Mark(Profile.Front != null)} door:{Mark(Profile.Door != null)} start:{Mark(Profile.Start != null)}";
     }
 
@@ -192,9 +194,11 @@ public partial class VehicleMultiViewCamera : Camera3D {
         }
 
         float length = VehicleCameraBounds.GetVehicleLength(Target);
-        _orbitDistanceTarget = Profile?.Behind?.FarDistance > 0f
-            ? Profile.Behind.FarDistance
-            : length * 0.75f + 6f;
+        _orbitDistanceTarget = Profile?.Orbit?.FarDistance > 0f
+            ? Profile.Orbit.FarDistance
+            : Profile?.Behind?.FarDistance > 0f
+                ? Profile.Behind.FarDistance
+                : length * 0.75f + 6f;
         _followDistanceTarget = Profile?.Behind?.CloseDistance > 0f
             ? Profile.Behind.CloseDistance
             : length * 0.5f + 8f;
@@ -206,11 +210,14 @@ public partial class VehicleMultiViewCamera : Camera3D {
     }
 
     void UpdateCockpitCamera() {
-        ApplyFirstPersonTransform(
-            CockpitLocalPosition,
-            CockpitLocalRotationDegrees,
-            _cockpitYaw,
-            _cockpitPitch);
+        Vector3 localPos = CockpitLocalPosition;
+        Vector3 localRotDeg = CockpitLocalRotationDegrees;
+
+        if (Profile?.Cabin?.AnchorPosition is Vector3 cabinPos) {
+            localPos = cabinPos;
+        }
+
+        ApplyFirstPersonTransform(localPos, localRotDeg, _cockpitYaw, _cockpitPitch);
     }
 
     void UpdateBumperCamera() {
@@ -276,12 +283,11 @@ public partial class VehicleMultiViewCamera : Camera3D {
         Transform3D vehicleTransform = Target.GlobalTransform;
         Vector3 pivotWorld = vehicleTransform * VehicleCameraBounds.GetOrbitPivotLocal(Target);
         float blend = 1f - Mathf.Exp(-Damping * delta);
-        _siiViewDistance = Mathf.Lerp(_siiViewDistance, _siiViewDistanceTarget, blend);
+        _siiViewBlend = Mathf.Lerp(_siiViewBlend, _siiViewBlendTarget, blend);
 
-        Vector3 localOffset = ResolveSiiCameraOffset(data);
-        if (localOffset.LengthSquared() > 1e-8f) {
-            localOffset = localOffset.Normalized() * _siiViewDistance;
-        }
+        Vector3 localOffset = data != null
+            ? data.ResolveViewPosition(_siiViewBlend)
+            : new Vector3(0f, 3f, -8f);
 
         Vector3 desired = vehicleTransform.Origin + vehicleTransform.Basis * localOffset;
         GlobalPosition = GlobalPosition.Lerp(desired, blend);
@@ -294,6 +300,84 @@ public partial class VehicleMultiViewCamera : Camera3D {
         }
     }
 
+    void LogCameraModeSwitch(VehicleCameraMode mode) {
+        Profile ??= Target?.CameraProfile;
+        GD.Print($"[VehicleCamera] Switch -> {GetModeLabel()} ({mode})");
+
+        switch (mode) {
+            case VehicleCameraMode.Cockpit:
+                if (Profile?.Cabin != null) {
+                    Profile.Cabin.LogToConsole("active/cabin");
+                    if (Profile.Cabin.AnchorPosition is Vector3 pos) {
+                        GD.Print($"[VehicleCamera]   cockpit anchor=({pos.X:F3}, {pos.Y:F3}, {pos.Z:F3}) fallbackExport=({CockpitLocalPosition.X:F3}, {CockpitLocalPosition.Y:F3}, {CockpitLocalPosition.Z:F3})");
+                    }
+                } else {
+                    GD.Print($"[VehicleCamera]   cockpit export=({CockpitLocalPosition.X:F3}, {CockpitLocalPosition.Y:F3}, {CockpitLocalPosition.Z:F3})");
+                }
+                break;
+            case VehicleCameraMode.Orbit:
+                Profile?.Orbit?.LogToConsole("active/orbit");
+                GD.Print($"[VehicleCamera]   orbit distance={_orbitDistanceTarget:F2} (behind fallback if orbit missing)");
+                break;
+            case VehicleCameraMode.RearFollow:
+                Profile?.Behind?.LogToConsole("active/behind");
+                GD.Print($"[VehicleCamera]   follow distance={_followDistanceTarget:F2}");
+                break;
+            case VehicleCameraMode.Bumper:
+                if (Profile?.Bumper != null) {
+                    Vector3 p = Profile.Bumper.Value.Position;
+                    GD.Print($"[VehicleCamera]   bumper=({p.X:F3}, {p.Y:F3}, {p.Z:F3})");
+                } else {
+                    GD.Print("[VehicleCamera]   bumper: (missing, using AABB fallback)");
+                }
+                break;
+            case VehicleCameraMode.Front:
+            case VehicleCameraMode.Door:
+            case VehicleCameraMode.Start:
+                BehindCameraData? active = ResolveBehindData(mode);
+                active?.LogToConsole($"active/{GetModeLabel().ToLowerInvariant()}");
+                Vector3 viewPos = active?.ResolveViewPosition(_siiViewBlend) ?? new Vector3(0f, 3f, -8f);
+                GD.Print(
+                    $"[VehicleCamera]   viewBlend={_siiViewBlend:F2} localPos=({viewPos.X:F3}, {viewPos.Y:F3}, {viewPos.Z:F3}) " +
+                    $"sameRefAsOtherModes={IsDuplicateBehindData(mode)}");
+                break;
+            case VehicleCameraMode.Free:
+                GD.Print("[VehicleCamera]   free fly");
+                break;
+        }
+    }
+
+    bool IsDuplicateBehindData(VehicleCameraMode mode) {
+        BehindCameraData? current = ResolveBehindData(mode);
+        if (current == null) {
+            return false;
+        }
+
+        foreach (VehicleCameraMode other in new[] { VehicleCameraMode.Front, VehicleCameraMode.Door, VehicleCameraMode.Start }) {
+            if (other == mode) {
+                continue;
+            }
+
+            BehindCameraData? otherData = ResolveBehindData(other);
+            if (otherData == null) {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(current.SourceUnitName)
+                && current.SourceUnitName == otherData.SourceUnitName) {
+                return true;
+            }
+
+            Vector3 a = current.ResolveViewPosition(0f);
+            Vector3 b = otherData.ResolveViewPosition(0f);
+            if (a.DistanceSquaredTo(b) < 1e-4f) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     BehindCameraData? ResolveBehindData(VehicleCameraMode mode) => mode switch {
         VehicleCameraMode.Front => Profile?.Front,
         VehicleCameraMode.Door => Profile?.Door,
@@ -301,26 +385,9 @@ public partial class VehicleMultiViewCamera : Camera3D {
         _ => null,
     };
 
-    void ResetSiiViewDistance(BehindCameraData? data) {
-        float defaultDistance = data?.CloseDistance > 0f
-            ? data.CloseDistance
-            : data?.FarDistance > 0f
-                ? data.FarDistance
-                : 10f;
-        _siiViewDistanceTarget = Mathf.Clamp(defaultDistance, MinFollowDistance, MaxFollowDistance);
-        _siiViewDistance = _siiViewDistanceTarget;
-    }
-
-    static Vector3 ResolveSiiCameraOffset(BehindCameraData? data) {
-        if (data?.Close != null) {
-            return data.Close.Value.Position;
-        }
-
-        if (data?.Far != null) {
-            return data.Far.Value.Position;
-        }
-
-        return new Vector3(0f, 3f, -8f);
+    void ResetSiiViewBlend() {
+        _siiViewBlendTarget = 0f;
+        _siiViewBlend = 0f;
     }
 
     void UpdateFreeCamera(float delta) {
@@ -417,7 +484,7 @@ public partial class VehicleMultiViewCamera : Camera3D {
         if (Mode == VehicleCameraMode.RearFollow) {
             _followDistanceTarget = Mathf.Clamp(_followDistanceTarget + delta, MinFollowDistance, MaxFollowDistance);
         } else {
-            _siiViewDistanceTarget = Mathf.Clamp(_siiViewDistanceTarget + delta, MinFollowDistance, MaxFollowDistance);
+            _siiViewBlendTarget = Mathf.Clamp(_siiViewBlendTarget + delta * 0.05f, 0f, 1f);
         }
     }
 

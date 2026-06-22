@@ -1,4 +1,5 @@
 using BusDriver.Core;
+using BusDriver.Core.fs;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -64,6 +65,9 @@ namespace BusDriver.Core.fs.units {
         [UnitValue("camera_behind")]
         public ActorBehindCamera cameraBehind;
 
+        [UnitValue("camera_orbit")]
+        public ActorBehindCamera cameraOrbit;
+
         [UnitValue("camera_front")]
         public ActorBehindCamera cameraFront;
 
@@ -75,6 +79,9 @@ namespace BusDriver.Core.fs.units {
 
         [UnitValue("camera_driver")]
         public ActorDriverCamera camera_driver;
+
+        [UnitValue("camera_cabin")]
+        public ActorBehindCamera camera_cabin;
 
         [UnitValue("capacity_sitting")]
         public int capacitySitting;
@@ -107,10 +114,12 @@ namespace BusDriver.Core.fs.units {
             wipers = rawData["wipers"];
 
             cameraBehind = Resolve<ActorBehindCamera>("camera_behind", unit);
+            cameraOrbit = Resolve<ActorBehindCamera>("camera_orbit", unit);
             cameraFront = Resolve<ActorBehindCamera>("camera_front", unit);
             camera_door = Resolve<ActorBehindCamera>("camera_door", unit);
             camera_start = Resolve<ActorBehindCamera>("camera_start", unit);
             camera_driver = Resolve<ActorDriverCamera>("camera_driver", unit);
+            camera_cabin = Resolve<ActorBehindCamera>("camera_cabin", unit);
 
             capacitySitting = rawData["capacity_sitting"].AsInt;
             capacityStanding = rawData["capacity_standing"].AsInt;
@@ -129,7 +138,15 @@ namespace BusDriver.Core.fs.units {
                 return null;
             }
             name = name.Trim().Trim('"');
-            return unit != null && unit.TryGetValue(name, out Unit u) ? u as T : null;
+            if (unit != null && unit.TryGetValue(name, out Unit u)) {
+                return u as T;
+            }
+
+            if (typeof(T) == typeof(ActorBehindCamera) || typeof(T) == typeof(ActorDriverCamera)) {
+                return SiiCameraUnitResolver.TryGet<T>(name);
+            }
+
+            return null;
         }
 
         static string SiiPath(string value) {

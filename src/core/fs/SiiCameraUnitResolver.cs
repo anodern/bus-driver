@@ -1,0 +1,62 @@
+using System.Collections.Generic;
+using System.IO;
+using BusDriver.Core.fs.units;
+
+namespace BusDriver.Core.fs;
+
+/// <summary>
+/// Resolves camera units (e.g. <c>camera.front1</c>) from <c>def/camera/*.sii</c> when they are
+/// not embedded in the same SII file as <see cref="DriveableVehicleData"/>.
+/// </summary>
+public static class SiiCameraUnitResolver {
+    static Dictionary<string, Unit>? _unitsByName;
+    static bool _indexAttempted;
+
+    public static T? TryGet<T>(string? unitName) where T : Unit {
+        if (string.IsNullOrWhiteSpace(unitName)) {
+            return null;
+        }
+
+        unitName = unitName.Trim().Trim('"');
+        EnsureIndex();
+        if (_unitsByName == null || !_unitsByName.TryGetValue(unitName, out Unit unit)) {
+            return null;
+        }
+
+        return unit as T;
+    }
+
+    public static void EnsureIndex() {
+        if (_indexAttempted) {
+            return;
+        }
+
+        _indexAttempted = true;
+        _unitsByName = new Dictionary<string, Unit>();
+
+        string directory = GamePaths.CombineBase("def/camera");
+        if (!Directory.Exists(directory)) {
+            CoreLog.Warn($"[SiiCamera] def/camera not found: {directory}");
+            return;
+        }
+
+        foreach (string file in Directory.GetFiles(directory, "*.sii")) {
+            try {
+                var doc = new SiiNunit(file);
+                foreach (KeyValuePair<string, Unit> entry in doc.unitMap) {
+                    _unitsByName[entry.Key] = entry.Value;
+                }
+            } catch (System.Exception e) {
+                CoreLog.Warn($"[SiiCamera] failed to index '{file}': {e.Message}");
+            }
+        }
+
+        CoreLog.Info($"[SiiCamera] indexed {_unitsByName.Count} camera units from {directory}");
+    }
+
+    /// <summary>Clears cached index (tests / hot reload).</summary>
+    public static void ResetIndex() {
+        _unitsByName = null;
+        _indexAttempted = false;
+    }
+}
