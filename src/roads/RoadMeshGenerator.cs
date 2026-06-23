@@ -7,7 +7,7 @@ using Godot;
 namespace BusDriver;
 
 public static class RoadMeshGenerator {
-    public static Node3D? BuildRoadSegment(MbdFile mbd, MbdFile.Road originRoad) {
+    public static Node3D? BuildRoadSegment(MbdFile mbd, MbdFile.Road originRoad, uint originIndex) {
         var nodeStart = mbd.GetNode(originRoad.startIndex);
         var nodeEnd = mbd.GetNode(originRoad.endIndex);
 
@@ -46,11 +46,18 @@ public static class RoadMeshGenerator {
         bool hasSideR = hasSide && widthR > 0f;
 
         float tangentLen = road.tangent / 3f;
-        uint segmentNum = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.HalfRoadStep)
-            ? Math.Max((uint)(road.tangent / 5f), 1u)
-            : Math.Max((uint)(road.tangent / 15f), 1u);
+        uint segmentNum = RoadRailingChain.ComputeSegmentNum(road);
 
         float segmentLength = road.tangent / segmentNum;
+
+        RoadRailingSpan railSpanL = default;
+        RoadRailingSpan railSpanR = default;
+        if (hasRailL) {
+            railSpanL = RoadRailingChain.ResolveSpan(mbd, originIndex, road, isLeft: true);
+        }
+        if (hasRailR) {
+            railSpanR = RoadRailingChain.ResolveSpan(mbd, originIndex, road, isLeft: false);
+        }
 
         var startPos = FsVec.ToGodot(nodeStart.position);
         var endPos = FsVec.ToGodot(nodeEnd.position);
@@ -127,17 +134,21 @@ public static class RoadMeshGenerator {
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                 }
 
-                if (hasRailL) {
+                if (hasRailL && i < segmentNum) {
+                    uint globalIndex = railSpanL.SegmentStartIndex + (uint)i;
+                    var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanL.TotalSegments);
                     AppendRailingSegment(
                         meshRailL!, road.dataLeft.railNum, road.dataLeft.railOffset,
-                        segmentLength, segmentNum, i, hasCenter, roadOffset,
+                        segmentLength, segmentNum, i, role, hasCenter, roadOffset,
                         p0, p1, c1, c2, startDir, endDir, flipX: false);
                 }
 
-                if (hasRailR) {
+                if (hasRailR && i < segmentNum) {
+                    uint globalIndex = railSpanR.SegmentStartIndex + (uint)i;
+                    var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanR.TotalSegments);
                     AppendRailingSegment(
                         meshRailR!, road.dataRight.railNum, road.dataRight.railOffset,
-                        segmentLength, segmentNum, i, hasCenter, roadOffset,
+                        segmentLength, segmentNum, i, role, hasCenter, roadOffset,
                         p0, p1, c1, c2, startDir, endDir, flipX: true);
                 }
 
@@ -285,14 +296,12 @@ public static class RoadMeshGenerator {
 
         if (hasRailL && meshRailL is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataLeft.railNum);
-            var matPath = railTemplate?.Center5?.MatPath ?? railTemplate?.Center15?.MatPath;
-            root.AddChild(CreateSurfaceWithCollision("railLeft", meshRailL, matPath, WorldPhysicsLayers.Road));
+            root.AddChild(CreateSurfaceWithCollision("railLeft", meshRailL, railTemplate?.MatPath, WorldPhysicsLayers.Road));
         }
 
         if (hasRailR && meshRailR is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataRight.railNum);
-            var matPath = railTemplate?.Center5?.MatPath ?? railTemplate?.Center15?.MatPath;
-            root.AddChild(CreateSurfaceWithCollision("railRight", meshRailR, matPath, WorldPhysicsLayers.Road));
+            root.AddChild(CreateSurfaceWithCollision("railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road));
         }
 
         return root.GetChildCount() > 0 ? root : null;
@@ -338,6 +347,7 @@ public static class RoadMeshGenerator {
         float segmentLength,
         uint segmentNum,
         int segmentIndex,
+        RailingSegmentRole role,
         bool hasCenter,
         float centerOffset,
         Vector3 p0,
@@ -352,8 +362,8 @@ public static class RoadMeshGenerator {
             return;
         }
 
-        bool use5m = segmentLength <= 7.5f;
-        var meshTemplate = use5m ? template.Center5 ?? template.Center15 : template.Center15 ?? template.Center5;
+        bool use5mScale = segmentLength <= 7.5f;
+        var meshTemplate = RailingDefLoader.ResolveVisualMesh(template, use5mScale, role);
         if (meshTemplate == null) {
             return;
         }

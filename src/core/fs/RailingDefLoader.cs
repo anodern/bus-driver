@@ -11,9 +11,35 @@ public sealed class RailingMeshTemplate {
     public string? MatPath;
 }
 
+public sealed class RailingScaleTemplates {
+    public RailingMeshTemplate? Start;
+    public RailingMeshTemplate? Center;
+    public RailingMeshTemplate? End;
+    public RailingMeshTemplate? StartCollider;
+    public RailingMeshTemplate? CenterCollider;
+    public RailingMeshTemplate? EndCollider;
+}
+
 public sealed class RailingTemplate {
-    public RailingMeshTemplate? Center5;
-    public RailingMeshTemplate? Center15;
+    public RailingScaleTemplates Scale5 = new();
+    public RailingScaleTemplates Scale15 = new();
+
+    public RailingMeshTemplate? Center5 => Scale5.Center;
+    public RailingMeshTemplate? Center15 => Scale15.Center;
+
+    public string? MatPath =>
+        Scale5.Start?.MatPath
+        ?? Scale5.Center?.MatPath
+        ?? Scale5.End?.MatPath
+        ?? Scale15.Start?.MatPath
+        ?? Scale15.Center?.MatPath
+        ?? Scale15.End?.MatPath;
+}
+
+public enum RailingSegmentRole {
+    Start,
+    Center,
+    End,
 }
 
 public static class RailingDefLoader {
@@ -56,12 +82,54 @@ public static class RailingDefLoader {
         return _cache[railNum];
     }
 
-    static RailingTemplate LoadTemplate(string pmdPath) {
-        var template = new RailingTemplate {
-            Center5 = TryLoadMeshTemplate(pmdPath, "center5m"),
-            Center15 = TryLoadMeshTemplate(pmdPath, "center15m"),
+    public static RailingSegmentRole GetSegmentRole(int segmentIndex, uint segmentNum) {
+        if (segmentNum <= 1) {
+            return RailingSegmentRole.Center;
+        }
+        if (segmentIndex == 0) {
+            return RailingSegmentRole.Start;
+        }
+        if (segmentIndex == segmentNum - 1) {
+            return RailingSegmentRole.End;
+        }
+        return RailingSegmentRole.Center;
+    }
+
+    public static RailingSegmentRole GetChainSegmentRole(uint globalSegmentIndex, uint totalSegments) {
+        return GetSegmentRole((int)globalSegmentIndex, totalSegments);
+    }
+
+    public static RailingMeshTemplate? ResolveVisualMesh(
+        RailingTemplate template,
+        bool use5mScale,
+        RailingSegmentRole role) {
+        var primary = use5mScale ? template.Scale5 : template.Scale15;
+        var fallback = use5mScale ? template.Scale15 : template.Scale5;
+        return SelectMesh(primary, role) ?? SelectMesh(fallback, role);
+    }
+
+    static RailingMeshTemplate? SelectMesh(RailingScaleTemplates scale, RailingSegmentRole role) {
+        return role switch {
+            RailingSegmentRole.Start => scale.Start ?? scale.Center,
+            RailingSegmentRole.End => scale.End ?? scale.Center,
+            _ => scale.Center ?? scale.Start ?? scale.End,
         };
+    }
+
+    static RailingTemplate LoadTemplate(string pmdPath) {
+        var template = new RailingTemplate();
+        LoadScale(pmdPath, template.Scale5, "5m");
+        LoadScale(pmdPath, template.Scale15, "15m");
         return template;
+    }
+
+    static void LoadScale(string pmdPath, RailingScaleTemplates scale, string suffix) {
+        scale.Start = TryLoadMeshTemplate(pmdPath, $"start{suffix}");
+        scale.Center = TryLoadMeshTemplate(pmdPath, $"center{suffix}");
+        scale.End = TryLoadMeshTemplate(pmdPath, $"end{suffix}");
+        scale.StartCollider = TryLoadMeshTemplate(pmdPath, $"startcol{suffix}");
+        scale.CenterCollider = TryLoadMeshTemplate(pmdPath, $"centercol{suffix}");
+        scale.EndCollider = TryLoadMeshTemplate(pmdPath, $"endcol{suffix}");
     }
 
     static RailingMeshTemplate? TryLoadMeshTemplate(string pmdPath, string groupName) {

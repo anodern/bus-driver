@@ -13,7 +13,7 @@ public sealed class RoadOriginHandler : IOriginHandler {
         }
 
         try {
-            return RoadMeshGenerator.BuildRoadSegment(ctx.Mbd, road);
+            return RoadMeshGenerator.BuildRoadSegment(ctx.Mbd, road, ctx.OriginIndex);
         } catch (Exception e) {
             GD.PushWarning($"Road {ctx.OriginIndex} mesh failed: {e.Message}");
             return null;
