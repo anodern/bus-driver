@@ -39,7 +39,7 @@ namespace BusDriver.Core.fs {
         public Mesh[] meshes;  //pieces[header.m_piece_count];
 
         public PmgFile(string path) {
-            Read(new BinaryReader(new FileStream(GamePaths.CombineBase(path), FileMode.Open)));
+            Read(FsIO.OpenBinaryReader(path));
         }
         
         public void Read(BinaryReader br) {

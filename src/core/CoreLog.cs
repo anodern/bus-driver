@@ -1,5 +1,4 @@
 using System;
-using Godot;
 
 namespace BusDriver.Core;
 
@@ -13,34 +12,49 @@ public static class CoreLog {
     public static void Error(string message) => (ErrorHandler ?? DefaultError)(message);
 
     static void DefaultInfo(string message) {
-        if (IsGodotReady()) {
-            GD.Print(message);
-        } else {
-            Console.WriteLine(message);
+#if GODOT
+        if (TryGodotLog(message, warn: false, error: false)) {
+            return;
         }
+#endif
+        Console.WriteLine(message);
     }
 
     static void DefaultWarn(string message) {
-        if (IsGodotReady()) {
-            GD.PushWarning(message);
-        } else {
-            Console.WriteLine("[WARN] " + message);
+#if GODOT
+        if (TryGodotLog("[WARN] " + message, warn: true, error: false)) {
+            return;
         }
+#endif
+        Console.WriteLine("[WARN] " + message);
     }
 
     static void DefaultError(string message) {
-        if (IsGodotReady()) {
-            GD.PushError(message);
-        } else {
-            Console.Error.WriteLine("[ERROR] " + message);
+#if GODOT
+        if (TryGodotLog(message, warn: false, error: true)) {
+            return;
         }
+#endif
+        Console.Error.WriteLine("[ERROR] " + message);
     }
 
-    static bool IsGodotReady() {
+#if GODOT
+    static bool TryGodotLog(string message, bool warn, bool error) {
         try {
-            return Engine.GetMainLoop() != null;
+            if (Godot.Engine.GetMainLoop() == null) {
+                return false;
+            }
+            if (error) {
+                Godot.GD.PushError(message);
+            } else if (warn) {
+                Godot.GD.PushWarning(message);
+            } else {
+                Godot.GD.Print(message);
+            }
+            return true;
         } catch {
             return false;
         }
     }
+#endif
 }

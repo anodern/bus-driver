@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.IO;
+using BusDriver.Core;
 using BusDriver.Core.fs.units;
 
 namespace BusDriver.Core.fs;
@@ -34,13 +34,14 @@ public static class SiiCameraUnitResolver {
         _indexAttempted = true;
         _unitsByName = new Dictionary<string, Unit>();
 
-        string directory = GamePaths.CombineBase("def/camera");
-        if (!Directory.Exists(directory)) {
-            CoreLog.Warn($"[SiiCamera] def/camera not found: {directory}");
+        const string prefix = "def/camera";
+        var files = new List<string>(GamePaths.Vfs.EnumerateFiles(prefix, "*.sii"));
+        if (files.Count == 0) {
+            CoreLog.Warn("[SiiCamera] def/camera/*.sii not found under mounted game data");
             return;
         }
 
-        foreach (string file in Directory.GetFiles(directory, "*.sii")) {
+        foreach (string file in files) {
             try {
                 var doc = new SiiNunit(file);
                 foreach (KeyValuePair<string, Unit> entry in doc.unitMap) {
@@ -51,7 +52,7 @@ public static class SiiCameraUnitResolver {
             }
         }
 
-        CoreLog.Info($"[SiiCamera] indexed {_unitsByName.Count} camera units from {directory}");
+        CoreLog.Info($"[SiiCamera] indexed {_unitsByName.Count} camera units from {prefix}");
     }
 
     /// <summary>Clears cached index (tests / hot reload).</summary>

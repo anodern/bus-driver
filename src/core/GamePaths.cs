@@ -1,10 +1,11 @@
-using System;
-using System.IO;
+using BusDriver.Core.Vfs;
 
 namespace BusDriver.Core;
 
 /// <summary>Replaces Unity GamePaths.BasePath / G.DataPath for fs and game data.</summary>
 public static class GamePaths {
+    public static IVirtualFileSystem Vfs { get; private set; } = NullVfs.Instance;
+
     public static string BasePath {
         get => _basePath ?? ResolveBasePath();
         set => _basePath = Normalize(value);
@@ -20,6 +21,13 @@ public static class GamePaths {
     static string? _basePath;
     static string? _dataPath;
 
+    public static void MountGameData(string? overridePath = null) {
+        var mount = GameDataMount.Resolve(overridePath);
+        Vfs = mount.Vfs;
+        BasePath = mount.PhysicalBasePath;
+    }
+
+    [Obsolete("Use GamePaths.Vfs.OpenRead with a game-relative path.")]
     public static string CombineBase(string relativePath) => CombineUnder(BasePath, relativePath);
 
     /// <summary>Joins a base directory with a game-relative path (quotes and leading slashes stripped).</summary>
@@ -51,23 +59,18 @@ public static class GamePaths {
     }
 
     public static bool ValidateBase(out string message) {
-        if (!Directory.Exists(BasePath)) {
-            message = $"Base path not found: {BasePath}";
+        if (!Vfs.Exists("def/world/prefab.def")) {
+            message = $"Missing prefab.def under mounted game data (base: {BasePath})";
             return false;
         }
-        var prefabDef = CombineBase("def/world/prefab.def");
-        if (!File.Exists(prefabDef)) {
-            message = $"Missing prefab.def at {prefabDef}";
-            return false;
-        }
-        message = $"OK: {BasePath}";
+        message = $"OK: {BasePath} ({string.Join(" -> ", GameDataMount.Describe().LayerDescriptions)})";
         return true;
     }
 
     static string ResolveBasePath() {
         var env = Environment.GetEnvironmentVariable("BUS_DRIVER_BASE");
-        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env)) {
-            return _basePath = Normalize(env);
+        if (!string.IsNullOrWhiteSpace(env)) {
+            return _basePath = Normalize(env.Trim());
         }
 
         var candidates = new[] {

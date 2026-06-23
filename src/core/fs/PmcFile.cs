@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using BusDriver.Core;
 
 namespace BusDriver.Core.fs;
 
@@ -16,11 +17,11 @@ public class PmcFile {
     public PmcBlock[] Collisions { get; private set; } = Array.Empty<PmcBlock>();
 
     public PmcFile(string path) {
-        string fullPath = GamePaths.CombineBase(path);
-        if (!File.Exists(fullPath)) {
-            throw new FileNotFoundException($"PMC not found: {fullPath}");
+        var normalized = GamePaths.NormalizeRelativePath(path);
+        if (!FsIO.Exists(normalized)) {
+            throw new FileNotFoundException($"PMC not found: {normalized}");
         }
-        using var br = new BinaryReader(new FileStream(fullPath, FileMode.Open, FileAccess.Read));
+        using var br = FsIO.OpenBinaryReader(normalized);
         Read(br);
     }
 

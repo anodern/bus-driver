@@ -23,8 +23,7 @@ public partial class MbdSceneBuilder : Node {
         MbdModelSpawner.ClearTemplateCache();
 
         var mapRoot = ResolveMapRoot();
-        var fullPath = GamePaths.CombineBase(MapPath);
-        _mbd = new MbdFile(fullPath);
+        _mbd = new MbdFile(MapPath);
         var limit = Math.Min(MaxOrigins, _mbd.originCount);
         int roadCount = 0;
         int modelCount = 0;

@@ -4,12 +4,11 @@ using BusDriver.Core.fs;
 
 namespace BusDriver.Core;
 
-/// <summary>Headless smoke test runnable via: dotnet run --project "Bus Driver.csproj" (if OutputType exe) or Godot scene.</summary>
+/// <summary>Headless smoke test runnable via tools/BusDriver.Smoke or Godot scene.</summary>
 public static class FsSmokeRunner {
     public static int Run(string[] args) {
-        if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0])) {
-            GamePaths.BasePath = args[0];
-        }
+        string? overridePath = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null;
+        GamePaths.MountGameData(overridePath);
 
         if (!GamePaths.ValidateBase(out var msg)) {
             global::System.Console.Error.WriteLine(msg);
@@ -26,8 +25,7 @@ public static class FsSmokeRunner {
         }
 
         try {
-            var mapPath = GamePaths.CombineBase("/map/bus1.mbd");
-            var mbd = new MbdFile(mapPath);
+            var mbd = new MbdFile("/map/bus1.mbd");
             global::System.Console.WriteLine($"MbdFile: nodes={mbd.nodeCount} origins={mbd.originCount}");
             for (uint i = 0; i < Math.Min(6, mbd.originCount); i++) {
                 if (mbd.origins[i].nodeType == OriginType.Road) {

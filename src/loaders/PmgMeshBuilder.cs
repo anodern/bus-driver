@@ -51,12 +51,13 @@ public static class PmgMeshBuilder {
         bool flipZ,
         BuildReport? report) {
         report ??= new BuildReport { PmdPath = pmdPath };
-        report.FullPmdPath = GamePaths.CombineBase(pmdPath);
-        report.PmdFileExists = File.Exists(report.FullPmdPath);
-        report.PmgFileExists = File.Exists(report.FullPmdPath.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase));
+        var normalized = GamePaths.NormalizeRelativePath(pmdPath);
+        report.FullPmdPath = normalized;
+        report.PmdFileExists = GamePaths.Vfs.Exists(normalized);
+        report.PmgFileExists = GamePaths.Vfs.Exists(normalized.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase));
 
         if (!report.PmdFileExists) {
-            throw new FileNotFoundException($"PMD not found: {report.FullPmdPath}");
+            throw new FileNotFoundException($"PMD not found: {normalized}");
         }
 
         var pmd = Cache.LoadPmd(pmdPath);

@@ -15,8 +15,8 @@ namespace BusDriver.Core.fs {
 
         public SiiNunit(string path) {
             unitMap = new Dictionary<string, Unit>();
-            var fullPath = File.Exists(path) ? path : GamePaths.CombineBase(path);
-            StreamReader sr = new(fullPath);
+            var normalized = GamePaths.NormalizeRelativePath(path);
+            StreamReader sr = new(FsIO.OpenRead(normalized));
             string temp = sr.ReadLine();
             if (temp.Contains("SiiNunit")) {
                 if (!temp.Contains("{")) {

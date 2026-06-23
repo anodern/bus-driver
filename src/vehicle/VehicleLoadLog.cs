@@ -22,19 +22,19 @@ public static class VehicleLoadLog {
             Info($"{label}: (empty)");
             return;
         }
-        string full = GamePaths.CombineBase(relativePath);
-        Info($"{label}: {GamePaths.NormalizeRelativePath(relativePath)}");
+        string normalized = GamePaths.NormalizeRelativePath(relativePath);
+        Info($"{label}: {normalized}");
         Info($"  base: {GamePaths.BasePath}");
-        Info($"  full exists: {File.Exists(full)} → {full}");
+        Info($"  vfs exists: {GamePaths.Vfs.Exists(normalized)}");
         if (relativePath.EndsWith(".pmd", StringComparison.OrdinalIgnoreCase)) {
-            string pmg = System.IO.Path.ChangeExtension(full, ".pmg");
-            Info($"  pmg exists: {File.Exists(pmg)} → {pmg}");
+            string pmg = normalized.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase);
+            Info($"  pmg exists: {GamePaths.Vfs.Exists(pmg)} → {pmg}");
             if (label.Contains("model", StringComparison.OrdinalIgnoreCase)) {
-                string pmc = System.IO.Path.ChangeExtension(full, ".pmc");
-                Info($"  pmc exists: {File.Exists(pmc)} → {pmc}");
+                string pmc = normalized.Replace(".pmd", ".pmc", StringComparison.OrdinalIgnoreCase);
+                Info($"  pmc exists: {GamePaths.Vfs.Exists(pmc)} → {pmc}");
             }
         } else if (relativePath.EndsWith(".pmc", StringComparison.OrdinalIgnoreCase)) {
-            Info($"  (pmc collision file)");
+            Info("  (pmc collision file)");
         }
     }
 

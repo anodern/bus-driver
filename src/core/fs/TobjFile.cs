@@ -23,7 +23,7 @@ public class TobjFile {
     public TobjFile(string path) {
         tobjPath = GamePaths.NormalizeRelativePath(path);
         try {
-            using var br = new BinaryReader(new FileStream(GamePaths.CombineBase(tobjPath), FileMode.Open));
+            using var br = FsIO.OpenBinaryReader(tobjPath);
             Read(br);
         } catch (FileNotFoundException e) {
             CoreLog.Warn($"[fs] Unable to open file for reading. ({tobjPath}) |{e.Message}");

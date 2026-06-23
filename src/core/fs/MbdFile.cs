@@ -82,7 +82,8 @@ public class MbdFile {
     }
 
     public MbdFile(string mapPath) {
-        BinaryReader br = new(new FileStream(mapPath, FileMode.Open));
+        var normalized = GamePaths.NormalizeRelativePath(mapPath);
+        using var br = FsIO.OpenBinaryReader(normalized);
         if (br.ReadUInt32() != fileHead) {
             CoreLog.Error("MBD文件格式错误");
         }
@@ -94,7 +95,6 @@ public class MbdFile {
         origins = new Origin[originCount];
         nodes = new MbdNode[nodeCount];
         ReadFile(br);
-        br.Close();
     }
 
     public void ReadFile(BinaryReader br) {

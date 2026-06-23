@@ -9,18 +9,18 @@ public class DdsFile {
     public DdsImageData? Image { get; private set; }
 
     public DdsFile(string path) {
-        DdsPath = path;
+        DdsPath = GamePaths.NormalizeRelativePath(path);
         try {
-            Read(GamePaths.CombineBase(path));
+            Read(DdsPath);
         } catch (FileNotFoundException e) {
-            CoreLog.Error($"[fs] Unable to open file for reading. ({path}) |{e}");
+            CoreLog.Error($"[fs] Unable to open file for reading. ({DdsPath}) |{e}");
         } catch (Exception e) {
-            CoreLog.Error($"[dds] Can not load '{path}' |{e.Message}");
+            CoreLog.Error($"[dds] Can not load '{DdsPath}' |{e.Message}");
         }
     }
 
-    void Read(string fullPath) {
-        using var br = new BinaryReader(new FileStream(fullPath, FileMode.Open));
+    void Read(string gameRelativePath) {
+        using var br = FsIO.OpenBinaryReader(gameRelativePath);
         if (br.ReadUInt32() != 0x20534444) {
             throw new Exception("Invalid DDS header.");
         }

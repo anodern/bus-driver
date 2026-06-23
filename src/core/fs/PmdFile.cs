@@ -42,7 +42,7 @@ namespace BusDriver.Core.fs {
         public PmgFile pmgFile;
 
         public PmdFile(string path) {
-            Read(new BinaryReader(new FileStream(GamePaths.CombineBase(path), FileMode.Open)));
+            Read(FsIO.OpenBinaryReader(path));
             string pmgPath = path.Replace(".pmd", ".pmg");
             pmgFile = new PmgFile(pmgPath);
         }

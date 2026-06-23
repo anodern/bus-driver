@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>BusDriver.Smoke</RootNamespace>
+    <AssemblyName>BusDriver.Smoke</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\core\**\*.cs" LinkBase="core" />
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSON.cs" Link="third_party\SimpleJSON\SimpleJSON.cs" />
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSONBinary.cs" Link="third_party\SimpleJSON\SimpleJSONBinary.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiNunit.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiPlacementParser.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiVehicleCoordinates.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiCameraUnitResolver.cs" />
+    <Compile Remove="..\..\src\core\fs\units\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+  </ItemGroup>
+</Project>

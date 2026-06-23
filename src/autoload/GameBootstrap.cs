@@ -11,16 +11,16 @@ public partial class GameBootstrap : Node {
     public override void _Ready() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-        if (!string.IsNullOrWhiteSpace(BasePathOverride)) {
-            GamePaths.BasePath = BasePathOverride;
-        }
         if (!string.IsNullOrWhiteSpace(DataPathOverride)) {
             GamePaths.DataPath = DataPathOverride;
         }
 
+        var baseOverride = string.IsNullOrWhiteSpace(BasePathOverride) ? null : BasePathOverride;
+        GamePaths.MountGameData(baseOverride);
+
         if (!GamePaths.ValidateBase(out var message)) {
             GD.PushError(message);
-            GD.PushWarning("Set BUS_DRIVER_BASE env var or BasePathOverride on GameBootstrap.");
+            GD.PushWarning("Place a base/ folder next to the executable, set BUS_DRIVER_BASE, or BasePathOverride on GameBootstrap.");
         } else {
             GD.Print(message);
         }

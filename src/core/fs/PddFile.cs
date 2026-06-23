@@ -33,7 +33,7 @@ namespace BusDriver.Core.fs {
 
         private BinaryReader br;
         public PddFile(string path) {
-            br = new BinaryReader(new FileStream(path,FileMode.Open));
+            br = FsIO.OpenBinaryReader(path);
             if(br.ReadUInt32()!=fileHead) CoreLog.Error("PDD文件格式错误:"+path);
             nodeCount = br.ReadInt32();
             curveCount = br.ReadInt32();

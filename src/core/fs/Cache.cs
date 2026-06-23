@@ -52,7 +52,7 @@ public static class Cache {
             if (temp.Equals("\"\"")) {
                 continue;
             }
-            _pdd[i] = new PddFile(GamePaths.CombineBase(temp[1..^1].Replace(".pmd", ".pdd")));
+            _pdd[i] = new PddFile(GamePaths.NormalizeRelativePath(temp[1..^1].Replace(".pmd", ".pdd")));
         }
     }
 

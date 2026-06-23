@@ -24,10 +24,10 @@ func _load_scene(car):
 	get_parent().add_child(town)
 	hide()
 
-func _onButton():
-	print('加载tga')
-	$TextureRect.texture = get_external_texture(G.base('/cursor_pointer.tga'))
-	print('fuck off')
+#func _onButton():
+	#print('加载tga')
+	#$TextureRect.texture = get_external_texture(G.base('/cursor_pointer.tga'))
+	#print('fuck off')
 	
 func _onButton2():
 #	load_ogg('intro_music')
