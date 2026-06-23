@@ -27,6 +27,21 @@ public static class FsSmokeRunner {
         try {
             var mbd = new MbdFile("/map/bus1.mbd");
             global::System.Console.WriteLine($"MbdFile: nodes={mbd.nodeCount} origins={mbd.originCount}");
+
+            var typeCounts = new System.Collections.Generic.Dictionary<OriginType, int>();
+            for (uint i = 0; i < mbd.originCount; i++) {
+                var type = mbd.origins[i]?.nodeType ?? 0;
+                typeCounts.TryGetValue(type, out int count);
+                typeCounts[type] = count + 1;
+            }
+
+            foreach (var pair in typeCounts) {
+                global::System.Console.WriteLine($"  Origin {pair.Key}: {pair.Value}");
+            }
+
+            PrefabDefLoader.EnsureLoaded();
+            global::System.Console.WriteLine($"PrefabDef count={PrefabDefLoader.Count}");
+
             for (uint i = 0; i < Math.Min(6, mbd.originCount); i++) {
                 if (mbd.origins[i].nodeType == OriginType.Road) {
                     var road = (MbdFile.Road)mbd.origins[i];

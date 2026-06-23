@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cworldload001"]
+
+[ext_resource type="Script" path="res://src/world/dev/WorldLoadTestScene.cs" id="1_scene"]
+
+[node name="WorldLoadTest" type="Node3D"]
+script = ExtResource("1_scene")

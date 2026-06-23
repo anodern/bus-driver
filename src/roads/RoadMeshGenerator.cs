@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
+using BusDriver.World;
 using Godot;
 
 namespace BusDriver;
@@ -229,16 +229,16 @@ public static class RoadMeshGenerator {
             if (terL) {
                 for (int j = 1; j <= quadL; j++) {
                     int terIndex = j + index * (quadL + 1);
-                    AddTriangleCw(meshTerL!, terIndex, terIndex - 1, terIndex - quadL - 2);
-                    AddTriangleCw(meshTerL, terIndex, terIndex - quadL - 2, terIndex - quadL - 1);
+                    meshTerL!.AddTriangle(terIndex, terIndex - 1, terIndex - quadL - 2);
+                    meshTerL.AddTriangle(terIndex, terIndex - quadL - 2, terIndex - quadL - 1);
                 }
             }
 
             if (terR) {
                 for (int j = 1; j <= quadR; j++) {
                     int terIndex = j + index * (quadR + 1);
-                    AddTriangleCw(meshTerR!, terIndex, terIndex - quadR - 2, terIndex - 1);
-                    AddTriangleCw(meshTerR, terIndex, terIndex - quadR - 1, terIndex - quadR - 2);
+                    meshTerR!.AddTriangle(terIndex, terIndex - quadR - 2, terIndex - 1);
+                    meshTerR.AddTriangle(terIndex, terIndex - quadR - 1, terIndex - quadR - 2);
                 }
             }
         }
@@ -249,43 +249,50 @@ public static class RoadMeshGenerator {
         };
 
         if (hasRoad && meshRoad is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum), WorldPhysicsLayers.Road));
         }
 
         if (hasCenter && meshCenter is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("center", meshCenter, TerrainDefLoader.GetMaterialPath(road.centerNum)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "center", meshCenter, TerrainDefLoader.GetMaterialPath(road.centerNum), WorldPhysicsLayers.Road));
         }
 
         if (hasSide && meshSide is { VertexCount: >= 8, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("side", meshSide, RoadDefLoader.GetRoadSideMaterialPath(road.matNum)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "side", meshSide, RoadDefLoader.GetRoadSideMaterialPath(road.matNum), WorldPhysicsLayers.Road));
         }
 
         if (hasSideL && meshSideL is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("sidewalkL", meshSideL, RoadDefLoader.GetSidewalkMaterialPath(road.dataLeft.sidewalk)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "sidewalkL", meshSideL, RoadDefLoader.GetSidewalkMaterialPath(road.dataLeft.sidewalk), WorldPhysicsLayers.Road));
         }
 
         if (hasSideR && meshSideR is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("sidewalkR", meshSideR, RoadDefLoader.GetSidewalkMaterialPath(road.dataRight.sidewalk)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "sidewalkR", meshSideR, RoadDefLoader.GetSidewalkMaterialPath(road.dataRight.sidewalk), WorldPhysicsLayers.Road));
         }
 
         if (terL && meshTerL is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("terrainL", meshTerL, TerrainDefLoader.GetMaterialPath(road.dataLeft.terrMatNum)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "terrainL", meshTerL, TerrainDefLoader.GetMaterialPath(road.dataLeft.terrMatNum), WorldPhysicsLayers.Terrain));
         }
 
         if (terR && meshTerR is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateMeshInstance("terrainR", meshTerR, TerrainDefLoader.GetMaterialPath(road.dataRight.terrMatNum)));
+            root.AddChild(CreateSurfaceWithCollision(
+                "terrainR", meshTerR, TerrainDefLoader.GetMaterialPath(road.dataRight.terrMatNum), WorldPhysicsLayers.Terrain));
         }
 
         if (hasRailL && meshRailL is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataLeft.railNum);
             var matPath = railTemplate?.Center5?.MatPath ?? railTemplate?.Center15?.MatPath;
-            root.AddChild(CreateMeshInstance("railLeft", meshRailL, matPath));
+            root.AddChild(CreateSurfaceWithCollision("railLeft", meshRailL, matPath, WorldPhysicsLayers.Road));
         }
 
         if (hasRailR && meshRailR is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataRight.railNum);
             var matPath = railTemplate?.Center5?.MatPath ?? railTemplate?.Center15?.MatPath;
-            root.AddChild(CreateMeshInstance("railRight", meshRailR, matPath));
+            root.AddChild(CreateSurfaceWithCollision("railRight", meshRailR, matPath, WorldPhysicsLayers.Road));
         }
 
         return root.GetChildCount() > 0 ? root : null;
@@ -406,13 +413,14 @@ public static class RoadMeshGenerator {
         }
     }
 
-    static MeshInstance3D CreateMeshInstance(string name, MeshAccumulator acc, string? matPath) {
-        var meshInstance = new MeshInstance3D {
-            Name = name,
-            Mesh = acc.BuildArrayMesh(),
-        };
+    static Node3D CreateSurfaceWithCollision(string name, MeshAccumulator acc, string? matPath, uint collisionLayer) {
+        var mesh = acc.BuildArrayMesh();
+        var root = new Node3D { Name = name };
+        var meshInstance = new MeshInstance3D { Name = name + "_mesh", Mesh = mesh };
         ApplyMaterial(meshInstance, matPath);
-        return meshInstance;
+        root.AddChild(meshInstance);
+        root.AddChild(RoadCollisionBuilder.CreateStaticBody(mesh, collisionLayer, name + "_col"));
+        return root;
     }
 
     static void ApplyMaterial(MeshInstance3D meshInstance, string? matPath) {
@@ -504,17 +512,6 @@ public static class RoadMeshGenerator {
         acc.AddTriangle(a, c, b);
     }
 
-    static ArrayMesh CreateArrayMesh(List<Vector3> vertices, List<Vector2> uvs, List<int> indices) {
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
-        arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
-        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
-        var mesh = new ArrayMesh();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        return mesh;
-    }
-
     static Vector3 CubicBezier(Vector3 p0, Vector3 p1, Vector3 c1, Vector3 c2, float t) {
         float u = 1f - t;
         return u * u * u * p0 + 3f * t * u * u * c1 + 3f * t * t * u * c2 + t * t * t * p1;
@@ -534,30 +531,5 @@ public static class RoadMeshGenerator {
         flat = flat.Normalized();
         return new Vector3(-flat.Z, 0f, flat.X);
     }
-
-    sealed class MeshAccumulator {
-        readonly List<Vector3> _vertices = [];
-        readonly List<Vector2> _uvs = [];
-        readonly List<int> _indices = [];
-
-        public int VertexCount => _vertices.Count;
-        public int IndexCount => _indices.Count;
-
-        public void Add(Vector3 vertex) => _vertices.Add(vertex);
-
-        public void AddUv(Vector2 uv) => _uvs.Add(uv);
-
-        public void AddTriangle(int a, int b, int c) {
-            _indices.Add(a);
-            _indices.Add(b);
-            _indices.Add(c);
-        }
-
-        public ArrayMesh BuildArrayMesh() {
-            while (_uvs.Count < _vertices.Count) {
-                _uvs.Add(Vector2.Zero);
-            }
-            return CreateArrayMesh(_vertices, _uvs, _indices);
-        }
-    }
 }
+

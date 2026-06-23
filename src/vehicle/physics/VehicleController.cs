@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using BusDriver.World;
 
 namespace BusDriver.Vehicle;
 
@@ -17,7 +18,7 @@ public partial class VehicleController : RigidBody3D {
     [Export] public VehiclePreset Preset;
 
     /// <summary>Physics layers treated as drivable ground.</summary>
-    [Export(PropertyHint.Layers3DPhysics)] public uint GroundMask = 0xFFFFFFFF;
+    [Export(PropertyHint.Layers3DPhysics)] public uint GroundMask = WorldPhysicsLayers.VehicleGroundMask;
 
     /// <summary>When true this unit reads player input; trailers leave this false.</summary>
     [Export] public bool ReadPlayerInput = true;
@@ -79,6 +80,8 @@ public partial class VehicleController : RigidBody3D {
 
     private void ConfigureBody() {
         Mass = Preset.Mass;
+        CollisionLayer = WorldPhysicsLayers.Vehicle;
+        CollisionMask = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain | WorldPhysicsLayers.Trigger;
         CenterOfMassMode = CenterOfMassModeEnum.Custom;
         CenterOfMass = Preset.CenterOfMass;
         CanSleep = false;

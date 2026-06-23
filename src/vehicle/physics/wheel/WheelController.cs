@@ -1,4 +1,5 @@
 using Godot;
+using BusDriver.World;
 
 namespace BusDriver.Vehicle;
 
@@ -76,7 +77,7 @@ public partial class WheelController : Node3D {
     private Vector3 _lowSpeedRefPos;
 
     private Node3D _visual;
-    private uint _collisionMask = 0xFFFFFFFF;
+    private uint _collisionMask = WorldPhysicsLayers.VehicleGroundMask;
     private Godot.Collections.Array<Rid> _exclude;
 
     public override void _Ready() {

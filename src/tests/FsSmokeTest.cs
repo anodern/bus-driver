@@ -55,10 +55,12 @@ public partial class FsSmokeTest : Node3D {
         if (RunMbdLoad) {
             var builder = new MbdSceneBuilder {
                 MapPath = MapPath,
-                MaxOrigins = 300
+                SpawnAllOnStart = false,
+                SpawnPrefabs = true,
+                SpawnModels = true,
+                SpawnBuildings = false,
             };
             AddChild(builder);
-            builder.LoadMapAsync();
         }
     }
 }

@@ -15,7 +15,11 @@ See [docs/vfs.md](docs/vfs.md) for mount order, mod overlays, and `.scs` limitat
 
 ## Smoke test
 
-**Godot:** Run `scenes/dev/FsSmokeTest.tscn`. It validates `prefab.def`, optionally SiiNunit/PMD, and loads the first 300 MBD origins (roads). Requires `GameBootstrap` autoload (enabled in `project.godot`).
+**Godot:** Run `scenes/dev/FsSmokeTest.tscn`. It validates `prefab.def`, optionally SiiNunit/PMD, and loads `bus1.mbd` via chunk streaming. Requires `GameBootstrap` autoload (enabled in `project.godot`).
+
+**Godot map dev scenes:** `scenes/dev/WorldLoadTest.tscn`, `scenes/dev/MapDriveTest.tscn`
+
+See [docs/world-pipeline.md](docs/world-pipeline.md) for map loading architecture.
 
 **Headless (no editor):**
 
@@ -35,6 +39,7 @@ Or set `BUS_DRIVER_BASE` and run without arguments.
 ## Layout
 
 - `src/core/` — engine-agnostic parsers (`fs`, `vfs`, `GamePaths`)
+- `src/world/` — chunk streaming, origin handlers, prefab/building spawners
 - `src/loaders/`, `src/vehicle/`, `src/roads/`, … — Godot integration (mesh/map loaders, vehicle physics)
 - `tools/BusDriver.Smoke/` — headless VFS + parser smoke test
 - `src/third_party/SimpleJSON/` — copied from Unity project

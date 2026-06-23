@@ -58,7 +58,8 @@ public class MbdNode {
 
 public enum OriginType: uint {
     Road=0x02, Prefab=0x03, Building=0x01, Model=0x04, CutPlane=0x07,
-    Mover=0x08, City=0x0B, QuestPoint=0x0D, NoWeather=0x0A, BusStop=0x0E, MissionModel=0x10
+    Mover=0x08, City=0x0B, QuestPoint=0x0D, NoWeather=0x0A, BusStop=0x0E,
+    AnimatedModel=0x0F, MissionModel=0x10
 }
 
 public class MbdFile {
@@ -111,7 +112,7 @@ public class MbdFile {
                 case 0x0D: origins[i] = new QuestPoint(br); break;
                 case 0x0A: origins[i] = new NoWeather(br); break;
                 case 0x0E: origins[i] = new BusStop(br); break;
-                case 0x0F: CoreLog.Warn($"原点:{i:D}|AnimatedModel:{nodeType}"); break;
+                case 0x0F: origins[i] = new AnimatedModel(br); break;
                 case 0x10: origins[i] = new MissionModel(br); break;
                 default: {
                     CoreLog.Error($"原点:{i:D}|错误的原点类型:{nodeType}");
@@ -1095,14 +1096,51 @@ public class MbdFile {
     }
 
     public sealed class AnimatedModel: Origin {
+        public uint modelNum;
+        public uint matNum;
+        public uint nodeIndex;
+        public Vec3 rotation;
+        public Vec3 scale;
+
+        public AnimatedModel() : this(0x00) { }
+
+        public AnimatedModel(uint index) {
+            nodeType = OriginType.AnimatedModel;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            modelNum = 0x00;
+            matNum = 0x00;
+            nodeIndex = index;
+            rotation = Vec3.Zero;
+            scale = Vec3.One;
+        }
+
+        public AnimatedModel(BinaryReader br) {
+            nodeType = OriginType.AnimatedModel;
+            Read(br);
+        }
 
         public override void Read(BinaryReader br) {
-            nodeType = (OriginType)0x0F;
-            throw new NotImplementedException();
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            modelNum = br.ReadUInt32();
+            matNum = br.ReadUInt32();
+            nodeIndex = br.ReadUInt32();
+            rotation = Util.ReadVector3(br);
+            scale = Util.ReadVector3(br);
         }
-        
+
         public override void Write(BinaryWriter bw) {
-            throw new NotImplementedException();
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(modelNum);
+            bw.Write(matNum);
+            bw.Write(nodeIndex);
+            Util.WriteVector3(bw, rotation);
+            Util.WriteVector3(bw, scale);
         }
     }
     

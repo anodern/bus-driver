@@ -38,9 +38,6 @@ adjustment_enabled = true
 [node name="Control" parent="." unique_id=1025050002 instance=ExtResource("1_1h37v")]
 visible = false
 
-[node name="MbdFile" parent="Control" index="4" unique_id=1673203511]
-MapRootPath = NodePath("../../Mbd")
-
 [node name="Ground1" type="StaticBody3D" parent="." unique_id=768056657]
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Ground1" unique_id=570845039]
@@ -69,6 +66,8 @@ compositor = SubResource("Compositor_vbiv0")
 [node name="Mbd" type="Node3D" parent="." unique_id=793536873]
 script = ExtResource("3_hq075")
 MapRootPath = NodePath("../MapRoot")
+SpawnAllOnStart = false
+SpawnBuildings = true
 
 [node name="Control2" type="Control" parent="." unique_id=534453067]
 layout_mode = 3

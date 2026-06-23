@@ -1,7 +1,6 @@
 [gd_scene format=3 uid="uid://bktwx4fqtchol"]
 
 [ext_resource type="Script" uid="uid://cjjpw7nq22qw7" path="res://test.gd" id="1"]
-[ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/loaders/MbdSceneBuilder.cs" id="2_m6e0p"]
 
 [node name="Control" type="Control" unique_id=1025050002]
 layout_mode = 3
@@ -38,9 +37,4 @@ offset_bottom = 287.0
 
 [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="." unique_id=1347471594]
 
-[node name="MbdFile" type="Node" parent="." unique_id=1673203511]
-script = ExtResource("2_m6e0p")
-MaxOrigins = 3000
-
-[connection signal="pressed" from="Button" to="MbdFile" method="LoadMapAsync"]
 [connection signal="button_up" from="Button2" to="." method="_onButton2"]

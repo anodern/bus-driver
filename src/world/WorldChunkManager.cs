@@ -1,0 +1,285 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using BusDriver.Core.fs;
+using Godot;
+
+namespace BusDriver.World;
+
+/// <summary>Spatial chunk loader for MBD map origins.</summary>
+public partial class WorldChunkManager : Node {
+    [Export] public string MapPath = "/map/bus1.mbd";
+    [Export] public NodePath MapRootPath = new("../MapRoot");
+    [Export] public NodePath CameraPath = new("../Camera3D");
+    [Export] public int ChunkSize = 256;
+    [Export] public float LoadRadius = 512f;
+    [Export] public float UnloadRadius = 768f;
+    [Export] public int OriginsPerFrame = 8;
+    [Export] public bool SpawnPrefabs = true;
+    [Export] public bool SpawnModels = true;
+    [Export] public bool SpawnBuildings = true;
+    [Export] public bool ShowDebugMarkers;
+    [Export] public bool SpawnAllChunksOnReady;
+    [Export] public bool PreloadMetadataOnReady = true;
+
+    MbdFile? _mbd;
+    WorldChunkIndex _index = new();
+    readonly Dictionary<(int cx, int cz), WorldChunk> _chunks = new();
+    readonly HashSet<(int cx, int cz)> _activeChunks = [];
+    Node3D? _mapRoot;
+    Camera3D? _camera;
+
+    public int LoadedChunkCount { get; private set; }
+    public int LoadedOriginCount { get; private set; }
+    public int TotalOriginCount => _mbd != null ? (int)_mbd.originCount : 0;
+
+    public override void _Ready() {
+        if (PreloadMetadataOnReady && _mbd == null) {
+            LoadMapMetadata();
+        }
+
+        if (SpawnAllChunksOnReady) {
+            if (_mbd == null) {
+                LoadMapMetadata();
+            }
+            _ = LoadAllChunksAsync();
+        }
+    }
+
+    public async Task LoadAllChunksAsyncPublic() => await LoadAllChunksAsync();
+
+    public void BeginStreaming() {
+        if (_mbd == null) {
+            LoadMapMetadata();
+        }
+        UpdateStreaming(GetCameraPosition());
+    }
+
+    public override void _Process(double delta) {
+        if (_mbd == null || SpawnAllChunksOnReady) {
+            return;
+        }
+
+        UpdateStreaming(GetCameraPosition());
+    }
+
+    public void LoadMapMetadata() {
+        if (_mbd != null) {
+            return;
+        }
+
+        RoadDefLoader.EnsureLoaded();
+        TerrainDefLoader.EnsureLoaded();
+        RailingDefLoader.EnsureLoaded();
+        ModelDefLoader.EnsureLoaded();
+        PrefabDefLoader.EnsureLoaded();
+        BuildingDefLoader.EnsureLoaded();
+        OriginHandlerRegistry.EnsureInitialized();
+
+        MbdModelSpawner.ClearTemplateCache();
+        PrefabLibrary.ClearCache();
+        BuildingSpawner.ClearCache();
+        WorldRegistry.Clear();
+
+        _mapRoot = ResolveMapRoot();
+        _camera = ResolveCamera();
+        _mbd = new MbdFile(MapPath);
+        _index = new WorldChunkIndex { ChunkSize = ChunkSize };
+        _index.Build(_mbd);
+
+        foreach (var pair in _index.Chunks) {
+            var chunkNode = new WorldChunk {
+                Name = $"chunk_{pair.Key.cx}_{pair.Key.cz}",
+                Coord = pair.Key,
+            };
+            chunkNode.SetOriginIndices(pair.Value);
+            _mapRoot.AddChild(chunkNode);
+            _chunks[pair.Key] = chunkNode;
+        }
+
+        GD.Print($"WorldChunkManager: map={MapPath} origins={_mbd.originCount} chunks={_chunks.Count}");
+    }
+
+    public Vector3 GetCameraPosition() {
+        if (_camera != null && IsInstanceValid(_camera)) {
+            return _camera.GlobalPosition;
+        }
+
+        var viewport = GetViewport();
+        var cam = viewport?.GetCamera3D();
+        return cam?.GlobalPosition ?? Vector3.Zero;
+    }
+
+    public void UpdateStreaming(Vector3 cameraPos) {
+        var desired = new HashSet<(int cx, int cz)>();
+        int chunkRadius = Mathf.CeilToInt(LoadRadius / ChunkSize) + 1;
+        var cameraChunk = _index.WorldToChunk(cameraPos);
+
+        for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+            for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+                var coord = (cameraChunk.cx + dx, cameraChunk.cz + dz);
+                if (!_chunks.ContainsKey(coord)) {
+                    continue;
+                }
+
+                if (_index.ChunkDistance(coord, cameraPos) <= LoadRadius) {
+                    desired.Add(coord);
+                }
+            }
+        }
+
+        foreach (var coord in desired) {
+            if (!_activeChunks.Contains(coord) && _chunks.TryGetValue(coord, out var chunk) && !chunk.IsLoaded && !chunk.IsLoading) {
+                _ = LoadChunkAsync(chunk);
+            }
+        }
+
+        var toUnload = new List<(int cx, int cz)>();
+        foreach (var coord in _activeChunks) {
+            if (!desired.Contains(coord) && _index.ChunkDistance(coord, cameraPos) > UnloadRadius) {
+                toUnload.Add(coord);
+            }
+        }
+
+        foreach (var coord in toUnload) {
+            UnloadChunk(coord);
+        }
+    }
+
+    async Task LoadAllChunksAsync() {
+        foreach (var chunk in _chunks.Values) {
+            while (chunk.IsLoading) {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            if (!chunk.IsLoaded) {
+                await LoadChunkAsync(chunk);
+            }
+        }
+    }
+
+    async Task LoadChunkAsync(WorldChunk chunk) {
+        if (_mbd == null || _mapRoot == null || chunk.IsLoaded || chunk.IsLoading) {
+            return;
+        }
+
+        chunk.MarkLoading();
+        ClearChunkChildren(chunk);
+        int spawned = 0;
+
+        foreach (uint originIndex in chunk.OriginIndices) {
+            if (originIndex >= _mbd.originCount) {
+                continue;
+            }
+
+            if (chunk.HasSpawned(originIndex)) {
+                continue;
+            }
+
+            var origin = _mbd.origins[originIndex];
+            if (origin == null) {
+                continue;
+            }
+
+            if (!ShouldSpawn(origin.nodeType)) {
+                continue;
+            }
+
+            var handler = OriginHandlerRegistry.Get(origin.nodeType);
+            if (handler == null) {
+                continue;
+            }
+
+            var ctx = new OriginSpawnContext {
+                Mbd = _mbd,
+                Parent = chunk,
+                OriginIndex = originIndex,
+                ShowDebugMarkers = ShowDebugMarkers,
+            };
+
+            var node = handler.Spawn(ctx, origin);
+            if (node != null) {
+                chunk.AddChild(node);
+                spawned++;
+                LoadedOriginCount++;
+            }
+
+            chunk.TrackSpawned(originIndex);
+
+            if (spawned % OriginsPerFrame == 0) {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+        }
+
+        chunk.MarkLoaded();
+        _activeChunks.Add(chunk.Coord);
+        LoadedChunkCount = _activeChunks.Count;
+    }
+
+    void UnloadChunk((int cx, int cz) coord) {
+        if (!_chunks.TryGetValue(coord, out var chunk)) {
+            return;
+        }
+
+        ClearChunkChildren(chunk);
+        chunk.MarkUnloaded();
+        _activeChunks.Remove(coord);
+        LoadedChunkCount = _activeChunks.Count;
+        RecountLoadedOrigins();
+    }
+
+    static void ClearChunkChildren(WorldChunk chunk) {
+        foreach (Node child in chunk.GetChildren()) {
+            chunk.RemoveChild(child);
+            child.Free();
+        }
+    }
+
+    void RecountLoadedOrigins() {
+        LoadedOriginCount = 0;
+        foreach (var coord in _activeChunks) {
+            if (_chunks.TryGetValue(coord, out var chunk)) {
+                LoadedOriginCount += chunk.GetChildCount();
+            }
+        }
+    }
+
+    bool ShouldSpawn(OriginType type) {
+        return type switch {
+            OriginType.Model => SpawnModels,
+            OriginType.MissionModel => SpawnModels,
+            OriginType.AnimatedModel => SpawnModels,
+            OriginType.Prefab => SpawnPrefabs,
+            OriginType.Building => SpawnBuildings,
+            _ => true,
+        };
+    }
+
+    Node3D ResolveMapRoot() {
+        if (!MapRootPath.IsEmpty && HasNode(MapRootPath)) {
+            return GetNode<Node3D>(MapRootPath);
+        }
+
+        var scene = GetTree().CurrentScene;
+        if (scene != null) {
+            var existing = scene.GetNodeOrNull<Node3D>("MapRoot");
+            if (existing != null) {
+                return existing;
+            }
+
+            var created = new Node3D { Name = "MapRoot" };
+            scene.AddChild(created);
+            return created;
+        }
+
+        var fallback = new Node3D { Name = "MapRoot" };
+        AddChild(fallback);
+        return fallback;
+    }
+
+    Camera3D? ResolveCamera() {
+        if (!CameraPath.IsEmpty && HasNode(CameraPath)) {
+            return GetNode<Camera3D>(CameraPath);
+        }
+        return GetViewport()?.GetCamera3D();
+    }
+}

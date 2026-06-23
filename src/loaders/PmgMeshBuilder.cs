@@ -8,10 +8,6 @@ using Godot;
 namespace BusDriver;
 
 public static class PmgMeshBuilder {
-    static readonly HashSet<string> ColliderGroups = new(StringComparer.OrdinalIgnoreCase) {
-        "coll", "wcoll", "coll1", "centercol5m", "centercol15m",
-        "startcol5m", "startcol15m", "endcol5m", "endcol15m",
-    };
 
     public sealed class BuildReport {
         public string PmdPath = "";
@@ -224,5 +220,5 @@ public static class PmgMeshBuilder {
         return GamePaths.NormalizeRelativePath(matPath);
     }
 
-    static bool IsCollider(string groupName) => ColliderGroups.Contains(groupName);
+    static bool IsCollider(string groupName) => PmgColliderGroups.IsColliderGroup(groupName);
 }
