@@ -1,10 +1,11 @@
 using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
+using Godot;
 
 namespace BusDriver;
 
-/// <summary>Consecutive road origins that share the same side railing type.</summary>
+/// <summary>Connected road origins that share the same side railing type.</summary>
 public readonly struct RoadRailingSpan {
     public uint TotalSegments { get; init; }
     public uint SegmentStartIndex { get; init; }
@@ -41,9 +42,10 @@ public static class RoadRailingChain {
         bool isLeft) {
         uint head = originIndex;
         var headRoad = road;
+        var visitedBackward = new HashSet<uint> { originIndex };
         while (true) {
             var previous = FindPrevious(mbd, head, headRoad, isLeft);
-            if (previous == null) {
+            if (previous == null || !visitedBackward.Add(previous.Value)) {
                 break;
             }
 
@@ -57,9 +59,10 @@ public static class RoadRailingChain {
 
         uint tail = head;
         var tailRoad = headRoad;
+        var visitedForward = new HashSet<uint> { head };
         while (true) {
             var next = FindNext(mbd, tail, tailRoad, isLeft);
-            if (next == null) {
+            if (next == null || !visitedForward.Add(next.Value)) {
                 break;
             }
 
@@ -79,7 +82,7 @@ public static class RoadRailingChain {
         return mbd.origins[originIndex] as MbdFile.Road;
     }
 
-    static bool CanChain(MbdFile.Road left, MbdFile.Road right, bool isLeft) {
+    static bool CanChain(MbdFile mbd, MbdFile.Road left, MbdFile.Road right, bool isLeft) {
         var leftData = isLeft ? left.dataLeft : left.dataRight;
         var rightData = isLeft ? right.dataLeft : right.dataRight;
         if (leftData.railNum == 0xFFFF || rightData.railNum == 0xFFFF) {
@@ -94,39 +97,81 @@ public static class RoadRailingChain {
             return false;
         }
 
-        if (left.endIndex != right.startIndex) {
+        if (!NodesConnect(mbd, left.endIndex, right.startIndex)) {
             return false;
         }
 
-        uint invertFlag = isLeft
-            ? (uint)MbdFile.Road.Flag.LeftInvertRailing
-            : (uint)MbdFile.Road.Flag.RightInvertRailing;
-        return GameFlags.GetFlag(left.flag, invertFlag) == GameFlags.GetFlag(right.flag, invertFlag);
+        return HasRoadSurface(left) && HasRoadSurface(right);
     }
 
+    static bool NodesConnect(MbdFile mbd, uint leftEndNode, uint rightStartNode) {
+        if (leftEndNode == rightStartNode) {
+            return true;
+        }
+
+        if (leftEndNode >= mbd.nodes.Length || rightStartNode >= mbd.nodes.Length) {
+            return false;
+        }
+
+        var leftPos = FsVec.ToGodot(mbd.nodes[leftEndNode].position);
+        var rightPos = FsVec.ToGodot(mbd.nodes[rightStartNode].position);
+        return leftPos.DistanceTo(rightPos) < 0.1f;
+    }
+
+    static bool HasRoadSurface(MbdFile.Road road) =>
+        !GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
+
     static uint? FindPrevious(MbdFile mbd, uint originIndex, MbdFile.Road road, bool isLeft) {
-        if (originIndex == 0) {
-            return null;
+        uint? best = null;
+        for (uint i = 0; i < mbd.originCount; i++) {
+            if (i == originIndex) {
+                continue;
+            }
+
+            if (GetRoad(mbd, i) is not MbdFile.Road other) {
+                continue;
+            }
+
+            if (!CanChain(mbd, other, road, isLeft)) {
+                continue;
+            }
+
+            if (i == originIndex - 1) {
+                return i;
+            }
+
+            if (best == null || i > best) {
+                best = i;
+            }
         }
 
-        uint candidate = originIndex - 1;
-        if (GetRoad(mbd, candidate) is not MbdFile.Road other) {
-            return null;
-        }
-
-        return CanChain(other, road, isLeft) ? candidate : null;
+        return best;
     }
 
     static uint? FindNext(MbdFile mbd, uint originIndex, MbdFile.Road road, bool isLeft) {
-        uint candidate = originIndex + 1;
-        if (candidate >= mbd.originCount) {
-            return null;
+        uint? best = null;
+        for (uint i = 0; i < mbd.originCount; i++) {
+            if (i == originIndex) {
+                continue;
+            }
+
+            if (GetRoad(mbd, i) is not MbdFile.Road other) {
+                continue;
+            }
+
+            if (!CanChain(mbd, road, other, isLeft)) {
+                continue;
+            }
+
+            if (i == originIndex + 1) {
+                return i;
+            }
+
+            if (best == null || i < best) {
+                best = i;
+            }
         }
 
-        if (GetRoad(mbd, candidate) is not MbdFile.Road other) {
-            return null;
-        }
-
-        return CanChain(road, other, isLeft) ? candidate : null;
+        return best;
     }
 }

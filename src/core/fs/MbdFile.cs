@@ -1179,7 +1179,6 @@ public class MbdFile {
             matNum = br.ReadUInt32();
             nodeIndex = br.ReadUInt32();
             rotation = Util.ReadVector3(br);
-            rotation.y=-rotation.y;
             scale = Util.ReadVector3(br);
             missionCount = br.ReadUInt32();
             missionName = new ulong[missionCount];
@@ -1195,9 +1194,7 @@ public class MbdFile {
             bw.Write(modelNum);
             bw.Write(matNum);
             bw.Write(nodeIndex);
-            Vec3 writeRotation = rotation;
-            writeRotation.y = -writeRotation.y;
-            Util.WriteVector3(bw, writeRotation);
+            Util.WriteVector3(bw, rotation);
             Util.WriteVector3(bw, scale);
             bw.Write(missionCount);
             if (missionName != null) {

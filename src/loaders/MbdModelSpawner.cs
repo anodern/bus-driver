@@ -39,10 +39,22 @@ public static class MbdModelSpawner {
         var node = mbd.nodes[model.nodeIndex];
         instance.Name = $"model_{originIndex}_{model.modelNum}";
         instance.Position = FsVec.ToGodot(node.position);
-        instance.RotationDegrees = FsVec.ToGodot(model.rotation);
+        instance.RotationDegrees = ToRotationDegrees(model.rotation);
         instance.Scale = FsVec.ToGodot(model.scale);
         return instance;
     }
+
+    /// <summary>MBD euler degrees mapped into Godot (same convention as <see cref="Model"/> origins).</summary>
+    public static Vector3 ToRotationDegrees(Vec3 rotation) => FsVec.ToGodot(rotation);
+
+    /// <summary>Yaw aligned to the MBD node direction vector (road tangent).</summary>
+    public static Vector3 RotationFromNodeDirection(Vec3 direction) {
+        float yaw = Mathf.RadToDeg(Mathf.Atan2(direction.x, direction.z));
+        return new Vector3(0f, yaw, 0f);
+    }
+
+    /// <summary>Ground sign and stop trigger volume face across the road, not along the tangent.</summary>
+    public const float BusStopPlateYawDegrees = 90f;
 
     public static void ClearTemplateCache() => Templates.Clear();
 }

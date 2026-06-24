@@ -79,6 +79,7 @@ public partial class WorldChunkManager : Node {
         MbdModelSpawner.ClearTemplateCache();
         PrefabLibrary.ClearCache();
         BuildingSpawner.ClearCache();
+        BusStopSpawner.ClearTemplateCache();
         WorldRegistry.Clear();
 
         _mapRoot = ResolveMapRoot();

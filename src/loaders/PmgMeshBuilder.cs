@@ -27,17 +27,23 @@ public static class PmgMeshBuilder {
         public readonly List<string> Groups = new();
     }
 
-    public static Node3D Build(string pmdPath, int lookIndex = 0, Node3D? parent = null, bool flipZ = false) {
-        return BuildInternal(pmdPath, lookIndex, parent, flipZ, null);
+    public static Node3D Build(
+        string pmdPath,
+        int lookIndex = 0,
+        Node3D? parent = null,
+        bool flipZ = false,
+        bool includeCollision = true) {
+        return BuildInternal(pmdPath, lookIndex, parent, flipZ, includeCollision, null);
     }
 
     public static Node3D BuildWithReport(
         string pmdPath,
         bool flipZ,
         out BuildReport report,
-        int lookIndex = 0) {
+        int lookIndex = 0,
+        bool includeCollision = true) {
         report = new BuildReport { PmdPath = pmdPath };
-        return BuildInternal(pmdPath, lookIndex, null, flipZ, report);
+        return BuildInternal(pmdPath, lookIndex, null, flipZ, includeCollision, report);
     }
 
     static Node3D BuildInternal(
@@ -45,6 +51,7 @@ public static class PmgMeshBuilder {
         int lookIndex,
         Node3D? parent,
         bool flipZ,
+        bool includeCollision,
         BuildReport? report) {
         report ??= new BuildReport { PmdPath = pmdPath };
         var normalized = GamePaths.NormalizeRelativePath(pmdPath);
@@ -98,13 +105,15 @@ public static class PmgMeshBuilder {
                 }
 
                 if (isCollider) {
-                    var body = new StaticBody3D { Name = "mesh" };
-                    body.AddChild(new CollisionShape3D {
-                        Shape = arrayMesh.CreateTrimeshShape(),
-                    });
-                    meshNode.AddChild(body);
-                    groupColl++;
-                    report.ColliderMeshes++;
+                    if (includeCollision) {
+                        var body = new StaticBody3D { Name = "mesh" };
+                        body.AddChild(new CollisionShape3D {
+                            Shape = arrayMesh.CreateTrimeshShape(),
+                        });
+                        meshNode.AddChild(body);
+                        groupColl++;
+                        report.ColliderMeshes++;
+                    }
                 } else {
                     var meshInstance = new MeshInstance3D {
                         Mesh = arrayMesh,

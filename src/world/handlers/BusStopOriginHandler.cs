@@ -1,4 +1,4 @@
-using BusDriver.Core;
+using BusDriver;
 using BusDriver.Core.fs;
 using Godot;
 
@@ -16,24 +16,30 @@ public sealed class BusStopOriginHandler : IOriginHandler {
             return null;
         }
 
+        var entry = BusStopDefLoader.GetModel(stop.stopNum);
         var node = ctx.Mbd.nodes[stop.nodeIndex];
         var root = new Node3D {
             Name = $"bus_stop_{ctx.OriginIndex}_{stop.stopID}",
             Position = FsVec.ToGodot(node.position),
+            RotationDegrees = MbdModelSpawner.RotationFromNodeDirection(node.direction),
         };
+
+        BusStopSpawner.AttachTo(root, stop.stopNum, ctx.OriginIndex);
+
+        var zonePivot = new Node3D {
+            Name = "zone_pivot",
+            RotationDegrees = new Vector3(0f, MbdModelSpawner.BusStopPlateYawDegrees, 0f),
+        };
+        root.AddChild(zonePivot);
 
         var zone = new BusStopZone {
             Name = "zone",
             StopNum = stop.stopNum,
             StopId = stop.stopID,
         };
-        root.AddChild(zone);
+        zonePivot.AddChild(zone);
+        zone.AddChild(BusStopSpawner.CreateTriggerShape(entry));
 
-        var shape = new CollisionShape3D {
-            Shape = new BoxShape3D { Size = new Vector3(4f, 2f, 8f) },
-            Position = new Vector3(0f, 1f, 0f),
-        };
-        zone.AddChild(shape);
         return root;
     }
 }

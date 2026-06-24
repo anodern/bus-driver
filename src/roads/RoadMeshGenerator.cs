@@ -19,6 +19,11 @@ public static class RoadMeshGenerator {
             ? resolved
             : originRoad;
 
+        uint chainOriginIndex = nodeStart.thisOrigin < mbd.originCount
+            && mbd.origins[nodeStart.thisOrigin] is MbdFile.Road
+            ? nodeStart.thisOrigin
+            : originIndex;
+
         nodeStart = mbd.GetNode(road.startIndex);
         nodeEnd = mbd.GetNode(road.endIndex);
 
@@ -53,10 +58,10 @@ public static class RoadMeshGenerator {
         RoadRailingSpan railSpanL = default;
         RoadRailingSpan railSpanR = default;
         if (hasRailL) {
-            railSpanL = RoadRailingChain.ResolveSpan(mbd, originIndex, road, isLeft: true);
+            railSpanL = RoadRailingChain.ResolveSpan(mbd, chainOriginIndex, road, isLeft: true);
         }
         if (hasRailR) {
-            railSpanR = RoadRailingChain.ResolveSpan(mbd, originIndex, road, isLeft: false);
+            railSpanR = RoadRailingChain.ResolveSpan(mbd, chainOriginIndex, road, isLeft: false);
         }
 
         var startPos = FsVec.ToGodot(nodeStart.position);
@@ -397,15 +402,13 @@ public static class RoadMeshGenerator {
             var curveUp = curveFwd.Cross(curveRight);
             var axisX = flipX ? -curveRight : curveRight;
 
-            // 源模型 Y 与 Godot 右手系 up 方向相反，取反以保持高度且维持右手基底（法线正确）
-            var localVert = new Vector3(templateVert.x, -templateVert.y, 0f);
+            // 源模型 Y 与 Godot 右手系 up 方向相反；X 取反做左右镜像以朝向路面外侧
+            var localVert = new Vector3(-templateVert.x, -templateVert.y, 0f);
             var worldVert = axisX * localVert.X + curveUp * localVert.Y + curveFwd * localVert.Z;
-            if (hasCenter) {
-                worldVert += curvePos + (flipX ? -centerOffset : centerOffset) * curveRight;
-                worldVert += (flipX ? -railOffset : railOffset) * curveRight;
-            } else {
-                worldVert += curvePos + (flipX ? -railOffset : railOffset) * curveRight;
-            }
+            // Godot ComputeRight 与 Unity curveRight 反向：左侧用负偏移，右侧用正偏移
+            float sideSign = flipX ? 1f : -1f;
+            float lateralOffset = hasCenter ? centerOffset + railOffset : railOffset;
+            worldVert += curvePos + sideSign * lateralOffset * curveRight;
 
             acc.Add(worldVert);
             acc.AddUv(new Vector2(meshTemplate.Uvs[j].x, -meshTemplate.Uvs[j].y));
@@ -416,9 +419,9 @@ public static class RoadMeshGenerator {
             int v1 = meshTemplate.Triangles[j + 1] + vertBase;
             int v2 = meshTemplate.Triangles[j + 2] + vertBase;
             if (flipX) {
-                AddTriangleCw(acc, v0, v2, v1);
-            } else {
                 AddTriangleCw(acc, v0, v1, v2);
+            } else {
+                AddTriangleCw(acc, v0, v2, v1);
             }
         }
     }
