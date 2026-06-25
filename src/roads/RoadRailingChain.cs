@@ -101,7 +101,7 @@ public static class RoadRailingChain {
             return false;
         }
 
-        return HasRoadSurface(left) && HasRoadSurface(right);
+        return true;
     }
 
     static bool NodesConnect(MbdFile mbd, uint leftEndNode, uint rightStartNode) {
@@ -117,9 +117,6 @@ public static class RoadRailingChain {
         var rightPos = FsVec.ToGodot(mbd.nodes[rightStartNode].position);
         return leftPos.DistanceTo(rightPos) < 0.1f;
     }
-
-    static bool HasRoadSurface(MbdFile.Road road) =>
-        !GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
 
     static uint? FindPrevious(MbdFile mbd, uint originIndex, MbdFile.Road road, bool isLeft) {
         uint? best = null;

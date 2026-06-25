@@ -32,10 +32,10 @@ public static class RoadMeshGenerator {
         bool hasRoad = !GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
         bool terL = hasRoad && quadL > 0;
         bool terR = quadR > 0;
-        bool hasRailL = hasRoad && road.dataLeft.railNum != 0xFFFF;
-        bool hasRailR = hasRoad && road.dataRight.railNum != 0xFFFF;
+        bool hasRailL = road.dataLeft.railNum != 0xFFFF;
+        bool hasRailR = road.dataRight.railNum != 0xFFFF;
 
-        if (!hasRoad && !terL && !terR) {
+        if (!hasRoad && !terL && !terR && !hasRailL && !hasRailR) {
             return null;
         }
 
@@ -43,6 +43,8 @@ public static class RoadMeshGenerator {
         float roadSize = look.roadSize;
         float roadOffset = look.roadOffset;
         bool hasCenter = hasRoad && roadOffset > 0.1f;
+        // 护栏横向基准与 Unity 一致：roadOffset>0 即计入隔离带宽度，与是否绘制路面无关
+        bool useCenterOffset = roadOffset > 0.1f;
         float totalWidth = (roadSize + roadOffset) * 2f;
         bool hasSide = hasRoad && GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.CityRoad);
         float widthL = hasSide ? road.SidewalkWidthL : 0f;
@@ -139,24 +141,6 @@ public static class RoadMeshGenerator {
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                 }
 
-                if (hasRailL && i < segmentNum) {
-                    uint globalIndex = railSpanL.SegmentStartIndex + (uint)i;
-                    var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanL.TotalSegments);
-                    AppendRailingSegment(
-                        meshRailL!, road.dataLeft.railNum, road.dataLeft.railOffset,
-                        segmentLength, segmentNum, i, role, hasCenter, roadOffset,
-                        p0, p1, c1, c2, startDir, endDir, flipX: false);
-                }
-
-                if (hasRailR && i < segmentNum) {
-                    uint globalIndex = railSpanR.SegmentStartIndex + (uint)i;
-                    var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanR.TotalSegments);
-                    AppendRailingSegment(
-                        meshRailR!, road.dataRight.railNum, road.dataRight.railOffset,
-                        segmentLength, segmentNum, i, role, hasCenter, roadOffset,
-                        p0, p1, c1, c2, startDir, endDir, flipX: true);
-                }
-
                 offsetL = -(totalWidth * 0.5f) * right;
                 offsetR = (totalWidth * 0.5f) * right;
 
@@ -214,6 +198,24 @@ public static class RoadMeshGenerator {
                     meshTerR.Add(pos);
                     meshTerR.AddUv(new Vector2(pos.X * 0.5f, pos.Z * 0.5f));
                 }
+            }
+
+            if (hasRailL && i < segmentNum) {
+                uint globalIndex = railSpanL.SegmentStartIndex + (uint)i;
+                var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanL.TotalSegments);
+                AppendRailingSegment(
+                    meshRailL!, road.dataLeft.railNum, road.dataLeft.railOffset,
+                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffset,
+                    p0, p1, c1, c2, startDir, endDir, flipX: false, mirrorTemplateX: hasRoad);
+            }
+
+            if (hasRailR && i < segmentNum) {
+                uint globalIndex = railSpanR.SegmentStartIndex + (uint)i;
+                var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanR.TotalSegments);
+                AppendRailingSegment(
+                    meshRailR!, road.dataRight.railNum, road.dataRight.railOffset,
+                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffset,
+                    p0, p1, c1, c2, startDir, endDir, flipX: true, mirrorTemplateX: hasRoad);
             }
 
             rightOld = right;
@@ -353,7 +355,7 @@ public static class RoadMeshGenerator {
         uint segmentNum,
         int segmentIndex,
         RailingSegmentRole role,
-        bool hasCenter,
+        bool useCenterOffset,
         float centerOffset,
         Vector3 p0,
         Vector3 p1,
@@ -361,7 +363,8 @@ public static class RoadMeshGenerator {
         Vector3 c2,
         Vector3 startDir,
         Vector3 endDir,
-        bool flipX) {
+        bool flipX,
+        bool mirrorTemplateX) {
         var template = RailingDefLoader.GetTemplate(railNum);
         if (template == null) {
             return;
@@ -402,12 +405,13 @@ public static class RoadMeshGenerator {
             var curveUp = curveFwd.Cross(curveRight);
             var axisX = flipX ? -curveRight : curveRight;
 
-            // 源模型 Y 与 Godot 右手系 up 方向相反；X 取反做左右镜像以朝向路面外侧
-            var localVert = new Vector3(-templateVert.x, -templateVert.y, 0f);
+            // 有路面与仅地形使用的模板朝向不同：有路面需 X 镜像，仅地形保持原始 X
+            float templateX = mirrorTemplateX ? -templateVert.x : templateVert.x;
+            var localVert = new Vector3(templateX, -templateVert.y, 0f);
             var worldVert = axisX * localVert.X + curveUp * localVert.Y + curveFwd * localVert.Z;
             // Godot ComputeRight 与 Unity curveRight 反向：左侧用负偏移，右侧用正偏移
             float sideSign = flipX ? 1f : -1f;
-            float lateralOffset = hasCenter ? centerOffset + railOffset : railOffset;
+            float lateralOffset = useCenterOffset ? centerOffset + railOffset : railOffset;
             worldVert += curvePos + sideSign * lateralOffset * curveRight;
 
             acc.Add(worldVert);
@@ -418,10 +422,11 @@ public static class RoadMeshGenerator {
             int v0 = meshTemplate.Triangles[j] + vertBase;
             int v1 = meshTemplate.Triangles[j + 1] + vertBase;
             int v2 = meshTemplate.Triangles[j + 2] + vertBase;
-            if (flipX) {
-                AddTriangleCw(acc, v0, v1, v2);
-            } else {
+            bool flipWinding = flipX ^ mirrorTemplateX;
+            if (flipWinding) {
                 AddTriangleCw(acc, v0, v2, v1);
+            } else {
+                AddTriangleCw(acc, v0, v1, v2);
             }
         }
     }
