@@ -48,6 +48,39 @@ public static class FsSmokeRunner {
                     global::System.Console.WriteLine($"Road{i}: offset_left={road.dataLeft.railOffset} offset_right={road.dataRight.railOffset}");
                 }
             }
+
+            int city = 0, cityTerrain = 0, sideL = 0, sideR = 0, width0BothFlags = 0, originMismatch = 0;
+            for (uint i = 0; i < mbd.originCount; i++) {
+                if (mbd.origins[i] is not MbdFile.Road road) {
+                    continue;
+                }
+                if (!GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.CityRoad)) {
+                    continue;
+                }
+                city++;
+                bool terrainOnly = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
+                if (terrainOnly) {
+                    cityTerrain++;
+                }
+                var node = mbd.GetNode(road.startIndex);
+                if (node.thisOrigin != i) {
+                    originMismatch++;
+                }
+                bool l02 = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.LeftSidewalk02);
+                bool l12 = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.LeftSidewalk12);
+                if (l02 && l12) {
+                    width0BothFlags++;
+                }
+                if (!terrainOnly && road.SidewalkWidthL > 0f) {
+                    sideL++;
+                }
+                if (!terrainOnly && road.SidewalkWidthR > 0f) {
+                    sideR++;
+                }
+            }
+            global::System.Console.WriteLine(
+                $"City roads: {city} terrainOnly={cityTerrain} expectSidewalkL={sideL} expectSidewalkR={sideR} " +
+                $"width0BothFlagsL={width0BothFlags} thisOriginMismatch={originMismatch}");
         } catch (Exception e) {
             global::System.Console.Error.WriteLine($"MbdFile failed: {e.Message}");
             return 3;

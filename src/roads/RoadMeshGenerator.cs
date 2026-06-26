@@ -29,10 +29,12 @@ public static class RoadMeshGenerator {
 
         ushort quadL = road.dataLeft.terrQuad;
         ushort quadR = road.dataRight.terrQuad;
-        bool hasRoad = !GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
+        // Terrain 标志：仅地形道路，编辑器左侧不可编辑，只生成右侧 railing/地形等
+        bool terrainOnly = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
+        bool hasRoad = !terrainOnly;
         bool terL = hasRoad && quadL > 0;
         bool terR = quadR > 0;
-        bool hasRailL = road.dataLeft.railNum != 0xFFFF;
+        bool hasRailL = hasRoad && road.dataLeft.railNum != 0xFFFF;
         bool hasRailR = road.dataRight.railNum != 0xFFFF;
 
         if (!hasRoad && !terL && !terR && !hasRailL && !hasRailR) {
@@ -51,6 +53,10 @@ public static class RoadMeshGenerator {
         float widthR = hasSide ? road.SidewalkWidthR : 0f;
         bool hasSideL = hasSide && widthL > 0f;
         bool hasSideR = hasSide && widthR > 0f;
+        // 普通 Road（非 CityRoad）：路面外缘与 CityRoad 无路牙平面时的总宽度一致（含路牙 1m）
+        float roadEdgeHalf = totalWidth * 0.5f;
+        float pavementExtra = hasRoad && !hasSide ? KerbHorizontalReach : 0f;
+        float outerHalf = roadEdgeHalf + pavementExtra;
 
         float tangentLen = road.tangent / 3f;
         uint segmentNum = RoadRailingChain.ComputeSegmentNum(road);
@@ -118,6 +124,7 @@ public static class RoadMeshGenerator {
                 float vCoord = i * segmentLength * 0.25f;
 
                 if (hasCenter) {
+                    float outerLane = roadOffset + roadSize + pavementExtra;
                     var leftV = thisPos - roadOffset * right;
                     var rightV = thisPos + roadOffset * right;
                     meshCenter!.Add(leftV);
@@ -126,25 +133,27 @@ public static class RoadMeshGenerator {
                     meshCenter.AddUv(new Vector2(rightV.X * 0.25f, rightV.Z * 0.25f));
 
                     meshRoad!.Add(thisPos - roadOffset * right);
-                    meshRoad.Add(thisPos - (roadOffset + roadSize) * right);
+                    meshRoad.Add(thisPos - outerLane * right);
                     meshRoad.Add(thisPos + roadOffset * right);
-                    meshRoad.Add(thisPos + (roadOffset + roadSize) * right);
+                    meshRoad.Add(thisPos + outerLane * right);
                     // 与 Unity 一致：每侧车道 inner→textureLeft, outer→textureRight
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                 } else {
-                    meshRoad!.Add(thisPos - (totalWidth * 0.5f) * right);
-                    meshRoad.Add(thisPos + (totalWidth * 0.5f) * right);
+                    meshRoad!.Add(thisPos - outerHalf * right);
+                    meshRoad.Add(thisPos + outerHalf * right);
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                 }
 
-                offsetL = -(totalWidth * 0.5f) * right;
-                offsetR = (totalWidth * 0.5f) * right;
+                offsetL = -outerHalf * right;
+                offsetR = outerHalf * right;
 
                 if (hasSide) {
+                    offsetL = -roadEdgeHalf * right;
+                    offsetR = roadEdgeHalf * right;
                     AppendKerbSlice(meshSide!, thisPos, ref offsetL, right, vCoord, isLeft: true);
                     AppendKerbSlice(meshSide, thisPos, ref offsetR, right, vCoord, isLeft: false);
 
@@ -267,52 +276,64 @@ public static class RoadMeshGenerator {
         };
 
         if (hasRoad && meshRoad is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum), WorldPhysicsLayers.Road));
+            AddSurfaceWithCollision(root,
+                "road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum), WorldPhysicsLayers.Road);
         }
 
         if (hasCenter && meshCenter is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "center", meshCenter, TerrainDefLoader.GetMaterialPath(road.centerNum), WorldPhysicsLayers.Road));
+            AddSurfaceWithCollision(root,
+                "center", meshCenter, TerrainDefLoader.GetMaterialPath(road.centerNum), WorldPhysicsLayers.Road);
         }
 
         if (hasSide && meshSide is { VertexCount: >= 8, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "side", meshSide, RoadDefLoader.GetRoadSideMaterialPath(road.matNum), WorldPhysicsLayers.Road));
+            AddSurfaceWithCollision(root,
+                "side", meshSide, RoadDefLoader.GetRoadSideMaterialPath(road.matNum), WorldPhysicsLayers.Road);
         }
 
-        if (hasSideL && meshSideL is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "sidewalkL", meshSideL, RoadDefLoader.GetSidewalkMaterialPath(road.dataLeft.sidewalk), WorldPhysicsLayers.Road));
+        // 与 Unity 一致：hasSideL 即创建人行道网格，不额外做索引阈值过滤
+        if (hasSideL && meshSideL != null) {
+            if (meshSideL.IndexCount < 6) {
+                CoreLog.Warn(
+                    $"road {nodeStart.thisOrigin}: sidewalkL 无三角形 vtx={meshSideL.VertexCount} idx={meshSideL.IndexCount} seg={segmentNum}");
+            }
+            AddSurfaceWithCollision(root,
+                "sidewalkL", meshSideL, RoadDefLoader.GetSidewalkMaterialPath(road.dataLeft.sidewalk), WorldPhysicsLayers.Road);
         }
 
-        if (hasSideR && meshSideR is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "sidewalkR", meshSideR, RoadDefLoader.GetSidewalkMaterialPath(road.dataRight.sidewalk), WorldPhysicsLayers.Road));
+        if (hasSideR && meshSideR != null) {
+            if (meshSideR.IndexCount < 6) {
+                CoreLog.Warn(
+                    $"road {nodeStart.thisOrigin}: sidewalkR 无三角形 vtx={meshSideR.VertexCount} idx={meshSideR.IndexCount} seg={segmentNum}");
+            }
+            AddSurfaceWithCollision(root,
+                "sidewalkR", meshSideR, RoadDefLoader.GetSidewalkMaterialPath(road.dataRight.sidewalk), WorldPhysicsLayers.Road);
         }
 
         if (terL && meshTerL is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "terrainL", meshTerL, TerrainDefLoader.GetMaterialPath(road.dataLeft.terrMatNum), WorldPhysicsLayers.Terrain));
+            AddSurfaceWithCollision(root,
+                "terrainL", meshTerL, TerrainDefLoader.GetMaterialPath(road.dataLeft.terrMatNum), WorldPhysicsLayers.Terrain);
         }
 
         if (terR && meshTerR is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            root.AddChild(CreateSurfaceWithCollision(
-                "terrainR", meshTerR, TerrainDefLoader.GetMaterialPath(road.dataRight.terrMatNum), WorldPhysicsLayers.Terrain));
+            AddSurfaceWithCollision(root,
+                "terrainR", meshTerR, TerrainDefLoader.GetMaterialPath(road.dataRight.terrMatNum), WorldPhysicsLayers.Terrain);
         }
 
         if (hasRailL && meshRailL is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataLeft.railNum);
-            root.AddChild(CreateSurfaceWithCollision("railLeft", meshRailL, railTemplate?.MatPath, WorldPhysicsLayers.Road));
+            AddSurfaceWithCollision(root, "railLeft", meshRailL, railTemplate?.MatPath, WorldPhysicsLayers.Road);
         }
 
         if (hasRailR && meshRailR is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataRight.railNum);
-            root.AddChild(CreateSurfaceWithCollision("railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road));
+            AddSurfaceWithCollision(root, "railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road);
         }
 
         return root.GetChildCount() > 0 ? root : null;
     }
+
+    /// <summary>CityRoad 路牙在路面外侧水平延伸量（AppendKerbSlice 两段各 0.5m）。</summary>
+    const float KerbHorizontalReach = 1.0f;
 
     static void AppendKerbSlice(
         MeshAccumulator acc,
@@ -431,14 +452,13 @@ public static class RoadMeshGenerator {
         }
     }
 
-    static Node3D CreateSurfaceWithCollision(string name, MeshAccumulator acc, string? matPath, uint collisionLayer) {
+    /// <summary>在道路根下直接挂 MeshInstance3D（与旧版 CreateMeshInstance 命名一致）+ 碰撞体兄弟节点。</summary>
+    static void AddSurfaceWithCollision(Node3D root, string name, MeshAccumulator acc, string? matPath, uint collisionLayer) {
         var mesh = acc.BuildArrayMesh();
-        var root = new Node3D { Name = name };
-        var meshInstance = new MeshInstance3D { Name = name + "_mesh", Mesh = mesh };
+        var meshInstance = new MeshInstance3D { Name = name, Mesh = mesh };
         ApplyMaterial(meshInstance, matPath);
         root.AddChild(meshInstance);
         root.AddChild(RoadCollisionBuilder.CreateStaticBody(mesh, collisionLayer, name + "_col"));
-        return root;
     }
 
     static void ApplyMaterial(MeshInstance3D meshInstance, string? matPath) {
@@ -455,7 +475,7 @@ public static class RoadMeshGenerator {
         };
     }
 
-    /// <summary>横跨型条带（单向路面、中央隔离带、人行道）：prev(a,b) → cur(c,d)。</summary>
+    /// <summary>横跨型条带（单向路面、中央隔离带）：prev(a,b) → cur(c,d)。</summary>
     static void ConnectRoadStrip(MeshAccumulator acc, int index) {
         int cur = index * 2;
         int prev = cur - 2;
@@ -476,6 +496,8 @@ public static class RoadMeshGenerator {
         acc.AddTriangle(cur + 1, prev + 1, prev);
     }
 
+    static void ConnectCenterStrip(MeshAccumulator acc, int index) => ConnectRoadStrip(acc, index);
+
     static void ConnectKerbStrip(MeshAccumulator acc, int index) {
         int i8 = index * 8;
         acc.AddTriangle(i8, i8 - 8, i8 - 7);
@@ -491,8 +513,6 @@ public static class RoadMeshGenerator {
         acc.AddTriangle(i8 + 7, i8 - 1, i8 - 2);
         acc.AddTriangle(i8 + 7, i8 - 2, i8 + 6);
     }
-
-    static void ConnectCenterStrip(MeshAccumulator acc, int index) => ConnectRoadStrip(acc, index);
 
     static void ConnectLeftLane(MeshAccumulator acc, int index) {
         int cur = index * 4;
