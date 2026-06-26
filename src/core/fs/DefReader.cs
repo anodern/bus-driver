@@ -18,7 +18,6 @@ namespace BusDriver.Core.fs {
             var encoding = DetectEncoding(stream);
             stream.Position = 0;
             using var sr = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: false);
-            System.Diagnostics.Debug.WriteLine(normalized + "|" + encoding);
             keys = new Dictionary<string, string>();
             while (!sr.EndOfStream) {
                 var temp = sr.ReadLine();
