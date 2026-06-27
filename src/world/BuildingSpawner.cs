@@ -141,9 +141,9 @@ public static class BuildingSpawner {
                     break;
                 }
 
-                AppendBuildingSegment(visualAcc, templates.LegacyVisual, curveSamples, currentDistance, endDistance, flipX);
+                AppendRigidBuildingSegment(visualAcc, templates.LegacyVisual, curveSamples, currentDistance, endDistance, flipX);
                 if (templates.LegacyCollider != null) {
-                    AppendBuildingSegment(collAcc, templates.LegacyCollider, curveSamples, currentDistance, endDistance, flipX);
+                    AppendRigidBuildingSegment(collAcc, templates.LegacyCollider, curveSamples, currentDistance, endDistance, flipX);
                 }
                 matPath ??= templates.LegacyVisual.MatPath;
                 added = true;
@@ -726,6 +726,46 @@ public static class BuildingSpawner {
             var axisX = flipX ? -curveRight : curveRight;
 
             var localVert = new Vector3(templateVert.x, -templateVert.y, 0f);
+            var worldVert = axisX * localVert.X + curveUp * localVert.Y + curveFwd * localVert.Z + sample.Position;
+            acc.Add(worldVert);
+            acc.AddUv(new Vector2(template.Uvs[j].x, -template.Uvs[j].y));
+        }
+
+        for (int j = 0; j < template.Triangles.Length; j += 3) {
+            int v0 = template.Triangles[j] + vertBase;
+            int v1 = template.Triangles[j + 1] + vertBase;
+            int v2 = template.Triangles[j + 2] + vertBase;
+            if (flipX) {
+                AddTriangleCw(acc, v0, v2, v1);
+            } else {
+                AddTriangleCw(acc, v0, v1, v2);
+            }
+        }
+    }
+
+    static void AppendRigidBuildingSegment(
+        MeshAccumulator acc,
+        BuildingMeshTemplate template,
+        List<SegmentSample> curveSamples,
+        float startDistance,
+        float endDistance,
+        bool flipX) {
+        float templateLength = template.LengthZ;
+        float targetLength = Mathf.Max(endDistance - startDistance, 0f);
+        float scaleZ = templateLength > 1e-5f ? targetLength / templateLength : 1f;
+        var sample = SampleAtDistance(curveSamples, startDistance);
+        var curveFwd = sample.Forward.LengthSquared() > 1e-8f ? sample.Forward.Normalized() : Vector3.Forward;
+        var curveRight = ComputeRight(curveFwd);
+        var curveUp = curveFwd.Cross(curveRight);
+        var axisX = flipX ? -curveRight : curveRight;
+        int vertBase = acc.VertexCount;
+
+        for (int j = 0; j < template.Vertices.Length; j++) {
+            var templateVert = template.Vertices[j];
+            var localVert = new Vector3(
+                templateVert.x,
+                -templateVert.y,
+                (templateVert.z - template.MinZ) * scaleZ);
             var worldVert = axisX * localVert.X + curveUp * localVert.Y + curveFwd * localVert.Z + sample.Position;
             acc.Add(worldVert);
             acc.AddUv(new Vector2(template.Uvs[j].x, -template.Uvs[j].y));
