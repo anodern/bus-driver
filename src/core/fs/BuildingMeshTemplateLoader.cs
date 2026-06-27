@@ -36,6 +36,38 @@ public sealed class BuildingModelTemplates {
 }
 
 public static class BuildingMeshTemplateLoader {
+    public static bool TryLoadComposite(
+        string pmdPath,
+        int lookIndex,
+        int baseIndex,
+        int topIndex,
+        int accIndex,
+        bool includeAcc,
+        out BuildingModelTemplates templates) {
+        templates = new BuildingModelTemplates();
+        if (!GamePaths.Vfs.Exists(GamePaths.NormalizeRelativePath(pmdPath))) {
+            return false;
+        }
+
+        var groupNames = new List<string> {
+            "base" + baseIndex,
+            "top" + topIndex,
+        };
+        if (includeAcc) {
+            groupNames.Add("acc" + accIndex);
+        }
+
+        if (!TryExtractNamedGroups(pmdPath, lookIndex, groupNames, out var compositeVisual)) {
+            return false;
+        }
+
+        templates.LegacyVisual = compositeVisual;
+        if (TryExtractLegacy(pmdPath, lookIndex, colliderOnly: true, out var legacyCollider)) {
+            templates.LegacyCollider = legacyCollider;
+        }
+        return true;
+    }
+
     public static bool TryLoad(string pmdPath, int lookIndex, out BuildingModelTemplates templates) {
         templates = new BuildingModelTemplates();
         if (!GamePaths.Vfs.Exists(GamePaths.NormalizeRelativePath(pmdPath))) {
@@ -81,6 +113,55 @@ public static class BuildingMeshTemplateLoader {
             templates.LegacyCollider = legacyCollider;
         }
         return true;
+    }
+
+    static bool TryExtractNamedGroups(
+        string pmdPath,
+        int lookIndex,
+        IReadOnlyList<string> groupNames,
+        out BuildingMeshTemplate template) {
+        template = new BuildingMeshTemplate();
+        if (!GamePaths.Vfs.Exists(GamePaths.NormalizeRelativePath(pmdPath))) {
+            return false;
+        }
+
+        var pmd = Cache.LoadPmd(pmdPath);
+        var pmg = pmd.pmgFile;
+        var vertices = new List<Vec3>();
+        var uvs = new List<Vec2>();
+        var triangles = new List<int>();
+        string? matPath = null;
+
+        for (int groupIndex = 0; groupIndex < pmg.groupCount; groupIndex++) {
+            var group = pmg.groups[groupIndex];
+            if (PmgColliderGroups.IsColliderGroup(group.name.Text)) {
+                continue;
+            }
+            if (!ContainsGroupName(groupNames, group.name.Text)) {
+                continue;
+            }
+            if (group.meshCount <= 0) {
+                continue;
+            }
+
+            AppendGroupMeshes(pmd, pmdPath, lookIndex, pmg, group, colliderOnly: false, vertices, uvs, triangles, ref matPath);
+        }
+
+        if (vertices.Count == 0 || triangles.Count == 0) {
+            return false;
+        }
+
+        template = BuildTemplate(vertices, uvs, triangles, matPath);
+        return true;
+    }
+
+    static bool ContainsGroupName(IReadOnlyList<string> groupNames, string groupName) {
+        for (int i = 0; i < groupNames.Count; i++) {
+            if (string.Equals(groupNames[i], groupName, StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static bool TryExtractGroup(

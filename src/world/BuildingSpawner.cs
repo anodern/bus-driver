@@ -58,7 +58,7 @@ public static class BuildingSpawner {
             var (segmentBuilding, rangeStart, rangeEnd) = originRanges[i];
             bool includeStart = i == 0;
             bool includeEnd = i == originRanges.Count - 1;
-            bool flipX = !GameFlags.GetFlag(segmentBuilding.flag, 1u);
+            bool flipX = ShouldFlipBuildingX(mbd, segmentBuilding);
 
             if (!AppendBuildingForOriginRange(
                     visualAcc, collAcc, segmentBuilding, curveSamples,
@@ -114,9 +114,19 @@ public static class BuildingSpawner {
             float currentDistance = rangeStart;
             while (currentDistance <= rangeEnd + 0.01f) {
                 var modelData = building.models[styleIndex % building.models.Length];
+                bool useFirstBuilding = includeStart
+                    && styleIndex == 0
+                    && building.firstBuilding != 0xFFFFFFFF
+                    && building.firstBuilding <= byte.MaxValue;
+                byte modelNum = useFirstBuilding ? (byte)building.firstBuilding : modelData.modelNum;
+                int materialLook = useFirstBuilding && building.fbLook != 0xFFFFFFFF
+                    ? (int)building.fbLook
+                    : 0;
                 styleIndex++;
-                int selectedLook = SelectLook(modelData);
-                var templates = GetOrLoadTemplates(modelData.modelNum, selectedLook);
+
+                bool includeAcc = !GameFlags.GetFlag(building.flag, 1u);
+                var templates = GetOrLoadCompositeTemplates(modelNum, materialLook, modelData, includeAcc)
+                    ?? GetOrLoadTemplates(modelNum, materialLook);
                 if (templates?.LegacyVisual == null) {
                     currentDistance += FallbackSpacing;
                     continue;
@@ -513,6 +523,36 @@ public static class BuildingSpawner {
         return GameFlags.GetFlag(left.flag, 1u) == GameFlags.GetFlag(right.flag, 1u);
     }
 
+    static bool ShouldFlipBuildingX(MbdFile mbd, MbdFile.Building building) {
+        if (building.index0 >= mbd.nodes.Length
+            || building.index1 >= mbd.nodes.Length
+            || building.index2 >= mbd.nodes.Length) {
+            return false;
+        }
+
+        var p0 = FsVec.ToGodot(mbd.nodes[building.index0].position);
+        var p1 = FsVec.ToGodot(mbd.nodes[building.index1].position);
+        var p2 = FsVec.ToGodot(mbd.nodes[building.index2].position);
+        var forward = p1 - p0;
+        forward.Y = 0f;
+        if (forward.LengthSquared() < 1e-8f) {
+            forward = FsVec.ToGodot(mbd.nodes[building.index0].direction);
+            forward.Y = 0f;
+        }
+        if (forward.LengthSquared() < 1e-8f) {
+            return false;
+        }
+
+        var right = ComputeRight(forward.Normalized());
+        var side = p2 - p0;
+        side.Y = 0f;
+        if (side.LengthSquared() < 1e-8f) {
+            return false;
+        }
+
+        return side.Dot(right) < 0f;
+    }
+
     static uint? FindPreviousBuildingInChain(MbdFile mbd, uint originIndex, MbdFile.Building building) {
         if (originIndex == 0) {
             return null;
@@ -740,6 +780,39 @@ public static class BuildingSpawner {
             return modelData.accLook;
         }
         return 0;
+    }
+
+    static BuildingModelTemplates? GetOrLoadCompositeTemplates(
+        byte modelNum,
+        int materialLook,
+        MbdFile.Building.ModelData modelData,
+        bool includeAcc) {
+        var entry = BuildingDefLoader.GetModel(modelNum);
+        if (entry == null) {
+            return null;
+        }
+
+        int lookIndex = materialLook != 0 ? materialLook : entry.LookIndex;
+        string normalized = GamePaths.NormalizeRelativePath(entry.PmdPath);
+        string cacheKey = $"{normalized}|{lookIndex}|base{modelData.baseLook}|top{modelData.topLook}|acc{modelData.accLook}|includeAcc{includeAcc}";
+
+        if (BuildingSpawnerCache.TryGetTemplates(cacheKey, out var cached)) {
+            return cached;
+        }
+
+        if (!BuildingMeshTemplateLoader.TryLoadComposite(
+                entry.PmdPath,
+                lookIndex,
+                modelData.baseLook,
+                modelData.topLook,
+                modelData.accLook,
+                includeAcc: includeAcc,
+                out var templates)) {
+            return null;
+        }
+
+        BuildingSpawnerCache.StoreTemplates(cacheKey, templates);
+        return templates;
     }
 
     static BuildingModelTemplates? GetOrLoadTemplates(byte modelNum, int lookNum) {
