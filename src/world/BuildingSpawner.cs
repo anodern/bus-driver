@@ -12,6 +12,7 @@ public static class BuildingSpawner {
     const float MaxSpacing = 18f;
     const float FallbackSpacing = 8f;
     const float MinCenterFillRatio = 0.95f;
+    const float MinLegacyTailFillRatio = 0.35f;
     const int CurveProbeSamples = 96;
 
     static readonly HashSet<string> FailedPaths = new();
@@ -112,7 +113,7 @@ public static class BuildingSpawner {
         } else {
             int styleIndex = 0;
             float currentDistance = rangeStart;
-            while (currentDistance <= rangeEnd + 0.01f) {
+            while (currentDistance < rangeEnd - 1e-4f) {
                 var modelData = building.models[styleIndex % building.models.Length];
                 bool useFirstBuilding = includeStart
                     && styleIndex == 0
@@ -134,16 +135,18 @@ public static class BuildingSpawner {
 
                 float spacing = GetSpacingForModel(templates.LegacyVisual, building.length);
                 float endDistance = Mathf.Min(currentDistance + spacing, rangeEnd);
+                float pieceLength = endDistance - currentDistance;
+                if (pieceLength <= MinSpacing
+                    || (added && pieceLength < spacing * MinLegacyTailFillRatio)) {
+                    break;
+                }
+
                 AppendBuildingSegment(visualAcc, templates.LegacyVisual, curveSamples, currentDistance, endDistance, flipX);
                 if (templates.LegacyCollider != null) {
                     AppendBuildingSegment(collAcc, templates.LegacyCollider, curveSamples, currentDistance, endDistance, flipX);
                 }
                 matPath ??= templates.LegacyVisual.MatPath;
                 added = true;
-
-                if (endDistance <= currentDistance + 1e-4f) {
-                    break;
-                }
                 currentDistance = endDistance;
             }
         }

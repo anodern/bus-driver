@@ -39,14 +39,14 @@ public static class MatMaterialFactory {
         material.SetShaderParameter("alpha_scissor", 0.5f);
 
         if (mat.tobjs.Length > 0 && mat.tobjs[0].ImageData != null) {
-            var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData);
+            var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData, mat.tobjs[0].tobjPath);
             if (tex != null) {
                 material.SetShaderParameter("albedo_texture", tex);
             }
         }
 
         if (mat.tobjs.Length > 1 && mat.tobjs[1].ImageData != null) {
-            var normal = DdsTextureFactory.CreateTexture(mat.tobjs[1].ImageData);
+            var normal = DdsTextureFactory.CreateTexture(mat.tobjs[1].ImageData, mat.tobjs[1].tobjPath);
             if (normal != null) {
                 material.SetShaderParameter("normal_texture", normal);
             }
@@ -61,7 +61,7 @@ public static class MatMaterialFactory {
 
     static void ApplyAlbedo(StandardMaterial3D material, MatFile mat) {
         if (mat.tobjs.Length > 0 && mat.tobjs[0].ImageData != null) {
-            var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData);
+            var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData, mat.tobjs[0].tobjPath);
             if (tex != null) {
                 material.AlbedoTexture = tex;
             }

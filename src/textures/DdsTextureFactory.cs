@@ -4,7 +4,7 @@ using Godot;
 namespace BusDriver;
 
 public static class DdsTextureFactory {
-    public static ImageTexture? CreateTexture(DdsImageData? data) {
+    public static ImageTexture? CreateTexture(DdsImageData? data, string? resourceName = null) {
         if (data == null || data.Data.Length == 0) {
             return null;
         }
@@ -22,6 +22,10 @@ public static class DdsTextureFactory {
             return null;
         }
 
-        return ImageTexture.CreateFromImage(image);
+        var texture = ImageTexture.CreateFromImage(image);
+        if (resourceName != null) {
+            texture.ResourceName = resourceName;
+        }
+        return texture;
     }
 }
