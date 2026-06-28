@@ -14,20 +14,31 @@ size = Vector3(40, 0.1, 40)
 [sub_resource type="BoxMesh" id="BoxMesh_mo1ya"]
 size = Vector3(0.949, 0.984, 1.064)
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1h37v"]
+[sub_resource type="PhysicalSkyMaterial" id="PhysicalSkyMaterial_uwhlk"]
+ground_color = Color(0.38109186, 0.3491902, 0.3133042, 1)
 
 [sub_resource type="Sky" id="Sky_1h37v"]
-sky_material = SubResource("ProceduralSkyMaterial_1h37v")
+sky_material = SubResource("PhysicalSkyMaterial_uwhlk")
+radiance_size = 4
 
 [sub_resource type="Environment" id="Environment_hq075"]
 background_mode = 2
 sky = SubResource("Sky_1h37v")
+ambient_light_source = 3
 ambient_light_color = Color(0.50271857, 0.50271857, 0.5027185, 1)
+ambient_light_energy = 0.2
+tonemap_mode = 3
+tonemap_white = 1.5
 ssr_enabled = true
 ssao_enabled = true
 sdfgi_enabled = true
+sdfgi_bounce_feedback = 0.7
+sdfgi_cascades = 5
+sdfgi_min_cell_size = 0.25
+sdfgi_normal_bias = 0.5
 glow_enabled = true
 adjustment_enabled = true
+adjustment_brightness = 1.15
 
 [sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_uwhlk"]
 
@@ -56,7 +67,11 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4620309, 1.1729808, 10.421
 script = ExtResource("3_uwhlk")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1847688199]
-transform = Transform3D(0.6841017, 0.714043, -0.14882028, 0, 0.20403484, 0.9789636, 0.7293867, -0.6697107, 0.13958056, -10.148474, 8.715998, 8.228069)
+transform = Transform3D(0.56898236, 0.48060656, -0.66729075, 0.3798084, 0.56613183, 0.73160136, 0.72938675, -0.66971076, 0.13958055, -8.687096, 7.180152, 9.047883)
+light_color = Color(1, 0.98669523, 0.9639762, 1)
+light_energy = 1.4
+light_angular_distance = 0.6
+shadow_enabled = true
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=487226163]
 environment = SubResource("Environment_hq075")
@@ -66,8 +81,6 @@ compositor = SubResource("Compositor_vbiv0")
 [node name="Mbd" type="Node3D" parent="." unique_id=793536873]
 script = ExtResource("3_hq075")
 MapRootPath = NodePath("../MapRoot")
-SpawnAllOnStart = false
-SpawnBuildings = true
 
 [node name="Control2" type="Control" parent="." unique_id=534453067]
 layout_mode = 3

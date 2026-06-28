@@ -8,6 +8,11 @@ public static class MatMaterialFactory {
     static Shader? _worldUnlitShader;
 
     public static Material Create(MatFile mat) {
+        // Decal overlays need the custom depth-bias shader regardless of graphics profile.
+        if (IsDecalOverlay(mat.shader)) {
+            return CreateModern(mat);
+        }
+
         return GraphicsSettings.Profile == GraphicsProfile.Modern
             ? CreateModern(mat)
             : CreateClassic(mat);
@@ -79,6 +84,11 @@ public static class MatMaterialFactory {
             material.SetShaderParameter("alpha_scissor", 0.5f);
         }
 
+        if (IsDecalOverlay(mat.shader)) {
+            material.SetShaderParameter("use_depth_bias", true);
+            material.SetShaderParameter("depth_bias", 0.002f);
+        }
+
         // PBR-specific parameters (only set on PBR shader)
         if (shaderClass != MatShaderClass.Unlit) {
             bool hasSpecular = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
@@ -114,6 +124,10 @@ public static class MatMaterialFactory {
         if (mat.diffuse is { Length: >= 3 }) {
             material.AlbedoColor = new Color(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2]);
         }
+    }
+
+    static bool IsDecalOverlay(string shaderName) {
+        return shaderName.Contains("decal");
     }
 
     static bool UsesAlphaSmoothness(MatFile mat, MatShaderClass shaderClass) {
