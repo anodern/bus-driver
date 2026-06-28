@@ -2,7 +2,7 @@
 
 > 个人学习项目 · 计划 GPL 开源  
 > 技术栈：Godot 4.6 + C# + Jolt Physics  
-> 更新日期：2026-06-22
+> 更新日期：2026-06-28
 
 ---
 
@@ -51,16 +51,27 @@
 
 ## 2. 现状评估
 
+> **M0 已达成**（VFS + smoke）；**M1 大部分完成**（全图可视 + 道路碰撞 + 分块加载）；**M2 技术就绪**（`MapDriveTest` 可在真实路面驾驶 SII 车辆），对等验收尚未勾选。详见各专题文档。
+
 ### 2.1 已实现
 
 | 模块 | 路径 | 状态 |
 |------|------|------|
+| VFS 挂载（目录 / ZIP `.scs` / mod 覆盖） | `src/core/vfs/`、`GamePaths` | 完整（见 `vfs.md`） |
+| Headless / Godot 烟雾测试 | `FsSmokeRunner`、`FsSmokeTest` | 完整 |
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 完整 |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
-| 道路/路肩/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 可用 |
-| 地图 Model 实例化 | `src/loaders/MbdModelSpawner.cs` | 可用 |
+| 分块流式加载 + 12 种 Origin Handler | `src/world/WorldChunkManager.cs` | 完整（见 `world-pipeline.md`） |
+| 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
+| 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
+| 道路物理碰撞 | `RoadCollisionBuilder` | 完整（road / terrain 层） |
+| 地图 Model / Prefab 实例化 | `MbdModelSpawner`、`PrefabSpawner` | 完整 |
+| Building 沿边生成 | `BuildingSpawner`、`building.def` | 可用（见 `building-generation.md`） |
+| BusStop 触发区 | `BusStopZone`、`BusStopOriginHandler` | 可用 |
+| 材质 Modern PBR | `MatMaterialFactory`、`shaders/world_pbr.gdshader` | 可用 |
 | 自定义车辆物理 + SII 桥接 | `src/vehicle/` | 成熟（见 `vehicle-physics.md`） |
+| SII 整车加载（PMG 视觉 + PMC 碰撞） | `VehicleLoader` | 可用 |
 | 多视角相机 + SII 视角 | `src/vehicle/camera/` | 可用 |
 | PDD 数据解析 | `src/core/fs/PddFile.cs` | 仅解析，未生成几何 |
 
@@ -68,25 +79,30 @@
 
 | 项 | 现状 | 阻塞 |
 |----|------|------|
-| MBD 场景构建 | 仅 `Road` + `Model`；`MaxOrigins=300` | 全图加载、其他 Origin 类型 |
-| Prefab/PDD | 空节点占位 | Unity 旧工程 PDD 逻辑待移植 |
-| 材质 | `StandardMaterial3D` 简化分支 | PBR shader 管线 |
-| 道路碰撞 | 仅视觉 Mesh | 车辆穿模风险 |
-| AnimatedModel | `NotImplementedException` | Mover/动画物体 |
+| Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD | PDD 程序化路口网格未移植 |
+| Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
+| AnimatedModel | 静态 Model 回退 | 动画播放未实现 |
+| Mover | 调试 `Path3D` 占位 | 运行时运动未实现 |
+| City / QuestPoint / NoWeather | 写入 `WorldRegistry` | 无几何，供后续任务/UI |
+| CutPlane | 调试可视化 | 实际裁剪未实现 |
+| 材质 Classic 模式 | `StandardMaterial3D` 分支已有 | 无 Options UI 切换；ORM 未完整 |
+| 昼夜 / 天空 | 固定 `OutdoorSceneLighting` | `Mission.sun_idx` / `sky_idx` 未驱动 |
 | UI | SII Unit 已解析 | Godot 渲染器未建 |
 | 任务 | `Mission` 数据已解析 | 控制器未实现 |
+| 地图性能 | 分块异步加载可用 | 无 mesh LOD / 静态合并 |
 
 ### 2.3 未实现
 
-- VFS / `base.scs` / 模组挂载
+- HashFS `.scs`（需 `scs_extractor` 解压至 `base/`，见 `vfs.md`）
+- PDD 程序化 Prefab 网格（`PrefabMeshBuilder`）
 - 任务状态机（`bus_lane_mission_ctrl` / `prison_mission_ctrl`）
 - 站点/乘客/评分
 - AI 交通
 - 音频系统
-- 建筑/BusStop/Mover/City 运行时
-- 昼夜/天气
-- 地图流式加载与 LOD
-- 输入设备抽象层（方向盘等）
+- 输入设备抽象层（`IVehicleInputSource`、方向盘等）
+- 车门 / 灯光 / 雨刷 / 后视镜
+- `src/game/`、`src/ui/` 玩法与界面层
+- GPL LICENSE、`THIRD_PARTY.md`、发布打包
 
 ### 2.4 可移植资产（Unity 旧工程）
 
@@ -149,8 +165,9 @@ docs/
 ├── roadmap.md           # 本文档
 ├── parity-checklist.md  # 对等验收清单
 ├── vehicle-physics.md
-├── vfs.md               # Phase 0 后补充
-└── world-pipeline.md    # Phase 1 后补充
+├── vfs.md               # Phase 0（已完成）
+├── world-pipeline.md    # Phase 1（进行中）
+└── building-generation.md
 ```
 
 ### 3.3 渲染与画质策略
@@ -201,88 +218,92 @@ public interface IVehicleInputSource {
 
 ## 5. 分阶段路线图
 
-### Phase 0：基础设施与 VFS（约 3–4 周）
+### Phase 0：基础设施与 VFS（约 3–4 周）— **已完成**
 
 **目标**：M0——零配置加载 `base/`，为 `base.scs` 和模组铺路。
 
-| # | 任务 | 交付物 | 优先级 |
-|---|------|--------|--------|
-| 0.1 | `IVirtualFileSystem` 接口 | `src/core/vfs/` | P0 |
-| 0.2 | `DirectoryFs` 实现 | 包装现有 `GamePaths` 行为 | P0 |
-| 0.3 | `CompositeFs` 多层挂载 | mod 覆盖 base | P0 |
-| 0.4 | `ScsArchiveFs` 骨架 | 读取 `base.scs`（可先支持无压缩目录型 scs） | P1 |
-| 0.5 | 改造所有资源入口 | `SiiNunit`, `MbdFile`, `Cache`, `DefReader` 走 VFS | P0 |
-| 0.6 | 自动发现 | 游戏目录 `base/` 或 `base.scs`；`mods/*.scs` | P0 |
-| 0.7 | 恢复 headless smoke | `dotnet run` 验证 prefab.def + MBD 头 | P1 |
-| 0.8 | 清理遗留 | 移除断引用场景/GDScript 原型 | P2 |
-| 0.9 | 文档 | `docs/vfs.md`、更新 `README.md` | P2 |
+| # | 任务 | 交付物 | 状态 |
+|---|------|--------|------|
+| 0.1 | `IVirtualFileSystem` 接口 | `src/core/vfs/` | ✅ |
+| 0.2 | `DirectoryFs` 实现 | 包装现有 `GamePaths` 行为 | ✅ |
+| 0.3 | `CompositeFs` 多层挂载 | mod 覆盖 base | ✅ |
+| 0.4 | `ScsArchiveFs` 骨架 | ZIP `.scs`；HashFS 留 Phase 5 | ✅ ZIP / ⏳ HashFS |
+| 0.5 | 改造所有资源入口 | `SiiNunit`, `MbdFile`, `Cache`, `DefReader` 走 VFS | ✅ |
+| 0.6 | 自动发现 | 游戏目录 `base/` 或 `base.scs`；`mods/*.scs` | ✅ |
+| 0.7 | 恢复 headless smoke | `dotnet run` 验证 prefab.def + MBD | ✅ |
+| 0.8 | 清理遗留 | 移除断引用场景/GDScript 原型 | ⏳ 部分遗留场景仍在 |
+| 0.9 | 文档 | `docs/vfs.md`、更新 `README.md` | ✅ |
 
-**验收**：拷贝 `base/` 到可执行文件旁，不设 `BUS_DRIVER_BASE` 即可运行 `FsSmokeTest`。
+**验收**：拷贝 `base/` 到可执行文件旁，不设 `BUS_DRIVER_BASE` 即可运行 `FsSmokeTest` 或 `dotnet run --project tools/BusDriver.Smoke`。
 
 ---
 
-### Phase 1：世界管线完整性（约 10–14 周）
+### Phase 1：世界管线完整性（约 10–14 周）— **进行中（约 70%）**
 
 **目标**：M1——完整地图可视化 + 道路可承载车辆。
 
 #### 1.1 PDD / Prefab（Unity 移植）
 
-| # | 任务 | 说明 |
+| # | 任务 | 状态 |
 |---|------|------|
-| 1.1.1 | 从 Unity 工程提取 PDD 网格生成逻辑 | 移植至 `src/world/PrefabMeshBuilder.cs` |
-| 1.1.2 | `MbdSceneBuilder` 接入 Prefab | 替换空节点占位 |
-| 1.1.3 | 路口与道路条带衔接 | 与 `RoadMeshGenerator` 缝合无裂缝 |
+| 1.1.1 | 从 Unity 工程提取 PDD 网格生成逻辑 → `PrefabMeshBuilder` | ⏳ 未开始 |
+| 1.1.2 | `PrefabOriginHandler` 接入 PMD 实例化 | ✅ `PrefabSpawner` |
+| 1.1.3 | 路口与道路条带衔接 | ⏳ 可能有视觉缝隙 |
 
 #### 1.2 MBD Origin 全覆盖
 
-| Origin 类型 | 处理 |
-|-------------|------|
-| Road | 已有，补碰撞 |
-| Model | 已有 |
-| Prefab | 1.1 |
-| Building | `BuildingSpawner` |
-| BusStop | `BusStopZone` Marker + Area3D |
-| AnimatedModel | 实现读写 + 简单动画播放 |
-| Mover | 轨迹/关键帧驱动 |
-| CutPlane | 裁剪或调试可视化 |
-| City | 注册城市区域（任务/UI 用） |
-| QuestPoint / MissionModel | 任务标记点 |
+| Origin 类型 | 处理 | 状态 |
+|-------------|------|------|
+| Road | 贝塞尔网格 + 标线 + 碰撞 | ✅ |
+| Model | PMD 实例化 | ✅ |
+| Prefab | `prefab.def` PMD 放置 | ✅（非 PDD 程序化） |
+| Building | `BuildingSpawner` | ✅（需 `building.def`） |
+| BusStop | 模型 + `BusStopZone` Area3D | ✅ |
+| MissionModel | 当作 Model + 元数据 | ✅ |
+| AnimatedModel | 静态 Model 回退 | ⏳ 无动画 |
+| Mover | 调试 Path3D | ⏳ |
+| CutPlane | 调试半透明 box | ⏳ |
+| City / QuestPoint / NoWeather | `WorldRegistry` 注册 | ✅ 无几何 |
 
-同时：**移除默认 `MaxOrigins=300` 限制**，改为分块异步加载。
+`WorldChunkManager` 分块异步加载已替代 `MaxOrigins=300` 限制（`MbdSceneBuilder.MaxOrigins` 已废弃）。
 
 #### 1.3 道路与地形物理
 
-- 路面 `StaticBody3D` + 三角网格碰撞
-- 碰撞层命名：`road`, `terrain`, `vehicle`, `trigger`
-- 车辆 `AdaptiveGroundDetection` 默认命中 `road` 层
+| 项 | 状态 |
+|----|------|
+| 路面 `StaticBody3D` + `ConcavePolygonShape3D` | ✅ |
+| 碰撞层 `road` / `terrain` / `vehicle` / `trigger` | ✅ |
+| 车辆 `VehicleGroundMask`（road \| terrain） | ✅ |
+| 道路标线（无碰撞条带） | ✅ |
 
 #### 1.4 材质与 PBR 管线
 
-| # | 任务 |
-|---|------|
-| 1.4.1 | `MatMaterialFactory` 扩展：normal、ORM、alpha cutout |
-| 1.4.2 | Modern shader（`shaders/vehicle_world.gdshader`） |
-| 1.4.3 | Classic shader 分支（原版画风选项） |
-| 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 |
+| # | 任务 | 状态 |
+|---|------|------|
+| 1.4.1 | `MatMaterialFactory`：albedo + normal + alpha cutout | ✅ 部分 |
+| 1.4.2 | Modern shader（`shaders/world_pbr.gdshader`） | ✅ |
+| 1.4.3 | Classic 分支（`StandardMaterial3D`） | ✅ 无 UI 切换 |
+| 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 | ⏳ |
 
-**验收**：`bus1.mbd` 全量加载；`VehicleLoadTest` 在地图上行驶不坠落；Prefab 路口无明显断裂。
+**验收**：`bus1.mbd` 全量加载（`MapDriveTest` / `SpawnAllChunksOnReady`）；`MapDriveTest` 在地图上行驶不坠落；Prefab 路口无明显断裂 — **后两项待正式 parity 勾选**。
 
 ---
 
-### Phase 2：车辆、镜头与输入（约 6–8 周）
+### Phase 2：车辆、镜头与输入（约 6–8 周）— **物理层就绪，功能层未开始**
 
 **目标**：M2——真实巴士可驾，镜头与原版一致。
 
-| # | 任务 | 说明 |
+| # | 任务 | 状态 |
 |---|------|------|
-| 2.1 | `DriveableVehicleData` 字段全覆盖 | 对照 SII 逐项桥接 `VehiclePreset` |
-| 2.2 | 车门/灯光/雨刷 | PMG locator + 状态机 |
-| 2.3 | 后视镜 | Camera3D 或 Viewport 纹理 |
-| 2.4 | 镜头对等验证 | 各 `actor_*_camera` 与原版录像叠比 |
-| 2.5 | `IVehicleInputSource` | 键盘/手柄实现 |
-| 2.6 | `WheelInput` 预留 | 接口 + 配置项占位，无需首发硬件验证 |
-| 2.7 | 操控曲线 | 转向/油门非线性、死区（`enhanced` 配置） |
-| 2.8 | 仪表盘 | 简化 Godot 仪表或绑定 SII HUD 数据 |
+| 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ `VehiclePhysicsBridge` 部分桥接 |
+| 2.2 | 车门/灯光/雨刷 | ⏳ |
+| 2.3 | 后视镜 | ⏳ |
+| 2.4 | 镜头对等验证 | ⏳ `VehicleMultiViewCamera` 可用，未叠比 |
+| 2.5 | `IVehicleInputSource` | ⏳ 仍用 `ReadPlayerInput` |
+| 2.6 | `WheelInput` 预留 | ⏳ |
+| 2.7 | 操控曲线 | ⏳ |
+| 2.8 | 仪表盘 | ⏳ |
+| — | 自定义物理 + `VehicleLoader` + 地图驾驶 | ✅ `MapDriveTest`、`VehicleLoadTest` |
 
 **验收**：3 款车型驾驶手感主观一致；7 种相机视角与原版位置偏差 < 5cm（或 FOV 一致）。
 
@@ -446,6 +467,9 @@ P3（发布形态）
 | 文档 | 说明 |
 |------|------|
 | [parity-checklist.md](./parity-checklist.md) | 里程碑验收勾选清单 |
+| [vfs.md](./vfs.md) | VFS 挂载与 `.scs` 支持 |
+| [world-pipeline.md](./world-pipeline.md) | 地图分块加载与 Origin Handler |
+| [building-generation.md](./building-generation.md) | Building 生成逆向笔记 |
 | [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
 | [../README.md](../README.md) | 项目安装与快速开始 |
 
@@ -456,3 +480,4 @@ P3（发布形态）
 | 日期 | 变更 |
 |------|------|
 | 2026-06-22 | 初版：基于项目现状与需求补充信息编写 |
+| 2026-06-28 | §2 现状评估与 Phase 0–2 进度同步代码（VFS、分块加载、道路碰撞、Building、PBR、VehicleLoader） |

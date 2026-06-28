@@ -191,9 +191,20 @@ VehicleSpawnHelper.PlaceAtRest(tractor);  // 强烈建议：贴地静止生成
 在编辑器中创建 `VehiclePreset` Resource，赋给 `VehicleController.Preset`。  
 `AutoBuild = true` 时根据 `Axles` 自动生成轮与箱体碰撞体。
 
-### 6.4 从 SII 加载
+### 6.4 从 SII 加载整车
 
-在场景中添加 `VehiclePhysicsBridge`：
+推荐入口 `VehicleLoader.LoadFromSii`（PMG 视觉网格 + PMC 碰撞 + `VehiclePreset` 桥接）：
+
+```csharp
+var vehicle = VehicleLoader.LoadFromSii(
+    "/vehicle/bus/bus1.sii",
+    parent,
+    groundY: 0f,
+    readPlayerInput: true);
+VehicleSpawnHelper.PlaceAtRest(vehicle);
+```
+
+或在场景中添加 `VehiclePhysicsBridge`（`SpawnVehicle = true` 时内部调用 `VehicleLoader`）：
 
 | Export | 说明 |
 |--------|------|
@@ -242,6 +253,8 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 |------|------|------|
 | `scenes/dev/WheelPhysicsTest.tscn` | `WheelPhysicsTestScene` | 单节 6×4 + 地面/坡道/路缘 + HUD + 追逐相机 |
 | `scenes/dev/TractorTrailerTest.tscn` | `TractorTrailerTestScene` | 6×4 + 三轴半挂 + 自动挂接 |
+| `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 |
+| `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 |
 
 `VehicleTestWorld.BuildEnvironment(parent)` 创建：400×400 地面、坡道、路缘、若干凸起、定向光与天空。
 
@@ -322,7 +335,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 反作用扭矩 | `ApplyChassisTorque` | 仅接地；上限 2500 Nm/轮 |
 | 空中驱动 | `VehicleController` | `_groundedWheelCount == 0` 时 MotorTorque=0 |
 | 离合器 | `ClutchComponent` | 低速/正常行驶快速接合 |
-| 接地检测 | `AdaptiveGroundDetection` | 单球快路径 + 多采样 fallback |
+| 接地检测 | `AdaptiveGroundDetection` | 单球快路径 + 多采样 fallback；默认 mask = `WorldPhysicsLayers.VehicleGroundMask`（road \| terrain） |
 
 ---
 
@@ -370,10 +383,12 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 1. `VehicleController.cs` — 总控与生命周期  
 2. `WheelController.cs` — 单轮物理核心  
 3. `VehiclePresetFactory.cs` — 默认数值参考  
-4. `Powertrain.cs` — 驱动链  
-5. `TractorTrailerTestScene.cs` — 组合用法示例  
-6. `VehiclePhysicsBridge.cs` — SII 集成  
+4. `VehicleLoader.cs` — SII 整车加载（PMG + PMC + preset）  
+5. `Powertrain.cs` — 驱动链  
+6. `MapDriveTestScene.cs` — 真实地图驾驶示例  
+7. `TractorTrailerTestScene.cs` — 组合用法示例  
+8. `VehiclePhysicsBridge.cs` — SII 集成  
 
 ---
 
-*文档版本与代码同步至 2026-06；若 API 变更请优先以源码 XML 注释为准。*
+*文档版本与代码同步至 2026-06-28；若 API 变更请优先以源码 XML 注释为准。*

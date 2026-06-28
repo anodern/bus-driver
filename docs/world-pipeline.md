@@ -1,6 +1,6 @@
 # World Pipeline (Phase 1)
 
-Phase 1 delivers full `bus1.mbd` visualization with road collision and spatial chunk loading.
+Phase 1 delivers full `bus1.mbd` visualization with road collision, line markings, and spatial chunk loading. **Current status: ~70% complete** — see `roadmap.md` §2 for gaps (PDD prefabs, animation, LOD).
 
 ## Architecture
 
@@ -11,7 +11,17 @@ MbdFile
               └── IOriginHandler → Node3D / registry entry
 ```
 
-Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistry`.
+Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistry` (12 MBD origin types).
+
+## Road mesh and markings
+
+`RoadOriginHandler` delegates to `RoadMeshGenerator`:
+
+- Bezier strips for pavement, center divider, sidewalks, terrain shoulders, railings
+- `RoadDefLoader` (`src/core/fs/RoadDefLoader.cs`) reads `road.def` look data (lane count, center line, etc.)
+- `RoadLineUvMapper` tiles 10 cm line strips from `lines.dds` (8-column atlas); **line surfaces have no collision**
+- `RoadCollisionBuilder` adds `StaticBody3D` + `ConcavePolygonShape3D` for drivable surfaces
+- `RoadMeshProbe` (dev) validates sidewalk widths and line UV mapping in smoke tests
 
 ## Physics layers
 
@@ -76,7 +86,9 @@ Prefabs are **PMD meshes** from `prefab.def`, positioned using Unity-compatible 
 | Scene | Purpose |
 |-------|---------|
 | `scenes/dev/WorldLoadTest.tscn` | Free camera + chunk HUD |
-| `scenes/dev/MapDriveTest.tscn` | Full map + drivable vehicle |
+| `scenes/dev/MapDriveTest.tscn` | Full map + SII bus (`VehicleLoader`) on road collision |
+| `scenes/dev/VehicleLoadTest.tscn` | Flat test pad + SII vehicle |
+| `scenes/dev/FsSmokeTest.tscn` | VFS + MBD load smoke (buildings off by default) |
 | `scenes/MapTest.tscn` | Legacy `MbdSceneBuilder` wrapper |
 
 ## Headless smoke
@@ -85,12 +97,14 @@ Prefabs are **PMD meshes** from `prefab.def`, positioned using Unity-compatible 
 dotnet run --project tools/BusDriver.Smoke
 ```
 
-Prints MBD origin type distribution and prefab.def entry count.
+Prints MBD origin type distribution, `prefab.def` entry count, and `road.def` look verification (`city 2_no_lines`, `city 9_s4.5`, `hw 9_s4.5`).
 
 ## Known limits (Phase 1)
 
-- **Phase 1 默认关闭**：无 `building.def` 时不生成 Building（避免误用 `model.def` 索引导致海量无效加载）
-- Building 沿 `index0→index1` 单段贝塞尔重复，每段最多 16 个实例
-- AnimatedModel / Mover: no animation playback
+- **Buildings off by default in smoke**: no geometry when `building.def` is missing (avoids bad `model.def` indices)
+- Building: single Bezier segment `index0→index1`, max 16 instances per segment; see `building-generation.md`
+- AnimatedModel / Mover: no animation playback (static model or debug `Path3D`)
+- Prefab: PMD placement from `prefab.def` only — **no PDD procedural junction mesh**
 - Prefab–road junctions may have small visual gaps
 - No mesh LOD or static merging
+- Lighting: fixed `OutdoorSceneLighting` (not `Mission.sun_idx` / `sky_idx`)

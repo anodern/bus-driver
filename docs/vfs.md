@@ -1,6 +1,6 @@
 # Virtual File System (VFS)
 
-Phase 0 introduces a Godot-free virtual file system under `src/core/vfs/`. All game data reads go through `GamePaths.Vfs`.
+**Status: Phase 0 complete.** Godot-free virtual file system under `src/core/vfs/`. All game data reads go through `GamePaths.Vfs`.
 
 ## Mount order
 
@@ -60,7 +60,7 @@ dotnet run --project tools/BusDriver.Smoke -- "E:\path\to\base"
 
 **Godot:** run `scenes/dev/FsSmokeTest.tscn`. `GameBootstrap` autoload mounts VFS on startup.
 
-Expected output includes `FsSmokeRunner OK` or Godot prints `DefReader OK` / MBD load success.
+Expected output includes `FsSmokeRunner OK` or Godot prints `DefReader OK` / MBD load success / `RoadDef` look verification.
 
 ## Write path
 
