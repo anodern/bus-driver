@@ -13,6 +13,7 @@ public partial class FsSmokeTest : Node3D {
     [Export] public bool RunMbdLoad = true;
     [Export] public bool RunPmdLoad = false;
     [Export] public bool RunRoadMeshProbe = false;
+    [Export] public bool RunLineProbe = false;
 
     public override void _Ready() {
         RunSmokeTests();
@@ -70,6 +71,15 @@ public partial class FsSmokeTest : Node3D {
                 RoadMeshProbe.Run(mbd);
             } catch (Exception e) {
                 GD.PushError($"RoadMeshProbe failed: {e.Message}");
+            }
+        }
+
+        if (RunLineProbe) {
+            try {
+                var mbd = new MbdFile(MapPath);
+                RoadMeshProbe.RunLineProbe(mbd);
+            } catch (Exception e) {
+                GD.PushError($"RoadLineProbe failed: {e.Message}");
             }
         }
     }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.World;
@@ -45,6 +46,7 @@ public static class RoadMeshGenerator {
         float roadSize = look.roadSize;
         float roadOffset = look.roadOffset;
         bool hasCenter = hasRoad && roadOffset > 0.1f;
+        bool hasLines = hasRoad && RoadLineUvMapper.ShouldGenerateLines(look);
         // 护栏横向基准与 Unity 一致：roadOffset>0 即计入隔离带宽度，与是否绘制路面无关
         bool useCenterOffset = roadOffset > 0.1f;
         float totalWidth = (roadSize + roadOffset) * 2f;
@@ -83,6 +85,9 @@ public static class RoadMeshGenerator {
         var c2 = p1 - endDir * tangentLen;
 
         var meshRoad = hasRoad ? new MeshAccumulator() : null;
+        var meshLines = hasLines ? new MeshAccumulator() : null;
+        var lineStrips = hasLines ? RoadLineUvMapper.CollectStrips(look) : null;
+        int lineStripCount = lineStrips?.Count ?? 0;
         var meshCenter = hasCenter ? new MeshAccumulator() : null;
         var meshSide = hasSide ? new MeshAccumulator() : null;
         var meshSideL = hasSideL ? new MeshAccumulator() : null;
@@ -122,6 +127,7 @@ public static class RoadMeshGenerator {
 
             if (hasRoad) {
                 float vCoord = i * segmentLength * 0.25f;
+                float lineVCoord = i * segmentLength * RoadLineUvMapper.LineVCoordFactor;
 
                 if (hasCenter) {
                     float outerLane = roadOffset + roadSize + pavementExtra;
@@ -141,11 +147,19 @@ public static class RoadMeshGenerator {
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
+
+                    if (hasLines && lineStripCount > 0) {
+                        AppendLineSlice(meshLines!, thisPos, right, lineVCoord, lineStrips!, look);
+                    }
                 } else {
                     meshRoad!.Add(thisPos - outerHalf * right);
                     meshRoad.Add(thisPos + outerHalf * right);
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
+
+                    if (hasLines && lineStripCount > 0) {
+                        AppendLineSlice(meshLines!, thisPos, right, lineVCoord, lineStrips!, look);
+                    }
                 }
 
                 offsetL = -outerHalf * right;
@@ -240,6 +254,12 @@ public static class RoadMeshGenerator {
                     ConnectRoadStrip(meshRoad!, index);
                 }
 
+                if (hasLines && lineStripCount > 0) {
+                    for (int s = 0; s < lineStripCount; s++) {
+                        ConnectLineStrip(meshLines!, index, lineStripCount, s);
+                    }
+                }
+
                 if (hasSide) {
                     ConnectKerbStrip(meshSide!, index);
 
@@ -278,6 +298,10 @@ public static class RoadMeshGenerator {
         if (hasRoad && meshRoad is { VertexCount: >= 4, IndexCount: >= 6 }) {
             AddSurfaceWithCollision(root,
                 "road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum), WorldPhysicsLayers.Road);
+        }
+
+        if (hasLines && meshLines is { VertexCount: >= 4, IndexCount: >= 6 }) {
+            AddSurfaceOnly(root, "road_lines", meshLines, RoadDefLoader.GetLineMaterialPath());
         }
 
         if (hasCenter && meshCenter is { VertexCount: >= 4, IndexCount: >= 6 }) {
@@ -334,6 +358,31 @@ public static class RoadMeshGenerator {
 
     /// <summary>CityRoad 路牙在路面外侧水平延伸量（AppendKerbSlice 两段各 0.5m）。</summary>
     const float KerbHorizontalReach = 1.0f;
+
+    static void AppendLineSlice(
+        MeshAccumulator acc,
+        Vector3 thisPos,
+        Vector3 right,
+        float vCoord,
+        IReadOnlyList<RoadLineStrip> strips,
+        RoadLookData look) {
+        float halfW = RoadLineUvMapper.StripHalfWidth;
+        for (int s = 0; s < strips.Count; s++) {
+            var strip = strips[s];
+            float u = RoadLineUvMapper.GetAtlasU(strip.Kind, look);
+            float lateral = strip.LateralOffset;
+            acc.Add(thisPos + (lateral - halfW) * right);
+            acc.Add(thisPos + (lateral + halfW) * right);
+            acc.AddUv(new Vector2(u, vCoord));
+            acc.AddUv(new Vector2(u, vCoord));
+        }
+    }
+
+    static void ConnectLineStrip(MeshAccumulator acc, int index, int stripCount, int stripIndex) {
+        int cur = index * stripCount * 2 + stripIndex * 2;
+        int prev = cur - stripCount * 2;
+        AddQuadStrip(acc, prev, prev + 1, cur, cur + 1);
+    }
 
     static void AppendKerbSlice(
         MeshAccumulator acc,
@@ -450,6 +499,18 @@ public static class RoadMeshGenerator {
                 AddTriangleCw(acc, v0, v1, v2);
             }
         }
+    }
+
+    /// <summary>Decal overlay surface without collision (e.g. road line markings).</summary>
+    static void AddSurfaceOnly(Node3D root, string name, MeshAccumulator acc, string? matPath) {
+        var mesh = acc.BuildArrayMesh();
+        var meshInstance = new MeshInstance3D {
+            Name = name,
+            Mesh = mesh,
+            GIMode = GeometryInstance3D.GIModeEnum.Static,
+        };
+        ApplyMaterial(meshInstance, matPath);
+        root.AddChild(meshInstance);
     }
 
     /// <summary>在道路根下直接挂 MeshInstance3D（与旧版 CreateMeshInstance 命名一致）+ 碰撞体兄弟节点。</summary>

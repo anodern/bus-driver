@@ -8,13 +8,29 @@ public sealed class RoadLookData {
     public float roadOffset;
     public float textureLeft;
     public float textureRight;
+    public bool doubleWLine;
+    public int whiteStyle;
+    public int centerLine;
+    public bool useWhiteHalf;
+    public int laneCountLeft;
+    public int laneCountRight;
+    public bool oneWay;
     public string name = "";
+
+    public bool HasLineMarkings() {
+        return centerLine > 0
+            || whiteStyle > 0
+            || doubleWLine
+            || laneCountLeft > 1
+            || laneCountRight > 1;
+    }
 }
 
 public static class RoadDefLoader {
     static RoadLookData[] _looks = [];
     static string[][] _materialPairs = [];
     static string[] _sidewalkMaterials = [];
+    static string? _lineMaterialPath;
     static bool _loaded;
 
     public static void EnsureLoaded() {
@@ -24,6 +40,10 @@ public static class RoadDefLoader {
         _loaded = true;
 
         var def = new DefReader("/def/world/road.def");
+
+        if (def.keys.TryGetValue("acc_material0", out var accMat)) {
+            _lineMaterialPath = accMat.Trim('"').Trim();
+        }
 
         if (def.keys.TryGetValue("sidewalk_material_count", out var temp)) {
             int sidewalkCount = int.Parse(temp);
@@ -56,6 +76,13 @@ public static class RoadDefLoader {
                 roadOffset = float.Parse(parts[1].Trim()),
                 textureLeft = float.Parse(parts[2].Trim()),
                 textureRight = float.Parse(parts[3].Trim()),
+                doubleWLine = bool.Parse(parts[4].Trim()),
+                whiteStyle = int.Parse(parts[5].Trim()),
+                centerLine = int.Parse(parts[6].Trim()),
+                useWhiteHalf = bool.Parse(parts[7].Trim()),
+                laneCountLeft = int.Parse(parts[8].Trim()),
+                laneCountRight = int.Parse(parts[9].Trim()),
+                oneWay = bool.Parse(parts[10].Trim()),
                 name = parts[11].Trim(),
             };
         }
@@ -108,5 +135,15 @@ public static class RoadDefLoader {
         }
         var path = _sidewalkMaterials[sidewalk];
         return string.IsNullOrEmpty(path) ? null : path;
+    }
+
+    public static string? GetLineMaterialPath() {
+        EnsureLoaded();
+        return string.IsNullOrEmpty(_lineMaterialPath) ? null : _lineMaterialPath;
+    }
+
+    public static int GetLookCount() {
+        EnsureLoaded();
+        return _looks.Length;
     }
 }

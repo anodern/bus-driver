@@ -81,6 +81,13 @@ public static class FsSmokeRunner {
             global::System.Console.WriteLine(
                 $"City roads: {city} terrainOnly={cityTerrain} expectSidewalkL={sideL} expectSidewalkR={sideR} " +
                 $"width0BothFlagsL={width0BothFlags} thisOriginMismatch={originMismatch}");
+
+            RoadDefLoader.EnsureLoaded();
+            global::System.Console.WriteLine(
+                $"RoadDef: lineMaterial={RoadDefLoader.GetLineMaterialPath()} lookCount={RoadDefLoader.GetLookCount()}");
+            VerifyRoadLook(14, expectLines: false, "city 2_no_lines");
+            VerifyRoadLook(4, expectLines: true, "city 9_s4.5");
+            VerifyRoadLook(5, expectLines: true, "hw 9_s4.5");
         } catch (Exception e) {
             global::System.Console.Error.WriteLine($"MbdFile failed: {e.Message}");
             return 3;
@@ -88,5 +95,19 @@ public static class FsSmokeRunner {
 
         global::System.Console.WriteLine("FsSmokeRunner OK");
         return 0;
+    }
+
+    static void VerifyRoadLook(uint index, bool expectLines, string expectedName) {
+        var look = RoadDefLoader.GetLook(index);
+        if (look.name != expectedName) {
+            throw new InvalidOperationException($"road_look_data{index} name={look.name}, expected {expectedName}");
+        }
+        if (look.HasLineMarkings() != expectLines) {
+            throw new InvalidOperationException(
+                $"road_look_data{index} ({look.name}) HasLineMarkings={look.HasLineMarkings()}, expected {expectLines}");
+        }
+        global::System.Console.WriteLine(
+            $"  road_look_data{index} ({look.name}): lines={look.HasLineMarkings()} " +
+            $"lanes={look.laneCountLeft}/{look.laneCountRight} center={look.centerLine} doubleW={look.doubleWLine}");
     }
 }
