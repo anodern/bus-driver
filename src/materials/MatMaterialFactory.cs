@@ -5,6 +5,7 @@ namespace BusDriver;
 
 public static class MatMaterialFactory {
     static Shader? _worldPbrShader;
+    static Shader? _worldUnlitShader;
 
     public static Material Create(MatFile mat) {
         return GraphicsSettings.Profile == GraphicsProfile.Modern
@@ -13,31 +14,51 @@ public static class MatMaterialFactory {
     }
 
     public static StandardMaterial3D CreateClassic(MatFile mat) {
+        var shaderClass = MatShaderClassifier.Classify(mat.shader);
         var material = new StandardMaterial3D {
             ResourceName = mat.matPath,
             AlbedoColor = Colors.White,
-            Roughness = mat.shader.Contains("dif_spec") ? 0.5f : 0.9f,
         };
 
+        // Set roughness based on shader features
+        bool hasSpecular = mat.shader.Contains("dif_spec");
+        material.Roughness = hasSpecular ? 0.5f : 0.9f;
+
+        // Unlit materials: disable shading
+        if (shaderClass == MatShaderClass.Unlit) {
+            material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
+        }
+
+        // Alpha cutout
+        if (shaderClass == MatShaderClass.AlphaCutout) {
+            material.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+            material.AlphaScissorThreshold = 0.5f;
+        }
+
         ApplyAlbedo(material, mat);
-        ApplyAlpha(material, mat);
         ApplyDiffuseTint(material, mat);
         return material;
     }
 
     public static ShaderMaterial CreateModern(MatFile mat) {
-        _worldPbrShader ??= GD.Load<Shader>("res://shaders/world_pbr.gdshader");
-        var material = new ShaderMaterial {
+        var shaderClass = MatShaderClassifier.Classify(mat.shader);
+        Shader shader;
+        ShaderMaterial material;
+
+        if (shaderClass == MatShaderClass.Unlit) {
+            _worldUnlitShader ??= GD.Load<Shader>("res://shaders/world_unlit.gdshader");
+            shader = _worldUnlitShader;
+        } else {
+            _worldPbrShader ??= GD.Load<Shader>("res://shaders/world_pbr.gdshader");
+            shader = _worldPbrShader;
+        }
+
+        material = new ShaderMaterial {
             ResourceName = mat.matPath,
-            Shader = _worldPbrShader,
+            Shader = shader,
         };
 
-        material.SetShaderParameter("albedo_color", Colors.White);
-        material.SetShaderParameter("roughness", mat.shader.Contains("dif_spec") ? 0.45f : 0.85f);
-        material.SetShaderParameter("metallic", 0f);
-        material.SetShaderParameter("use_alpha_cutout", mat.shader.Contains("none_spec"));
-        material.SetShaderParameter("alpha_scissor", 0.5f);
-
+        // Apply texture
         if (mat.tobjs.Length > 0 && mat.tobjs[0].ImageData != null) {
             var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData, mat.tobjs[0].tobjPath);
             if (tex != null) {
@@ -45,15 +66,36 @@ public static class MatMaterialFactory {
             }
         }
 
-        if (mat.tobjs.Length > 1 && mat.tobjs[1].ImageData != null) {
-            var normal = DdsTextureFactory.CreateTexture(mat.tobjs[1].ImageData, mat.tobjs[1].tobjPath);
-            if (normal != null) {
-                material.SetShaderParameter("normal_texture", normal);
-            }
-        }
-
+        // Diffuse tint
         if (mat.diffuse is { Length: >= 3 }) {
             material.SetShaderParameter("albedo_color", new Color(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2]));
+        } else {
+            material.SetShaderParameter("albedo_color", Colors.White);
+        }
+
+        // Alpha cutout for both none_spec and all .a. variants
+        if (shaderClass == MatShaderClass.AlphaCutout) {
+            material.SetShaderParameter("use_alpha_cutout", true);
+            material.SetShaderParameter("alpha_scissor", 0.5f);
+        }
+
+        // PBR-specific parameters (only set on PBR shader)
+        if (shaderClass != MatShaderClass.Unlit) {
+            bool hasSpecular = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
+            material.SetShaderParameter("roughness", hasSpecular ? 0.45f : 0.85f);
+            material.SetShaderParameter("metallic", 0f);
+
+            if (UsesAlphaSmoothness(mat, shaderClass)) {
+                material.SetShaderParameter("use_alpha_smoothness", true);
+            }
+
+            // Normal map
+            if (mat.tobjs.Length > 1 && ShouldUseAsNormalMap(mat, 1) && mat.tobjs[1].ImageData != null) {
+                var normal = DdsTextureFactory.CreateTexture(mat.tobjs[1].ImageData, mat.tobjs[1].tobjPath);
+                if (normal != null) {
+                    material.SetShaderParameter("normal_texture", normal);
+                }
+            }
         }
 
         return material;
@@ -68,16 +110,37 @@ public static class MatMaterialFactory {
         }
     }
 
-    static void ApplyAlpha(StandardMaterial3D material, MatFile mat) {
-        if (mat.shader.Contains("none_spec")) {
-            material.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
-            material.AlphaScissorThreshold = 0.5f;
-        }
-    }
-
     static void ApplyDiffuseTint(StandardMaterial3D material, MatFile mat) {
         if (mat.diffuse is { Length: >= 3 }) {
             material.AlbedoColor = new Color(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2]);
         }
+    }
+
+    static bool UsesAlphaSmoothness(MatFile mat, MatShaderClass shaderClass) {
+        // Alpha smoothness is only for PBR materials with specular or env
+        if (shaderClass is MatShaderClass.AlphaCutout or MatShaderClass.Unlit) {
+            return false;
+        }
+
+        if (mat.tobjs.Length == 0 || mat.tobjs[0].ImageData == null) {
+            return false;
+        }
+
+        bool hasSpecularOrEnv = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
+        return hasSpecularOrEnv && mat.tobjs[0].ImageData.Format is DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5 or DdsPixelFormat.Rgba8;
+    }
+
+    static bool ShouldUseAsNormalMap(MatFile mat, int textureIndex) {
+        if (textureIndex < 0 || textureIndex >= mat.tobjs.Length) {
+            return false;
+        }
+
+        string path = (mat.texturePaths.Length > textureIndex ? mat.texturePaths[textureIndex] : mat.tobjs[textureIndex].tobjPath).ToLowerInvariant();
+        return mat.shader.Contains("nmap")
+            || mat.shader.Contains("normal")
+            || path.Contains("normal")
+            || path.Contains("nmap")
+            || path.EndsWith("_n.tobj")
+            || path.EndsWith("_n.dds");
     }
 }

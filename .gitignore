@@ -94,6 +94,7 @@ ehthumbs.db
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+sync.ffs_db
 
 # 压缩包与临时文件
 *.zip

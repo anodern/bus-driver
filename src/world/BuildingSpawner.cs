@@ -51,9 +51,8 @@ public static class BuildingSpawner {
             return null;
         }
 
-        var visualAcc = new MeshAccumulator();
+        var visualAccs = new BuildingVisualAccumulators();
         var collAcc = new MeshAccumulator();
-        string? matPath = null;
 
         for (int i = 0; i < originRanges.Count; i++) {
             var (segmentBuilding, rangeStart, rangeEnd) = originRanges[i];
@@ -62,13 +61,13 @@ public static class BuildingSpawner {
             bool flipX = ShouldFlipBuildingX(mbd, segmentBuilding);
 
             if (!AppendBuildingForOriginRange(
-                    visualAcc, collAcc, segmentBuilding, curveSamples,
-                    rangeStart, rangeEnd, flipX, includeStart, includeEnd, ref matPath)) {
+                    visualAccs, collAcc, segmentBuilding, curveSamples,
+                    rangeStart, rangeEnd, flipX, includeStart, includeEnd)) {
                 continue;
             }
         }
 
-        if (visualAcc.VertexCount < 3 || visualAcc.IndexCount < 3) {
+        if (visualAccs.VertexCount < 3 || visualAccs.IndexCount < 3) {
             return null;
         }
 
@@ -76,12 +75,12 @@ public static class BuildingSpawner {
             ? $"building_chain_{chainHead}_{chain[^1].OriginIndex}_{chain[0].Building.buildingNum}"
             : $"building_{originIndex}_{chain[0].Building.buildingNum}";
         var root = new Node3D { Name = name };
-        root.AddChild(CreateSurface("building_mesh", visualAcc, collAcc, matPath));
+        root.AddChild(CreateSurface("building_mesh", visualAccs, collAcc));
         return root;
     }
 
     static bool AppendBuildingForOriginRange(
-        MeshAccumulator visualAcc,
+        BuildingVisualAccumulators visualAccs,
         MeshAccumulator collAcc,
         MbdFile.Building building,
         List<SegmentSample> curveSamples,
@@ -89,8 +88,7 @@ public static class BuildingSpawner {
         float rangeEnd,
         bool flipX,
         bool includeStart,
-        bool includeEnd,
-        ref string? matPath) {
+        bool includeEnd) {
         if (building.models.Length == 0) {
             return false;
         }
@@ -103,12 +101,10 @@ public static class BuildingSpawner {
         bool added = false;
         if (firstTemplates.HasSegmentedLayout) {
             added = AppendSegmentedLayout(
-                visualAcc, collAcc, building, curveSamples,
+                visualAccs, collAcc, building, curveSamples,
                 rangeStart, rangeEnd, flipX, includeStart, includeEnd);
-            matPath ??= firstTemplates.MatPath;
         } else if (firstTemplates.HasCenterOnlyLayout) {
-            TileCenterSegment(visualAcc, collAcc, firstTemplates, curveSamples, rangeStart, rangeEnd, flipX);
-            matPath ??= firstTemplates.MatPath;
+            TileCenterSegment(visualAccs, collAcc, firstTemplates, curveSamples, rangeStart, rangeEnd, flipX);
             added = true;
         } else {
             int styleIndex = 0;
@@ -141,11 +137,10 @@ public static class BuildingSpawner {
                     break;
                 }
 
-                AppendRigidBuildingSegment(visualAcc, templates.LegacyVisual, curveSamples, currentDistance, endDistance, flipX);
+                AppendRigidBuildingSurfaces(visualAccs, templates, curveSamples, currentDistance, endDistance, flipX);
                 if (templates.LegacyCollider != null) {
                     AppendRigidBuildingSegment(collAcc, templates.LegacyCollider, curveSamples, currentDistance, endDistance, flipX);
                 }
-                matPath ??= templates.LegacyVisual.MatPath;
                 added = true;
                 currentDistance = endDistance;
             }
@@ -155,7 +150,7 @@ public static class BuildingSpawner {
     }
 
     static bool AppendSegmentedLayout(
-        MeshAccumulator visualAcc,
+        BuildingVisualAccumulators visualAccs,
         MeshAccumulator collAcc,
         MbdFile.Building building,
         List<SegmentSample> curveSamples,
@@ -181,35 +176,35 @@ public static class BuildingSpawner {
         }
 
         if (!includeStart && !includeEnd) {
-            TileCenterSegment(visualAcc, collAcc, startTemplates, curveSamples, rangeStart, rangeEnd, flipX);
-            return visualAcc.VertexCount >= 3;
+            TileCenterSegment(visualAccs, collAcc, startTemplates, curveSamples, rangeStart, rangeEnd, flipX);
+            return visualAccs.VertexCount >= 3;
         }
 
         if (modelCount == 1) {
             if (includeStart && includeEnd) {
-                TileCenterSegment(visualAcc, collAcc, startTemplates, curveSamples, rangeStart, rangeEnd, flipX);
+                TileCenterSegment(visualAccs, collAcc, startTemplates, curveSamples, rangeStart, rangeEnd, flipX);
             } else if (includeStart) {
                 float onlyStartLen = startTemplates.Start.Visual.LengthZ;
                 float singlePieceEnd = Mathf.Min(rangeStart + onlyStartLen, rangeEnd);
                 AppendSegmentPair(
-                    visualAcc, collAcc, startTemplates.Start,
+                    visualAccs, collAcc, startTemplates.Start,
                     curveSamples, rangeStart, singlePieceEnd, flipX);
                 if (singlePieceEnd < rangeEnd - 1e-4f) {
-                    TileCenterSegment(visualAcc, collAcc, startTemplates, curveSamples, singlePieceEnd, rangeEnd, flipX);
+                    TileCenterSegment(visualAccs, collAcc, startTemplates, curveSamples, singlePieceEnd, rangeEnd, flipX);
                 }
             } else if (includeEnd) {
                 float onlyEndLen = startTemplates.End?.Visual?.LengthZ ?? 0f;
                 float singlePieceBegin = Mathf.Max(rangeStart, rangeEnd - onlyEndLen);
                 if (singlePieceBegin > rangeStart + 1e-4f) {
-                    TileCenterSegment(visualAcc, collAcc, startTemplates, curveSamples, rangeStart, singlePieceBegin, flipX);
+                    TileCenterSegment(visualAccs, collAcc, startTemplates, curveSamples, rangeStart, singlePieceBegin, flipX);
                 }
                 if (onlyEndLen > 1e-4f && startTemplates.End?.Visual != null) {
                     AppendSegmentPair(
-                        visualAcc, collAcc, startTemplates.End,
+                        visualAccs, collAcc, startTemplates.End,
                         curveSamples, singlePieceBegin, rangeEnd, flipX);
                 }
             }
-            return visualAcc.VertexCount >= 3;
+            return visualAccs.VertexCount >= 3;
         }
 
         float startLen = startTemplates.Start.Visual.LengthZ;
@@ -273,33 +268,33 @@ public static class BuildingSpawner {
 
         if (includeStart) {
             AppendSegmentPair(
-                visualAcc, collAcc,
+                visualAccs, collAcc,
                 startTemplates.Start,
                 curveSamples, rangeStart, pieceStartEnd, flipX);
         }
 
         foreach (var (segment, d0, d1) in middlePieces) {
-            AppendSegmentPair(visualAcc, collAcc, segment, curveSamples, d0, d1, flipX);
+            AppendSegmentPair(visualAccs, collAcc, segment, curveSamples, d0, d1, flipX);
         }
 
         if (tileCenterFill) {
             TileCenterSegment(
-                visualAcc, collAcc, startTemplates, curveSamples, centerDistance, pieceEndBegin, flipX,
+                visualAccs, collAcc, startTemplates, curveSamples, centerDistance, pieceEndBegin, flipX,
                 stretchTailToEnd: true);
         } else if ((!includeStart || !includeEnd) && centerDistance < pieceEndBegin - 1e-4f) {
             // 链式 origin 分段：中间段不 absorb 小缝隙，连续 center 铺满至拼接点
             TileCenterSegment(
-                visualAcc, collAcc, startTemplates, curveSamples, centerDistance, pieceEndBegin, flipX);
+                visualAccs, collAcc, startTemplates, curveSamples, centerDistance, pieceEndBegin, flipX);
         }
 
         if (includeEnd && endTemplates?.End?.Visual != null && endLen > 1e-4f) {
             AppendSegmentPair(
-                visualAcc, collAcc,
+                visualAccs, collAcc,
                 endTemplates.End,
                 curveSamples, pieceEndBegin, rangeEnd, flipX);
         }
 
-        return visualAcc.VertexCount >= 3;
+        return visualAccs.VertexCount >= 3;
     }
 
     static void AbsorbGapIntoNeighbors(
@@ -324,7 +319,7 @@ public static class BuildingSpawner {
     }
 
     static void TileCenterSegment(
-        MeshAccumulator visualAcc,
+        BuildingVisualAccumulators visualAccs,
         MeshAccumulator collAcc,
         BuildingModelTemplates templates,
         List<SegmentSample> curveSamples,
@@ -349,7 +344,7 @@ public static class BuildingSpawner {
                 pieceEnd = Mathf.Min(currentDistance + centerLen, endDistance);
             }
 
-            AppendSegmentPair(visualAcc, collAcc, centerSegment, curveSamples, currentDistance, pieceEnd, flipX);
+            AppendSegmentPair(visualAccs, collAcc, centerSegment, curveSamples, currentDistance, pieceEnd, flipX);
             if (pieceEnd <= currentDistance + 1e-4f) {
                 break;
             }
@@ -358,18 +353,38 @@ public static class BuildingSpawner {
     }
 
     static void AppendSegmentPair(
-        MeshAccumulator visualAcc,
+        BuildingVisualAccumulators visualAccs,
         MeshAccumulator collAcc,
         BuildingSegmentTemplates segment,
         List<SegmentSample> curveSamples,
         float startDistance,
         float endDistance,
         bool flipX) {
-        if (segment.Visual != null) {
-            AppendBuildingSegment(visualAcc, segment.Visual, curveSamples, startDistance, endDistance, flipX);
+        if (segment.VisualSurfaces.Length > 0) {
+            foreach (var surface in segment.VisualSurfaces) {
+                AppendBuildingSegment(visualAccs.For(surface.MatPath), surface, curveSamples, startDistance, endDistance, flipX);
+            }
+        } else if (segment.Visual != null) {
+            AppendBuildingSegment(visualAccs.For(segment.Visual.MatPath), segment.Visual, curveSamples, startDistance, endDistance, flipX);
         }
         if (segment.Collider != null) {
             AppendBuildingSegment(collAcc, segment.Collider, curveSamples, startDistance, endDistance, flipX);
+        }
+    }
+
+    static void AppendRigidBuildingSurfaces(
+        BuildingVisualAccumulators visualAccs,
+        BuildingModelTemplates templates,
+        List<SegmentSample> curveSamples,
+        float startDistance,
+        float endDistance,
+        bool flipX) {
+        if (templates.LegacyVisualSurfaces.Length > 0) {
+            foreach (var surface in templates.LegacyVisualSurfaces) {
+                AppendRigidBuildingSegment(visualAccs.For(surface.MatPath), surface, curveSamples, startDistance, endDistance, flipX);
+            }
+        } else if (templates.LegacyVisual != null) {
+            AppendRigidBuildingSegment(visualAccs.For(templates.LegacyVisual.MatPath), templates.LegacyVisual, curveSamples, startDistance, endDistance, flipX);
         }
     }
 
@@ -480,14 +495,16 @@ public static class BuildingSpawner {
         MbdFile.Building building) {
         uint head = originIndex;
         var headBuilding = building;
+        var headVisited = new HashSet<uint> { originIndex };
         while (true) {
-            var previous = FindPreviousBuildingInChain(mbd, head, headBuilding);
+            var previous = FindPreviousBuildingInChain(mbd, head, headBuilding, headVisited);
             if (previous == null) {
                 break;
             }
 
             head = previous.Value;
             headBuilding = (MbdFile.Building)mbd.origins[head];
+            headVisited.Add(head);
         }
 
         var chain = new List<(uint OriginIndex, MbdFile.Building Building)> {
@@ -496,21 +513,27 @@ public static class BuildingSpawner {
 
         uint tail = head;
         var tailBuilding = headBuilding;
+        var tailVisited = new HashSet<uint> { head };
         while (true) {
-            var next = FindNextBuildingInChain(mbd, tail, tailBuilding);
+            var next = FindNextBuildingInChain(mbd, tail, tailBuilding, tailVisited);
             if (next == null) {
                 break;
             }
 
             tail = next.Value;
             tailBuilding = (MbdFile.Building)mbd.origins[tail];
+            tailVisited.Add(tail);
             chain.Add((tail, tailBuilding));
         }
 
         return chain;
     }
 
-    static bool CanChainBuildings(MbdFile.Building left, MbdFile.Building right) {
+    static bool CanChainBuildings(
+        uint leftOriginIndex,
+        uint rightOriginIndex,
+        MbdFile.Building left,
+        MbdFile.Building right) {
         if (left.buildingNum != right.buildingNum) {
             return false;
         }
@@ -523,7 +546,17 @@ public static class BuildingSpawner {
             return false;
         }
 
-        return GameFlags.GetFlag(left.flag, 1u) == GameFlags.GetFlag(right.flag, 1u);
+        if (GameFlags.GetFlag(left.flag, 1u) != GameFlags.GetFlag(right.flag, 1u)) {
+            return false;
+        }
+
+        if (Math.Abs((long)leftOriginIndex - rightOriginIndex) <= 1) {
+            return true;
+        }
+
+        // Some continuous walls are split by unrelated origins in the MBD list.
+        // distance=0 entries observed so far still expect origin-order-local caps.
+        return left.distance != 0 && left.distance == right.distance;
     }
 
     static bool ShouldFlipBuildingX(MbdFile mbd, MbdFile.Building building) {
@@ -556,42 +589,48 @@ public static class BuildingSpawner {
         return side.Dot(right) < 0f;
     }
 
-    static uint? FindPreviousBuildingInChain(MbdFile mbd, uint originIndex, MbdFile.Building building) {
-        if (originIndex == 0) {
-            return null;
+    static uint? FindPreviousBuildingInChain(
+        MbdFile mbd,
+        uint originIndex,
+        MbdFile.Building building,
+        HashSet<uint> visited) {
+        for (uint candidate = 0; candidate < mbd.originCount; candidate++) {
+            if (candidate == originIndex || visited.Contains(candidate)) {
+                continue;
+            }
+            if (mbd.origins[candidate] is not MbdFile.Building other) {
+                continue;
+            }
+            if (other.index1 != building.index0 || !CanChainBuildings(candidate, originIndex, other, building)) {
+                continue;
+            }
+
+            return candidate;
         }
 
-        uint candidate = originIndex - 1;
-        if (candidate >= mbd.originCount) {
-            return null;
-        }
-
-        if (mbd.origins[candidate] is not MbdFile.Building other) {
-            return null;
-        }
-
-        if (other.index1 != building.index0 || !CanChainBuildings(other, building)) {
-            return null;
-        }
-
-        return candidate;
+        return null;
     }
 
-    static uint? FindNextBuildingInChain(MbdFile mbd, uint originIndex, MbdFile.Building building) {
-        uint candidate = originIndex + 1;
-        if (candidate >= mbd.originCount) {
-            return null;
+    static uint? FindNextBuildingInChain(
+        MbdFile mbd,
+        uint originIndex,
+        MbdFile.Building building,
+        HashSet<uint> visited) {
+        for (uint candidate = 0; candidate < mbd.originCount; candidate++) {
+            if (candidate == originIndex || visited.Contains(candidate)) {
+                continue;
+            }
+            if (mbd.origins[candidate] is not MbdFile.Building other) {
+                continue;
+            }
+            if (other.index0 != building.index1 || !CanChainBuildings(originIndex, candidate, building, other)) {
+                continue;
+            }
+
+            return candidate;
         }
 
-        if (mbd.origins[candidate] is not MbdFile.Building other) {
-            return null;
-        }
-
-        if (other.index0 != building.index1 || !CanChainBuildings(building, other)) {
-            return null;
-        }
-
-        return candidate;
+        return null;
     }
 
     static List<SegmentSample> BuildCurveSamples(MbdFile mbd, MbdFile.Building building) {
@@ -783,12 +822,23 @@ public static class BuildingSpawner {
         }
     }
 
-    static Node3D CreateSurface(string name, MeshAccumulator visualAcc, MeshAccumulator collAcc, string? matPath) {
+    static Node3D CreateSurface(string name, BuildingVisualAccumulators visualAccs, MeshAccumulator collAcc) {
         var root = new Node3D { Name = name };
-        var visualMesh = visualAcc.BuildArrayMesh();
-        var meshInstance = new MeshInstance3D { Name = name + "_mesh", Mesh = visualMesh };
-        ApplyMaterial(meshInstance, matPath);
-        root.AddChild(meshInstance);
+        int surfaceIndex = 0;
+        foreach (var (matPath, visualAcc) in visualAccs.Surfaces) {
+            if (visualAcc.VertexCount < 3 || visualAcc.IndexCount < 3) {
+                continue;
+            }
+
+            var visualMesh = visualAcc.BuildArrayMesh();
+            var meshInstance = new MeshInstance3D {
+                Name = surfaceIndex == 0 ? name + "_mesh" : $"{name}_mesh_{surfaceIndex}",
+                Mesh = visualMesh,
+            };
+            ApplyMaterial(meshInstance, matPath);
+            root.AddChild(meshInstance);
+            surfaceIndex++;
+        }
 
         if (collAcc.VertexCount >= 3 && collAcc.IndexCount >= 3) {
             var collMesh = collAcc.BuildArrayMesh();
@@ -918,6 +968,41 @@ public static class BuildingSpawner {
         }
         flat = flat.Normalized();
         return new Vector3(-flat.Z, 0f, flat.X);
+    }
+
+    sealed class BuildingVisualAccumulators {
+        readonly Dictionary<string, MeshAccumulator> _surfaces = new(StringComparer.OrdinalIgnoreCase);
+
+        public int VertexCount {
+            get {
+                int count = 0;
+                foreach (var acc in _surfaces.Values) {
+                    count += acc.VertexCount;
+                }
+                return count;
+            }
+        }
+
+        public int IndexCount {
+            get {
+                int count = 0;
+                foreach (var acc in _surfaces.Values) {
+                    count += acc.IndexCount;
+                }
+                return count;
+            }
+        }
+
+        public IEnumerable<KeyValuePair<string, MeshAccumulator>> Surfaces => _surfaces;
+
+        public MeshAccumulator For(string? matPath) {
+            string key = string.IsNullOrEmpty(matPath) ? "" : matPath;
+            if (!_surfaces.TryGetValue(key, out var acc)) {
+                acc = new MeshAccumulator();
+                _surfaces[key] = acc;
+            }
+            return acc;
+        }
     }
 }
 
