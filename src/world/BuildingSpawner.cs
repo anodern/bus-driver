@@ -834,6 +834,7 @@ public static class BuildingSpawner {
             var meshInstance = new MeshInstance3D {
                 Name = surfaceIndex == 0 ? name + "_mesh" : $"{name}_mesh_{surfaceIndex}",
                 Mesh = visualMesh,
+                GIMode = GeometryInstance3D.GIModeEnum.Static,
             };
             ApplyMaterial(meshInstance, matPath);
             root.AddChild(meshInstance);

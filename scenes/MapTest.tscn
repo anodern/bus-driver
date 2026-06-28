@@ -4,6 +4,7 @@
 [ext_resource type="Material" uid="uid://cd3k34l1418vk" path="res://material/gray_material.tres" id="2_hq075"]
 [ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/loaders/MbdSceneBuilder.cs" id="3_hq075"]
 [ext_resource type="Script" uid="uid://bjcs63y3u43gw" path="res://Scripts/FreeDebugCamera.gd" id="3_uwhlk"]
+[ext_resource type="Environment" uid="uid://cxnmobw2f4yh7" path="res://environments/subtropical_clear_day.tres" id="4_env"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_uwhlk"]
 size = Vector3(40, 0.1, 40)
@@ -13,32 +14,6 @@ size = Vector3(40, 0.1, 40)
 
 [sub_resource type="BoxMesh" id="BoxMesh_mo1ya"]
 size = Vector3(0.949, 0.984, 1.064)
-
-[sub_resource type="PhysicalSkyMaterial" id="PhysicalSkyMaterial_uwhlk"]
-ground_color = Color(0.38109186, 0.3491902, 0.3133042, 1)
-
-[sub_resource type="Sky" id="Sky_1h37v"]
-sky_material = SubResource("PhysicalSkyMaterial_uwhlk")
-radiance_size = 4
-
-[sub_resource type="Environment" id="Environment_hq075"]
-background_mode = 2
-sky = SubResource("Sky_1h37v")
-ambient_light_source = 3
-ambient_light_color = Color(0.50271857, 0.50271857, 0.5027185, 1)
-ambient_light_energy = 0.2
-tonemap_mode = 3
-tonemap_white = 1.5
-ssr_enabled = true
-ssao_enabled = true
-sdfgi_enabled = true
-sdfgi_bounce_feedback = 0.7
-sdfgi_cascades = 5
-sdfgi_min_cell_size = 0.25
-sdfgi_normal_bias = 0.5
-glow_enabled = true
-adjustment_enabled = true
-adjustment_brightness = 1.15
 
 [sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_uwhlk"]
 
@@ -68,13 +43,26 @@ script = ExtResource("3_uwhlk")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1847688199]
 transform = Transform3D(0.56898236, 0.48060656, -0.66729075, 0.3798084, 0.56613183, 0.73160136, 0.72938675, -0.66971076, 0.13958055, -8.687096, 7.180152, 9.047883)
-light_color = Color(1, 0.98669523, 0.9639762, 1)
-light_energy = 1.4
-light_angular_distance = 0.6
+light_color = Color(1, 0.97, 0.92, 1)
+light_energy = 1.42
+light_indirect_energy = 1.2
+light_angular_distance = 0.58
+light_bake_mode = 1
 shadow_enabled = true
+shadow_bias = 0.08
+shadow_normal_bias = 1.8
+shadow_opacity = 0.76
+shadow_blur = 1.35
+directional_shadow_split_1 = 0.06
+directional_shadow_split_2 = 0.18
+directional_shadow_split_3 = 0.42
+directional_shadow_blend_splits = true
+directional_shadow_fade_start = 0.68
+directional_shadow_max_distance = 448.0
+directional_shadow_pancake_size = 12.0
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=487226163]
-environment = SubResource("Environment_hq075")
+environment = ExtResource("4_env")
 camera_attributes = SubResource("CameraAttributesPractical_uwhlk")
 compositor = SubResource("Compositor_vbiv0")
 

@@ -16,22 +16,8 @@ public partial class MapDriveTestScene : Node3D {
         var mapRoot = new Node3D { Name = "MapRoot" };
         AddChild(mapRoot);
 
-        var sun = new DirectionalLight3D {
-            Name = "Sun",
-            RotationDegrees = new Vector3(-55f, -45f, 0f),
-            ShadowEnabled = true,
-        };
-        AddChild(sun);
-
-        var envNode = new WorldEnvironment {
-            Name = "WorldEnvironment",
-            Environment = new Godot.Environment {
-                BackgroundMode = Godot.Environment.BGMode.Sky,
-                Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
-                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-            },
-        };
-        AddChild(envNode);
+        AddChild(OutdoorSceneLighting.CreateSun());
+        AddChild(OutdoorSceneLighting.CreateWorldEnvironment());
 
         var manager = new WorldChunkManager {
             Name = "WorldChunkManager",

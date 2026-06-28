@@ -30,10 +30,45 @@ public sealed class MeshAccumulator {
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = BuildNormals();
         arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
         arrays[(int)Mesh.ArrayType.Index] = _indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
+    }
+
+    Vector3[] BuildNormals() {
+        var normals = new Vector3[_vertices.Count];
+        for (int i = 0; i + 2 < _indices.Count; i += 3) {
+            int ia = _indices[i];
+            int ib = _indices[i + 1];
+            int ic = _indices[i + 2];
+            if (ia < 0 || ia >= _vertices.Count
+                || ib < 0 || ib >= _vertices.Count
+                || ic < 0 || ic >= _vertices.Count) {
+                continue;
+            }
+
+            var a = _vertices[ia];
+            var b = _vertices[ib];
+            var c = _vertices[ic];
+            var normal = (c - a).Cross(b - a);
+            if (normal.LengthSquared() < 1e-10f) {
+                continue;
+            }
+
+            normals[ia] += normal;
+            normals[ib] += normal;
+            normals[ic] += normal;
+        }
+
+        for (int i = 0; i < normals.Length; i++) {
+            normals[i] = normals[i].LengthSquared() > 1e-10f
+                ? normals[i].Normalized()
+                : Vector3.Up;
+        }
+
+        return normals;
     }
 }

@@ -455,7 +455,11 @@ public static class RoadMeshGenerator {
     /// <summary>在道路根下直接挂 MeshInstance3D（与旧版 CreateMeshInstance 命名一致）+ 碰撞体兄弟节点。</summary>
     static void AddSurfaceWithCollision(Node3D root, string name, MeshAccumulator acc, string? matPath, uint collisionLayer) {
         var mesh = acc.BuildArrayMesh();
-        var meshInstance = new MeshInstance3D { Name = name, Mesh = mesh };
+        var meshInstance = new MeshInstance3D {
+            Name = name,
+            Mesh = mesh,
+            GIMode = GeometryInstance3D.GIModeEnum.Static,
+        };
         ApplyMaterial(meshInstance, matPath);
         root.AddChild(meshInstance);
         root.AddChild(RoadCollisionBuilder.CreateStaticBody(mesh, collisionLayer, name + "_col"));

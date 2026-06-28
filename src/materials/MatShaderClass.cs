@@ -16,6 +16,9 @@ public enum MatShaderClass {
 
     /// <summary>Self-illuminated / emissive material (<c>dif_lum</c>).</summary>
     Emissive,
+
+    /// <summary>Opaque water material (<c>bus.water.fx</c>).</summary>
+    Water,
 }
 
 public static class MatShaderClassifier {
@@ -40,6 +43,10 @@ public static class MatShaderClassifier {
         // Emissive — self-illuminated (diffuse + luminance)
         if (shaderName.Contains("dif_lum")) {
             return MatShaderClass.Emissive;
+        }
+
+        if (shaderName.Contains("water")) {
+            return MatShaderClass.Water;
         }
 
         // Environment-mapped — additive cube map reflection

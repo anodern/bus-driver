@@ -43,6 +43,9 @@ public class DdsFile {
             case 0x35545844: // 'DXT5'
                 format = DdsPixelFormat.Dxt5;
                 break;
+            case 0x30315844: // 'DX10'
+                format = ReadDx10Format(br);
+                break;
             default:
                 throw new Exception($"[dds] Unsupported pixel format ({header.ddspf.dwFourCC}).");
         }
@@ -52,13 +55,13 @@ public class DdsFile {
 
         int mipMapCount = header.dwMipMapCount > 0 ? (int)header.dwMipMapCount : 1;
 
-        if (format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5) {
+        if (format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5 or DdsPixelFormat.Bc7) {
             (data, mipMapCount) = ExtractCompressedMipData(header, format, data, mipMapCount);
             data = DdsCompressedFlip.FlipVertical(format, (int)header.dwWidth, (int)header.dwHeight, data, mipMapCount);
         } else if (format == DdsPixelFormat.Rgba8) {
-            data = DecodeUncompressedRgba(header, data);
-            data = FlipRgbaVertical((int)header.dwWidth, (int)header.dwHeight, data);
-            mipMapCount = 1;
+            int maxMipMapCount = CountMipLevels((int)header.dwWidth, (int)header.dwHeight);
+            mipMapCount = Math.Clamp(mipMapCount, 1, maxMipMapCount);
+            (data, mipMapCount) = DecodeUncompressedRgba(header, data, mipMapCount);
         }
 
         Image = new DdsImageData {
@@ -73,6 +76,18 @@ public class DdsFile {
 
     const uint DdsdLinearSize = 0x00080000;
 
+    static DdsPixelFormat ReadDx10Format(BinaryReader br) {
+        uint dxgiFormat = br.ReadUInt32();
+        br.BaseStream.Seek(16, SeekOrigin.Current);
+        return dxgiFormat switch {
+            71 or 72 => DdsPixelFormat.Dxt1, // BC1
+            74 or 75 => DdsPixelFormat.Dxt3, // BC2
+            77 or 78 => DdsPixelFormat.Dxt5, // BC3
+            98 or 99 => DdsPixelFormat.Bc7,
+            _ => throw new Exception($"[dds] Unsupported DX10 pixel format ({dxgiFormat})."),
+        };
+    }
+
     static (byte[] data, int mipMapCount) ExtractCompressedMipData(
         DDSHeader header, DdsPixelFormat format, byte[] data, int mipMapCount) {
         int w = (int)header.dwWidth;
@@ -82,14 +97,16 @@ public class DdsFile {
             topMip = (int)Math.Min(header.dwPitchOrLinearSize, topMip);
         }
 
-        int chainSize = CompressedMipChainSize(w, h, format);
-        if (mipMapCount > 1 && data.Length >= chainSize) {
-            if (data.Length > chainSize) {
+        int maxMipMapCount = CountMipLevels(w, h);
+        int validMipMapCount = Math.Clamp(mipMapCount, 1, maxMipMapCount);
+        int chainSize = CompressedMipChainSize(w, h, format, validMipMapCount);
+        if (validMipMapCount > 1 && data.Length >= chainSize) {
+            if (data.Length != chainSize) {
                 var chain = new byte[chainSize];
                 Array.Copy(data, 0, chain, 0, chainSize);
                 data = chain;
             }
-            return (data, mipMapCount);
+            return (data, validMipMapCount);
         }
 
         if (data.Length > topMip) {
@@ -105,6 +122,7 @@ public class DdsFile {
         DdsPixelFormat.Dxt1 => 8,
         DdsPixelFormat.Dxt3 => 16,
         DdsPixelFormat.Dxt5 => 16,
+        DdsPixelFormat.Bc7 => 16,
         _ => 0,
     };
 
@@ -115,58 +133,128 @@ public class DdsFile {
         return blocksW * blocksH * blockSize;
     }
 
-    static int CompressedMipChainSize(int width, int height, DdsPixelFormat format) {
+    static int CountMipLevels(int width, int height) {
+        int levels = 1;
+        int w = width;
+        int h = height;
+        while (w > 1 || h > 1) {
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+            levels++;
+        }
+        return levels;
+    }
+
+    static int CompressedMipChainSize(int width, int height, DdsPixelFormat format, int mipMapCount) {
         int blockSize = CompressedBlockSize(format);
         int total = 0;
         int w = width;
         int h = height;
-        while (true) {
+        for (int i = 0; i < mipMapCount; i++) {
             int blocksW = Math.Max(1, (w + 3) / 4);
             int blocksH = Math.Max(1, (h + 3) / 4);
             total += blocksW * blocksH * blockSize;
-            if (w == 1 && h == 1) {
-                break;
-            }
             w = Math.Max(1, w / 2);
             h = Math.Max(1, h / 2);
         }
         return total;
     }
 
-    static byte[] FlipRgbaVertical(int width, int height, byte[] src) {
-        int stride = width * 4;
-        var dst = new byte[src.Length];
-        for (int y = 0; y < height; y++) {
-            Array.Copy(src, y * stride, dst, (height - 1 - y) * stride, stride);
+    static (byte[] data, int mipMapCount) DecodeUncompressedRgba(DDSHeader header, byte[] src, int mipMapCount) {
+        int bytesPerPixel = Math.Max(1, (int)header.ddspf.dwRGBBitCount / 8);
+        int sourceChainSize = UncompressedMipChainSize((int)header.dwWidth, (int)header.dwHeight, bytesPerPixel, mipMapCount);
+        while (mipMapCount > 1 && src.Length < sourceChainSize) {
+            mipMapCount--;
+            sourceChainSize = UncompressedMipChainSize((int)header.dwWidth, (int)header.dwHeight, bytesPerPixel, mipMapCount);
         }
-        return dst;
-    }
 
-    static byte[] DecodeUncompressedRgba(DDSHeader header, byte[] src) {
+        var dst = new byte[UncompressedMipChainSize((int)header.dwWidth, (int)header.dwHeight, 4, mipMapCount)];
+        int srcOffset = 0;
+        int dstOffset = 0;
         int w = (int)header.dwWidth;
         int h = (int)header.dwHeight;
-        var dst = new byte[w * h * 4];
-        var bpp = (int)header.ddspf.dwRGBBitCount / 8;
-        if (bpp <= 0) bpp = 4;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int si = (y * w + x) * bpp;
-                int di = (y * w + x) * 4;
-                if (si + bpp > src.Length) break;
-                byte r = 255, g = 255, b = 255, a = 255;
-                if (bpp >= 3) {
-                    b = src[si];
-                    g = src[si + 1];
-                    r = src[si + 2];
-                    if (bpp >= 4) a = src[si + 3];
+
+        for (int mip = 0; mip < mipMapCount; mip++) {
+            int srcLevelSize = w * h * bytesPerPixel;
+            int dstLevelSize = w * h * 4;
+            DecodeUncompressedRgbaLevel(header, src, srcOffset, dst, dstOffset, w, h, bytesPerPixel);
+            srcOffset += srcLevelSize;
+            dstOffset += dstLevelSize;
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+        }
+
+        return (dst, mipMapCount);
+    }
+
+    static int UncompressedMipChainSize(int width, int height, int bytesPerPixel, int mipMapCount) {
+        int total = 0;
+        int w = width;
+        int h = height;
+        for (int i = 0; i < mipMapCount; i++) {
+            total += w * h * bytesPerPixel;
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+        }
+        return total;
+    }
+
+    static void DecodeUncompressedRgbaLevel(
+        DDSHeader header,
+        byte[] src,
+        int srcOffset,
+        byte[] dst,
+        int dstOffset,
+        int width,
+        int height,
+        int bytesPerPixel) {
+        bool alphaOnly = (header.ddspf.dwFlags & 0x2) != 0 && header.ddspf.dwRGBBitCount == 8;
+        for (int y = 0; y < height; y++) {
+            int flippedY = height - 1 - y;
+            for (int x = 0; x < width; x++) {
+                int si = srcOffset + (y * width + x) * bytesPerPixel;
+                int di = dstOffset + (flippedY * width + x) * 4;
+                if (si + bytesPerPixel > src.Length || di + 4 > dst.Length) {
+                    continue;
                 }
-                dst[di] = r;
-                dst[di + 1] = g;
-                dst[di + 2] = b;
-                dst[di + 3] = a;
+
+                if (alphaOnly) {
+                    byte value = src[si];
+                    dst[di] = value;
+                    dst[di + 1] = value;
+                    dst[di + 2] = value;
+                    dst[di + 3] = value;
+                    continue;
+                }
+
+                uint pixel = 0;
+                for (int b = 0; b < bytesPerPixel; b++) {
+                    pixel |= (uint)(src[si + b] << (8 * b));
+                }
+
+                dst[di] = ExtractMaskedByte(pixel, header.ddspf.dwRBitMask, 255);
+                dst[di + 1] = ExtractMaskedByte(pixel, header.ddspf.dwGBitMask, 255);
+                dst[di + 2] = ExtractMaskedByte(pixel, header.ddspf.dwBBitMask, 255);
+                dst[di + 3] = ExtractMaskedByte(pixel, header.ddspf.dwABitMask, 255);
             }
         }
-        return dst;
+    }
+
+    static byte ExtractMaskedByte(uint pixel, uint mask, byte fallback) {
+        if (mask == 0) {
+            return fallback;
+        }
+
+        int shift = 0;
+        uint shiftedMask = mask;
+        while ((shiftedMask & 1) == 0) {
+            shiftedMask >>= 1;
+            shift++;
+        }
+
+        uint value = (pixel & mask) >> shift;
+        uint max = shiftedMask;
+        return max == 0 ? fallback : (byte)((value * 255 + max / 2) / max);
     }
 
     public class DDSHeader {

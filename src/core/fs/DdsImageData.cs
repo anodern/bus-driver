@@ -5,6 +5,7 @@ public enum DdsPixelFormat {
     Dxt1,
     Dxt3,
     Dxt5,
+    Bc7,
 }
 
 public sealed class DdsImageData {

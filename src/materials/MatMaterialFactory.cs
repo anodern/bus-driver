@@ -6,6 +6,7 @@ namespace BusDriver;
 public static class MatMaterialFactory {
     static Shader? _worldPbrShader;
     static Shader? _worldUnlitShader;
+    static Shader? _worldWaterShader;
 
     public static Material Create(MatFile mat) {
         // Decal overlays need the custom depth-bias shader regardless of graphics profile.
@@ -50,7 +51,10 @@ public static class MatMaterialFactory {
         Shader shader;
         ShaderMaterial material;
 
-        if (shaderClass == MatShaderClass.Unlit) {
+        if (shaderClass == MatShaderClass.Water) {
+            _worldWaterShader ??= GD.Load<Shader>("res://shaders/world_water.gdshader");
+            shader = _worldWaterShader;
+        } else if (shaderClass == MatShaderClass.Unlit) {
             _worldUnlitShader ??= GD.Load<Shader>("res://shaders/world_unlit.gdshader");
             shader = _worldUnlitShader;
         } else {
@@ -67,7 +71,8 @@ public static class MatMaterialFactory {
         if (mat.tobjs.Length > 0 && mat.tobjs[0].ImageData != null) {
             var tex = DdsTextureFactory.CreateTexture(mat.tobjs[0].ImageData, mat.tobjs[0].tobjPath);
             if (tex != null) {
-                material.SetShaderParameter("albedo_texture", tex);
+                var textureParam = shaderClass == MatShaderClass.Water ? "water_texture" : "albedo_texture";
+                material.SetShaderParameter(textureParam, tex);
             }
         }
 
@@ -90,7 +95,7 @@ public static class MatMaterialFactory {
         }
 
         // PBR-specific parameters (only set on PBR shader)
-        if (shaderClass != MatShaderClass.Unlit) {
+        if (shaderClass is not (MatShaderClass.Unlit or MatShaderClass.Water)) {
             bool hasSpecular = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
             material.SetShaderParameter("roughness", hasSpecular ? 0.45f : 0.85f);
             material.SetShaderParameter("metallic", 0f);
@@ -136,12 +141,13 @@ public static class MatMaterialFactory {
             return false;
         }
 
-        if (mat.tobjs.Length == 0 || mat.tobjs[0].ImageData == null) {
+        var imageData = mat.tobjs.Length > 0 ? mat.tobjs[0].ImageData : null;
+        if (imageData == null) {
             return false;
         }
 
         bool hasSpecularOrEnv = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
-        return hasSpecularOrEnv && mat.tobjs[0].ImageData.Format is DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5 or DdsPixelFormat.Rgba8;
+        return hasSpecularOrEnv && imageData.Format is DdsPixelFormat.Dxt3 or DdsPixelFormat.Dxt5 or DdsPixelFormat.Rgba8;
     }
 
     static bool ShouldUseAsNormalMap(MatFile mat, int textureIndex) {

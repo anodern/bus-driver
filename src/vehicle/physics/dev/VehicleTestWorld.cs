@@ -1,4 +1,5 @@
 using Godot;
+using BusDriver.World;
 
 namespace BusDriver.Vehicle;
 
@@ -8,23 +9,8 @@ namespace BusDriver.Vehicle;
 /// </summary>
 public static class VehicleTestWorld {
     public static void BuildEnvironment(Node parent) {
-        // Lighting + sky.
-        var light = new DirectionalLight3D {
-            Name = "Sun",
-            RotationDegrees = new Vector3(-55f, -45f, 0f),
-            ShadowEnabled = true,
-        };
-        parent.AddChild(light);
-
-        var env = new WorldEnvironment {
-            Name = "WorldEnvironment",
-            Environment = new Godot.Environment {
-                BackgroundMode = Godot.Environment.BGMode.Sky,
-                Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
-                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-            },
-        };
-        parent.AddChild(env);
+        parent.AddChild(OutdoorSceneLighting.CreateSun());
+        parent.AddChild(OutdoorSceneLighting.CreateWorldEnvironment());
 
         // Flat ground.
         var ground = new StaticBody3D { Name = "Ground" };
