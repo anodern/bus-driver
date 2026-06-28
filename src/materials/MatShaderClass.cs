@@ -34,15 +34,15 @@ public static class MatShaderClassifier {
             return MatShaderClass.Unlit;
         }
 
-        // Alpha cutout — binary transparency via texture alpha channel
-        // ".a." variants: dif.a.fx, dif_spec.a.fx, dif_lum.a.fx, flat.dif.a.fx, etc.
-        if (shaderName.Contains(".a.") || shaderName.Contains("none_spec")) {
-            return MatShaderClass.AlphaCutout;
-        }
-
-        // Emissive — self-illuminated (diffuse + luminance)
+        // Luminance materials use alpha as a glow mask — must be classified before ".a.".
         if (shaderName.Contains("dif_lum")) {
             return MatShaderClass.Emissive;
+        }
+
+        // Alpha cutout — binary transparency via texture alpha channel
+        // ".a." variants: dif.a.fx, dif_spec.a.fx, flat.dif.a.fx, etc.
+        if (shaderName.Contains(".a.") || shaderName.Contains("none_spec")) {
+            return MatShaderClass.AlphaCutout;
         }
 
         if (shaderName.Contains("water")) {

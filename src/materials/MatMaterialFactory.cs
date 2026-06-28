@@ -7,10 +7,10 @@ public static class MatMaterialFactory {
     static Shader? _worldPbrShader;
     static Shader? _worldUnlitShader;
     static Shader? _worldWaterShader;
+    static Shader? _worldDifLumShader;
 
     public static Material Create(MatFile mat) {
-        // Decal overlays need the custom depth-bias shader regardless of graphics profile.
-        if (IsDecalOverlay(mat.shader)) {
+        if (IsDecalOverlay(mat.shader) || IsDifLum(mat.shader)) {
             return CreateModern(mat);
         }
 
@@ -35,13 +35,23 @@ public static class MatMaterialFactory {
             material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         }
 
-        // Alpha cutout
-        if (shaderClass == MatShaderClass.AlphaCutout) {
+        // Emissive / luminance
+        if (shaderClass == MatShaderClass.Emissive) {
+            material.EmissionEnabled = true;
+            material.EmissionEnergyMultiplier = 2f;
+            if (mat.shader.Contains(".a.")) {
+                material.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+                material.AlphaScissorThreshold = GetDifLumAlphaScissorThreshold();
+            }
+        } else if (shaderClass == MatShaderClass.AlphaCutout) {
             material.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
-            material.AlphaScissorThreshold = 0.5f;
+            material.AlphaScissorThreshold = GetAlphaScissorThreshold(mat.shader);
         }
 
         ApplyAlbedo(material, mat);
+        if (shaderClass == MatShaderClass.Emissive && material.AlbedoTexture != null) {
+            material.EmissionTexture = material.AlbedoTexture;
+        }
         ApplyDiffuseTint(material, mat);
         return material;
     }
@@ -54,6 +64,9 @@ public static class MatMaterialFactory {
         if (shaderClass == MatShaderClass.Water) {
             _worldWaterShader ??= GD.Load<Shader>("res://shaders/world_water.gdshader");
             shader = _worldWaterShader;
+        } else if (shaderClass == MatShaderClass.Emissive) {
+            _worldDifLumShader ??= GD.Load<Shader>("res://shaders/world_dif_lum.gdshader");
+            shader = _worldDifLumShader;
         } else if (shaderClass == MatShaderClass.Unlit) {
             _worldUnlitShader ??= GD.Load<Shader>("res://shaders/world_unlit.gdshader");
             shader = _worldUnlitShader;
@@ -83,10 +96,15 @@ public static class MatMaterialFactory {
             material.SetShaderParameter("albedo_color", Colors.White);
         }
 
-        // Alpha cutout for both none_spec and all .a. variants
-        if (shaderClass == MatShaderClass.AlphaCutout) {
+        if (shaderClass == MatShaderClass.Emissive) {
+            material.SetShaderParameter("emissive_boost", 2f);
+            if (mat.shader.Contains(".a.")) {
+                material.SetShaderParameter("use_alpha_cutout", true);
+                material.SetShaderParameter("alpha_scissor", GetDifLumAlphaScissorThreshold());
+            }
+        } else if (shaderClass == MatShaderClass.AlphaCutout) {
             material.SetShaderParameter("use_alpha_cutout", true);
-            material.SetShaderParameter("alpha_scissor", 0.5f);
+            material.SetShaderParameter("alpha_scissor", GetAlphaScissorThreshold(mat.shader));
         }
 
         if (IsDecalOverlay(mat.shader)) {
@@ -95,7 +113,7 @@ public static class MatMaterialFactory {
         }
 
         // PBR-specific parameters (only set on PBR shader)
-        if (shaderClass is not (MatShaderClass.Unlit or MatShaderClass.Water)) {
+        if (shaderClass is not (MatShaderClass.Unlit or MatShaderClass.Water or MatShaderClass.Emissive)) {
             bool hasSpecular = mat.shader.Contains("dif_spec") || mat.shader.Contains("add.env");
             material.SetShaderParameter("roughness", hasSpecular ? 0.45f : 0.85f);
             material.SetShaderParameter("metallic", 0f);
@@ -135,9 +153,20 @@ public static class MatMaterialFactory {
         return shaderName.Contains("decal");
     }
 
+    static bool IsDifLum(string shaderName) {
+        return shaderName.Contains("dif_lum");
+    }
+
+    static float GetAlphaScissorThreshold(string shaderName) {
+        return IsDecalOverlay(shaderName) ? 0.1f : 0.5f;
+    }
+
+    // dif_lum.a uses alpha as luminance; only discard fully transparent texels.
+    static float GetDifLumAlphaScissorThreshold() => 0.01f;
+
     static bool UsesAlphaSmoothness(MatFile mat, MatShaderClass shaderClass) {
         // Alpha smoothness is only for PBR materials with specular or env
-        if (shaderClass is MatShaderClass.AlphaCutout or MatShaderClass.Unlit) {
+        if (shaderClass is MatShaderClass.AlphaCutout or MatShaderClass.Unlit or MatShaderClass.Emissive) {
             return false;
         }
 
