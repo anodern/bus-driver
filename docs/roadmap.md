@@ -1,0 +1,458 @@
+# Bus Driver (Godot) 开发路线图
+
+> 个人学习项目 · 计划 GPL 开源  
+> 技术栈：Godot 4.6 + C# + Jolt Physics  
+> 更新日期：2026-06-22
+
+---
+
+## 1. 项目愿景
+
+在游戏目录放置原版数据包后，无需手工配置即可启动，完成与 **Bus Driver (2007) 原版** 等价的巴士运营玩法（含公交线与监狱线），并在画质与操控上提供现代化增强。
+
+### 1.1 北极星目标
+
+| 维度 | 目标 |
+|------|------|
+| **数据** | 调试阶段使用解压 `base/` 目录；正式版支持 `base.scs` 单文件挂载 + 模组 `.scs` 覆盖 |
+| **玩法** | 任务流程、停靠、上下客、评分、准点规则与原版一致 |
+| **画面** | 默认现代化 PBR；原版画风作为可切换选项 |
+| **UI** | 保留原版信息架构与布局逻辑，用 Godot Control 现代化呈现 |
+| **镜头** | 各视角位置/FOV 与原版一致（数据来自 SII `actor_*_camera`） |
+| **音频** | 原版音效为基准，扩展空间混响、音量分层等现代功能 |
+| **输入** | 键盘/手柄首发；为方向盘、踏板、H 档等外设预留接口 |
+| **平台** | 基于 Godot 多平台导出（Windows 优先验证） |
+
+### 1.2 里程碑验收标准
+
+| 里程碑 | 名称 | 验收标准 |
+|--------|------|----------|
+| **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 |
+| **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 |
+| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 |
+| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 |
+| **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 |
+| **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 |
+
+### 1.3 非目标（现阶段）
+
+- 地图/车辆编辑器
+- 联网多人
+- OMSI 移植内容
+- 像素级复刻原版 UI 贴图（用现代化布局替代）
+
+### 1.4 法律与分发
+
+- 本仓库**不包含** SCS 商业资产；用户自行提供合法获得的 `base` 数据
+- 开源协议：**GPL**
+- 分发时仅发布引擎代码，不捆绑 `base` / `base.scs`
+
+---
+
+## 2. 现状评估
+
+### 2.1 已实现
+
+| 模块 | 路径 | 状态 |
+|------|------|------|
+| PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
+| SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 完整 |
+| MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
+| 道路/路肩/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 可用 |
+| 地图 Model 实例化 | `src/loaders/MbdModelSpawner.cs` | 可用 |
+| 自定义车辆物理 + SII 桥接 | `src/vehicle/` | 成熟（见 `vehicle-physics.md`） |
+| 多视角相机 + SII 视角 | `src/vehicle/camera/` | 可用 |
+| PDD 数据解析 | `src/core/fs/PddFile.cs` | 仅解析，未生成几何 |
+
+### 2.2 部分实现
+
+| 项 | 现状 | 阻塞 |
+|----|------|------|
+| MBD 场景构建 | 仅 `Road` + `Model`；`MaxOrigins=300` | 全图加载、其他 Origin 类型 |
+| Prefab/PDD | 空节点占位 | Unity 旧工程 PDD 逻辑待移植 |
+| 材质 | `StandardMaterial3D` 简化分支 | PBR shader 管线 |
+| 道路碰撞 | 仅视觉 Mesh | 车辆穿模风险 |
+| AnimatedModel | `NotImplementedException` | Mover/动画物体 |
+| UI | SII Unit 已解析 | Godot 渲染器未建 |
+| 任务 | `Mission` 数据已解析 | 控制器未实现 |
+
+### 2.3 未实现
+
+- VFS / `base.scs` / 模组挂载
+- 任务状态机（`bus_lane_mission_ctrl` / `prison_mission_ctrl`）
+- 站点/乘客/评分
+- AI 交通
+- 音频系统
+- 建筑/BusStop/Mover/City 运行时
+- 昼夜/天气
+- 地图流式加载与 LOD
+- 输入设备抽象层（方向盘等）
+
+### 2.4 可移植资产（Unity 旧工程）
+
+| 来源 | 内容 | 优先级 |
+|------|------|--------|
+| Unity `Assets/Scripts/fs` | 已移植至 `src/core/fs` | — |
+| Unity PDD 逻辑 | 路口/预制体几何生成 | **P0** |
+| Unity UI 逻辑 | SII UI → 控件映射参考 | **P1** |
+| Unity 任务逻辑 | 无 | 需从零设计 |
+
+---
+
+## 3. 架构与工程规范
+
+### 3.1 分层架构
+
+```
+┌──────────────────────────────────────────────┐
+│  Game Layer                                   │
+│  missions, passengers, scoring, traffic       │  src/game/
+├──────────────────────────────────────────────┤
+│  Godot Runtime                                │
+│  loaders, world, vehicle, ui, audio           │  src/ (loaders, vehicle, roads, …)
+├──────────────────────────────────────────────┤
+│  Core FS（引擎无关）                           │
+│  parsers, units, defs                         │  src/core/fs/
+├──────────────────────────────────────────────┤
+│  VFS                                          │
+│  base/ · base.scs · mod.scs 挂载与覆盖        │  src/core/vfs/
+└──────────────────────────────────────────────┘
+```
+
+**强制规则：**
+
+1. `src/core/**` 不得 `using Godot`（支持 headless 测试）
+2. 所有资源路径经 `IVirtualFileSystem`，禁止散落 `File.ReadAllBytes`
+3. 数据（SII/MBD）与表现（Node3D/Control）严格分离
+4. 车辆局部坐标：**+Z 前、+X 右、+Y 上**（见 `vehicle-physics.md`）
+5. 世界坐标转换统一走 `FsVec`
+6. 命名空间：`BusDriver.Core.*` / `BusDriver`（Godot）/ `BusDriver.Game`（玩法）
+
+### 3.2 目标目录结构
+
+```
+src/
+├── core/
+│   ├── fs/              # 现有
+│   ├── vfs/             # ScsArchive, CompositeFs, ModLoader
+│   └── game/            # MissionState, Scoring, Timetable（纯逻辑）
+├── loaders/
+├── roads/
+├── vehicle/
+├── world/               # BuildingSpawner, PrefabBuilder, BusStopZone
+├── ui/                  # MainMenu, GameHud, MissionSelect
+│   ├── audio/           # SoundGroupPlayer, EngineAudio
+│   ├── input/           # InputDeviceProfile, WheelInput
+│   └── game/            # MissionController 节点侧
+├── tests/
+docs/
+├── roadmap.md           # 本文档
+├── parity-checklist.md  # 对等验收清单
+├── vehicle-physics.md
+├── vfs.md               # Phase 0 后补充
+└── world-pipeline.md    # Phase 1 后补充
+```
+
+### 3.3 渲染与画质策略
+
+| 模式 | 说明 | 默认 |
+|------|------|------|
+| **Modern (PBR)** | 自定义 shader：albedo + normal + roughness/metal；动态光影 | 是 |
+| **Classic** | 贴近原版：`dif_spec` 简单光照、固定昼夜表 | 否 |
+
+选项入口：`OptionsMenu` → `graphics_profile: modern | classic`
+
+### 3.4 输入设备抽象
+
+```csharp
+// 目标接口（Phase 2 引入）
+public interface IVehicleInputSource {
+    VehicleInputState Poll(float delta);
+}
+// 实现：KeyboardInput, GamepadInput, WheelInput（预留）
+```
+
+`VehicleController.ReadPlayerInput` 改为从 `IVehicleInputSource` 读取，支持运行时切换。
+
+### 3.5 测试规范
+
+| 类型 | 入口 | 频率 |
+|------|------|------|
+| Headless 烟雾 | `FsSmokeRunner` / `dotnet test` | 每次 PR |
+| Godot 场景 | `scenes/dev/FsSmokeTest.tscn` 等 | 每周 |
+| 对等回归 | `parity-checklist.md` + 原版录像对照 | 每里程碑 |
+| 驾驶遥测 | 固定输入序列 → 轨迹 JSON 快照 | M2 起 |
+
+### 3.6 开源与协作（GPL）
+
+- 新增文件头部可选 GPL 版权声明
+- 第三方：`SimpleJSON` 等保留原许可说明于 `THIRD_PARTY.md`（后续补充）
+- 不接受含原版资产的 PR
+
+---
+
+## 4. 开发节奏说明
+
+- **人力**：个人 + AI Agent，约 **10 小时/周**
+- **估算**：下方「周数」为专注工作量，日历时间约 ×1.5（考虑上下文切换与 Agent 往返）
+- **策略**：每个 Phase 结束必须有可运行的 dev 场景演示；优先垂直切片（一条线跑通）而非水平铺全
+
+---
+
+## 5. 分阶段路线图
+
+### Phase 0：基础设施与 VFS（约 3–4 周）
+
+**目标**：M0——零配置加载 `base/`，为 `base.scs` 和模组铺路。
+
+| # | 任务 | 交付物 | 优先级 |
+|---|------|--------|--------|
+| 0.1 | `IVirtualFileSystem` 接口 | `src/core/vfs/` | P0 |
+| 0.2 | `DirectoryFs` 实现 | 包装现有 `GamePaths` 行为 | P0 |
+| 0.3 | `CompositeFs` 多层挂载 | mod 覆盖 base | P0 |
+| 0.4 | `ScsArchiveFs` 骨架 | 读取 `base.scs`（可先支持无压缩目录型 scs） | P1 |
+| 0.5 | 改造所有资源入口 | `SiiNunit`, `MbdFile`, `Cache`, `DefReader` 走 VFS | P0 |
+| 0.6 | 自动发现 | 游戏目录 `base/` 或 `base.scs`；`mods/*.scs` | P0 |
+| 0.7 | 恢复 headless smoke | `dotnet run` 验证 prefab.def + MBD 头 | P1 |
+| 0.8 | 清理遗留 | 移除断引用场景/GDScript 原型 | P2 |
+| 0.9 | 文档 | `docs/vfs.md`、更新 `README.md` | P2 |
+
+**验收**：拷贝 `base/` 到可执行文件旁，不设 `BUS_DRIVER_BASE` 即可运行 `FsSmokeTest`。
+
+---
+
+### Phase 1：世界管线完整性（约 10–14 周）
+
+**目标**：M1——完整地图可视化 + 道路可承载车辆。
+
+#### 1.1 PDD / Prefab（Unity 移植）
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 1.1.1 | 从 Unity 工程提取 PDD 网格生成逻辑 | 移植至 `src/world/PrefabMeshBuilder.cs` |
+| 1.1.2 | `MbdSceneBuilder` 接入 Prefab | 替换空节点占位 |
+| 1.1.3 | 路口与道路条带衔接 | 与 `RoadMeshGenerator` 缝合无裂缝 |
+
+#### 1.2 MBD Origin 全覆盖
+
+| Origin 类型 | 处理 |
+|-------------|------|
+| Road | 已有，补碰撞 |
+| Model | 已有 |
+| Prefab | 1.1 |
+| Building | `BuildingSpawner` |
+| BusStop | `BusStopZone` Marker + Area3D |
+| AnimatedModel | 实现读写 + 简单动画播放 |
+| Mover | 轨迹/关键帧驱动 |
+| CutPlane | 裁剪或调试可视化 |
+| City | 注册城市区域（任务/UI 用） |
+| QuestPoint / MissionModel | 任务标记点 |
+
+同时：**移除默认 `MaxOrigins=300` 限制**，改为分块异步加载。
+
+#### 1.3 道路与地形物理
+
+- 路面 `StaticBody3D` + 三角网格碰撞
+- 碰撞层命名：`road`, `terrain`, `vehicle`, `trigger`
+- 车辆 `AdaptiveGroundDetection` 默认命中 `road` 层
+
+#### 1.4 材质与 PBR 管线
+
+| # | 任务 |
+|---|------|
+| 1.4.1 | `MatMaterialFactory` 扩展：normal、ORM、alpha cutout |
+| 1.4.2 | Modern shader（`shaders/vehicle_world.gdshader`） |
+| 1.4.3 | Classic shader 分支（原版画风选项） |
+| 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 |
+
+**验收**：`bus1.mbd` 全量加载；`VehicleLoadTest` 在地图上行驶不坠落；Prefab 路口无明显断裂。
+
+---
+
+### Phase 2：车辆、镜头与输入（约 6–8 周）
+
+**目标**：M2——真实巴士可驾，镜头与原版一致。
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 2.1 | `DriveableVehicleData` 字段全覆盖 | 对照 SII 逐项桥接 `VehiclePreset` |
+| 2.2 | 车门/灯光/雨刷 | PMG locator + 状态机 |
+| 2.3 | 后视镜 | Camera3D 或 Viewport 纹理 |
+| 2.4 | 镜头对等验证 | 各 `actor_*_camera` 与原版录像叠比 |
+| 2.5 | `IVehicleInputSource` | 键盘/手柄实现 |
+| 2.6 | `WheelInput` 预留 | 接口 + 配置项占位，无需首发硬件验证 |
+| 2.7 | 操控曲线 | 转向/油门非线性、死区（`enhanced` 配置） |
+| 2.8 | 仪表盘 | 简化 Godot 仪表或绑定 SII HUD 数据 |
+
+**验收**：3 款车型驾驶手感主观一致；7 种相机视角与原版位置偏差 < 5cm（或 FOV 一致）。
+
+---
+
+### Phase 3：游戏核心循环（约 12–16 周）
+
+**目标**：M3——垂直切片：一条公交线 + 一条监狱线完整可玩。
+
+#### 3.1 任务框架
+
+```
+MissionController (abstract)
+├── BusLaneMissionController   # bus_lane_mission_ctrl
+└── PrisonMissionController    # prison_mission_ctrl
+```
+
+状态机：
+
+```
+Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
+  → ApproachStop → Stopped → Boarding → Depart
+  → ... → MissionEnd → Score → ReturnMenu
+```
+
+#### 3.2 子系统
+
+| 子系统 | 数据源 | 职责 |
+|--------|--------|------|
+| TimetableEvaluator | `Mission.driving_times`, `bus_stop_times` | 准点/奖金时间 |
+| PassengerSystem | `entering_passengers`, `max_leaving_passengers` | 上下客计数与动画 |
+| StopDetector | MBD `BusStop` + `BusStopZone` | 停靠判定 |
+| ScoringSystem | `HighScoreData` | 罚分/评级 |
+| TrafficSpawner | MBD `NoTraffic` 标志 | 基础 AI 车辆 |
+
+#### 3.3 监狱线差异
+
+- 单独梳理 `prison_mission_ctrl` 规则（安检、路线限制等）
+- 与公交线共用框架，覆写 `OnStop` / `OnViolation` 钩子
+
+**验收**：各选 1 条公交线 + 1 条监狱线，从头到尾完成，评分与原版规则一致（用原版存档/录像对照）。
+
+---
+
+### Phase 4：UI 与音频（约 8–10 周）
+
+**目标**：M4——主流程无需 dev 场景。
+
+#### 4.1 UI（Godot 重制 + 数据绑定）
+
+| 界面 | SII 数据源 | 策略 |
+|------|-----------|------|
+| 主菜单 | `MainMenu`, `IntroMenu` | 现代化布局，保留菜单结构 |
+| 任务选择 | `MissionSelection` | 绑定 tier/rank/描述 |
+| 游戏 HUD | `GameHud` | 速度/时间/下一站/乘客 |
+| 地图叠加 | `UiMap` | 线路叠加层 |
+| 选项 | `OptionsMenu` | 画质/操控/音频配置 |
+| 结算 | `HighScoreDataTable` | 分数与排行 |
+
+从 Unity 旧工程移植 UI 逻辑作为布局与数据绑定参考。
+
+#### 4.2 音频
+
+| 层 | 内容 |
+|----|------|
+| 基础 | `SoundGroupData` → 引擎/制动/环境/乘客音效 |
+| 扩展 | 3D 定位、内外声场切换、音量分组、可选 Reverb |
+| 现代 | 动态范围压缩选项、独立通道音量 |
+
+**验收**：启动 → 选关 → 游戏 → 结算 → 返回，全程 UI + 音频；无 dev 场景依赖。
+
+---
+
+### Phase 5：scs 归档、模组与多平台（约 6–8 周）
+
+**目标**：正式数据包形态 + 模组 + 跨平台验证。
+
+| # | 任务 |
+|---|------|
+| 5.1 | 完整 `ScsArchiveFs`（Zip/HashFS，对齐 SCS 工具链格式） |
+| 5.2 | `mods/` 目录扫描，挂载顺序与覆盖规则 |
+| 5.3 | 模组清单 UI（可选） |
+| 5.4 | Windows / Linux 导出验证 |
+| 5.5 | 输入设备在各平台映射表 |
+| 5.6 | 性能：地图分块流式 + 静态网格合并 + LOD |
+
+**验收**：仅放 `base.scs` + 可选 `mods/*.scs` 即可运行 M4 全流程。
+
+---
+
+### Phase 6：画质增强与发布准备（约 4–6 周）
+
+**目标**：M5——增强模式值得开启，GPL 发布就绪。
+
+| # | 任务 |
+|---|------|
+| 6.1 | PBR 全面启用：阴影、SSAO、Bloom、抗锯齿 |
+| 6.2 | Classic 模式回归测试 |
+| 6.3 | `parity-checklist.md` 全勾 |
+| 6.4 | GPL LICENSE + THIRD_PARTY.md + 贡献指南 |
+| 6.5 | 发布包：引擎 + 文档，不含 base |
+
+---
+
+## 6. 总体时间线（参考）
+
+以 10h/周估算，含 Agent 协作开销：
+
+| Phase | 专注周数 | 大约日历 |
+|-------|----------|----------|
+| 0 基础设施 | 3–4 | 1 个月 |
+| 1 世界管线 | 10–14 | 3–4 个月 |
+| 2 车辆镜头 | 6–8 | 2 个月 |
+| 3 游戏循环 | 12–16 | 4–5 个月 |
+| 4 UI 音频 | 8–10 | 3 个月 |
+| 5 scs/模组/平台 | 6–8 | 2 个月 |
+| 6 增强/发布 | 4–6 | 1.5 个月 |
+| **合计** | **49–66 周** | **约 12–16 个月** |
+
+建议并行策略：Phase 1 后期可启动 Phase 2 车辆调校；Phase 3 垂直切片优先于 Phase 4 全 UI。
+
+---
+
+## 7. 优先级总览
+
+```
+P0（阻塞一切）
+  Phase 0 VFS
+  Phase 1.1 PDD 移植 + 1.3 道路碰撞 + 1.2 全 Origin
+
+P1（可驾驶可玩）
+  Phase 2 车辆/镜头/输入
+  Phase 3 任务垂直切片（1 公交 + 1 监狱）
+
+P2（完整游戏）
+  Phase 3 全任务
+  Phase 4 UI/音频
+
+P3（发布形态）
+  Phase 5 scs/模组/多平台
+  Phase 6 PBR 增强与 GPL 发布
+```
+
+---
+
+## 8. 风险登记
+
+| 风险 | 影响 | 缓解 |
+|------|------|------|
+| PDD 移植复杂度超预期 | M1 延期 | 先支持直线路口，复杂路口迭代 |
+| AnimatedModel 格式不明 | Mover/动画缺失 | 抓原版对比；静态替代 + 后续补 |
+| scs 格式文档不足 | Phase 5 阻塞 | Phase 0–4 继续用 `base/`；参考 SCS Wiki |
+| 单人 10h/周精力有限 | 整体延期 | 垂直切片；Agent 分模块并行；严格 Phase 验收 |
+| 监狱线规则文档少 | M3/M4 评分争议 | 用原版录像/存档做黄金对照 |
+| GPL 与第三方库 | 合规 | 梳理 `THIRD_PARTY.md`；注意 Godot 引擎许可与 GPL 联动 |
+
+---
+
+## 9. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [parity-checklist.md](./parity-checklist.md) | 里程碑验收勾选清单 |
+| [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
+| [../README.md](../README.md) | 项目安装与快速开始 |
+
+---
+
+## 10. 变更记录
+
+| 日期 | 变更 |
+|------|------|
+| 2026-06-22 | 初版：基于项目现状与需求补充信息编写 |
