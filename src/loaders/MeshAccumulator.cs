@@ -7,14 +7,18 @@ namespace BusDriver;
 public sealed class MeshAccumulator {
     readonly List<Vector3> _vertices = [];
     readonly List<Vector2> _uvs = [];
+    readonly List<Color> _colors = [];
     readonly List<int> _indices = [];
 
     public int VertexCount => _vertices.Count;
     public int IndexCount => _indices.Count;
+    public bool HasVertexColors => _colors.Count > 0;
 
     public void Add(Vector3 vertex) => _vertices.Add(vertex);
 
     public void AddUv(Vector2 uv) => _uvs.Add(uv);
+
+    public void AddColor(Color color) => _colors.Add(color);
 
     public void AddTriangle(int a, int b, int c) {
         _indices.Add(a);
@@ -27,11 +31,20 @@ public sealed class MeshAccumulator {
             _uvs.Add(Vector2.Zero);
         }
 
+        if (_colors.Count > 0) {
+            while (_colors.Count < _vertices.Count) {
+                _colors.Add(Colors.White);
+            }
+        }
+
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = BuildNormals();
         arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
+        if (_colors.Count > 0) {
+            arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
+        }
         arrays[(int)Mesh.ArrayType.Index] = _indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);

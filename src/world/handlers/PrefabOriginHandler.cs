@@ -13,7 +13,20 @@ public sealed class PrefabOriginHandler : IOriginHandler {
         }
 
         try {
-            return PrefabSpawner.Spawn(ctx.Mbd, prefab, ctx.OriginIndex);
+            var root = PrefabSpawner.Spawn(ctx.Mbd, prefab, ctx.OriginIndex);
+            if (root == null) {
+                return null;
+            }
+
+            if (ctx.ShowDebugMarkers) {
+                var pdd = Cache.GetPdd(prefab.prefabNum);
+                var mesh = root.GetNodeOrNull<Node3D>(PrefabSpawner.MeshChildName);
+                if (pdd != null && mesh != null) {
+                    PrefabLaneDebugBuilder.Build(mesh, pdd);
+                }
+            }
+
+            return root;
         } catch (Exception e) {
             GD.PushWarning($"Prefab {ctx.OriginIndex} spawn failed: {e.Message}");
             return null;

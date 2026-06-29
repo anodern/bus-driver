@@ -68,6 +68,7 @@ compositor = SubResource("Compositor_vbiv0")
 
 [node name="Mbd" type="Node3D" parent="." unique_id=793536873]
 script = ExtResource("3_hq075")
+ShowDebugMarkers = true
 MapRootPath = NodePath("../MapRoot")
 
 [node name="Control2" type="Control" parent="." unique_id=534453067]

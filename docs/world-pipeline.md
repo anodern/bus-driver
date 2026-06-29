@@ -53,7 +53,7 @@ Set `SpawnAllChunksOnReady = true` to load the entire map (dev / MapDriveTest).
 |------|---------|--------|
 | Road | `RoadOriginHandler` | Bezier road mesh + collision |
 | Model | `ModelOriginHandler` | PMD instance |
-| Prefab | `PrefabOriginHandler` | PMD from `prefab.def` + PDD offset |
+| Prefab | `PrefabOriginHandler` | PMD from `prefab.def` + PDD offset; PDD lane debug overlay when `ShowDebugMarkers` |
 | Building | `BuildingOriginHandler` | MBD building edge generation; see `docs/building-generation.md` |
 | BusStop | `BusStopOriginHandler` | `BusStopZone` trigger |
 | MissionModel | `MissionModelOriginHandler` | Model + mission metadata |
@@ -73,6 +73,8 @@ mirror flag. More field notes and pitfalls are in `docs/building-generation.md`.
 ## Prefabs
 
 Prefabs are **PMD meshes** from `prefab.def`, positioned using Unity-compatible logic in `PrefabSpawner` (PDD node offset, not procedural PDD mesh).
+
+When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` draws PDD lane curves (green strips) and connection nodes (colored markers + direction stubs) on top of the prefab mesh for junction debugging.
 
 ## Materials
 

@@ -6,6 +6,8 @@ namespace BusDriver.World;
 
 /// <summary>Instantiates prefab PMD meshes at MBD junction origins (Unity MbdLoader.LoadPrefab).</summary>
 public static class PrefabSpawner {
+    public const string MeshChildName = PrefabLaneDebugBuilder.MeshChildName;
+
     public static Node3D? Spawn(MbdFile mbd, MbdFile.Prefab prefab, uint originIndex) {
         if (prefab.prefabNum >= Cache.GetPddCount()) {
             return null;
@@ -58,7 +60,7 @@ public static class PrefabSpawner {
             return null;
         }
 
-        instance.Name = "mesh";
+        instance.Name = MeshChildName;
         if (nodeIndex >= 0 && nodeIndex < pdd.node.Length) {
             instance.Position = WorldCoordinateFix.UnityPrefabLocalOffset(pdd.node[nodeIndex].pos);
         }
