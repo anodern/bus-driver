@@ -66,6 +66,7 @@ public static class PrefabSpawner {
         }
 
         root.AddChild(instance);
+        PrefabTerrainMeshBuilder.Build(instance, mbd, prefab, pdd);
         return root;
     }
 }

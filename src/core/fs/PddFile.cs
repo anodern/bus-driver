@@ -30,6 +30,7 @@ namespace BusDriver.Core.fs {
         public PNode[] node;
         public Curve[] curve;
         public Light[] light;
+        public TerrainPoint[] terrainPoint;
 
         private BinaryReader br;
         public PddFile(string path) {
@@ -69,12 +70,67 @@ namespace BusDriver.Core.fs {
                 light[i] = new Light(br);
             }
 
+            terrainPoint = ReadTerrainPoints(br);
             br.Close();
         }
 
+        TerrainPoint[] ReadTerrainPoints(BinaryReader br) {
+            int count = terCount > 0 ? terCount : un2Count;
+            if (count <= 0) {
+                return [];
+            }
+
+            int posOffset = terCount > 0 ? terOffset : terVarOffset;
+            if (posOffset <= 0) {
+                return [];
+            }
+
+            int norOffset = terNorOffset > 0 ? terNorOffset : posOffset + count * 12;
+            if (terNorOffset == terVarOffset && terCount == 0) {
+                norOffset = terVarOffset + count * 12;
+            }
+
+            br.BaseStream.Seek(posOffset, SeekOrigin.Begin);
+            var points = new TerrainPoint[count];
+            for (int i = 0; i < count; i++) {
+                points[i].pos = Util.ReadVector3(br);
+            }
+
+            br.BaseStream.Seek(norOffset, SeekOrigin.Begin);
+            for (int i = 0; i < count; i++) {
+                points[i].normal = Util.ReadVector3(br);
+            }
+
+            return points;
+        }
+
+        public ReadOnlySpan<TerrainPoint> GetNodeTerrainPoints(int nodeIndex) {
+            if (nodeIndex < 0 || nodeIndex >= node.Length || terrainPoint == null || terrainPoint.Length == 0) {
+                return ReadOnlySpan<TerrainPoint>.Empty;
+            }
+
+            var pNode = node[nodeIndex];
+            if (pNode.terrainPointCount <= 0) {
+                return ReadOnlySpan<TerrainPoint>.Empty;
+            }
+
+            int start = pNode.terrainPointIndex;
+            int end = start + pNode.terrainPointCount;
+            if (start < 0 || end > terrainPoint.Length) {
+                return ReadOnlySpan<TerrainPoint>.Empty;
+            }
+
+            return terrainPoint.AsSpan(start, pNode.terrainPointCount);
+        }
+
+        public struct TerrainPoint {
+            public Vec3 pos;
+            public Vec3 normal;
+        }
+
         public class PNode {
-            public int uData0;
-            public int uData1;
+            public int terrainPointIndex;
+            public int terrainPointCount;
             public Vec3 pos;
             public Vec3 dir;
             //1280字节未知数据
@@ -82,8 +138,8 @@ namespace BusDriver.Core.fs {
             public int[] outLane;
 
             public PNode(BinaryReader br) {
-                uData0 = br.ReadInt32();
-                uData1 = br.ReadInt32();
+                terrainPointIndex = br.ReadInt32();
+                terrainPointCount = br.ReadInt32();
                 pos = Util.ReadVector3(br);
                 dir = Util.ReadVector3(br);
                 br.BaseStream.Seek(1280, SeekOrigin.Current);

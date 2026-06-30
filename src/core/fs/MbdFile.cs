@@ -579,32 +579,34 @@ public class MbdFile {
     }
     
     public class PrefabTerrain {
-        public byte terLength; // 地形长度,平方
-        public byte terNum;    // 地形表中编号
-        public uint empty;     // 0分隔符
-        public float terCoef;  // 地形变形系数
-        public ushort tree;    // 植物
-        
+        public byte terrQuad;      // 横向四边形层数（编辑器 Quad Count）
+        public byte terrMatNum;    // terrain.def 材质索引（Terrain shader）
+        public ushort terrType;    // terrain.def 剖面索引（Terrain profile）
+        public float terCoef;      // 剖面高度系数（Profile coef.）
+        public ushort tree;        // 植被
+
         public PrefabTerrain() {
-            terLength=0x00;
-            terNum=0x00;
-            empty=0x00;
-            terCoef=1.0f;
-            tree=0xFF;
+            terrQuad = 0x00;
+            terrMatNum = 0x00;
+            terrType = 0x00;
+            terCoef = 1.0f;
+            tree = 0xFFFF;
         }
-        
+
         public PrefabTerrain(BinaryReader br) {
-            terLength = br.ReadByte();
-            terNum = br.ReadByte();
-            empty = br.ReadUInt32();
+            terrQuad = br.ReadByte();
+            terrType = br.ReadByte();
+            br.ReadUInt16();
+            terrMatNum = (byte)br.ReadUInt16();
             terCoef = br.ReadSingle();
             tree = br.ReadUInt16();
         }
-        
+
         public void Write(BinaryWriter bw) {
-            bw.Write(terLength);
-            bw.Write(terNum);
-            bw.Write(empty);
+            bw.Write(terrQuad);
+            bw.Write((byte)terrType);
+            bw.Write((ushort)0);
+            bw.Write((ushort)terrMatNum);
             bw.Write(terCoef);
             bw.Write(tree);
         }
