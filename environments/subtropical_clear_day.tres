@@ -1,11 +1,11 @@
 [gd_resource type="Environment" format=3 uid="uid://cxnmobw2f4yh7"]
 
 [sub_resource type="PhysicalSkyMaterial" id="PhysicalSkyMaterial_subtropical"]
-turbidity = 8.0
 rayleigh_coefficient = 2.2
 mie_coefficient = 0.006
-energy_multiplier = 1.2
+turbidity = 8.0
 ground_color = Color(0.15, 0.13, 0.11, 1)
+energy_multiplier = 1.2
 
 [sub_resource type="Sky" id="Sky_subtropical"]
 sky_material = SubResource("PhysicalSkyMaterial_subtropical")
@@ -16,20 +16,21 @@ background_mode = 2
 sky = SubResource("Sky_subtropical")
 ambient_light_source = 3
 ambient_light_energy = 0.38
-ambient_light_sky_contribution = 1.0
 reflected_light_source = 2
 tonemap_mode = 3
 tonemap_exposure = 1.1
 tonemap_white = 1.45
-ssao_enabled = false
-ssr_enabled = false
-ssil_enabled = false
+ssr_enabled = true
+ssao_enabled = true
+ssil_enabled = true
 sdfgi_enabled = true
-sdfgi_read_sky_light = true
 sdfgi_use_occlusion = true
-sdfgi_cascades = 5
-sdfgi_min_cell_size = 0.25
-sdfgi_max_distance = 224.0
 sdfgi_bounce_feedback = 0.74
+sdfgi_cascades = 7
+sdfgi_min_cell_size = 0.31450194
 sdfgi_energy = 1.15
 sdfgi_normal_bias = 0.3
+glow_enabled = true
+adjustment_brightness = 1.18
+adjustment_contrast = 0.915
+adjustment_saturation = 1.21
