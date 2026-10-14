@@ -119,56 +119,38 @@ public static class RoadRailingChain {
     }
 
     static uint? FindPrevious(MbdFile mbd, uint originIndex, MbdFile.Road road, bool isLeft) {
-        uint? best = null;
-        for (uint i = 0; i < mbd.originCount; i++) {
-            if (i == originIndex) {
-                continue;
-            }
-
-            if (GetRoad(mbd, i) is not MbdFile.Road other) {
-                continue;
-            }
-
-            if (!CanChain(mbd, other, road, isLeft)) {
-                continue;
-            }
-
-            if (i == originIndex - 1) {
-                return i;
-            }
-
-            if (best == null || i > best) {
-                best = i;
-            }
+        if (road.startIndex >= mbd.nodes.Length) {
+            return null;
         }
 
-        return best;
+        uint candidate = mbd.nodes[road.startIndex].backOrigin;
+        if (candidate == originIndex) {
+            return null;
+        }
+
+        var other = GetRoad(mbd, candidate);
+        if (other == null || !CanChain(mbd, other, road, isLeft)) {
+            return null;
+        }
+
+        return candidate;
     }
 
     static uint? FindNext(MbdFile mbd, uint originIndex, MbdFile.Road road, bool isLeft) {
-        uint? best = null;
-        for (uint i = 0; i < mbd.originCount; i++) {
-            if (i == originIndex) {
-                continue;
-            }
-
-            if (GetRoad(mbd, i) is not MbdFile.Road other) {
-                continue;
-            }
-
-            if (!CanChain(mbd, road, other, isLeft)) {
-                continue;
-            }
-
-            if (i == originIndex + 1) {
-                return i;
-            }
-
-            if (best == null || i < best) {
-                best = i;
-            }
+        if (road.endIndex >= mbd.nodes.Length) {
+            return null;
         }
 
-        return best;
+        uint candidate = mbd.nodes[road.endIndex].thisOrigin;
+        if (candidate == originIndex) {
+            return null;
+        }
+
+        var other = GetRoad(mbd, candidate);
+        if (other == null || !CanChain(mbd, road, other, isLeft)) {
+            return null;
+        }
+
+        return candidate;
     }
 }
