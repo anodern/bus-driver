@@ -596,7 +596,7 @@ public class MbdFile {
         public PrefabTerrain(BinaryReader br) {
             terrQuad = br.ReadByte();
             terrType = br.ReadByte();
-            br.ReadUInt16();
+            _ = br.ReadUInt16(); // reserved; all known Bus Driver data stores zero
             terrMatNum = (byte)br.ReadUInt16();
             terCoef = br.ReadSingle();
             tree = br.ReadUInt16();
@@ -605,7 +605,7 @@ public class MbdFile {
         public void Write(BinaryWriter bw) {
             bw.Write(terrQuad);
             bw.Write((byte)terrType);
-            bw.Write((ushort)0);
+            bw.Write((ushort)0); // reserved
             bw.Write((ushort)terrMatNum);
             bw.Write(terCoef);
             bw.Write(tree);
