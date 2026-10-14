@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
+using BusDriver.Core.terrain;
 using BusDriver.World;
 using Godot;
 
@@ -28,8 +29,8 @@ public static class RoadMeshGenerator {
         nodeStart = mbd.GetNode(road.startIndex);
         nodeEnd = mbd.GetNode(road.endIndex);
 
-        ushort quadL = road.dataLeft.terrQuad;
-        ushort quadR = road.dataRight.terrQuad;
+        int quadL = TerrainStripMeshBuilder.ResolveRowCount(mbd, road, isLeft: true, road.dataLeft);
+        int quadR = TerrainStripMeshBuilder.ResolveRowCount(mbd, road, isLeft: false, road.dataRight);
         // Terrain 标志：仅地形道路，编辑器左侧不可编辑，只生成右侧 railing/地形等
         bool terrainOnly = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
         bool hasRoad = !terrainOnly;
@@ -190,37 +191,21 @@ public static class RoadMeshGenerator {
             }
 
             if (terL) {
-                var edge = thisPos + offsetL;
-                meshTerL!.Add(edge);
-                meshTerL.AddUv(new Vector2(edge.X * 0.5f, edge.Z * 0.5f));
-
-                float step = 0f;
-                for (int j = 1; j <= quadL; j++) {
-                    step += profileL.step[Math.Min(j - 1, profileL.step.Length - 1)];
-                    float height = j > profileL.height.Length
-                        ? 0f
-                        : profileL.height[Math.Min(j, profileL.height.Length - 1)];
-                    var pos = thisPos + offsetL - step * right + road.dataLeft.terrCoef * height * Vector3.Up;
-                    meshTerL.Add(pos);
-                    meshTerL.AddUv(new Vector2(pos.X * 0.5f, pos.Z * 0.5f));
-                }
+                var boundaryAdjustment = TerrainStripMeshBuilder.ResolveBoundaryBaseAdjustment(
+                    mbd, road, isLeft: true, i, (int)segmentNum);
+                TryAppendTerrainColumn(
+                    meshTerL!, mbd, road, chainOriginIndex, isLeft: true, i, (int)segmentNum, quadL,
+                    profileL, road.dataLeft.terrCoef, road.dataLeft,
+                    thisPos + offsetL, boundaryAdjustment, right);
             }
 
             if (terR) {
-                var edge = thisPos + offsetR;
-                meshTerR!.Add(edge);
-                meshTerR.AddUv(new Vector2(edge.X * 0.5f, edge.Z * 0.5f));
-
-                float step = 0f;
-                for (int j = 1; j <= quadR; j++) {
-                    step += profileR.step[Math.Min(j - 1, profileR.step.Length - 1)];
-                    float height = j > profileR.height.Length
-                        ? 0f
-                        : profileR.height[Math.Min(j, profileR.height.Length - 1)];
-                    var pos = thisPos + offsetR + step * right + road.dataRight.terrCoef * height * Vector3.Up;
-                    meshTerR.Add(pos);
-                    meshTerR.AddUv(new Vector2(pos.X * 0.5f, pos.Z * 0.5f));
-                }
+                var boundaryAdjustment = TerrainStripMeshBuilder.ResolveBoundaryBaseAdjustment(
+                    mbd, road, isLeft: false, i, (int)segmentNum);
+                TryAppendTerrainColumn(
+                    meshTerR!, mbd, road, chainOriginIndex, isLeft: false, i, (int)segmentNum, quadR,
+                    profileR, road.dataRight.terrCoef, road.dataRight,
+                    thisPos + offsetR, boundaryAdjustment, right);
             }
 
             if (hasRailL && i < segmentNum) {
@@ -274,19 +259,11 @@ public static class RoadMeshGenerator {
             }
 
             if (terL) {
-                for (int j = 1; j <= quadL; j++) {
-                    int terIndex = j + index * (quadL + 1);
-                    meshTerL!.AddTriangle(terIndex, terIndex - 1, terIndex - quadL - 2);
-                    meshTerL.AddTriangle(terIndex, terIndex - quadL - 2, terIndex - quadL - 1);
-                }
+                TerrainStripMeshBuilder.ConnectStripColumns(meshTerL!, quadL + 1, index, baseVertex: 0);
             }
 
             if (terR) {
-                for (int j = 1; j <= quadR; j++) {
-                    int terIndex = j + index * (quadR + 1);
-                    meshTerR!.AddTriangle(terIndex, terIndex - quadR - 2, terIndex - 1);
-                    meshTerR.AddTriangle(terIndex, terIndex - quadR - 1, terIndex - quadR - 2);
-                }
+                TerrainStripMeshBuilder.ConnectStripColumnsMirrored(meshTerR!, quadR + 1, index, baseVertex: 0);
             }
         }
 
@@ -296,21 +273,21 @@ public static class RoadMeshGenerator {
         };
 
         if (hasRoad && meshRoad is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "road_mesh", meshRoad, RoadDefLoader.GetRoadMaterialPath(road.matNum), WorldPhysicsLayers.Road);
         }
 
         if (hasLines && meshLines is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            AddSurfaceOnly(root, "road_lines", meshLines, RoadDefLoader.GetLineMaterialPath());
+            TryAddSurfaceOnly(root, "road_lines", meshLines, RoadDefLoader.GetLineMaterialPath());
         }
 
         if (hasCenter && meshCenter is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "center", meshCenter, TerrainDefLoader.GetMaterialPath(road.centerNum), WorldPhysicsLayers.Road);
         }
 
         if (hasSide && meshSide is { VertexCount: >= 8, IndexCount: >= 6 }) {
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "side", meshSide, RoadDefLoader.GetRoadSideMaterialPath(road.matNum), WorldPhysicsLayers.Road);
         }
 
@@ -320,7 +297,7 @@ public static class RoadMeshGenerator {
                 CoreLog.Warn(
                     $"road {nodeStart.thisOrigin}: sidewalkL 无三角形 vtx={meshSideL.VertexCount} idx={meshSideL.IndexCount} seg={segmentNum}");
             }
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "sidewalkL", meshSideL, RoadDefLoader.GetSidewalkMaterialPath(road.dataLeft.sidewalk), WorldPhysicsLayers.Road);
         }
 
@@ -329,31 +306,75 @@ public static class RoadMeshGenerator {
                 CoreLog.Warn(
                     $"road {nodeStart.thisOrigin}: sidewalkR 无三角形 vtx={meshSideR.VertexCount} idx={meshSideR.IndexCount} seg={segmentNum}");
             }
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "sidewalkR", meshSideR, RoadDefLoader.GetSidewalkMaterialPath(road.dataRight.sidewalk), WorldPhysicsLayers.Road);
         }
 
         if (terL && meshTerL is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "terrainL", meshTerL, TerrainDefLoader.GetMaterialPath(road.dataLeft.terrMatNum), WorldPhysicsLayers.Terrain);
         }
 
         if (terR && meshTerR is { VertexCount: >= 4, IndexCount: >= 6 }) {
-            AddSurfaceWithCollision(root,
+            TryAddSurfaceWithCollision(root,
                 "terrainR", meshTerR, TerrainDefLoader.GetMaterialPath(road.dataRight.terrMatNum), WorldPhysicsLayers.Terrain);
         }
 
         if (hasRailL && meshRailL is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataLeft.railNum);
-            AddSurfaceWithCollision(root, "railLeft", meshRailL, railTemplate?.MatPath, WorldPhysicsLayers.Road);
+            TryAddSurfaceWithCollision(root, "railLeft", meshRailL, railTemplate?.MatPath, WorldPhysicsLayers.Road);
         }
 
         if (hasRailR && meshRailR is { VertexCount: >= 3, IndexCount: >= 3 }) {
             var railTemplate = RailingDefLoader.GetTemplate(road.dataRight.railNum);
-            AddSurfaceWithCollision(root, "railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road);
+            TryAddSurfaceWithCollision(root, "railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road);
         }
 
         return root.GetChildCount() > 0 ? root : null;
+    }
+
+    static void TryAppendTerrainColumn(
+        MeshAccumulator meshTer,
+        MbdFile mbd,
+        MbdFile.Road road,
+        uint chainOriginIndex,
+        bool isLeft,
+        int columnIndex,
+        int segmentColumns,
+        int rowCount,
+        TerrainProfile profile,
+        float terrCoef,
+        MbdFile.RoadData sideData,
+        Vector3 edgePos,
+        Vector3 boundaryAdjustment,
+        Vector3 right) {
+        try {
+            var rows = TerrainStripMeshBuilder.BuildCrossSection(
+                mbd, road, chainOriginIndex, isLeft, columnIndex, segmentColumns, rowCount,
+                profile, terrCoef, sideData);
+
+            TerrainStripMeshBuilder.AppendRoadCrossSection(
+                meshTer, edgePos, boundaryAdjustment, right, lateralPositive: !isLeft, rows);
+        } catch (Exception e) {
+            CoreLog.Warn(
+                $"road {chainOriginIndex} terrain{(isLeft ? "L" : "R")} col={columnIndex} failed: {e.Message}");
+        }
+    }
+
+    static void TryAddSurfaceOnly(Node3D root, string name, MeshAccumulator acc, string? matPath) {
+        try {
+            AddSurfaceOnly(root, name, acc, matPath);
+        } catch (Exception e) {
+            CoreLog.Warn($"road surface {name} failed: {e.Message}");
+        }
+    }
+
+    static void TryAddSurfaceWithCollision(Node3D root, string name, MeshAccumulator acc, string? matPath, uint collisionLayer) {
+        try {
+            AddSurfaceWithCollision(root, name, acc, matPath, collisionLayer);
+        } catch (Exception e) {
+            CoreLog.Warn($"road surface {name} failed: {e.Message}");
+        }
     }
 
     /// <summary>CityRoad 路牙在路面外侧水平延伸量（AppendKerbSlice 两段各 0.5m）。</summary>
