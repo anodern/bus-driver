@@ -66,6 +66,12 @@ public static class PrefabSpawner {
         }
 
         root.AddChild(instance);
+        try {
+            PrefabMeshBuilder.Build(instance, pdd, prefab.lookNum);
+        } catch (Exception e) {
+            CoreLog.Warn($"Prefab {originIndex} PDD road mesh failed: {e.Message}");
+        }
+
         PrefabTerrainMeshBuilder.Build(instance, mbd, prefab, pdd);
         return root;
     }
