@@ -93,7 +93,6 @@ public static class FsSmokeRunner {
             return 3;
         }
 
-        global::System.Console.WriteLine("FsSmokeRunner OK");
         return 0;
     }
 

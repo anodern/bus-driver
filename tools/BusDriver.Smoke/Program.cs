@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using BusDriver.Core;
+using BusDriver.Core.fs;
 
 namespace BusDriver.Smoke;
 
@@ -14,6 +15,61 @@ internal static class Program {
             PrefabTerrainDump.Run(name, origin);
             return 0;
         }
-        return FsSmokeRunner.Run(args);
+
+        if (args.Length > 0 && args[0] == "--road-probe") {
+            uint origin = args.Length > 1 && uint.TryParse(args[1], out uint o) ? o : 3534;
+            GamePaths.MountGameData();
+            if (!GamePaths.ValidateBase(out _)) {
+                return 1;
+            }
+
+            var mbd = new MbdFile("/map/bus1.mbd");
+            RoadOriginProbe.Run(mbd, origin);
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--map-feature-probe") {
+            GamePaths.MountGameData();
+            if (!GamePaths.ValidateBase(out _)) {
+                return 1;
+            }
+
+            var mbd = new MbdFile("/map/bus1.mbd");
+            MapFeatureProbe.Run(mbd);
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--terrain-tests") {
+            int code = TerrainRowLayoutTests.Run();
+            code |= TerrainTransitionTests.Run();
+            return code == 0 ? 0 : 4;
+        }
+
+        int smokeCode = FsSmokeRunner.Run(args);
+        if (smokeCode != 0) {
+            return smokeCode;
+        }
+
+        int terrainUnit = TerrainRowLayoutTests.Run();
+        terrainUnit |= TerrainTransitionTests.Run();
+        if (terrainUnit != 0) {
+            return 4;
+        }
+
+        try {
+            GamePaths.MountGameData(args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null);
+            if (GamePaths.ValidateBase(out _)) {
+                var mbd = new MbdFile("/map/bus1.mbd");
+                MbdTerrainResearch.Run(mbd);
+                JunctionHeightValidator.Run(mbd);
+                RoadTerrainIndexProbe.Run(mbd);
+                TerrainBoundaryValidator.Run(mbd);
+            }
+        } catch (Exception e) {
+            Console.WriteLine($"Terrain research skipped: {e.Message}");
+        }
+
+        Console.WriteLine("FsSmokeRunner OK");
+        return 0;
     }
 }
