@@ -23,6 +23,24 @@ Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistr
 - `RoadCollisionBuilder` adds `StaticBody3D` + `ConcavePolygonShape3D` for drivable surfaces
 - `RoadMeshProbe` (dev) validates sidewalk widths and line UV mapping in smoke tests
 
+### Road Railings
+
+Railing meshes use `railing.def` and PMD groups such as `start5m`,
+`center5m`, `end5m`, `start15m`, `center15m`, and `end15m`. The start/end role
+is assigned across a connected road chain, not independently per road origin.
+
+`RoadRailingChain` follows MBD node topology:
+
+- previous road: current road `startIndex` node's `backOrigin`
+- next road: current road `endIndex` node's `thisOrigin`
+- chain only continues when the same side has matching `railNum` and
+  `railOffset`, and the endpoints still connect
+
+Do not scan all road origins by endpoint position to infer railing chains. At
+intersections or overlapping endpoints that can choose the wrong branch and make
+an internal segment receive `start`/`end` geometry, which appears as a broken
+wall/railing.
+
 ## Physics layers
 
 | Layer | Bit | Name | Usage |
