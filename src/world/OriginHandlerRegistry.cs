@@ -21,6 +21,7 @@ public static class OriginHandlerRegistry {
         Register(new MissionModelOriginHandler());
         Register(new CityOriginHandler());
         Register(new QuestPointOriginHandler());
+        Register(new MissionPointOriginHandler());
         Register(new CutPlaneOriginHandler());
         Register(new NoWeatherOriginHandler());
         Register(new MoverOriginHandler());
