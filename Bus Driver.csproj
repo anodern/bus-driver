@@ -13,9 +13,10 @@
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- 游戏程序集只编译 src/ 下的源码：tools/、本地探针工程等独立工程有自己的
+         .csproj，若被默认的 **/*.cs 通配吞掉会带来 CS0579 / CS0101。 -->
+    <Compile Remove="**\*.cs" />
+    <Compile Include="src\**\*.cs" />
     <Compile Remove="src\third_party\SimpleJSON\SimpleJSONUnity.cs" />
-    <!-- 独立工具工程（tools/）不属于游戏程序集；若不排除，其 obj/bin 里生成的
-         AssemblyInfo 会被本工程的 **/*.cs 通配吞掉，导致 CS0579 重复特性。 -->
-    <Compile Remove="tools\**" />
   </ItemGroup>
 </Project>
