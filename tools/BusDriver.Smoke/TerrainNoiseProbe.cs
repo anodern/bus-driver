@@ -5,7 +5,7 @@ using BusDriver.Core.terrain;
 namespace BusDriver.Smoke;
 
 /// <summary>
-/// Validates the reconstructed terrain noise table against docs/terrain-exe-recon.md §5.1/§5.3/§5.6:
+/// Validates the reconstructed terrain noise table:
 /// 256×256 lookup by rounded world X/Z, seamless 256 m tiling, no interpolation,
 /// ordered (non X/Z-symmetric) lattice hashing, side scales 1.5/0.85/0, and noise only from cross-section row 3 on.
 /// </summary>
@@ -93,7 +93,7 @@ static class TerrainNoiseProbe {
         failures += Assert(boundaryJump <= MathF.Max(interiorMax * 2f, 1e-4f),
             $"world-space boundary jump too large ({boundaryJump:F3})");
 
-        // 倍率：1.5 / 0.85 / 0（docs/terrain-exe-recon.md §5.2 / §5.5）。
+        // 倍率：1.5 / 0.85 / 0。
         failures += AssertNear(1.5f, TerrainNoiseSampler.GetScale(TerrainNoiseLevel.Percent100), "scale 100%");
         failures += AssertNear(0.85f, TerrainNoiseSampler.GetScale(TerrainNoiseLevel.Percent50), "scale 50%");
         failures += AssertNear(0f, TerrainNoiseSampler.GetScale(TerrainNoiseLevel.Percent0), "scale 00%");

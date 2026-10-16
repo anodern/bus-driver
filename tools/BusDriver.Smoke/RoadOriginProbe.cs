@@ -52,7 +52,8 @@ static class RoadOriginProbe {
         Console.WriteLine($"linkedRows L={linkedL} R={linkedR}");
 
         if (prev.IsValid && road.dataLeft.terrQuad > 0) {
-            DumpTransition("LEFT", road.dataLeft, prev.Data, road.flag, isLeft: true, linkedL);
+            DumpTransition("LEFT", road.dataLeft, prev.Data, road.flag, isLeft: true,
+                rowCount: linkedL, segmentColumns: (int)segmentNum + 1);
         }
     }
 
@@ -62,13 +63,17 @@ static class RoadOriginProbe {
         MbdFile.RoadData prev,
         uint flag,
         bool isLeft,
-        int rowCount) {
+        int rowCount,
+        int segmentColumns) {
         var curProfile = TerrainDefLoader.GetProfile(current.terrType);
         var prevProfile = TerrainDefLoader.GetProfile(prev.terrType);
         int trans = TerrainTransitionResolver.GetTransitionColumns(flag, isLeft);
-        Console.WriteLine($"  {label} transition cols 0..{trans} (row2 height):");
-        for (int col = 0; col <= trans; col++) {
-            float t = TerrainTransitionResolver.GetStartBlendFactor(col, trans);
+        int transitionEnd = TerrainTransitionResolver.GetTransitionEndColumn(segmentColumns, trans);
+        Console.WriteLine(
+            $"  {label} transition cols 0..{transitionEnd - 1} (k={transitionEnd}, width {trans}, " +
+            $"segmentColumns {segmentColumns}, row2 height):");
+        for (int col = 0; col <= transitionEnd; col++) {
+            float t = TerrainTransitionResolver.GetEndBlendFactor(col, transitionEnd);
             var rows = TerrainStripSampler.SampleCrossSection(
                 curProfile,
                 current.terrCoef,

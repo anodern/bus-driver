@@ -39,11 +39,31 @@ internal static class Program {
             return 0;
         }
 
+        if (args.Length > 0 && args[0] == "--pma-probe") {
+            return PmaProbe.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--pmg-skin-probe") {
+            return PmgSkinProbe.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--pmg-skinning-probe") {
+            return PmgSkinningProbe.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--mover-probe") {
+            return MoverDefProbe.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--terrain-tests") {
             int code = TerrainRowLayoutTests.Run();
             code |= TerrainTransitionTests.Run();
             code |= TerrainNoiseProbe.Run();
             return code == 0 ? 0 : 4;
+        }
+
+        if (args.Length > 0 && args[0] == "--mbd-tests") {
+            return MissionPointLayoutTest.Run() == 0 ? 0 : 4;
         }
 
         int smokeCode = FsSmokeRunner.Run(args);
@@ -54,6 +74,7 @@ internal static class Program {
         int terrainUnit = TerrainRowLayoutTests.Run();
         terrainUnit |= TerrainTransitionTests.Run();
         terrainUnit |= TerrainNoiseProbe.Run();
+        terrainUnit |= MissionPointLayoutTest.Run();
         if (terrainUnit != 0) {
             return 4;
         }

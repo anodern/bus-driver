@@ -10,23 +10,34 @@ static class TerrainTransitionTests {
         failures += AssertEqual(16, TerrainTransitionResolver.GetTransitionColumns(0, true), "default trans");
         failures += AssertEqual(8, TerrainTransitionResolver.GetTransitionColumns((uint)MbdFile.Road.Flag.LeftTrans8, true), "trans8");
         failures += AssertEqual(4, TerrainTransitionResolver.GetTransitionColumns((uint)MbdFile.Road.Flag.LeftTrans4, true), "trans4");
-        // 原版没有 32 列档位（docs/terrain-exe-recon.md §5.2）：两位都置位时按 8 处理。
+        // 原版没有 32 列档位：两位都置位时按 8 处理。
         failures += AssertEqual(8, TerrainTransitionResolver.GetTransitionColumns(
             (uint)(MbdFile.Road.Flag.LeftTrans4 | MbdFile.Road.Flag.LeftTrans8), true), "trans8+4 -> 8");
         failures += AssertEqual(16, TerrainTransitionResolver.GetTransitionColumns(0, false), "default trans right");
         failures += AssertEqual(8, TerrainTransitionResolver.GetTransitionColumns((uint)MbdFile.Road.Flag.RightTrans8, false), "trans8 right");
         failures += AssertEqual(4, TerrainTransitionResolver.GetTransitionColumns((uint)MbdFile.Road.Flag.RightTrans4, false), "trans4 right");
 
-        failures += AssertEqual(0f, TerrainTransitionResolver.GetStartBlendFactor(0, 8), "start blend node");
-        failures += AssertEqual(0.5f, TerrainTransitionResolver.GetStartBlendFactor(4, 8), "start blend mid");
-        failures += AssertEqual(1f, TerrainTransitionResolver.GetStartBlendFactor(8, 8), "start blend end");
-        failures += AssertEqual(1f, TerrainTransitionResolver.GetStartBlendFactor(12, 8), "start blend past");
+        // 过渡终点列 k = 本段列数 − (16|8|4)，夹到 ≥ 1。
+        // 列 0..k-1 做混合（列 0 = 完全后向邻段剖面），列 ≥ k 为纯本段剖面。
+        failures += AssertEqual(4, TerrainTransitionResolver.GetTransitionEndColumn(8, 4), "k = 8-4");
+        failures += AssertEqual(1, TerrainTransitionResolver.GetTransitionEndColumn(3, 16), "k clamp >=1");
+        failures += AssertEqual(0, TerrainTransitionResolver.GetTransitionEndColumn(1, 16), "k no zone");
+        failures += AssertEqual(0, TerrainTransitionResolver.GetTransitionEndColumn(8, 0), "k zero width");
+
+        // 混合因子为 smoothstep（原版：t*t*3 - t*t*t*2），非线性。
+        failures += AssertEqual(0f, TerrainTransitionResolver.GetEndBlendFactor(0, 8), "blend node");
+        failures += AssertEqual(0.5f, TerrainTransitionResolver.GetEndBlendFactor(4, 8), "blend mid (smoothstep)");
+        failures += AssertNear(0.15625f, TerrainTransitionResolver.GetEndBlendFactor(2, 8), "blend quarter");
+        failures += AssertEqual(1f, TerrainTransitionResolver.GetEndBlendFactor(8, 8), "blend at k");
+        failures += AssertEqual(1f, TerrainTransitionResolver.GetEndBlendFactor(12, 8), "blend past k");
+        failures += AssertEqual(0f, TerrainTransitionResolver.SmoothStep(-1f), "smoothstep low clamp");
+        failures += AssertEqual(1f, TerrainTransitionResolver.SmoothStep(2f), "smoothstep high clamp");
         failures += AssertEqual(5, TerrainTransitionResolver.ClampTransitionColumns(16, 5), "short transition clamp");
         failures += AssertEqual(0, TerrainTransitionResolver.ClampTransitionColumns(16, 0), "empty transition clamp");
 
         failures += AssertBoundaryContinuity();
         failures += AssertCoefTransition();
-        failures += AssertNoiseDisabledInTransition();
+        failures += AssertNoiseAppliedInTransition();
         failures += AssertTransitionRowsKeepTheirTopology();
 
         Console.WriteLine(failures == 0
@@ -123,7 +134,12 @@ static class TerrainTransitionTests {
         return 0;
     }
 
-    static int AssertNoiseDisabledInTransition() {
+    /// <summary>
+    /// 原版对该处**无条件**加噪声：
+    /// 噪声项位于剖面混合分支之外，
+    /// 故过渡混合期间也必须出现同样的按世界坐标查表的位移。
+    /// </summary>
+    static int AssertNoiseAppliedInTransition() {
         var profile = new TerrainProfile {
             height = [0f, 1f, 2f],
             step = [5f, 5f, 5f],
@@ -141,6 +157,7 @@ static class TerrainTransitionTests {
         var outside = TerrainStripSampler.SampleCrossSection(
             profile, 1f, 3, 0f, TerrainNoiseLevel.Percent100, frame);
 
+        // 过渡中：混合后高度为 2f + (2f - 2f) * w = 2f（两段剖面相同），噪声应额外叠加。
         var inTransition = TerrainStripSampler.SampleCrossSection(
             profile, 1f, 3, 0f, TerrainNoiseLevel.Percent100, frame,
             profile, 1f, 0.5f);
@@ -165,9 +182,10 @@ static class TerrainTransitionTests {
             return 1;
         }
 
-        // 过渡混合期间不加噪声（本项目选择，原版未取证）：row3 回到纯剖面高度。
-        if (MathF.Abs(inTransition[2].HeightY - 2f) > 0.001f) {
-            Console.WriteLine($"  FAIL noise in transition: expected 2.0, got {inTransition[2].HeightY:F3}");
+        // 过渡混合期间同样加噪声（原版无条件施加）：row3 = 2f + 同一个表值。
+        if (MathF.Abs(inTransition[2].HeightY - expected) > 0.001f) {
+            Console.WriteLine(
+                $"  FAIL noise in transition: expected {expected:F4}, got {inTransition[2].HeightY:F4}");
             return 1;
         }
 

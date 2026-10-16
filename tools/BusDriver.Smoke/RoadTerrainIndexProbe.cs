@@ -74,13 +74,16 @@ static class RoadTerrainIndexProbe {
         // Exercise transition path (should not throw)
         try {
             var prev = RoadTerrainAdjacency.GetBackwardSide(mbd, road, isLeft);
-            int transCols = TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft);
+            // 列 0..segmentNum 共 segmentNum+1 列；过渡终点列 k = 列数 − 宽度（夹 ≥ 1）。
+            int transitionEnd = TerrainTransitionResolver.GetTransitionEndColumn(
+                segmentNum + 1,
+                TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft));
             for (int col = 0; col <= segmentNum; col++) {
                 float towardCurrent = 1f;
                 TerrainProfile? blendProfile = null;
                 float blendCoef = coef;
-                if (col <= transCols && prev.IsValid) {
-                    towardCurrent = TerrainTransitionResolver.GetStartBlendFactor(col, transCols);
+                if (col <= transitionEnd && prev.IsValid) {
+                    towardCurrent = TerrainTransitionResolver.GetEndBlendFactor(col, transitionEnd);
                     blendProfile = TerrainDefLoader.GetProfile(prev.Data.terrType);
                     blendCoef = prev.Data.terrCoef;
                 }
@@ -105,7 +108,7 @@ static class RoadTerrainIndexProbe {
     }
 
     /// <summary>
-    /// 噪声按顶点世界坐标查表（docs/terrain-exe-recon.md §5.1）：本探针只需一个真实的世界锚点，
+    /// 噪声按顶点世界坐标查表：本探针只需一个真实的世界锚点，
     /// 用路段起点节点位置的 XZ + 世界 X 方向横向即可（仅用于走通采样路径，不校验几何）。
     /// </summary>
     static TerrainCrossSectionFrame ResolveNoiseFrame(MbdFile mbd, MbdFile.Road road, bool isLeft) {
