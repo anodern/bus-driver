@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BusDriver;
 using BusDriver.Core.fs;
 using BusDriver.Core.fs.units;
@@ -52,6 +53,7 @@ public static class VehicleLoader {
         VehicleLoadLog.Info($"VehicleController '{vehicle.Name}' added to '{parent.Name}'.");
 
         AttachBodyVisual(vehicle, geometry);
+        AttachAnimations(vehicle, geometry, data);
         ApplyPmcCollider(vehicle, data.collision);
 
         AxleGeometry[] axles = VehicleModelGeometry.CollectAxlesInVehicleSpace(vehicle);
@@ -139,6 +141,45 @@ public static class VehicleLoader {
             $"VisualBody attached: MeshInstance3D={geometry.MeshInstanceCount}, " +
             $"children={geometry.BodyVisual.GetChildCount()}");
         VehicleLoadLog.NodeTree(geometry.BodyVisual, maxDepth: 3);
+    }
+
+    /// <summary>
+    /// Binds the vehicle's declared <c>.pma</c> animations (<c>door_open</c> / <c>door_close</c> /
+    /// <c>wipers</c>) to the <c>animated_model</c> parts. The animations are attached to the mesh
+    /// builder's own bone rig, so the bound tracks move the visible door/window geometry.
+    /// Never throws: a failure leaves the vehicle static.
+    /// </summary>
+    static void AttachAnimations(VehicleController vehicle, VehicleModelGeometry.LoadResult geometry, DriveableVehicleData data) {
+        if (geometry.BodyVisual == null) {
+            VehicleLoadLog.Section("PMA animations");
+            VehicleLoadLog.Warn("No body visual — vehicle animations skipped (doors stay static).");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(data.doorOpen)
+            && string.IsNullOrWhiteSpace(data.doorClose)
+            && string.IsNullOrWhiteSpace(data.wipers)) {
+            VehicleLoadLog.Section("PMA animations");
+            VehicleLoadLog.Info("SII declares no door_open/door_close/wipers animations.");
+            return;
+        }
+
+        Node3D? animatedParts = geometry.BodyVisual.GetNodeOrNull<Node3D>("AnimatedParts");
+        if (animatedParts == null) {
+            VehicleLoadLog.Section("PMA animations");
+            VehicleLoadLog.Warn(
+                "No AnimatedParts node (animated_model missing or failed); animations are skipped.");
+            return;
+        }
+
+        try {
+            vehicle.Animations = VehicleAnimationSet.Bind(animatedParts, data, data.animatedModel);
+            VehicleLoadLog.Info(
+                $"Animations bound: {vehicle.Animations.BoundCount} " +
+                $"({string.Join(", ", vehicle.Animations.BoundKeys)})");
+        } catch (Exception e) {
+            VehicleLoadLog.Warn($"Animation binding failed: {e.Message}");
+        }
     }
 
     static void ApplyPmcCollider(VehicleController vehicle, string pmcPath) {

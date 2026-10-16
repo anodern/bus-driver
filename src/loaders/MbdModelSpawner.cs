@@ -9,7 +9,15 @@ namespace BusDriver;
 public static class MbdModelSpawner {
     static readonly Dictionary<string, Node3D> Templates = new();
 
-    public static Node3D? Spawn(MbdFile mbd, MbdFile.Model model, uint originIndex) {
+    public static Node3D? Spawn(MbdFile mbd, MbdFile.Model model, uint originIndex) =>
+        Spawn(mbd, model, originIndex, null);
+
+    /// <summary>
+    /// Spawns a model. When <paramref name="bones"/> is supplied the visual meshes are split per bone
+    /// under a <c>PmaRig</c> (see <see cref="PmgMeshBuilder"/>) so a <c>.pma</c> animation attached
+    /// afterwards moves the real geometry.
+    /// </summary>
+    public static Node3D? Spawn(MbdFile mbd, MbdFile.Model model, uint originIndex, PmgBoneTable? bones) {
         var entry = ModelDefLoader.GetModel(model.modelNum);
         if (entry == null) {
             return null;
@@ -20,18 +28,32 @@ public static class MbdModelSpawner {
             return null;
         }
 
-        string cacheKey = $"{entry.PmdPath}|{model.matNum}";
-        if (!Templates.TryGetValue(cacheKey, out var template)) {
+        Node3D? instance;
+        bool split = bones != null && bones.Count > 0;
+        if (split) {
+            // An animated model must not share a cached template: every instance needs its own rig with
+            // its own bone nodes to hang the split parts from.
             try {
-                template = PmgMeshBuilder.Build(entry.PmdPath, (int)model.matNum);
-                Templates[cacheKey] = template;
+                instance = PmgMeshBuilder.Build(entry.PmdPath, (int)model.matNum, null, false, true, bones);
             } catch (Exception e) {
                 CoreLog.Warn($"Model origin {originIndex} pmd={entry.PmdPath}: {e.Message}");
                 return null;
             }
+        } else {
+            string cacheKey = $"{entry.PmdPath}|{model.matNum}";
+            if (!Templates.TryGetValue(cacheKey, out var template)) {
+                try {
+                    template = PmgMeshBuilder.Build(entry.PmdPath, (int)model.matNum);
+                    Templates[cacheKey] = template;
+                } catch (Exception e) {
+                    CoreLog.Warn($"Model origin {originIndex} pmd={entry.PmdPath}: {e.Message}");
+                    return null;
+                }
+            }
+
+            instance = template.Duplicate() as Node3D;
         }
 
-        var instance = template.Duplicate() as Node3D;
         if (instance == null) {
             return null;
         }

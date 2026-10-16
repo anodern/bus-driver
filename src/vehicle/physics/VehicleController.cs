@@ -36,6 +36,14 @@ public partial class VehicleController : RigidBody3D {
 
     public VehicleCameraProfile CameraProfile { get; set; }
 
+    /// <summary>
+    /// The vehicle's bound <c>.pma</c> animations (<c>door_open</c> / <c>door_close</c> /
+    /// <c>wipers</c>), or null when the SII unit declares none. Gameplay triggers playback through
+    /// <see cref="BusDriver.VehicleAnimationSet.Play"/> (or the <c>OpenDoors</c>/<c>CloseDoors</c>/
+    /// <c>StartWipers</c> helpers); nothing is wired to input yet.
+    /// </summary>
+    public VehicleAnimationSet.Result Animations { get; set; }
+
     private readonly List<VehicleAxle> _axles = new();
     private readonly List<WheelController> _wheels = new();
     private SteeringController _steering;

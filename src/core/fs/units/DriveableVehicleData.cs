@@ -109,9 +109,11 @@ namespace BusDriver.Core.fs.units {
             //sdataExt = rawData["sdata_ext"];
             //sdataInt = rawData["sdata_int"];
 
-            doorOpen = rawData["door_open"];
-            doorClose = rawData["door_close"];
-            wipers = rawData["wipers"];
+            // Optional named animations: normalize the path form consistently with model/animated_model,
+            // and tolerate vehicles that omit any of them.
+            doorOpen = SiiOptionalPath("door_open");
+            doorClose = SiiOptionalPath("door_close");
+            wipers = SiiOptionalPath("wipers");
 
             cameraBehind = Resolve<ActorBehindCamera>("camera_behind", unit);
             cameraOrbit = Resolve<ActorBehindCamera>("camera_orbit", unit);
@@ -154,6 +156,14 @@ namespace BusDriver.Core.fs.units {
                 return value;
             }
             return GamePaths.NormalizeRelativePath(value);
+        }
+
+        /// <summary>Optional SII path: returns null when the key is absent or blank (never throws).</summary>
+        string SiiOptionalPath(string key) {
+            if (rawData == null || !rawData.HasKey(key)) {
+                return null;
+            }
+            return SiiPath(rawData[key]);
         }
     }
 }
