@@ -6,7 +6,7 @@ namespace BusDriver.Core.terrain;
 
 /// <summary>
 /// 该侧地形噪声档位（flag 低 2 位）。命名沿用既有 Percent100/50/0，但倍率不是百分比线性值，
-/// 而是原版常量（docs/terrain-exe-recon.md §5.2 / §5.5）：未置位 = 1.5f、置位「50%」= 0.85f、置位「00%」= 0.0f。
+/// 而是原版常量：未置位 = 1.5f、置位「50%」= 0.85f、置位「00%」= 0.0f。
 /// </summary>
 public enum TerrainNoiseLevel {
     Percent100 = 100,
@@ -15,10 +15,9 @@ public enum TerrainNoiseLevel {
 }
 
 /// <summary>
-/// 原版地形噪声采样：启动时生成 256×256 float 表（原版两张 0x40000 字节表，指针 BSS 0x70b388/0x70b384，
-/// 建表器 0x51fd60 / 值函数 0x51fc00），建地形条带时按顶点**世界坐标取整查表**、乘该侧倍率、加到顶点 Y 上。
-/// 规则见 docs/terrain-exe-recon.md §5.1（公式）§5.2（掩码与倍率）§5.3（建表）§5.6（复刻要求）。
-/// 本项目差异（§5.7）：原版 3 八度 value noise 的确切频率/权重常量未解出，表值域也未确认，
+/// 原版地形噪声采样：启动时生成 256×256 float 表（原版两张 0x40000 字节表），
+/// 建地形条带时按顶点**世界坐标取整查表**、乘该侧倍率、加到顶点 Y 上。
+/// 原版 3 八度 value noise 的确切频率/权重常量未解出，表值域也未确认，
 /// 故表由离线 3 八度 value noise 生成、值域取 [-1,1)；但「取整查表、每 256 单位平铺、不插值、
 /// 乘 1.5/0.85/0」四条照抄。
 /// </summary>
@@ -26,7 +25,7 @@ public static class TerrainNoiseSampler {
     /// <summary>表边长（原版 256×256 float = 0x40000 字节）。</summary>
     public const int TableSize = 256;
 
-    /// <summary>倍率常量：原版 .rdata 0x66b878 = 1.5f、0x6ab830 = 0.85f、00% 档为 fldz = 0。</summary>
+    /// <summary>倍率常量：原版未置位 = 1.5f、置位「50%」= 0.85f、置位「00%」= 0.0f。</summary>
     public const float Scale100 = 1.5f;
     public const float Scale50 = 0.85f;
     public const float Scale0 = 0.0f;
@@ -142,7 +141,7 @@ public static class TerrainNoiseSampler {
     /// <summary>
     /// 晶格点值：两个坐标各自按周期回绕（保证 256 格平铺无缝），并**按有序对** (x, y) 哈希。
     /// 注意不要用无序对 (min, max)：那会让场在 X/Z 对角线上镜像对称，而原版为表 A 另存了一份
-    /// **转置表 B**（BSS 0x70b384），说明 A ≠ Aᵀ（docs/terrain-exe-recon.md §5.3 / §5.7）。
+    /// **转置表 B**，说明 A ≠ Aᵀ。
     /// </summary>
     static float LatticeValue(int x, int y, int latticePeriod) {
         int wx = Wrap(x, latticePeriod);

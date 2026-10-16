@@ -326,9 +326,11 @@ public static class TerrainStripMeshBuilder {
         MbdFile.RoadData sideData,
         TerrainCrossSectionFrame noiseFrame) {
         var prev = RoadTerrainAdjacency.GetBackwardSide(mbd, road, isLeft);
-        int transCols = TerrainTransitionResolver.ClampTransitionColumns(
-            TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft),
-            segmentColumns);
+        // 原版过渡终点列 k = 本段列数 − (16|8|4)，夹到 ≥ 1：
+        // 列 0 完全用后向邻段剖面，列 ≥ k 回到本段剖面，中间按 smoothstep 缓动。
+        int transitionEnd = TerrainTransitionResolver.GetTransitionEndColumn(
+            segmentColumns,
+            TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft));
         float heightOffset = TerrainStripSampler.ResolveSideHeightOffset(sideData);
 
         if (columnIndex == 0 && prev.IsValid) {
@@ -346,8 +348,8 @@ public static class TerrainStripMeshBuilder {
         float blendCoef = terrCoef;
         float blendHeightOffset = 0f;
 
-        if (columnIndex <= transCols && prev.IsValid) {
-            towardCurrent = TerrainTransitionResolver.GetStartBlendFactor(columnIndex, transCols);
+        if (columnIndex <= transitionEnd && prev.IsValid) {
+            towardCurrent = TerrainTransitionResolver.GetEndBlendFactor(columnIndex, transitionEnd);
             blendProfile = TerrainDefLoader.GetProfile(prev.Data.terrType);
             blendCoef = prev.Data.terrCoef;
             blendHeightOffset = TerrainStripSampler.ResolveSideHeightOffset(prev.Data);

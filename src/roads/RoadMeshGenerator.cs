@@ -350,7 +350,7 @@ public static class RoadMeshGenerator {
         Vector3 right,
         Vector3 rootWorldPos) {
         try {
-            // 原版按顶点世界坐标取整查噪声表（docs/terrain-exe-recon.md §5.1）。道路根节点只有平移，
+            // 原版按顶点世界坐标取整查噪声表。道路根节点只有平移，
             // 因此世界 XZ = 根节点世界坐标 + 网格局部坐标（路缘点 + 边界修正）。
             var profileAnchor = rootWorldPos + edgePos + boundaryAdjustment;
             var noiseFrame = new TerrainCrossSectionFrame {

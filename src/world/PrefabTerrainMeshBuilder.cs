@@ -161,7 +161,7 @@ public static class PrefabTerrainMeshBuilder {
             blendCoef = junctionBlend.StartCoef;
             blendHeightOffset = junctionBlend.StartHeightOffset;
             blendTerrQuad = junctionBlend.StartTerrQuad;
-            towardCurrent = TerrainTransitionResolver.GetStartBlendFactor(columnIndex, startColumns);
+            towardCurrent = TerrainTransitionResolver.GetEndBlendFactor(columnIndex, startColumns);
         } else if (hasEnd && totalColumns - columnIndex <= endColumns) {
             int remaining = totalColumns - columnIndex;
             blendProfile = junctionBlend.EndProfile;
