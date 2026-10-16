@@ -75,8 +75,7 @@ static class RoadOriginProbe {
                 rowCount,
                 TerrainStripSampler.ResolveSideHeightOffset(current),
                 TerrainNoiseLevel.Percent0,
-                0,
-                col,
+                TerrainCrossSectionFrame.None,
                 prevProfile,
                 prev.terrCoef,
                 t,
@@ -96,7 +95,8 @@ static class RoadOriginProbe {
         Console.WriteLine($"-- {label} --");
         Console.WriteLine($"  terrQuad={side.terrQuad} terrType={side.terrType} profile={profile.name} coef={side.terrCoef:F3}");
         Console.WriteLine($"  terrMat={side.terrMatNum} height={side.height} sidewalk={side.sidewalk}");
-        Console.WriteLine($"  transitionCols={trans} noise={TerrainNoiseSampler.Resolve(flag, isLeft)}");
+        Console.WriteLine($"  transitionCols={trans} noise={TerrainNoiseSampler.Resolve(flag, isLeft)} " +
+                          $"noiseScale={TerrainNoiseSampler.GetScale(TerrainNoiseSampler.Resolve(flag, isLeft)):F2}");
 
         Console.Write("  profile.height:");
         foreach (float h in profile.height) {

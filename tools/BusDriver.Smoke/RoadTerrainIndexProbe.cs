@@ -91,8 +91,7 @@ static class RoadTerrainIndexProbe {
                     rowCount,
                     TerrainStripSampler.ResolveSideHeightOffset(side),
                     TerrainNoiseSampler.Resolve(road.flag, isLeft),
-                    (int)originIndex,
-                    col,
+                    ResolveNoiseFrame(mbd, road, isLeft),
                     blendProfile,
                     blendCoef,
                     towardCurrent);
@@ -103,5 +102,22 @@ static class RoadTerrainIndexProbe {
         }
 
         return failures;
+    }
+
+    /// <summary>
+    /// 噪声按顶点世界坐标查表（docs/terrain-exe-recon.md §5.1）：本探针只需一个真实的世界锚点，
+    /// 用路段起点节点位置的 XZ + 世界 X 方向横向即可（仅用于走通采样路径，不校验几何）。
+    /// </summary>
+    static TerrainCrossSectionFrame ResolveNoiseFrame(MbdFile mbd, MbdFile.Road road, bool isLeft) {
+        if (road.startIndex >= mbd.nodes.Length) {
+            return TerrainCrossSectionFrame.None;
+        }
+
+        var position = mbd.nodes[road.startIndex].position;
+        return new TerrainCrossSectionFrame {
+            Anchor = position,
+            LateralDir = new Vec3(1f, 0f, 0f),
+            LateralSign = isLeft ? -1f : 1f,
+        };
     }
 }

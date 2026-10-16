@@ -42,6 +42,7 @@ internal static class Program {
         if (args.Length > 0 && args[0] == "--terrain-tests") {
             int code = TerrainRowLayoutTests.Run();
             code |= TerrainTransitionTests.Run();
+            code |= TerrainNoiseProbe.Run();
             return code == 0 ? 0 : 4;
         }
 
@@ -52,6 +53,7 @@ internal static class Program {
 
         int terrainUnit = TerrainRowLayoutTests.Run();
         terrainUnit |= TerrainTransitionTests.Run();
+        terrainUnit |= TerrainNoiseProbe.Run();
         if (terrainUnit != 0) {
             return 4;
         }
