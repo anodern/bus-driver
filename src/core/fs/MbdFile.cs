@@ -57,8 +57,8 @@ public class MbdNode {
 }
 
 public enum OriginType: uint {
-    Road=0x02, Prefab=0x03, Building=0x01, Model=0x04, CutPlane=0x07,
-    Mover=0x08, City=0x0B, QuestPoint=0x0D, NoWeather=0x0A, BusStop=0x0E,
+    Building=0x01, Road=0x02, Prefab=0x03, Model=0x04, MissionPoint=0x05, CutPlane=0x07,
+    Mover=0x08, NoWeather=0x0A, City=0x0B, QuestPoint=0x0D, BusStop=0x0E,
     AnimatedModel=0x0F, MissionModel=0x10
 }
 
@@ -106,6 +106,7 @@ public class MbdFile {
                 case 0x03: origins[i] = new Prefab(br); break;
                 case 0x01: origins[i] = new Building(br); break;
                 case 0x04: origins[i] = new Model(br); break;
+                case 0x05: origins[i] = new MissionPoint(br); break;
                 case 0x07: origins[i] = new CutPlane(br); break;
                 case 0x08: origins[i] = new Mover(br); break;
                 case 0x0B: origins[i] = new City(br); break;
@@ -115,8 +116,12 @@ public class MbdFile {
                 case 0x0F: origins[i] = new AnimatedModel(br); break;
                 case 0x10: origins[i] = new MissionModel(br); break;
                 default: {
+                    // 原版对未知类型直接报错；0x06/0x09/0x0C 都属于该情形。
+                    // 这里必须**致命失败**：如果只记录错误并 continue，记录体不会被消费，
+                    // 后续所有 origin 都会错位（静默数据损坏），比直接报错危险得多。
                     CoreLog.Error($"原点:{i:D}|错误的原点类型:{nodeType}");
-                    continue;
+                    throw new InvalidDataException(
+                        $"MBD origin[{i}] 的类型码 0x{nodeType:X} 未知；继续解析会导致整表错位");
                 }
             }
         }
@@ -1146,6 +1151,63 @@ public class MbdFile {
         }
     }
     
+    /// <summary>
+    /// 0x05 = mission_point_item（"Generic Mission Point"）。此前本枚举缺失该类型，
+    /// 一旦地图出现 0x05，<c>ReadFile</c> 的 default 分支不消费记录体 → 整表错位。
+    /// 记录体 65 字节 = dataHead(40) + flag(4) + distance(1) + 未知 8 + nodeIndexs[3](12)。
+    /// 原版对 distance 有 ≤3 的钳制。
+    /// 10 张 base 地图实测均无该类型（有界否定），故解析路径尚缺真实样本验证。
+    /// </summary>
+    public sealed class MissionPoint: Origin {
+        public uint unknownA;      // 未知字段（语义未确认）
+        public uint unknownB;      // 未知字段（语义未确认）
+        public const uint NodeCount = 3;
+        public uint[] nodeIndexs;  // 节点编号（固定 3 个）
+
+        public MissionPoint() : this(0x00) { }
+
+        public MissionPoint(uint index) {
+            nodeType = OriginType.MissionPoint;
+            dataHead = new NodeBoundData();
+            flag = 0x00;
+            distance = 0x00;
+            unknownA = 0x00;
+            unknownB = 0x00;
+            nodeIndexs = new uint[NodeCount];
+            for (uint i = 0; i < NodeCount; i++) {
+                nodeIndexs[i] = index + i;
+            }
+        }
+
+        public MissionPoint(BinaryReader br) {
+            nodeType = OriginType.MissionPoint;
+            Read(br);
+        }
+
+        public override void Read(BinaryReader br) {
+            dataHead = new NodeBoundData(br);
+            flag = br.ReadUInt32();
+            distance = br.ReadByte();
+            unknownA = br.ReadUInt32();
+            unknownB = br.ReadUInt32();
+            nodeIndexs = new uint[NodeCount];
+            for (uint i = 0; i < NodeCount; i++) {
+                nodeIndexs[i] = br.ReadUInt32();
+            }
+        }
+
+        public override void Write(BinaryWriter bw) {
+            dataHead.Write(bw);
+            bw.Write(flag);
+            bw.Write(distance);
+            bw.Write(unknownA);
+            bw.Write(unknownB);
+            for (uint i = 0; i < NodeCount; i++) {
+                bw.Write(nodeIndexs[i]);
+            }
+        }
+    }
+
     public sealed class MissionModel: Origin {
         public uint modelNum;       //模型表中编号
         public uint matNum;         //模型变体号
