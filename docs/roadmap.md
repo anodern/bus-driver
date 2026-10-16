@@ -81,10 +81,10 @@
 |----|------|------|
 | Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD | PDD 程序化路口网格未移植 |
 | Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
-| AnimatedModel | 静态 Model 回退 | 动画播放未实现 |
-| Mover | 调试 `Path3D` 占位 | 运行时运动未实现 |
+| AnimatedModel | 静态 Model 回退 | 动画播放未实现；**格式已取证**：独立 `.pma`（版本 3 / 帧数 / 骨骼数 / 时长 / 每帧时间），unit 属性 `one_shot`/`trigger_distance_sq`/`animation`/`collision` — 见 `world-objects-exe-recon.md` |
+| Mover | 调试 `Path3D` 占位 | 运行时运动未实现；**语义已取证**：速度/端点延迟/切线/节点路径在 MBD Mover 记录，`mover.def` 只给模型/动画/声音 — 见 `world-objects-exe-recon.md` |
 | City / QuestPoint / NoWeather | 写入 `WorldRegistry` | 无几何，供后续任务/UI |
-| CutPlane | 调试可视化 | 实际裁剪未实现 |
+| CutPlane | 调试可视化 | **语义已取证：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定 — 见 `world-objects-exe-recon.md` |
 | 材质 Classic 模式 | `StandardMaterial3D` 分支已有 | 无 Options UI 切换；ORM 未完整 |
 | 昼夜 / 天空 | 固定 `OutdoorSceneLighting` | `Mission.sun_idx` / `sky_idx` 未驱动 |
 | UI | SII Unit 已解析 | Godot 渲染器未建 |
@@ -260,9 +260,9 @@ public interface IVehicleInputSource {
 | Building | `BuildingSpawner` | ✅（需 `building.def`） |
 | BusStop | 模型 + `BusStopZone` Area3D | ✅ |
 | MissionModel | 当作 Model + 元数据 | ✅ |
-| AnimatedModel | 静态 Model 回退 | ⏳ 无动画 |
-| Mover | 调试 Path3D | ⏳ |
-| CutPlane | 调试半透明 box | ⏳ |
+| AnimatedModel | 静态 Model 回退 | ⏳ 无动画（格式已取证：`.pma`） |
+| Mover | 调试 Path3D | ⏳（语义已取证：速度/延迟在 MBD，`mover.def` 只有模型） |
+| CutPlane | 调试半透明 box | ⏳（语义已取证：区域 cutter，非渲染裁剪） |
 | City / QuestPoint / NoWeather | `WorldRegistry` 注册 | ✅ 无几何 |
 
 `WorldChunkManager` 分块异步加载已替代 `MaxOrigins=300` 限制（`MbdSceneBuilder.MaxOrigins` 已废弃）。
@@ -454,7 +454,7 @@ P3（发布形态）
 | 风险 | 影响 | 缓解 |
 |------|------|------|
 | PDD 移植复杂度超预期 | M1 延期 | 先支持直线路口，复杂路口迭代 |
-| AnimatedModel 格式不明 | Mover/动画缺失 | 抓原版对比；静态替代 + 后续补 |
+| ~~AnimatedModel 格式不明~~ | Mover/动画缺失 | **已解除**（2026-10-16 取证）：动画是独立 `.pma`（版本 3/帧数/骨骼数/时长/每帧时间），unit 属性 4 个；剩余工作是移植播放，不再是"格式未知" |
 | scs 格式文档不足 | Phase 5 阻塞 | Phase 0–4 继续用 `base/`；参考 SCS Wiki |
 | 单人 10h/周精力有限 | 整体延期 | 垂直切片；Agent 分模块并行；严格 Phase 验收 |
 | 监狱线规则文档少 | M3/M4 评分争议 | 用原版录像/存档做黄金对照 |
@@ -470,6 +470,11 @@ P3（发布形态）
 | [vfs.md](./vfs.md) | VFS 挂载与 `.scs` 支持 |
 | [world-pipeline.md](./world-pipeline.md) | 地图分块加载与 Origin Handler |
 | [building-generation.md](./building-generation.md) | Building 生成逆向笔记 |
+| [busdriver-exe-recon.md](./busdriver-exe-recon.md) | 原版 `busdriver.exe` 逆向取证结论（REA + Ghidra）：任务控制器、准点计时、评分 vtable 与常量 |
+| [recon-workflow.md](./recon-workflow.md) | 逆向工作流：CLI 六步法、坑清单、批量采集模板 |
+| [terrain-exe-recon.md](./terrain-exe-recon.md) | 地形/道路取证结论：噪声机制（复核中）、无 LOD、MBD flag 低字节枚举与 Sidewalk size |
+| [scoring-events-exe-recon.md](./scoring-events-exe-recon.md) | 评分事件号 → 玩法情形映射：全量发出点、`add_score` 过滤包装器（监狱线只放行 4 个事件） |
+| [world-objects-exe-recon.md](./world-objects-exe-recon.md) | 世界对象取证：12/12 Origin 类名、`AnimatedModel` 的 `.pma` 动画、`Mover` 字段来源、`CutPlane` 真实语义 |
 | [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
 | [../README.md](../README.md) | 项目安装与快速开始 |
 
@@ -481,3 +486,9 @@ P3（发布形态）
 |------|------|
 | 2026-06-22 | 初版：基于项目现状与需求补充信息编写 |
 | 2026-06-28 | §2 现状评估与 Phase 0–2 进度同步代码（VFS、分块加载、道路碰撞、Building、PBR、VehicleLoader） |
+| 2026-10-15 | 引入 REA + Ghidra 逆向取证；新增 `busdriver-exe-recon.md`，证实 `base/bus_lane/prison_mission_ctrl` 类、`time_table_name`/乘客/评分字段与类注册表地址 |
+| 2026-10-15 | 新增 `recon-workflow.md` 固化 CLI 工作流；实测 MCP 原生工具不可用并移除注册，改走 `rea` CLI + 快照 + `recon/` 产物目录（已 gitignore） |
+| 2026-10-15 | 新增 `scoring-events-exe-recon.md`：评分事件号 → 玩法情形全量映射（含 `0x02` 晚点、`0x06` 到站 +100、`0x0C` 碰撞 −100、`0x11–0x14` 里程奖励、`0x16` 开门提示）；并**推翻**主文档 §3.20 两条结论（未登记函数空洞导致地址归属错误） |
+| 2026-10-16 | **按原版规则实现地形噪声**：`TerrainNoiseSampler`（256×256 无缝表 + 世界坐标取整查表 + 倍率 1.5/0.85/0）、`TerrainStripSampler`（新增世界坐标框架，仅第 3 行起生效）、`TerrainTransitionResolver`（16/8/4，删除 32）、`TerrainStripMeshBuilder`/`RoadMeshGenerator` 不再硬编码 `Percent0`；新增 `TerrainNoiseProbe`，全量 smoke 通过 |
+| 2026-10-16 | 修复仓库隐患：`Bus Driver.csproj` 排除 `tools\**`，否则 smoke 工程的 `obj/bin` 被 Godot 工程通配导致 `dotnet build` 报 CS0579 |
+| 2026-10-16 | 新增 `world-objects-exe-recon.md`：12/12 Origin 类型名与类对象、`AnimatedModel` = 独立 `.pma` 动画 + 4 个 unit 属性、`Mover` 速度/延迟来自 MBD 记录、`CutPlane` 实为区域 cutter（非渲染裁剪）。§1.2/§2.2 三行状态同步更新 |
