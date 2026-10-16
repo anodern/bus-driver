@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://busdriver_mover_anim_test"]
+
+[ext_resource type="Script" path="res://src/world/dev/MoverAnimTestScene.cs" id="1_scene"]
+
+[node name="MoverAnimTest" type="Node3D"]
+script = ExtResource("1_scene")
