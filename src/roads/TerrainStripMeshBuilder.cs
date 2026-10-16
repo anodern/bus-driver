@@ -308,6 +308,11 @@ public static class TerrainStripMeshBuilder {
             && a < vertexCount && b < vertexCount && c < vertexCount && d < vertexCount;
     }
 
+    /// <summary>
+    /// 采样一列地形横断面。<paramref name="noiseFrame"/> 是该顶点的世界坐标框架，
+    /// 噪声档位由 <c>road.flag</c> 的该侧位决定（原版 §5.2：未置位 1.5f / 50% 0.85f / 00% 0f）。
+    /// 反向锚点（列 0）与正向锚点（末列）保持无噪声，路口/相邻路段锚点因此严格重合（既有行为）。
+    /// </summary>
     public static TerrainCrossSectionRow[] BuildCrossSection(
         MbdFile mbd,
         MbdFile.Road road,
@@ -318,7 +323,8 @@ public static class TerrainStripMeshBuilder {
         int rowCount,
         TerrainProfile profile,
         float terrCoef,
-        MbdFile.RoadData sideData) {
+        MbdFile.RoadData sideData,
+        TerrainCrossSectionFrame noiseFrame) {
         var prev = RoadTerrainAdjacency.GetBackwardSide(mbd, road, isLeft);
         int transCols = TerrainTransitionResolver.ClampTransitionColumns(
             TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft),
@@ -352,9 +358,8 @@ public static class TerrainStripMeshBuilder {
             terrCoef,
             rowCount,
             heightOffset,
-            TerrainNoiseLevel.Percent0,
-            noiseSeed: 0,
-            columnIndex,
+            TerrainNoiseSampler.Resolve(road.flag, isLeft),
+            noiseFrame,
             blendProfile,
             blendCoef,
             towardCurrent,

@@ -1,3 +1,4 @@
+using BusDriver.Core;
 using BusDriver.Core.fs;
 
 namespace BusDriver.Core.terrain;
@@ -7,15 +8,44 @@ public readonly struct TerrainCrossSectionRow {
     public float HeightY { get; init; }
 }
 
+/// <summary>
+/// 地形横断面顶点的世界坐标框架（core 世界坐标类型 <see cref="Vec3"/>，只使用 x/z）。core 层不持有
+/// Godot 变换，因此由调用方（拥有世界坐标的一侧）提供：顶点世界 XZ = 基准点 + LateralSign · lateral · 横向单位向量。
+/// 原版按顶点世界坐标取整查噪声表（docs/terrain-exe-recon.md §5.1），所以必须传真实世界坐标。
+/// </summary>
+public readonly struct TerrainCrossSectionFrame {
+    /// <summary>横向距离 0 处（横断面基准点，即路缘/人行道外缘）的世界坐标（只用 x/z）。</summary>
+    public Vec3 Anchor { get; init; }
+
+    /// <summary>横向单位向量的世界坐标（只用 x/z）。</summary>
+    public Vec3 LateralDir { get; init; }
+
+    /// <summary>横向符号（该侧向外为正）。</summary>
+    public float LateralSign { get; init; }
+
+    /// <summary>无世界坐标信息（噪声档位为 00% 或该路径不加噪声时使用）。</summary>
+    public static TerrainCrossSectionFrame None => default;
+
+    /// <summary>解析某一横断面行的顶点世界 XZ。</summary>
+    public void ResolveVertexXz(float lateralDistance, out float worldX, out float worldZ) {
+        float lateral = LateralSign * lateralDistance;
+        worldX = Anchor.x + lateral * LateralDir.x;
+        worldZ = Anchor.z + lateral * LateralDir.z;
+    }
+}
+
 public static class TerrainStripSampler {
+    /// <summary>
+    /// 采样一条地形横断面。噪声按顶点世界坐标查表（<paramref name="noiseFrame"/>），
+    /// 且只对 <c>rowOneBased &gt; 2</c> 的行生效（原版只对横断面索引 &gt; 1 的顶点加噪声 = 跳过前两行路缘/人行道，§5.1/§5.4）。
+    /// </summary>
     public static TerrainCrossSectionRow[] SampleCrossSection(
         TerrainProfile profile,
         float terrCoef,
         int rowCount,
         float sideHeightOffsetMeters = 0f,
         TerrainNoiseLevel noise = TerrainNoiseLevel.Percent0,
-        int noiseSeed = 0,
-        int columnIndex = 0,
+        TerrainCrossSectionFrame noiseFrame = default,
         TerrainProfile? blendProfile = null,
         float blendCoef = 0f,
         float blendTowardCurrent = 1f,
@@ -41,8 +71,12 @@ public static class TerrainStripSampler {
                 height = interpolated.Height;
             }
 
-            if (!inTransition) {
-                height += TerrainNoiseSampler.Sample(noise, noiseSeed, columnIndex, j);
+            // 原版施加点 FUN_005017f0 对横断面索引 > 1 的顶点加噪声（前两行路缘/人行道不抖动）。
+            // 过渡混合期间不加噪声是本项目的选择（保持既有行为）；原版在该处是否加噪声未取证，
+            // 若加入则需同样按世界坐标查表，接缝才不会被拉开。详见 docs/terrain-exe-recon.md §5.2 / §5.6。
+            if (!inTransition && rowOneBased > 2) {
+                noiseFrame.ResolveVertexXz(lateral, out float worldX, out float worldZ);
+                height += TerrainNoiseSampler.Sample(noise, worldX, worldZ);
             }
 
             rows[j] = new TerrainCrossSectionRow {

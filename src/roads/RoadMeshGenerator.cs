@@ -196,7 +196,7 @@ public static class RoadMeshGenerator {
                 TryAppendTerrainColumn(
                     meshTerL!, mbd, road, chainOriginIndex, isLeft: true, i, (int)segmentNum, quadL,
                     profileL, road.dataLeft.terrCoef, road.dataLeft,
-                    thisPos + offsetL, boundaryAdjustment, right);
+                    thisPos + offsetL, boundaryAdjustment, right, startPos);
             }
 
             if (terR) {
@@ -205,7 +205,7 @@ public static class RoadMeshGenerator {
                 TryAppendTerrainColumn(
                     meshTerR!, mbd, road, chainOriginIndex, isLeft: false, i, (int)segmentNum, quadR,
                     profileR, road.dataRight.terrCoef, road.dataRight,
-                    thisPos + offsetR, boundaryAdjustment, right);
+                    thisPos + offsetR, boundaryAdjustment, right, startPos);
             }
 
             if (hasRailL && i < segmentNum) {
@@ -347,11 +347,21 @@ public static class RoadMeshGenerator {
         MbdFile.RoadData sideData,
         Vector3 edgePos,
         Vector3 boundaryAdjustment,
-        Vector3 right) {
+        Vector3 right,
+        Vector3 rootWorldPos) {
         try {
+            // 原版按顶点世界坐标取整查噪声表（docs/terrain-exe-recon.md §5.1）。道路根节点只有平移，
+            // 因此世界 XZ = 根节点世界坐标 + 网格局部坐标（路缘点 + 边界修正）。
+            var profileAnchor = rootWorldPos + edgePos + boundaryAdjustment;
+            var noiseFrame = new TerrainCrossSectionFrame {
+                Anchor = new Vec3(profileAnchor.X, 0f, profileAnchor.Z),
+                LateralDir = new Vec3(right.X, 0f, right.Z),
+                LateralSign = isLeft ? -1f : 1f,
+            };
+
             var rows = TerrainStripMeshBuilder.BuildCrossSection(
                 mbd, road, chainOriginIndex, isLeft, columnIndex, segmentColumns, rowCount,
-                profile, terrCoef, sideData);
+                profile, terrCoef, sideData, noiseFrame);
 
             TerrainStripMeshBuilder.AppendRoadCrossSection(
                 meshTer, edgePos, boundaryAdjustment, right, lateralPositive: !isLeft, rows);

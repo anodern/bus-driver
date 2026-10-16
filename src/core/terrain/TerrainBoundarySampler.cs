@@ -24,14 +24,14 @@ public static class TerrainBoundarySampler {
         }
 
         var prevProfile = TerrainDefLoader.GetProfile(prev.Data.terrType);
+        // 路口/相邻路段锚点不加噪声：两侧锚点因此严格重合（原版在该处是否加噪声未取证）。
         return TerrainStripSampler.SampleCrossSection(
             currentProfile,
             currentCoef,
             rowCount,
             currentHeightOffset,
             TerrainNoiseLevel.Percent0,
-            noiseSeed: 0,
-            columnIndex: 0,
+            TerrainCrossSectionFrame.None,
             prevProfile,
             prev.Data.terrCoef,
             blendTowardCurrent: 0f,
