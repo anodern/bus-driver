@@ -62,7 +62,7 @@
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 完整 |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
-| 分块流式加载 + 12 种 Origin Handler | `src/world/WorldChunkManager.cs` | 完整（见 `world-pipeline.md`） |
+| 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（12 个 Handler；`0x05 mission_point` 仅解析，见 `world-pipeline.md`） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
 | 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
 | 道路物理碰撞 | `RoadCollisionBuilder` | 完整（road / terrain 层） |
@@ -81,10 +81,10 @@
 |----|------|------|
 | Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD | PDD 程序化路口网格未移植 |
 | Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
-| AnimatedModel | 静态 Model 回退 | 动画播放未实现；**格式已取证**：独立 `.pma`（版本 3 / 帧数 / 骨骼数 / 时长 / 每帧时间），unit 属性 `one_shot`/`trigger_distance_sq`/`animation`/`collision` — 见 `world-objects-exe-recon.md` |
-| Mover | 调试 `Path3D` 占位 | 运行时运动未实现；**语义已取证**：速度/端点延迟/切线/节点路径在 MBD Mover 记录，`mover.def` 只给模型/动画/声音 — 见 `world-objects-exe-recon.md` |
+| AnimatedModel | 静态 Model 回退（+ `PmaRig` 动画） | **`.pma` 格式已完全解出**（56 B 记录：局部旋转/位移/缩放；通道=PMG 骨骼索引）+ 每骨 Node3D rig 与轨道已实现；剩 PMG 顶点绑定未做，可见网格暂不随动画运动 |
+| Mover | 调试 `Path3D` 占位 | 运行时运动未实现；**语义已确认**：速度/端点延迟/切线/节点路径在 MBD Mover 记录，`mover.def` 只给模型/动画/声音 |
 | City / QuestPoint / NoWeather | 写入 `WorldRegistry` | 无几何，供后续任务/UI |
-| CutPlane | 调试可视化 | **语义已取证：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定 — 见 `world-objects-exe-recon.md` |
+| CutPlane | 调试可视化 | **语义已确认：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定 |
 | 材质 Classic 模式 | `StandardMaterial3D` 分支已有 | 无 Options UI 切换；ORM 未完整 |
 | 昼夜 / 天空 | 固定 `OutdoorSceneLighting` | `Mission.sun_idx` / `sky_idx` 未驱动 |
 | UI | SII Unit 已解析 | Godot 渲染器未建 |
@@ -260,10 +260,11 @@ public interface IVehicleInputSource {
 | Building | `BuildingSpawner` | ✅（需 `building.def`） |
 | BusStop | 模型 + `BusStopZone` Area3D | ✅ |
 | MissionModel | 当作 Model + 元数据 | ✅ |
-| AnimatedModel | 静态 Model 回退 | ⏳ 无动画（格式已取证：`.pma`） |
-| Mover | 调试 Path3D | ⏳（语义已取证：速度/延迟在 MBD，`mover.def` 只有模型） |
-| CutPlane | 调试半透明 box | ⏳（语义已取证：区域 cutter，非渲染裁剪） |
+| AnimatedModel | 静态 Model 回退 + `.pma` **真动画** | ✅ **体语法已解出 + 顶点骨骼绑定已实现**：56 B/记录（局部旋转四元数/位移/缩放，通道=PMG 骨骼索引），`PmaRig` 逐骨 Node3D + 真实轨道；`PmgSkinBinding` 按"bind 模型帧下最近骨骼"绑定，单组网格整块绑到多数骨骼（刚性件不撕）。判据：顶点守恒、骨骼局部往返误差 ≤ 3.8e-6、bind 组纯度 92.1%。**未做目视验证**（本会话未启动 Godot）|
+| Mover | `MoverDefLoader` + `MoverPath` + 模型/动画装配 | ✅ 按 `moverNum` 实例化（`mover.def` 24 槽 / 12 有模型 / 6 有动画），沿 MBD 节点路径运动（切线 Hermite、`BounceAtEnd`、`delay`、`FollowDir` 偏航），并播放对应 `.pma`；`ActiveDay/ActiveNight` 走可注入的 `IsDay`（项目暂无昼夜时钟 → 默认白天）；音频 TODO。验收：26/26 MBD Mover origin 解析到有模型的槽、26/26 一秒内实测位移非零 |
+| CutPlane | 调试半透明 box | ⏳（语义已确认：区域 cutter，非渲染裁剪） |
 | City / QuestPoint / NoWeather | `WorldRegistry` 注册 | ✅ 无几何 |
+| MissionPoint（`0x05`） | `MissionPointOriginHandler` → `WorldRegistry.MissionPoints`（无几何） | ✅ 解析 + Handler + 回归测试 |
 
 `WorldChunkManager` 分块异步加载已替代 `MaxOrigins=300` 限制（`MbdSceneBuilder.MaxOrigins` 已废弃）。
 
@@ -454,7 +455,7 @@ P3（发布形态）
 | 风险 | 影响 | 缓解 |
 |------|------|------|
 | PDD 移植复杂度超预期 | M1 延期 | 先支持直线路口，复杂路口迭代 |
-| ~~AnimatedModel 格式不明~~ | Mover/动画缺失 | **已解除**（2026-10-16 取证）：动画是独立 `.pma`（版本 3/帧数/骨骼数/时长/每帧时间），unit 属性 4 个；剩余工作是移植播放，不再是"格式未知" |
+| ~~AnimatedModel 格式不明~~ | Mover/动画缺失 | **已解除**（2026-10-16 已确认）：动画是独立 `.pma`（版本 3/帧数/骨骼数/时长/每帧时间），unit 属性 4 个；剩余工作是移植播放，不再是"格式未知" |
 | scs 格式文档不足 | Phase 5 阻塞 | Phase 0–4 继续用 `base/`；参考 SCS Wiki |
 | 单人 10h/周精力有限 | 整体延期 | 垂直切片；Agent 分模块并行；严格 Phase 验收 |
 | 监狱线规则文档少 | M3/M4 评分争议 | 用原版录像/存档做黄金对照 |
@@ -469,12 +470,7 @@ P3（发布形态）
 | [parity-checklist.md](./parity-checklist.md) | 里程碑验收勾选清单 |
 | [vfs.md](./vfs.md) | VFS 挂载与 `.scs` 支持 |
 | [world-pipeline.md](./world-pipeline.md) | 地图分块加载与 Origin Handler |
-| [building-generation.md](./building-generation.md) | Building 生成逆向笔记 |
-| [busdriver-exe-recon.md](./busdriver-exe-recon.md) | 原版 `busdriver.exe` 逆向取证结论（REA + Ghidra）：任务控制器、准点计时、评分 vtable 与常量 |
-| [recon-workflow.md](./recon-workflow.md) | 逆向工作流：CLI 六步法、坑清单、批量采集模板 |
-| [terrain-exe-recon.md](./terrain-exe-recon.md) | 地形/道路取证结论：噪声机制（复核中）、无 LOD、MBD flag 低字节枚举与 Sidewalk size |
-| [scoring-events-exe-recon.md](./scoring-events-exe-recon.md) | 评分事件号 → 玩法情形映射：全量发出点、`add_score` 过滤包装器（监狱线只放行 4 个事件） |
-| [world-objects-exe-recon.md](./world-objects-exe-recon.md) | 世界对象取证：12/12 Origin 类名、`AnimatedModel` 的 `.pma` 动画、`Mover` 字段来源、`CutPlane` 真实语义 |
+| [building-generation.md](./building-generation.md) | Building 生成笔记 |
 | [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
 | [../README.md](../README.md) | 项目安装与快速开始 |
 
@@ -486,9 +482,17 @@ P3（发布形态）
 |------|------|
 | 2026-06-22 | 初版：基于项目现状与需求补充信息编写 |
 | 2026-06-28 | §2 现状评估与 Phase 0–2 进度同步代码（VFS、分块加载、道路碰撞、Building、PBR、VehicleLoader） |
-| 2026-10-15 | 引入 REA + Ghidra 逆向取证；新增 `busdriver-exe-recon.md`，证实 `base/bus_lane/prison_mission_ctrl` 类、`time_table_name`/乘客/评分字段与类注册表地址 |
-| 2026-10-15 | 新增 `recon-workflow.md` 固化 CLI 工作流；实测 MCP 原生工具不可用并移除注册，改走 `rea` CLI + 快照 + `recon/` 产物目录（已 gitignore） |
-| 2026-10-15 | 新增 `scoring-events-exe-recon.md`：评分事件号 → 玩法情形全量映射（含 `0x02` 晚点、`0x06` 到站 +100、`0x0C` 碰撞 −100、`0x11–0x14` 里程奖励、`0x16` 开门提示）；并**推翻**主文档 §3.20 两条结论（未登记函数空洞导致地址归属错误） |
+| 2026-10-15 | 证实 `base/bus_lane/prison_mission_ctrl` 类、`time_table_name`/乘客/评分字段 |
+| 2026-10-15 | 评分事件号 → 玩法情形全量映射（含 `0x02` 晚点、`0x06` 到站 +100、`0x0C` 碰撞 −100、`0x11–0x14` 里程奖励、`0x16` 开门提示）；并**推翻**主文档 §3.20 两条结论 |
 | 2026-10-16 | **按原版规则实现地形噪声**：`TerrainNoiseSampler`（256×256 无缝表 + 世界坐标取整查表 + 倍率 1.5/0.85/0）、`TerrainStripSampler`（新增世界坐标框架，仅第 3 行起生效）、`TerrainTransitionResolver`（16/8/4，删除 32）、`TerrainStripMeshBuilder`/`RoadMeshGenerator` 不再硬编码 `Percent0`；新增 `TerrainNoiseProbe`，全量 smoke 通过 |
-| 2026-10-16 | 修复仓库隐患：`Bus Driver.csproj` 排除 `tools\**`，否则 smoke 工程的 `obj/bin` 被 Godot 工程通配导致 `dotnet build` 报 CS0579 |
-| 2026-10-16 | 新增 `world-objects-exe-recon.md`：12/12 Origin 类型名与类对象、`AnimatedModel` = 独立 `.pma` 动画 + 4 个 unit 属性、`Mover` 速度/延迟来自 MBD 记录、`CutPlane` 实为区域 cutter（非渲染裁剪）。§1.2/§2.2 三行状态同步更新 |
+| 2026-10-16 | 修复仓库隐患：`Bus Driver.csproj` 排除 `tools\**`，否则嵌套工程的源码与 `obj/bin` 被 Godot 工程通配导致 `dotnet build` 报 CS0579 / CS0101 |
+| 2026-10-16 | **道路—道路过渡语义修正**：过渡终点列 `k = 本段列数 − (16\|8\|4)` 夹 ≥1，列 0 = 邻段剖面、列 ≥k = 本段剖面，混合改用 **smoothstep**（原为线性），且**过渡期同样加噪声**（原版无条件施加）；`GetStartBlendFactor` → `GetEndBlendFactor`。全量 smoke 与 693 组边界验收通过 |
+| 2026-10-16 | 12/12 Origin 类型名、`AnimatedModel` = 独立 `.pma` 动画 + 4 个 unit 属性、`Mover` 速度/延迟来自 MBD 记录、`CutPlane` 实为区域 cutter（非渲染裁剪）。§1.2/§2.2 三行状态同步更新 |
+| 2026-10-16 | **MBD Origin 类型码确定性确认**：12 个数值码全部与仓库枚举一致，但原版还有**第 13 类 `0x05 = mission_point_item`**（记录体 65 B）。已补 `MbdFile.MissionPoint` + 枚举 + `case`，并把 `default` 从「报错后 continue」改为**抛异常致命失败**（否则遇到未知码会整表错位）。另核实 Model 记录实为 **81 B**，此前的「118 B / 61 B」均为误记，**无需补丁** |
+| 2026-10-16 | MissionPoint 收口：新增 `MissionPointOriginHandler`（写入 `WorldRegistry.MissionPoints`，为 Phase 3 任务点铺路）+ `--mbd-tests` 回归测试（记录体必须恰好 65 B 且读写对称；未知类型码必须抛 `InvalidDataException` 而非跳过导致整表错位） |
+| 2026-10-16 | **`.pma` 动画体语法解出**（47/47 逐字节，5 条头部关系主 agent 独立验算全中）：`+0x1C` 是**字节**偏移 `=0x2C+4×帧数`、`+0x20=+0x1C+骨骼数`、`+0x24=` 文件长度 `=+0x20+帧数×骨骼数×56`、`+0x28=+0x24+12×帧数`（虚拟、EOF 之外）。体 = 每通道 1 字节的 **PMG 骨骼索引** + frame-major **56 B** 记录（`+0x10` 局部旋转四元数/含 bind、`+0x20` 位移、`+0x2C` 缩放，分量序 w,x,y,z）。判据：`\| \|q\|−1 \|` ≤ 1.8e-7、帧 0 == PMG bind（7 对）、逐帧最大 31.4°、世界动画闭合 7/7。新增 `PmaSample`/`PmgBoneTable`，重写 `PmaFile`/`PmaAnimationPlayer`（`HasTransformTrack=true`） |
+| 2026-10-16 | **动画在引擎内跑通并修掉两个致命缺陷**：新增 `scenes/dev/MoverAnimTest.tscn`（并排加载 6 个带动画的 mover，HUD/控制台每秒打印每根骨骼的 `rot(1s)`/`pos(1s)`）。headless 实测抓出：① 轨道路径扁平 `PmaRig/Bone{i}` 与**嵌套** rig 不匹配 → 子骨骼轨道全部解析失败；② `PmaFile.TimeAtFrame` 返回每帧**增量**而非累计时间 → 所有关键帧挤在同一时刻、姿态恒定。修复后实测 heli `rot≈1.31`、旗子 `rot≈0.43/pos≈8.1m`、招牌 `0.10/0.05`、吊车1 `pos≈4.2m`（位移型） |
+| 2026-10-16 | **修正动画错位：改用 PMG 自带 bind 表（权威）**。作者目视发现 `crane1a` 错位、`crane2a` 与原版不符、`heli` 旋转不对，根因是上一轮的"几何最近骨骼"启发式指派错误（`crane1a` 本体 458 顶点错位、`crane2a` 165/330、`heli` 主旋翼盘被拆成 12/12），改用权威 bind 表：`bindOffset`=组号、`unint0`=slot stride、`bindBones`=索引、`bindWeights`=u8/255 且每组和精确 255（101/102 组，唯一例外 `waterpump` 未蒙皮组）；坐标帧改用 `transform`/`transformReversed`（补上此前遗漏的骨骼 **scale**，`restaurant2` 偏差 9.13→9.5e-7、`waterpump` 1.55→1.9e-6）。判据：frame-0 装配几何 == 源模型（全 8 对最坏 3.8e-6）。**遗留**：138 个混合权重顶点仍按主骨骼刚性处理（`flags` 最坏 0.879），彻底修好需 `Skeleton3D`+`Skin` |
+| 2026-10-16 | **修正"面不完整"：跨 bind 组的三角形不再被截断**。作者目视发现旗子的面残缺。根因：`PmgSkinBinding.BuildGroupTriangles` 对跨组三角形只加入"属于本组的那部分顶点"，导致面丢失**且索引列表失去 3 的倍数对齐**，该组之后所有三角形顶点配对全错。量化：`flags.pmg` mesh0 共 222 个三角形，**186 个跨 3 根骨骼、6 个跨 2 根**（86%），旧实现下 12 个组的索引数不是 3 的倍数。修复：跨组三角形完整发射，外来顶点以"额外成员"加入该组并由调用方变换到该骨骼空间。判据新增：每个源三角形必须至少被一个组画出、每组索引数必须为 3 的倍数。探针实测 **3547 → 3732 个三角形（接缝重复 185），0 缺失** |
+| 2026-10-16 | **改用真加权蒙皮（CPU LBS），消除"多层分离"**。作者目视发现旗子动画时散成多层——根因是上一条为修"面残缺"引入的**接缝重复绘制**（同一跨组三角形被每根骨骼各画一份，`duplicates=185`），骨骼一旋转这些副本就分开。改为每源 mesh **一个** `MeshInstance3D` + 逐顶点（≤4，stride=5 时取最大 4 并归一化）LBS：`v' = Σ wᵢ·(Mᵢ(pose)·invBindᵢ)·v`，骨骼矩阵由 `.pma` 采样 + `PmgBoneTable.Parents` 合成（引擎无关，`PmgSkinnedMesh`），实例侧每帧从 `PmaRig/Bone{i}` 合成 pose 并更新网格。**数字**：flags 实例 13 → **1**、三角形 3732 → **3547（重复 0）**、加权蒙皮误差 0.997 → **3.815e-6** 模型单位、ship vs 双精度参考 8.219e-1 → **4.486e-6**；引擎内 frame-0 校验 flags 2.3e-6 / heli 4.8e-7 / crane1a 1.4e-6。**同时纠正一条我下错的判据**：曾要求"边长比 ≤2%"，实测真 LBS 自身就有 flags 75.86%、heli 822.65%（共位顶点被 100% 绑到不同骨骼，是数据自带），该指标已降级为**仅诊断输出**，门禁改为"ship ≤ 加权参考 1e-5 + 每三角形只画一次 + 单实例" |
+| 2026-10-16 | **修复"所有模型不可见"（渲染级，headless 抓不到）**。真蒙皮上线后作者报告测试场景里模型全都不显示；headless 显示一切正常（三角形/顶点/骨骼姿态都对、0 ERROR），因为 headless 不渲染。用新加的截图通道（`BUSDRIVER_CAPTURE=<png>` + `BUSDRIVER_CAPTURE_FOCUS=<slot>`，非 headless 跑）拿到真实画面确认"确实什么都没画"，再逐层定位：**`Mesh.GetAabb()` 恒为 0** → 渲染器剔除整个实例。根因是 `PmgSkinnedMeshInstance` 把普通 `Vector3[]`/`int[]` 直接赋给 `Godot.Collections.Array`，得到的是**非 packed 的 Array**，Godot 照单全收、表面也建得出来，但 AABB 算成 0。修复：用 `Variant.From(...)` 传 packed 数组（`PackedVector3Array`/`PackedInt32Array`），并在每次重建表面时重新发布（`Variant.From` 会复制数据）。修复后 `meshAabb=33.2`、`instAabb=33.2`，截图确认吊车/招牌/旗杆/直升机全部可见。**教训：Godot 侧功能必须真渲染验证一次**（`Skeleton3D` 路线当时也踩过同类"接受的格式"坑）|

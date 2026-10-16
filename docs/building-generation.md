@@ -1,6 +1,6 @@
 # MBD Building Generation Notes
 
-This document records the current reverse-engineered behavior for Bus Driver
+This document records the current behavior for Bus Driver
 `Building` origins. It is intended as a handoff note for future agents working
 on `src/world/BuildingSpawner.cs`, `src/core/fs/MbdFile.cs`,
 `src/core/fs/BuildingDefLoader.cs`, and `src/core/fs/BuildingMeshTemplateLoader.cs`.
