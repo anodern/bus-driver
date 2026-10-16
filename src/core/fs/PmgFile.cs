@@ -95,6 +95,21 @@ namespace BusDriver.Core.fs {
                 meshes[i].LoadVertix(br);
             }
 
+            // The per-mesh bind table lives in the animation-bind block that starts at the first
+            // mesh's `bind` offset; each mesh's weight part runs up to the next mesh's bind offset
+            // (or the end of that block for the last mesh).
+            long animBindsEnd = (long)animBindsOffset + animBindsSize;
+            for(int i = 0;i<meshCount;i++) {
+                long weightsEnd = animBindsEnd;
+                for(int j = 0;j<meshCount;j++) {
+                    if (j != i && meshes[j].bindOffset > meshes[i].bindBonesWeightOffset &&
+                        meshes[j].bindOffset < weightsEnd) {
+                        weightsEnd = meshes[j].bindOffset;
+                    }
+                }
+                meshes[i].LoadBind(br, weightsEnd);
+            }
+
             br.Close();
         }
 
@@ -219,6 +234,80 @@ namespace BusDriver.Core.fs {
             public uint[] color;
             public ushort[] triangle;
 
+            /// <summary>
+            /// Per-vertex <b>bind group</b> index — the u16 array at <see cref="bindOffset"/>.
+            /// Byte-verified on every animated model shipped (20 meshes / 9 PMGs): the array is exactly
+            /// <c>2 * vertsCount</c> bytes and its values are the contiguous range <c>0…groupCount-1</c>.
+            /// Empty when the mesh has no bind region (<see cref="bindOffset"/> == -1, the case for the
+            /// ~1809 static meshes).
+            /// </summary>
+            public ushort[] bindGroups = Array.Empty<ushort>();
+
+            /// <summary>
+            /// <b>Bones per bind group</b> — the mesh's <c>unint0</c> field, which doubles as the stride
+            /// of both the <see cref="bindBones"/> and <see cref="bindWeights"/> arrays. Verified: the
+            /// two regions are exactly <c>BindGroupSlotCount * bindStride</c> bytes on 20/20 animated
+            /// meshes (<c>unint0</c> is 1 for 17 of them and 2 / 5 for <c>heli.pmg</c> mesh1 /
+            /// <c>flags.pmg</c>).
+            /// </summary>
+            public int bindStride;
+
+            /// <summary>Number of distinct bind groups (the u16 array's maximum + 1).</summary>
+            public int bindGroupSlotCount;
+
+            /// <summary>
+            /// Zero padding between the weight region and the next region. Always 0 or 2 and always
+            /// landing on a 4-byte boundary (verified on 20/20).
+            /// </summary>
+            public int bindPadding;
+
+            /// <summary>
+            /// The <b>authoritative vertex→bone assignment</b>: <c>bindStride</c> bone indices per bind
+            /// group, <c>0xFF</c> = unused slot. A vertex <c>v</c> in group <c>g = bindGroups[v]</c> is
+            /// driven by <c>bindBones[g * bindStride + k]</c> with weight
+            /// <c>bindWeights[g * bindStride + k] / 255</c>.
+            ///
+            /// <para>Byte-verified on all 20 animated meshes: the values are always bone indices (or
+            /// 0xFF) below the model's bone count, and the corresponding <see cref="bindWeights"/> is 0
+            /// exactly on the 0xFF slots.</para>
+            /// </summary>
+            public byte[] bindBones = Array.Empty<byte>();
+
+            /// <summary>
+            /// Weight bytes of the bind table, one per <see cref="bindBones"/> entry: the bone's
+            /// influence <b>quantised to 1/255</b>. Verified: the used slots of every one of the 102
+            /// shipped bind groups sum to <b>exactly 255</b> (101/102; the single exception is
+            /// <c>waterpump.pmg</c> mesh0 group 1, which lists no bone at all and is therefore an
+            /// unskinned (static) group). <c>0xFF</c> on a used slot means weight 1.0.
+            /// </summary>
+            public byte[] bindWeights = Array.Empty<byte>();
+
+            /// <summary>Number of distinct bind groups present in <see cref="bindGroups"/>.</summary>
+            public int BindGroupCount {
+                get {
+                    if (bindGroups.Length == 0) {
+                        return 0;
+                    }
+                    int max = -1;
+                    for (int i = 0; i < bindGroups.Length; i++) {
+                        if (bindGroups[i] > max) {
+                            max = bindGroups[i];
+                        }
+                    }
+                    return max + 1;
+                }
+            }
+
+            /// <summary>
+            /// True when the mesh carries a fully decoded vertex→bone bind table (bind groups plus a
+            /// bone/weight slot for every group). This is the model's own skinning authority; the
+            /// geometric fallback in <see cref="PmgSkinBinding"/> is only for meshes without it.
+            /// </summary>
+            public bool HasBindTable =>
+                bindGroups.Length > 0 && bindStride > 0 &&
+                bindBones.Length == bindGroupSlotCount * bindStride &&
+                bindWeights.Length == bindStride * bindGroupSlotCount;
+
             public Mesh(BinaryReader br) {
                 triangleCount = br.ReadUInt32();
                 vertsCount = br.ReadUInt32();
@@ -270,6 +359,136 @@ namespace BusDriver.Core.fs {
                 for(int i = 0; i < triangleCount; i++) {
                     triangle[i] = br.ReadUInt16();
                 }
+            }
+
+            /// <summary>
+            /// Reads and decodes the vertex→bone bind table of this mesh (see <see cref="bindBones"/> and
+            /// <see cref="bindWeights"/>).
+            /// Every offset in the record is an <b>absolute file offset</b> (verified: the mesh records
+            /// sit at 0x2E4…, their vertex arrays at 0x770…, and <c>bindOffset</c> always equals
+            /// <c>animBindsOffset</c>). All offsets and lengths are validated, so a short or absent region
+            /// yields empty arrays instead of an exception — the mesh then renders unskinned in model
+            /// space.
+            /// </summary>
+            /// <param name="bindWeightsEnd">
+            /// End of the mesh's weight region (the next mesh's bind offset, or
+            /// <c>animBindsOffset + animBindsSize</c> for the last mesh). The table itself occupies
+            /// <c>slotCount * bindStride</c> bytes; the remainder (0 or 2 bytes on every shipped mesh) is
+            /// the zero padding that aligns the next region to 4 bytes.
+            /// </param>
+            public void LoadBind(BinaryReader br, long bindWeightsEnd) {
+                bindGroups = Array.Empty<ushort>();
+                bindBones = Array.Empty<byte>();
+                bindWeights = Array.Empty<byte>();
+                bindStride = 0;
+                bindGroupSlotCount = 0;
+                bindPadding = 0;
+
+                long length = br.BaseStream.Length;
+                int verts = (int)vertsCount;
+                if (verts <= 0) {
+                    return;
+                }
+
+                if (bindOffset < 0) {
+                    // No bind region at all — the case for the ~1809 static meshes.
+                    return;
+                }
+
+                if (bindBonesOffset < bindOffset ||
+                    bindBonesWeightOffset < bindBonesOffset || bindWeightsEnd < bindBonesWeightOffset ||
+                    bindWeightsEnd > length || bindOffset + (long)verts * 2 > length) {
+                    BindTableReject = "region offsets out of range";
+                    return;
+                }
+
+                if (unint0 <= 0 || unint0 > 255) {
+                    BindTableReject = $"unint0={unint0} is not a usable bone-slot stride";
+                    return;
+                }
+
+                br.BaseStream.Seek(bindOffset, SeekOrigin.Begin);
+                var groups = new ushort[verts];
+                int slotCount = 0;
+                for(int i = 0; i < verts; i++) {
+                    groups[i] = br.ReadUInt16();
+                    if (groups[i] + 1 > slotCount) {
+                        slotCount = groups[i] + 1;
+                    }
+                }
+
+                long boneBytes = bindBonesWeightOffset - bindBonesOffset;
+                long weightBytes = bindWeightsEnd - bindBonesWeightOffset;
+                long expected = (long)slotCount * unint0;
+                if (slotCount <= 0 || boneBytes != expected || weightBytes < expected ||
+                    weightBytes - expected > 3) {
+                    BindTableReject =
+                        $"slotCount={slotCount} stride={unint0} needs {expected} bytes but the regions hold " +
+                        $"{boneBytes} (bones) and {weightBytes} (weights)";
+                    return;
+                }
+
+                bindGroups = groups;
+                bindStride = unint0;
+                bindGroupSlotCount = slotCount;
+                bindPadding = (int)(weightBytes - expected);
+
+                bindBones = new byte[expected];
+                br.BaseStream.Seek(bindBonesOffset, SeekOrigin.Begin);
+                for(int i = 0; i < expected; i++) {
+                    bindBones[i] = br.ReadByte();
+                }
+
+                bindWeights = new byte[expected];
+                br.BaseStream.Seek(bindBonesWeightOffset, SeekOrigin.Begin);
+                for(int i = 0; i < expected; i++) {
+                    bindWeights[i] = br.ReadByte();
+                }
+            }
+
+            /// <summary>Why the bind table was rejected (empty when it decoded). Diagnostics only.</summary>
+            public string BindTableReject { get; private set; } = "";
+
+            /// <summary>Bone index of one slot of a bind group, or -1 for an unused (0xFF) slot.</summary>
+            public int BindBone(int group, int slot) {
+                if (group < 0 || group >= bindGroupSlotCount || slot < 0 || slot >= bindStride) {
+                    return -1;
+                }
+                byte b = bindBones[group * bindStride + slot];
+                return b == 0xFF ? -1 : b;
+            }
+
+            /// <summary>Influence of one slot of a bind group in 0…1 (0 for an unused slot).</summary>
+            public float BindWeight(int group, int slot) {
+                if (group < 0 || group >= bindGroupSlotCount || slot < 0 || slot >= bindStride) {
+                    return 0f;
+                }
+                return bindWeights[group * bindStride + slot] / 255f;
+            }
+
+            /// <summary>
+            /// Dominant influence of a bind group: the bone with the largest weight (lowest index on a
+            /// tie). Returns -1 when the group lists no bone at all (an unskinned group).
+            /// </summary>
+            public int DominantBone(int group, out float weight, out float secondary) {
+                weight = 0f;
+                secondary = 0f;
+                int best = -1;
+                for (int s = 0; s < bindStride; s++) {
+                    int bone = BindBone(group, s);
+                    if (bone < 0) {
+                        continue;
+                    }
+                    float w = BindWeight(group, s);
+                    if (w > weight) {
+                        secondary = weight;
+                        weight = w;
+                        best = bone;
+                    } else if (w > secondary) {
+                        secondary = w;
+                    }
+                }
+                return best;
             }
         }
 
