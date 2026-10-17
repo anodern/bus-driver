@@ -66,6 +66,15 @@ internal static class Program {
             return MissionPointLayoutTest.Run() == 0 ? 0 : 4;
         }
 
+        if (args.Length > 0 && args[0] == "--mover-info") {
+            if (args.Length > 1 && args[1] == "all") {
+                return MoverInfoProbe.Run(uint.MaxValue);
+            }
+
+            uint index = args.Length > 1 && uint.TryParse(args[1], out uint parsed) ? parsed : 2181;
+            return MoverInfoProbe.Run(index);
+        }
+
         int smokeCode = FsSmokeRunner.Run(args);
         if (smokeCode != 0) {
             return smokeCode;

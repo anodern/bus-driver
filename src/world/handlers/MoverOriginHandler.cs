@@ -62,8 +62,10 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
             return null;
         }
 
-        if (ctx.ShowDebugMarkers) {
-            return BuildDebugPath(ctx, mover);
+        if (!ctx.SpawnMovers) {
+            // Model switched off for this scene: keep the marker-only behaviour so a world-inspection
+            // scene can still see where movers would be, or nothing at all.
+            return ctx.ShowMoverPaths || ctx.ShowDebugMarkers ? BuildDebugPath(ctx, mover) : null;
         }
 
         if (mover.nodeCount < 1) {
@@ -89,7 +91,7 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
         };
 
         moverNode.AddChild(model!);
-        moverNode.Configure(new MoverPath(
+        moverNode.Configure(MoverPath.FromMoverRecord(
             mover.moverNum,
             BuildPath(ctx, mover),
             mover.tangents,
@@ -99,8 +101,15 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
             Has(mover, MbdFile.Mover.Flag.BounceAtEnd)));
 
         ApplyActivity(moverNode, mover);
-        ctx.Parent.AddChild(moverNode);
+
+        // NOTE: do not parent here — WorldChunkManager.AddChild's the node the handler returns (like every
+        // other handler). Adding it here as well made Godot reject the second AddChild
+        // ("already has a parent"), which is what produced ~26 ERROR lines per map load.
         moverNode.AddToGroup(MoverGroup);
+
+        if (ctx.ShowMoverPaths) {
+            moverNode.AddChild(BuildPathNode(ctx, mover));
+        }
 
         if (def.HasAnimation) {
             PmaAnimationPlayer? player = PmaAnimationPlayer.TryAttach(
@@ -117,7 +126,8 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
         CoreLog.Info(
             $"Mover {ctx.OriginIndex}: mover{mover.moverNum} '{def.PmdPath}' nodes={mover.nodeCount} " +
             $"speed={mover.speed:F2} delay={mover.delay:F2} flags={DescribeFlags(mover.flag)} " +
-            $"parts={(bones == null ? 0 : bones.Count)} animation={(def.HasAnimation ? def.PmaPath : "-")}");
+            $"parts={(bones == null ? 0 : bones.Count)} animation={(def.HasAnimation ? def.PmaPath : "-")} " +
+            $"start={DescribeStart(ctx, mover)}");
 
         return moverNode;
     }
@@ -183,16 +193,31 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
         }
 
         var root = new Node3D { Name = $"mover_{ctx.OriginIndex}_{mover.moverNum}" };
+        root.AddChild(BuildPathNode(ctx, mover));
+        return root;
+    }
+
+    /// <summary>The MBD node path as a <see cref="Path3D"/> (a curve holder; it draws no geometry).</summary>
+    static Path3D BuildPathNode(OriginSpawnContext ctx, MbdFile.Mover mover) {
         var curve = new Path3D { Name = "path" };
         var curve3D = new Curve3D();
-
         foreach (Vec3 point in BuildPath(ctx, mover)) {
             curve3D.AddPoint(FsVec.ToGodot(point));
         }
 
         curve.Curve = curve3D;
-        root.AddChild(curve);
-        return root;
+        return curve;
+    }
+
+    /// <summary>Travel start (the LAST stored node) in world coordinates, for logs and camera aiming.</summary>
+    static string DescribeStart(OriginSpawnContext ctx, MbdFile.Mover mover) {
+        Vec3[] stored = BuildPath(ctx, mover);
+        if (stored.Length == 0) {
+            return "-";
+        }
+
+        Vec3 start = stored[stored.Length - 1];
+        return $"({start.x:F0},{start.y:F0},{start.z:F0})";
     }
 
     static MoverDefLoader.MoverDef? ResolveDef(int moverNum, uint originIndex) {
@@ -315,7 +340,18 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
 
             Position = FsVec.ToGodot(Path.Advance((float)delta));
             ApplyDirection();
+
+            // Debug aid: BUSDRIVER_MOVER_TRACE=1 logs one line per second per mover (position + yaw), which
+            // is how a camera can be aimed at a specific mover and how its facing can be verified.
+            _trace ??= OS.GetEnvironment("BUSDRIVER_MOVER_TRACE") == "1";
+            if (_trace == true && ++_traceFrames % 60 == 0) {
+                GD.Print($"MoverPath {Name}: mover{MoverNumber} " +
+                         $"pos=({Position.X:F0},{Position.Y:F0},{Position.Z:F0}) yaw={RotationDegrees.Y:F1}");
+            }
         }
+
+        static bool? _trace;
+        int _traceFrames;
 
         void ApplyDirection() {
             if (!FollowDirection || Path == null) {
@@ -327,7 +363,11 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
             if (flat.LengthSquared() < 1e-6f) {
                 return;
             }
-            RotationDegrees = new Vector3(0f, Mathf.RadToDeg(Mathf.Atan2(flat.X, flat.Z)), 0f);
+
+            // SCS/PMG models face -Z (the vehicle path compensates with the same π yaw correction), so the
+            // nose only leads when -Z is aimed along the travel direction. Aiming +Z at it made the
+            // FollowDir plane fly tail-first.
+            RotationDegrees = new Vector3(0f, Mathf.RadToDeg(Mathf.Atan2(-flat.X, -flat.Z)), 0f);
         }
 
         /// <summary>Stops playback and frees the attached animation.</summary>

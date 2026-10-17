@@ -18,6 +18,8 @@ public partial class WorldChunkManager : Node {
     [Export] public bool SpawnPrefabs = true;
     [Export] public bool SpawnModels = true;
     [Export] public bool SpawnBuildings = true;
+    [Export] public bool SpawnMovers = true;
+    [Export] public bool ShowMoverPaths;
     [Export] public bool ShowDebugMarkers;
     [Export] public bool SpawnAllChunksOnReady;
     [Export] public bool PreloadMetadataOnReady = true;
@@ -26,6 +28,14 @@ public partial class WorldChunkManager : Node {
     WorldChunkIndex _index = new();
     readonly Dictionary<(int cx, int cz), WorldChunk> _chunks = new();
     readonly HashSet<(int cx, int cz)> _activeChunks = [];
+
+    /// <summary>
+    /// Multi-chunk origins (Movers whose route crosses chunk borders) and how many loaded chunks currently
+    /// host each. They are parented to the map root — not to a chunk — so the mover stays alive while any
+    /// part of its route is loaded and is spawned exactly once.
+    /// </summary>
+    readonly Dictionary<uint, (Node3D Node, int Refs)> _sharedOrigins = new();
+
     Node3D? _mapRoot;
     Camera3D? _camera;
 
@@ -68,6 +78,15 @@ public partial class WorldChunkManager : Node {
             return;
         }
 
+        // Defensive: a rebuilt metadata pass must not leak the movers hosted outside the chunk tree.
+        foreach (var entry in _sharedOrigins.Values) {
+            if (GodotObject.IsInstanceValid(entry.Node)) {
+                entry.Node.Free();
+            }
+        }
+
+        _sharedOrigins.Clear();
+
         RoadDefLoader.EnsureLoaded();
         TerrainDefLoader.EnsureLoaded();
         RailingDefLoader.EnsureLoaded();
@@ -98,7 +117,8 @@ public partial class WorldChunkManager : Node {
             _chunks[pair.Key] = chunkNode;
         }
 
-        GD.Print($"WorldChunkManager: map={MapPath} origins={_mbd.originCount} chunks={_chunks.Count}");
+        GD.Print($"WorldChunkManager: map={MapPath} origins={_mbd.originCount} chunks={_chunks.Count} " +
+                 $"multi-chunk origins={_index.MultiChunkOrigins.Count} (shared, reference-counted)");
     }
 
     public Vector3 GetCameraPosition() {
@@ -190,16 +210,32 @@ public partial class WorldChunkManager : Node {
                 continue;
             }
 
+            bool shared = _index.MultiChunkOrigins.Contains(originIndex);
+            if (shared && _sharedOrigins.TryGetValue(originIndex, out var alive)) {
+                // Another chunk along the same route already spawned it: take a reference, don't duplicate.
+                _sharedOrigins[originIndex] = (alive.Node, alive.Refs + 1);
+                chunk.TrackSpawned(originIndex);
+                continue;
+            }
+
             var ctx = new OriginSpawnContext {
                 Mbd = _mbd,
-                Parent = chunk,
+                Parent = shared ? _mapRoot! : chunk,
                 OriginIndex = originIndex,
                 ShowDebugMarkers = ShowDebugMarkers,
+                SpawnMovers = SpawnMovers,
+                ShowMoverPaths = ShowMoverPaths,
             };
 
             var node = handler.Spawn(ctx, origin);
             if (node != null) {
-                chunk.AddChild(node);
+                if (shared) {
+                    _mapRoot!.AddChild(node);
+                    _sharedOrigins[originIndex] = (node, 1);
+                } else {
+                    chunk.AddChild(node);
+                }
+
                 spawned++;
                 LoadedOriginCount++;
             }
@@ -221,6 +257,31 @@ public partial class WorldChunkManager : Node {
             return;
         }
 
+        // Release this chunk's reference on every multi-chunk origin it hosts; a mover is freed only when the
+        // last chunk along its route unloads (it lives under the map root, not under any chunk).
+        foreach (uint originIndex in chunk.OriginIndices) {
+            if (!_index.MultiChunkOrigins.Contains(originIndex) || !chunk.HasSpawned(originIndex)) {
+                continue;
+            }
+
+            if (!_sharedOrigins.TryGetValue(originIndex, out var entry)) {
+                continue;
+            }
+
+            int refs = entry.Refs - 1;
+            if (refs > 0) {
+                _sharedOrigins[originIndex] = (entry.Node, refs);
+                continue;
+            }
+
+            _sharedOrigins.Remove(originIndex);
+            if (GodotObject.IsInstanceValid(entry.Node)) {
+                entry.Node.Free();
+            }
+
+            LoadedOriginCount = Math.Max(0, LoadedOriginCount - 1);
+        }
+
         ClearChunkChildren(chunk);
         chunk.MarkUnloaded();
         _activeChunks.Remove(coord);
@@ -236,7 +297,7 @@ public partial class WorldChunkManager : Node {
     }
 
     void RecountLoadedOrigins() {
-        LoadedOriginCount = 0;
+        LoadedOriginCount = _sharedOrigins.Count;
         foreach (var coord in _activeChunks) {
             if (_chunks.TryGetValue(coord, out var chunk)) {
                 LoadedOriginCount += chunk.GetChildCount();
@@ -251,6 +312,9 @@ public partial class WorldChunkManager : Node {
             OriginType.AnimatedModel => SpawnModels,
             OriginType.Prefab => SpawnPrefabs,
             OriginType.Building => SpawnBuildings,
+            // Movers are still worth dispatching when only their path is wanted (SpawnMovers=false,
+            // ShowMoverPaths/ShowDebugMarkers=true) — the handler decides model vs marker.
+            OriginType.Mover => SpawnMovers || ShowMoverPaths || ShowDebugMarkers,
             _ => true,
         };
     }

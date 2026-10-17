@@ -159,7 +159,7 @@ internal static class MoverDefProbe {
                         }
                     }
 
-                    var path = new MoverPath(
+                    var path = MoverPath.FromMoverRecord(
                         mover.moverNum, points.ToArray(), mover.tangents, mover.speed, mover.delay,
                         (mover.flag & (uint)MbdFile.Mover.Flag.UseCurve) != 0,
                         (mover.flag & (uint)MbdFile.Mover.Flag.BounceAtEnd) != 0);
@@ -173,15 +173,41 @@ internal static class MoverDefProbe {
                         problems.Add("zero path length");
                     }
 
-                    // One second of simulated motion must move the mover (or hold it during `delay`).
+                    // Placement: every mover starts at the FIRST stored node (a parked one stands there too).
+                    if (points.Count >= 2) {
+                        Vec3 expected = points[0];
+                        if (Delta(start, expected) > 1e-4f) {
+                            problems.Add($"start ({start.x:F1},{start.y:F1},{start.z:F1}) is not the first stored node");
+                        }
+                    }
+
+                    // Regression guard: scaling the whole chord vector by the stored tangent length instead of
+                    // scaling a unit direction made a plane route measure 1 312 740 units instead of ~2 700.
+                    if (points.Count >= 2) {
+                        float polyline = 0f;
+                        for (int i = 1; i < points.Count; i++) {
+                            polyline += Delta(points[i - 1], points[i]);
+                        }
+
+                        if (polyline > 0f && path.PathLength > 4f * polyline) {
+                            problems.Add($"path length {path.PathLength:F1} exceeds 4x the polyline {polyline:F1}");
+                        }
+                    }
+
+                    // One second of motion must move a moving mover, and must NOT move a speed = 0 one.
                     float moved = 0f;
-                    if (path.Speed > 0f && path.PathLength > 0f) {
+                    if (path.PathLength > 0f) {
                         for (int step = 0; step < 60; step++) {
                             Vec3 before = path.Position;
                             path.Advance(1f / 60f);
                             moved += Delta(before, path.Position);
                         }
-                        if (moved <= 0f) {
+
+                        if (path.IsParked && moved > 0f) {
+                            problems.Add($"speed = 0 mover drifted {moved:F3} units in one second");
+                        }
+
+                        if (!path.IsParked && moved <= 0f) {
                             problems.Add("mover does not move in one second");
                         }
                     }

@@ -39,11 +39,37 @@ public sealed class MoverPath {
         MoverNumber = moverNumber;
         _points = points ?? Array.Empty<Vec3>();
         _tangents = tangents ?? Array.Empty<float>();
-        Speed = speed > 0f ? speed : 1f;
+        // A zero speed is the record's own "stands still" case (the shipping map parks a plane that way):
+        // substituting 1 unit/s made such a mover drift. Keep it parked instead.
+        Speed = speed > 0f ? speed : 0f;
         Delay = delay;
         UseCurve = useCurve;
         BounceAtEnd = bounceAtEnd;
         PathLength = MeasureLength();
+    }
+
+    /// <summary>
+    /// Builds the motion path of one MBD <c>Mover</c> record.
+    ///
+    /// <para><b>Travel runs through the stored node order</b> (first → last): that is the direction a
+    /// <c>FollowDir</c> mover faces, and with the model's -Z front it is what puts the nose first.</para>
+    ///
+    /// <para><b>Every mover starts at its FIRST stored node</b> — a moving one from there, a parked one
+    /// (<c>speed = 0</c>) standing on it. That is the only rule needed, and it is the one the shipped map
+    /// agrees with: standing the parked airliners on the LAST node instead shifted them about half a
+    /// fuselage along their own axis, far enough to push their noses through the airport perimeter.</para>
+    /// </summary>
+    public static MoverPath FromMoverRecord(
+        int moverNumber,
+        Vec3[] storedNodes,
+        float[]? storedTangents,
+        float speed,
+        float delay,
+        bool useCurve,
+        bool bounceAtEnd) {
+        // A parked mover has Distance 0 and Advance() never moves it, so it stays on the first node and
+        // faces along the route — no placement special case needed.
+        return new MoverPath(moverNumber, storedNodes, storedTangents, speed, delay, useCurve, bounceAtEnd);
     }
 
     /// <summary>Table slot the mover was built from.</summary>
@@ -79,12 +105,16 @@ public sealed class MoverPath {
     /// <summary>Number of completed traversals (diagnostics: proves the mover really advances).</summary>
     public int Legs { get; private set; }
 
+    /// <summary>True when the record asks for no motion at all (<c>speed = 0</c>): the mover stands at its start node.</summary>
+    public bool IsParked => Speed <= 0f;
+
     /// <summary>
     /// Advances the mover by <paramref name="deltaSeconds"/> and returns the new position. Safe for any
-    /// delta (a delta longer than the path simply wraps/bounces once per step).
+    /// delta (a delta longer than the path simply wraps/bounces once per step). A parked mover
+    /// (<see cref="IsParked"/>) never leaves its start node.
     /// </summary>
     public Vec3 Advance(float deltaSeconds) {
-        if (_points.Length < 2 || deltaSeconds <= 0f) {
+        if (_points.Length < 2 || deltaSeconds <= 0f || IsParked) {
             return Position;
         }
 
@@ -179,8 +209,11 @@ public sealed class MoverPath {
         Vec3 previous = _points[Math.Max(0, segment - 1)];
         Vec3 next = _points[Math.Min(_points.Length - 1, segment + 2)];
 
-        float m0 = Tangent(segment);
-        float m1 = Tangent(segment + 1);
+        // The stored values are Bézier <b>tangent lengths</b> (they equal the adjacent chord lengths on the
+        // shipped routes), so they scale a direction — they are not derivatives to multiply by the whole
+        // chord vector. Doing the latter made the plane route measure 1 312 740 units instead of ~3 000.
+        Vec3 m0 = Scale(UnitDirection(p1, previous), Tangent(segment));
+        Vec3 m1 = Scale(UnitDirection(next, p0), Tangent(segment + 1));
         float t2 = t * t;
         float t3 = t2 * t;
         float h00 = 2f * t3 - 3f * t2 + 1f;
@@ -189,10 +222,21 @@ public sealed class MoverPath {
         float h11 = t3 - t2;
 
         return new Vec3(
-            h00 * p0.x + h10 * m0 * (p1.x - previous.x) + h01 * p1.x + h11 * m1 * (next.x - p0.x),
-            h00 * p0.y + h10 * m0 * (p1.y - previous.y) + h01 * p1.y + h11 * m1 * (next.y - p0.y),
-            h00 * p0.z + h10 * m0 * (p1.z - previous.z) + h01 * p1.z + h11 * m1 * (next.z - p0.z));
+            h00 * p0.x + h10 * m0.x + h01 * p1.x + h11 * m1.x,
+            h00 * p0.y + h10 * m0.y + h01 * p1.y + h11 * m1.y,
+            h00 * p0.z + h10 * m0.z + h01 * p1.z + h11 * m1.z);
     }
+
+    /// <summary>Unit direction from <paramref name="from"/> to <paramref name="to"/> (zero when degenerate).</summary>
+    static Vec3 UnitDirection(Vec3 to, Vec3 from) {
+        float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+        float length = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        return length > 1e-6f ? new Vec3(dx / length, dy / length, dz / length) : new Vec3(0, 0, 0);
+    }
+
+    /// <summary>Direction scaled to the given tangent length.</summary>
+    static Vec3 Scale(Vec3 direction, float length) =>
+        new(direction.x * length, direction.y * length, direction.z * length);
 
     float Tangent(int segment) {
         if (_tangents.Length == 0) {

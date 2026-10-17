@@ -70,6 +70,8 @@ compositor = SubResource("Compositor_vbiv0")
 script = ExtResource("3_hq075")
 ShowDebugMarkers = true
 MapRootPath = NodePath("../MapRoot")
+LoadRadius = 1024.0
+UnloadRadius = 2048.0
 
 [node name="Control2" type="Control" parent="." unique_id=534453067]
 layout_mode = 3

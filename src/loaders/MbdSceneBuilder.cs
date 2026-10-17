@@ -10,6 +10,8 @@ public partial class MbdSceneBuilder : Node {
     [Export] public bool SpawnPrefabs = true;
     [Export] public bool SpawnModels = true;
     [Export] public bool SpawnBuildings = true;
+    [Export] public bool SpawnMovers = true;
+    [Export] public bool ShowMoverPaths;
     [Export] public bool ShowDebugMarkers;
     [Export] public NodePath MapRootPath = new NodePath("../../MapRoot");
     [Export] public float LoadRadius = 512f;
@@ -25,6 +27,8 @@ public partial class MbdSceneBuilder : Node {
             SpawnPrefabs = SpawnPrefabs,
             SpawnModels = SpawnModels,
             SpawnBuildings = SpawnBuildings,
+            SpawnMovers = SpawnMovers,
+            ShowMoverPaths = ShowMoverPaths,
             ShowDebugMarkers = ShowDebugMarkers,
             LoadRadius = LoadRadius,
             UnloadRadius = UnloadRadius,

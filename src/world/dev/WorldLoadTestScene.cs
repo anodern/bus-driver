@@ -35,6 +35,9 @@ public partial class WorldLoadTestScene : Node3D {
             SpawnPrefabs = true,
             SpawnModels = true,
             SpawnBuildings = true,
+            // Movers are real world objects (helicopters, cranes, signs, flags) with their own animation;
+            // ShowDebugMarkers only affects the other origin types' markers, not whether movers appear.
+            SpawnMovers = true,
             ShowDebugMarkers = true,
         };
         AddChild(_manager);

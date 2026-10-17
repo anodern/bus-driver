@@ -45,6 +45,14 @@ public partial class MoverAnimTestScene : Node3D {
     /// <summary>Print one status line per mover per second to the Output panel.</summary>
     [Export] public bool LogStatus = true;
 
+    /// <summary>
+    /// Watch one Mover <b>origin</b> from <c>map/bus1.mbd</c> instead of the <c>mover.def</c> slots
+    /// (<c>BUSDRIVER_MOVER_ORIGIN=&lt;index&gt;</c>, e.g. 4700 = the round-trip airliner). It is built
+    /// directly — no chunk streaming — so it never unloads while it flies its whole route, which is how a
+    /// round trip (turnaround at both ends) can actually be watched.
+    /// </summary>
+    [Export] public uint WatchMoverOrigin = uint.MaxValue;
+
     sealed class MoverEntry {
         public int Slot;
         public string PmdPath = "";
@@ -75,6 +83,18 @@ public partial class MoverAnimTestScene : Node3D {
     public override void _Ready() {
         _distance = CameraDistance;
         _capturePath = OS.GetEnvironment("BUSDRIVER_CAPTURE");
+        string watch = OS.GetEnvironment("BUSDRIVER_MOVER_ORIGIN");
+        if (uint.TryParse(watch, out uint watched)) {
+            WatchMoverOrigin = watched;
+        }
+
+        // Watching a 5 km route takes ~106 s per leg; a time scale makes the turnaround observable quickly.
+        string scale = OS.GetEnvironment("BUSDRIVER_MOVER_TIMESCALE");
+        if (float.TryParse(scale, System.Globalization.CultureInfo.InvariantCulture, out float timescale)
+            && timescale > 0f) {
+            Engine.TimeScale = timescale;
+            GD.Print($"MoverAnimTest: time scale {timescale}x");
+        }
 
         try {
             if (!GamePaths.ValidateBase(out string message)) {
@@ -85,10 +105,103 @@ public partial class MoverAnimTestScene : Node3D {
         }
 
         Vehicle.VehicleTestWorld.BuildEnvironment(this);
-        SpawnMovers();
+        if (WatchMoverOrigin != uint.MaxValue) {
+            WatchMapMover(WatchMoverOrigin);
+        } else {
+            SpawnMovers();
+        }
+
         BuildCamera();
         BuildHud();
     }
+
+    MoverOriginHandler.MoverPathNode? _watched;
+    uint _watchedOrigin;
+    string _watchedModel = "";
+
+    /// <summary>
+    /// Builds one MBD Mover origin directly (model + <c>.pma</c> + its MBD route) and frames the whole route,
+    /// so a long route can be observed without the chunk streamer unloading it mid-flight.
+    /// </summary>
+    void WatchMapMover(uint originIndex) {
+        MbdFile mbd;
+        try {
+            mbd = new MbdFile("/map/bus1.mbd");
+        } catch (Exception e) {
+            GD.PushError($"MoverAnimTest: bus1.mbd failed — {e.Message}");
+            return;
+        }
+
+        if (originIndex >= mbd.origins.Length || mbd.origins[originIndex] is not MbdFile.Mover mover) {
+            GD.PushError($"MoverAnimTest: origin {originIndex} is not a Mover");
+            return;
+        }
+
+        MoverDefLoader.MoverDef? def = MoverDefLoader.Load().Get(mover.moverNum);
+        if (def == null || !def.IsUsed) {
+            GD.PushError($"MoverAnimTest: mover{mover.moverNum} has no model in mover.def");
+            return;
+        }
+
+        PmgBoneTable? bones = def.HasAnimation ? TryLoadBones(def.PmdPath) : null;
+        Node3D model = PmgMeshBuilder.Build(def.PmdPath, 0, null, false, true, bones);
+
+        bool follow = (mover.flag & (uint)MbdFile.Mover.Flag.FollowDir) != 0;
+        bool curve = (mover.flag & (uint)MbdFile.Mover.Flag.UseCurve) != 0;
+        bool bounce = (mover.flag & (uint)MbdFile.Mover.Flag.BounceAtEnd) != 0;
+
+        var node = new MoverOriginHandler.MoverPathNode {
+            Name = $"watched_mover_{originIndex}_{mover.moverNum}",
+            MoverNumber = mover.moverNum,
+            FollowDirection = follow,
+        };
+        node.AddChild(model);
+
+        var points = new List<Vec3>();
+        foreach (uint index in mover.nodeIndexs) {
+            if (index < mbd.nodes.Length) {
+                points.Add(mbd.nodes[index].position);
+            }
+        }
+
+        node.Configure(MoverPath.FromMoverRecord(
+            mover.moverNum, points.ToArray(), mover.tangents, mover.speed, mover.delay, curve, bounce));
+        AddChild(node);
+
+        if (def.HasAnimation) {
+            PmaAnimationPlayer.TryAttach(model, def.PmaPath, loop: true,
+                logScope: $"MoverAnimTest watched {originIndex}", pmgPath: def.PmdPath);
+        }
+
+        _watched = node;
+        _watchedOrigin = originIndex;
+        _watchedModel = def.PmdPath;
+
+        // Frame the route from the side so a whole round trip happens inside the view.
+        Vector3 min = FsVec.ToGodot(points[0]);
+        Vector3 max = min;
+        foreach (Vec3 point in points) {
+            Vector3 p = FsVec.ToGodot(point);
+            min = min.Min(p);
+            max = max.Max(p);
+        }
+
+        _focus = ((min + max) * 0.5f) + new Vector3(0f, 10f, 0f);
+        _distance = MathF.Max((max - min).Length() * 0.9f, 60f);
+        _pitch = -0.25f;
+        _yaw = 0.8f;
+
+        GD.Print($"MoverAnimTest: watching origin {originIndex} (mover{mover.moverNum} '{def.PmdPath}') " +
+                 $"nodes={mover.nodeCount} speed={mover.speed:F2} " +
+                 $"flags={DescribeMoverFlags(mover)} view={_distance:F0} m");    }
+
+    static string DescribeMoverFlags(MbdFile.Mover mover) => string.Join('|', new[] {
+        (mover.flag & (uint)MbdFile.Mover.Flag.UseCurve) != 0 ? "UseCurve" : "",
+        (mover.flag & (uint)MbdFile.Mover.Flag.FollowDir) != 0 ? "FollowDir" : "",
+        (mover.flag & (uint)MbdFile.Mover.Flag.BounceAtEnd) != 0 ? "BounceAtEnd" : "",
+        (mover.flag & (uint)MbdFile.Mover.Flag.ActiveDay) != 0 ? "ActiveDay" : "",
+        (mover.flag & (uint)MbdFile.Mover.Flag.ActiveNight) != 0 ? "ActiveNight" : "",
+    }).Trim('|');
 
     void SpawnMovers() {
         MoverDefLoader table;
@@ -302,6 +415,20 @@ public partial class MoverAnimTestScene : Node3D {
         }
 
         lines.Add("");
+        if (_watched?.Path is { } watched) {
+            // Watching a real map mover: report where it is, which way its nose points and whether it has
+            // turned around. `direction` flipping between +1 and -1 is the round trip (BounceAtEnd).
+            float yaw = Mathf.RadToDeg(Mathf.Atan2(-watched.Forward.x, -watched.Forward.z));
+            Vector3 p = _watched.Position;
+            string line = $"watched origin {_watchedOrigin} (mover{_watched.MoverNumber} {PmdPathName(_watchedModel)}) " +
+                          $"pos=({p.X:F0},{p.Y:F0},{p.Z:F0}) yaw={yaw:F1} direction={watched.Direction:+#;-#;0} " +
+                          $"legs={watched.Legs} along={watched.Distance:F0}/{watched.PathLength:F0}";
+            lines.Add(line);
+            if (LogStatus) {
+                GD.Print($"MoverAnimTest {line}");
+            }
+        }
+
         lines.Add(_paused
             ? "paused=True —— 已暂停，rot/pos 恒为 0 属正常；按 Space 继续后再看这两个数"
             : "paused=False");

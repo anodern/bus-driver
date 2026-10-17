@@ -8,6 +8,17 @@ public sealed class OriginSpawnContext {
     public required Node3D Parent { get; init; }
     public required uint OriginIndex { get; init; }
     public bool ShowDebugMarkers { get; init; }
+
+    /// <summary>
+    /// Builds Mover models (with their animation and path motion). Default true; a scene that only wants
+    /// to inspect the map can turn movers off without affecting the other origin types. When false the
+    /// handler keeps its marker-only behaviour (<see cref="ShowMoverPaths"/>/<see cref="ShowDebugMarkers"/>).
+    /// </summary>
+    public bool SpawnMovers { get; init; } = true;
+
+    /// <summary>Also attaches the Mover's MBD path as a <see cref="Path3D"/>. A path has no geometry by
+    /// itself — it is an inspection aid in the editor's debug/draw view, not something that renders.</summary>
+    public bool ShowMoverPaths { get; init; }
 }
 
 public interface IOriginHandler {
