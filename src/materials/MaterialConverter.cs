@@ -6,7 +6,7 @@ using Godot;
 namespace BusDriver;
 
 /// <summary>
-/// Converts a parsed <see cref="MaterialSpec"/> into a Godot <see cref="ShaderMaterial"/> for the P0
+/// Converts a parsed <see cref="MaterialSpec"/> into a Godot <see cref="ShaderMaterial"/> for the P0/P1
 /// material families (see docs/material-shader-contract.md for the uniform interface).
 ///
 /// <para>Data comes from /data: .mat + .tobj + sun_data/sky_data (via <see cref="MaterialGlobals"/>).
@@ -66,11 +66,36 @@ public static class MaterialConverter {
         };
         ApplyCommon(material, spec);
         ApplyFamily(material, spec);
+        if (shaderName == "pbr_weight2") {
+            ApplyMultiTexture(material, spec);
+        }
         ApplyPriority(material, spec);
+        ApplyAlphaSmooth(material, spec);
         return material;
     }
 
+    /// <summary>Families rendered by the lit PBR surface shaders (P1 asmooth / lit decal variants).</summary>
+    static bool IsLitSurfaceFamily(MaterialFamily family) => family is MaterialFamily.Surface
+        or MaterialFamily.SurfaceCutout or MaterialFamily.SurfaceDiffuse or MaterialFamily.SurfaceEnv;
+
     static string? SelectShader(MaterialSpec spec) {
+        // P1 (contract §4.5): two/three-texture weight/over/mask families. The classifier only sets
+        // TwoTexture on the lit dif families, so this rule does not shadow any P0 family branch.
+        if (spec.TwoTexture && spec.MultiTexture != MultiTextureMode.None) {
+            return "pbr_weight2";
+        }
+
+        // P1 (contract §4.5): lit decal blend variants. Restricted to the lit surface families so
+        // unlit dry decals (e.g. dry.vcol.tex.fog.decal.add -> unlit_add) keep their P0 mapping.
+        if (spec.Decal && IsLitSurfaceFamily(spec.Family)) {
+            if (spec.Blend == MaterialBlend.Add) {
+                return "pbr_decal_add";
+            }
+            if (spec.Blend == MaterialBlend.Multiply) {
+                return "pbr_decal_mult";
+            }
+        }
+
         bool transparent = spec.Blend is MaterialBlend.Over or MaterialBlend.Add
             or MaterialBlend.Multiply or MaterialBlend.Subtract or MaterialBlend.TintAdd;
         switch (spec.Family) {
@@ -84,6 +109,8 @@ public static class MaterialConverter {
                 return "unlit_shadow_sub";
             case MaterialFamily.UnlitSign:
                 return "unlit_vcol_tex";
+            case MaterialFamily.UnlitLight:
+                return "unlit_light";
             case MaterialFamily.Emissive:
                 return "pbr_emissive";
             case MaterialFamily.DecalOver:
@@ -174,12 +201,69 @@ public static class MaterialConverter {
             case MaterialFamily.UnlitAdd:
                 material.SetShaderParameter("hdr_gain", 1f);
                 break;
+            case MaterialFamily.UnlitLight:
+                // Original light cone: untextured vertex colour, dst' = 2·src·dst (light.mult).
+                material.SetShaderParameter("hdr_gain", 2f);
+                break;
             case MaterialFamily.UnlitSign:
             case MaterialFamily.UnlitShadowSub:
                 // Vertex colour carries the shipped light/sign colour; keep a neutral albedo tint.
                 material.SetShaderParameter("albedo_tint", Colors.White);
                 break;
         }
+    }
+
+    /// <summary>
+    /// P1 two/three-texture mixing for <c>pbr_weight2</c> (contract §4.1): mode 0 = vertex alpha,
+    /// 1 = over alpha, 2 = mask alpha; over/mask come from the classification's resolved slots.
+    /// </summary>
+    static void ApplyMultiTexture(ShaderMaterial material, MaterialSpec spec) {
+        int mode = spec.MultiTexture switch {
+            MultiTextureMode.VertexAlpha => 0,
+            MultiTextureMode.OverAlpha => 1,
+            MultiTextureMode.MaskAlpha => 2,
+            _ => 0,
+        };
+        material.SetShaderParameter("multi_texture_mode", mode);
+
+        SetTexture(material, "over_texture", spec.OverTobj);
+        SetTexture(material, "mask_texture", spec.MaskTobj);
+        material.SetShaderParameter("use_over_texture", spec.OverTobj?.ImageData != null);
+        material.SetShaderParameter("use_mask_texture", spec.MaskTobj?.ImageData != null);
+    }
+
+    /// <summary>
+    /// P1 asmooth two-pass (contract §4.5): opaque pass1 with a 0.9 scissor writes depth, pass2 is the
+    /// same material alpha-blended with a 0.05 scissor to soften the cutout edge. Only the lit surface
+    /// families are affected; a missing pass shader keeps the single-pass P0 material.
+    /// </summary>
+    static void ApplyAlphaSmooth(ShaderMaterial pass1, MaterialSpec spec) {
+        if (!spec.AlphaSmooth || !IsLitSurfaceFamily(spec.Family)) {
+            return;
+        }
+        Shader? cutout = LoadShader("pbr_surface_cutout");
+        Shader? alphablend = LoadShader("pbr_surface_alphablend");
+        if (cutout == null || alphablend == null) {
+            string missing = cutout == null ? "pbr_surface_cutout" : "pbr_surface_alphablend";
+            WarnOnce($"asmooth-missing:{missing}",
+                $"MaterialConverter: {missing} not found, keeping single pass for asmooth (first: {spec.MatPath})");
+            return;
+        }
+
+        pass1.Shader = cutout;
+        pass1.SetShaderParameter("use_alpha_cutout", true);
+        pass1.SetShaderParameter("alpha_scissor", 0.9f);
+
+        var pass2 = new ShaderMaterial {
+            ResourceName = $"{spec.MatPath}#asmooth",
+            Shader = alphablend,
+        };
+        // Same common uniforms and albedo texture as pass1; the alphablend family has no extra uniforms.
+        ApplyCommon(pass2, spec);
+        pass2.SetShaderParameter("use_alpha_cutout", true);
+        pass2.SetShaderParameter("alpha_scissor", 0.05f);
+        pass2.RenderPriority = pass1.RenderPriority;
+        pass1.NextPass = pass2;
     }
 
     /// <summary>Optional additive legacy reflection: constant environment colour × shipped cubemap.</summary>
@@ -319,7 +403,8 @@ public static class MaterialConverter {
         if (texture == null) {
             return new StandardMaterial3D {
                 ResourceName = spec.MatPath,
-                AlbedoColor = new Color(0.6f, 0.6f, 0.6f),
+                // StandardMaterial3D 的 Color 参数按 sRGB 上传；预编码保持 0.6 的线性目标值。
+                AlbedoColor = new Color(0.6f, 0.6f, 0.6f).LinearToSrgb(),
                 Roughness = 0.85f,
             };
         }

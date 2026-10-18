@@ -6,7 +6,7 @@ render_mode unshaded, blend_add, depth_draw_never, cull_back;
 
 // ===== 公共 uniform（契约 §2，名字/默认值逐字一致）=====
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec4 albedo_tint : source_color = vec4(1.0);
+uniform vec4 albedo_tint = vec4(1.0);
 uniform bool use_vertex_color = true;
 uniform float vertex_color_gain = 2.0;
 uniform bool use_alpha_cutout = false;

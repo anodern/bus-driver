@@ -39,6 +39,15 @@ public partial class MaterialProbeScene : Node3D {
         "Glass|/vehicle/driveable/bydbus/gl01.none_spec.add.env.tintadd.mat",
         "Water|/material/terrain/water/water_ocean.mat",
         "Water|/material/terrain/water/water_river.mat",
+        // ---- P1 batch ----
+        "Weight2|/automat/00/51f65c.mat",
+        "Weight2|/automat/06/5d750c.mat",
+        "AlphaSmooth|/automat/12/076da7.mat",
+        "AlphaSmooth|/automat/14/fe5ea8.mat",
+        "Projection|/material/decal/beam_hi.mat",
+        "Projection|/material/decal/beam_lo.mat",
+        "UnlitLight|/automat/57/b2975d.mat",
+        "Opac|/automat/1f/765011.mat",
     ];
 
     Label? _hud;
@@ -60,17 +69,17 @@ public partial class MaterialProbeScene : Node3D {
 
         var camera = new Camera3D {
             Name = "Camera3D",
-            Position = new Vector3(0f, 1.6f, 13.5f),
-            Fov = 55f,
+            Position = new Vector3(0f, 1.4f, 16.5f),
+            Fov = 60f,
             Current = true,
         };
         AddChild(camera);
-        camera.LookAt(new Vector3(0f, -0.8f, 0f), Vector3.Up);
+        camera.LookAt(new Vector3(0f, -0.6f, 0f), Vector3.Up);
 
         var ground = new MeshInstance3D {
             Name = "Ground",
-            Mesh = new PlaneMesh { Size = new Vector2(40f, 24f) },
-            Position = new Vector3(0f, -5.6f, 0f),
+            Mesh = new PlaneMesh { Size = new Vector2(48f, 28f) },
+            Position = new Vector3(0f, -5.1f, 0f),
             MaterialOverride = new StandardMaterial3D {
                 AlbedoColor = new Color(0.16f, 0.16f, 0.18f),
                 Roughness = 0.9f,
@@ -86,9 +95,9 @@ public partial class MaterialProbeScene : Node3D {
             }
             string family = candidate[..separator];
             string matPath = candidate[(separator + 1)..];
-            int column = index % 5;
-            int row = index / 5;
-            var position = new Vector3((column - 2) * 2.35f, 3.0f - row * 1.95f, 0f);
+            int column = index % 6;
+            int row = index / 6;
+            var position = new Vector3((column - 2.5f) * 2.25f, 3.4f - row * 1.8f, 0f);
             index++;
             AddProbeItem(family, matPath, position);
         }
@@ -118,6 +127,9 @@ public partial class MaterialProbeScene : Node3D {
             material = MatMaterialFactory.Create(mat);
             if (material is ShaderMaterial { Shader: not null } shaderMaterial) {
                 shaderInfo = shaderMaterial.Shader.ResourcePath;
+                if (shaderMaterial.NextPass is ShaderMaterial { Shader: not null } nextPass) {
+                    shaderInfo += " + " + nextPass.Shader.ResourcePath[(nextPass.Shader.ResourcePath.LastIndexOf('/') + 1)..];
+                }
             } else {
                 _fallbacks++;
             }

@@ -54,6 +54,10 @@ internal static class Program {
         int decals = 0;
         int planar = 0;
         int paint = 0;
+        int twoTexture = 0;
+        int alphaSmooth = 0;
+        int unlitLight = 0;
+        var multiTextureCounts = new Dictionary<MultiTextureMode, int>();
 
         foreach (string path in matPaths) {
             MatFile mat;
@@ -75,6 +79,12 @@ internal static class Program {
             if (spec.Decal) decals++;
             if (spec.PlanarUv) planar++;
             if (spec.Paint) paint++;
+            if (spec.TwoTexture) {
+                twoTexture++;
+                multiTextureCounts[spec.MultiTexture] = multiTextureCounts.GetValueOrDefault(spec.MultiTexture) + 1;
+            }
+            if (spec.AlphaSmooth) alphaSmooth++;
+            if (spec.Family == MaterialFamily.UnlitLight) unlitLight++;
 
             string effect = spec.EffectName;
             if (effectCounts.TryGetValue(effect, out var entry)) {
@@ -112,6 +122,9 @@ internal static class Program {
         report.AppendLine($"| Alpha test | {alphaTest} |");
         report.AppendLine($"| Decals | {decals} |");
         report.AppendLine($"| Planar UV (tg0/tg1) | {planar} |");
+        report.AppendLine($"| Two-texture (weight/over/mask) | {twoTexture} |");
+        report.AppendLine($"| Alpha-smooth (two-pass) | {alphaSmooth} |");
+        report.AppendLine($"| Unlit light cones | {unlitLight} |");
         report.AppendLine($"| Paint variants | {paint} |");
         report.AppendLine($"| Sun presets | {suns.Count} (night: {nightSuns}, over-bright diffuse: {sunsWithOverbright}) |");
         report.AppendLine($"| Sky presets | {skies.Count} |");
@@ -132,6 +145,15 @@ internal static class Program {
         report.AppendLine("| Blend | Materials |");
         report.AppendLine("|---|---:|");
         foreach (var pair in blendCounts.OrderByDescending(p => p.Value)) {
+            report.AppendLine($"| {pair.Key} | {pair.Value} |");
+        }
+        report.AppendLine();
+
+        report.AppendLine("## Multi-texture modes");
+        report.AppendLine();
+        report.AppendLine("| Mode | Materials |");
+        report.AppendLine("|---|---:|");
+        foreach (var pair in multiTextureCounts.OrderByDescending(p => p.Value)) {
             report.AppendLine($"| {pair.Key} | {pair.Value} |");
         }
         report.AppendLine();

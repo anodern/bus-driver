@@ -30,6 +30,13 @@ public static class MaterialGlobals {
     /// <summary>Global multiplier for the emissive family (original 2× luminance term lives in the shader).</summary>
     public static float EmissionEnergyCalibration { get; set; } = 1f;
 
+    /// <summary>
+    /// Street lamps / vehicle lights switch, driven by <c>sun_data.def</c>'s "lamps" column
+    /// (<see cref="SunDef.Lamps"/>). Set by <c>EnvironmentLighting</c>; readable by world/vehicle light
+    /// spawners so they only create light nodes when the preset expects them.
+    /// </summary>
+    public static bool LampsOn { get; set; }
+
     public static void SetSunSky(SunDef sun, SkyDef sky) {
         Sun = sun;
         Sky = sky;

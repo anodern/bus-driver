@@ -24,6 +24,8 @@ public enum MaterialFamily {
     UnlitSign,
     /// <summary>Unlit additive sprite/decal (<c>bus.flare</c>, <c>dry.*.add</c>).</summary>
     UnlitAdd,
+    /// <summary>Unlit light cone that multiplies the framebuffer (<c>bus.light.*</c>, original 2·src·dst).</summary>
+    UnlitLight,
     /// <summary>Unlit subtractive shadow decal (<c>dry.*.sub</c>).</summary>
     UnlitShadowSub,
     /// <summary>Water surface (<c>bus.water</c>).</summary>
@@ -42,17 +44,32 @@ public enum MaterialBlend {
     TintAdd,
 }
 
+/// <summary>How a two-texture effect blends its second texture (weight/over/mask families).</summary>
+public enum MultiTextureMode {
+    None,
+    /// <summary><c>weight</c> families: <c>mix(base, over, COLOR.a)</c> (terrain/road transitions).</summary>
+    VertexAlpha,
+    /// <summary><c>dif_over_dif_opac</c>: <c>mix(base, over, over.a)</c>.</summary>
+    OverAlpha,
+    /// <summary><c>*mask*</c> families: <c>mix(base, over, mask.a)</c> (three textures).</summary>
+    MaskAlpha,
+}
+
 /// <summary>Classification result for one effect name.</summary>
 public sealed class MaterialClassification {
     public MaterialFamily Family = MaterialFamily.Unknown;
     public MaterialBlend Blend = MaterialBlend.Opaque;
     public bool AlphaTest;
+    public bool AlphaSmooth;
     public bool Decal;
     public bool PlanarUv;
     public bool Paint;
     public bool UsesSpecular;
     public bool UsesEnv;
     public bool UsesLuminanceMask;
+    /// <summary>True when the effect samples a second material texture (weight/over/mask).</summary>
+    public bool TwoTexture;
+    public MultiTextureMode MultiTexture = MultiTextureMode.None;
 }
 
 /// <summary>
@@ -92,7 +109,8 @@ public static class MaterialClassifier {
         result.Decal = has;
         result.PlanarUv = tokens.Contains("tg0") || tokens.Contains("tg1");
         result.Paint = tokens.Contains("paint");
-        result.AlphaTest = tokens.Contains("a") || tokens.Contains("asmooth") || isSign || isGlass;
+        result.AlphaSmooth = tokens.Contains("asmooth");
+        result.AlphaTest = tokens.Contains("a") || result.AlphaSmooth || isSign || isGlass;
 
         // Blend mode is the final effect-name token (add.env is a lighting term, not a blend mode).
         result.Blend = last switch {
@@ -147,8 +165,14 @@ public static class MaterialClassifier {
             result.Family = MaterialFamily.UnlitSign;
             return result;
         }
-        // Projected light pools / light cones: additive (sub variants darken like shadows).
-        if (n.Contains("projection") || n.Contains("bus.light")) {
+        // Light cones multiply the framebuffer (bus.light.mult = 2·src·dst in the original).
+        if (n.Contains("bus.light")) {
+            result.Family = MaterialFamily.UnlitLight;
+            result.Blend = MaterialBlend.Multiply;
+            return result;
+        }
+        // Projected light pools are additive; sub variants darken like shadows.
+        if (n.Contains("projection")) {
             result.Family = last == "sub" ? MaterialFamily.UnlitShadowSub : MaterialFamily.UnlitAdd;
             return result;
         }
@@ -170,6 +194,28 @@ public static class MaterialClassifier {
             return result;
         }
         result.UsesSpecular = isDifSpec;
+
+        // Two-texture families: weight (vertex alpha blend of terrain/road textures), over (over.a)
+        // and mask (third texture alpha masks two textures).
+        int difTokenCount = 0;
+        foreach (string token in tokens) {
+            if (token is "dif" or "dif_spec") {
+                difTokenCount++;
+            }
+        }
+        bool hasWeightToken = tokens.Contains("weight");
+        bool hasMaskToken = tokens.Contains("mask");
+        if (hasWeightToken && difTokenCount >= 2) {
+            result.TwoTexture = true;
+            result.MultiTexture = MultiTextureMode.VertexAlpha;
+        } else if (hasMaskToken && difTokenCount >= 2) {
+            result.TwoTexture = true;
+            result.MultiTexture = MultiTextureMode.MaskAlpha;
+        } else if (n.Contains("dif_over_dif") || n.Contains("dif_opac_over_dif")) {
+            result.TwoTexture = true;
+            result.MultiTexture = MultiTextureMode.OverAlpha;
+        }
+
         if (has && result.Blend == MaterialBlend.Over) {
             result.Family = MaterialFamily.DecalOver;
             return result;
@@ -198,11 +244,15 @@ public sealed class MaterialSpec {
     public MaterialFamily Family { get; private set; }
     public MaterialBlend Blend { get; private set; }
     public bool AlphaTest { get; private set; }
+    public bool AlphaSmooth { get; private set; }
     public float AlphaRef { get; private set; }
     public bool Decal { get; private set; }
     public bool PlanarUv { get; private set; }
     public bool Paint { get; private set; }
     public int QueueBias { get; private set; }
+    /// <summary>True when the effect blends a second material texture (weight/over/mask families).</summary>
+    public bool TwoTexture { get; private set; }
+    public MultiTextureMode MultiTexture { get; private set; }
 
     public float Shininess { get; private set; }
     public float TintOpacity { get; private set; }
@@ -222,6 +272,8 @@ public sealed class MaterialSpec {
     public TobjFile? BaseTobj { get; private set; }
     public string? OverTexturePath { get; private set; }
     public TobjFile? OverTobj { get; private set; }
+    public string? MaskTexturePath { get; private set; }
+    public TobjFile? MaskTobj { get; private set; }
     public string? GlossTexturePath { get; private set; }
     public TobjFile? GlossTobj { get; private set; }
     public string? ReflectionTexturePath { get; private set; }
@@ -235,7 +287,8 @@ public sealed class MaterialSpec {
     /// pipeline, the vertex colour is normalized with gain 2 for lit families and left at 1 for the
     /// baked/unlit <c>dry*</c> families.
     /// </summary>
-    public float VertexColorGain => Family is MaterialFamily.UnlitSign or MaterialFamily.UnlitAdd or MaterialFamily.UnlitShadowSub
+    public float VertexColorGain => Family is MaterialFamily.UnlitSign or MaterialFamily.UnlitAdd
+        or MaterialFamily.UnlitLight or MaterialFamily.UnlitShadowSub
         ? 1f
         : 2f;
 
@@ -271,6 +324,9 @@ public sealed class MaterialSpec {
         Family = classification.Family;
         Blend = classification.Blend;
         AlphaTest = classification.AlphaTest;
+        AlphaSmooth = classification.AlphaSmooth;
+        TwoTexture = classification.TwoTexture;
+        MultiTexture = classification.MultiTexture;
         Decal = classification.Decal;
         PlanarUv = classification.PlanarUv;
         Paint = classification.Paint;
@@ -325,6 +381,30 @@ public sealed class MaterialSpec {
             } else if (Tobjs.Length == 2) {
                 ReflectionTexturePath = TexturePaths[1];
                 ReflectionTobj = Tobjs[1];
+            }
+        }
+        // Two-texture families (weight/over/mask). Slots follow the engine's texture stage table:
+        //   weight / over : base=[0], over=[1]
+        //   mask          : base=[0], mask=[1], over=[2]
+        if (TwoTexture) {
+            switch (MultiTexture) {
+                case MultiTextureMode.VertexAlpha:
+                case MultiTextureMode.OverAlpha:
+                    if (Tobjs.Length > 1) {
+                        OverTexturePath = TexturePaths[1];
+                        OverTobj = Tobjs[1];
+                    }
+                    break;
+                case MultiTextureMode.MaskAlpha:
+                    if (Tobjs.Length > 1) {
+                        MaskTexturePath = TexturePaths[1];
+                        MaskTobj = Tobjs[1];
+                    }
+                    if (Tobjs.Length > 2) {
+                        OverTexturePath = TexturePaths[2];
+                        OverTobj = Tobjs[2];
+                    }
+                    break;
             }
         }
         if (Source.normalMapPaths.Length > 0 && Source.normalMapTobjs.Length > 0) {

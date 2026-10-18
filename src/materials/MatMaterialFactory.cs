@@ -72,7 +72,9 @@ public static class MatMaterialFactory {
 
     static void ApplyDiffuseTint(StandardMaterial3D material, MatFile mat) {
         if (mat.diffuse is { Length: >= 3 }) {
-            material.AlbedoColor = new Color(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2]);
+            // .mat diffuse is a linear multiplier; StandardMaterial3D color parameters are uploaded
+            // as sRGB (Godot converts them to linear), so pre-encode to keep the intended linear value.
+            material.AlbedoColor = new Color(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2]).LinearToSrgb();
         }
     }
 

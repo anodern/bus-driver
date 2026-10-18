@@ -24,11 +24,13 @@
 
 ```glsl
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec4  albedo_tint : source_color = vec4(1.0);
+uniform vec4  albedo_tint = vec4(1.0);      // 线性乘子，不要加 source_color（标定见 §5）
 uniform bool  use_vertex_color = true;       // 网格必须已写 COLOR 通道
 uniform float vertex_color_gain = 2.0;       // 原版 2×；dry 族=1.0
 uniform bool  use_alpha_cutout = false;
 uniform float alpha_scissor = 0.05;          // 原版 gequal 0.05
+// alpha test：ALPHA_SCISSOR_THRESHOLD 是 shader 级静态开关（写在任何分支即启用，且强制不透明管线）；
+// 需要保留 blend_mix 的材质（alphablend/decal）用 if (ALPHA < alpha_scissor) discard; 实现。
 uniform bool  use_depth_bias = false;        // decal 用
 uniform float depth_bias = 0.002;            // 世界空间米
 uniform bool  use_planar_uv = false;         // tg0：世界 XZ 平面 UV
@@ -110,9 +112,61 @@ uniform vec4 tint_color : source_color = vec4(1.0);
 uniform float tint_opacity = 0.55;
 ```
 - `ALBEDO = tint_color.rgb * vcol; ALPHA = tint_opacity * albedo_tint.a; ROUGHNESS = 0.06; SPECULAR = 1.0;`
+- `tint_color` 是**线性乘子/颜色**（原版 tint 直接参与线性着色运算），不要加 `source_color` 提示（标定见 §5）。
 - `render_mode blend_mix, depth_draw_never, cull_back;`（后续 P1 再做屏幕折射）。
 
-## 4. Converter 侧约定
+## 4. P1 扩展（第二批）
+
+> 目标：补齐 P0 未覆盖的 **多纹理 weight/over/mask**、**decal 加/乘混合**、**asmooth 两 pass**、**light cone 乘色** 与 **通用 alpha 混合**。公共 uniform 仍为第 2 节 14 个，下列文件全部声明。
+
+### 4.1 `pbr_weight2.gdshader`（两/三纹理族）
+```glsl
+uniform sampler2D over_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D mask_texture : filter_linear_mipmap_anisotropic, repeat_enable;  // 线性（遮罩）
+uniform bool use_over_texture = false;
+uniform bool use_mask_texture = false;
+uniform int  multi_texture_mode = 0;   // 0=VertexAlpha, 1=OverAlpha, 2=MaskAlpha
+```
+- `w`：mode 0 → `COLOR.a`（顶点色权重）；mode 1 → `over.a`；mode 2 → `mask.a`。
+- `mixed = mix(base.rgb, over.rgb, clamp(w,0,1))`；`ALBEDO = mixed * albedo_tint.rgb * vcol`。
+- 用于：`bus.dif.weight.dif*`（terrain/road 双纹理）、`bus.dif_spec.weight.weight*`、`bus.dif_over_dif_opac`、`bus.dif_spec.mask_dif_spec`。
+- 不透明写深度（原族无混合状态时）；ROUGHNESS/SPECULAR/METALLIC 同 `pbr_surface`。
+
+### 4.2 `pbr_decal_add.gdshader` / `pbr_decal_mult.gdshader`
+- `pbr_decal_add`：`render_mode blend_add, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx`；`ALBEDO=tex.rgb*tint*vcol`，`ALPHA=tex.a*tint.a*va`（加色贴花 / 夜间光池）。
+- `pbr_decal_mult`：`render_mode blend_mul, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx`；`ALBEDO=tex.rgb*tint*vcol`（乘法贴花）。
+- 两者都支持 `use_depth_bias` 顶点沿世界法线偏移。
+
+### 4.3 `pbr_surface_alphablend.gdshader`（通用透明受光面）
+- `render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx`。
+- `ALBEDO = tex.rgb*tint*vcol`，`ALPHA = tex.a*tint.a*va`；`ALPHA_SCISSOR_THRESHOLD=alpha_scissor`（当 `use_alpha_cutout`）。
+- 用途：`asmooth` 的 pass2、以及后续 opac/over 半透明受光族。
+
+### 4.4 `unlit_light.gdshader`（光锥乘色）
+```glsl
+uniform float hdr_gain = 2.0;   // 原版 light.mult = 2·src·dst
+```
+- `render_mode unshaded, blend_mul, depth_draw_never, cull_back;`
+- `ALBEDO = COLOR.rgb * hdr_gain * albedo_tint.rgb`，`ALPHA = 1.0`；无纹理（原版 bus.light 只输出顶点色）。
+
+### 4.5 Converter 扩展约定
+- `MaterialSpec.TwoTexture && MultiTexture != None` → `pbr_weight2`，按模式设置 `use_over_texture/use_mask_texture/multi_texture_mode` 与纹理。
+- `Blend == Add && Decal` → `pbr_decal_add`；`Blend == Multiply && Decal` → `pbr_decal_mult`。
+- `Family == UnlitLight` → `unlit_light`（`hdr_gain=2`）。
+- `AlphaSmooth` → 两 pass：pass1 = `pbr_surface_cutout`（`alpha_scissor=0.9`，写深度），`NextPass` = `pbr_surface_alphablend`（`alpha_scissor=0.05`，`use_alpha_cutout=true`），两 pass 共享纹理/参数。
+- 其余 P0 规则不变。
+
+## 5. 色彩/雾标定结论（2026-10-18，实测）
+
+标定场景：`scenes/dev/ColorCalibration.tscn`（`ColorCalibrationScene.cs`），Godot 4.6.3 / Vulkan / Forward+，RTX 5070 Ti。
+
+1. **运行期 `ImageTexture` + `source_color` 会正确做 sRGB→linear**：值 0.251/0.502/0.753 的纹理经 `source_color` sampler 后屏幕回读为 0.251/0.502/0.753（decode）；普通 sampler 为 passthrough（screen 0.537/0.737/0.882）。`StandardMaterial3D.AlbedoTexture` 同样 decode。→ **DDS 颜色贴图无需 CPU sRGB 转换**，现有 `albedo_texture : source_color` 正确。
+2. **线性乘子不能加 `source_color`**：`albedo_tint`/`tint_color` 等 uniform 带 hint 会被当作 sRGB 颜色转换（0.18→linear 0.027），使玻璃 tint/材质 diffuse 偏暗；已从所有 shader 移除这些 hint（`albedo_tint`、`tint_color`），纹理仍保留 `source_color`。
+3. **光照能量映射线性正确**：`sun_data.diffuse → light_energy=peak/255` 在 Linear tonemap + exposure 1 下，0.18/0.5/0.8 反照率实测 `direct_ratio=0.999/0.994/1.002`；AgX 只是 filmic 曲线（0.18→0.176、0.5→0.548、0.8→0.750），不改变线性标定结论。
+4. **Godot 指数雾实测 = `1-exp(-density_g·d)`**（拟合比 1.006）；原版 `1-exp(-(ρd)²)` 无法同形。取半雾距离匹配：`FogDensityScale = 0.83`（sky00 时两者 50% 雾都在 555 m；旧值 1.45 使 200 m 处雾 0.35 vs 原版 0.086 → 场景发灰的主因）。
+5. 调试开关：`BUSDRIVER_TONEMAP=linear`、`BUSDRIVER_EXPOSURE`、`BUSDRIVER_NO_FOG`、`BUSDRIVER_FOG_SCALE`。
+
+## 6. Converter 侧约定
 
 - 每个材质创建一个 `ShaderMaterial`，按族选 shader；uniform 名必须与本文档一致。
 - 纹理未绑定时保持默认（未设置 sampler 采样为白）；用 `use_*` bool 控制分支。

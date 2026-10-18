@@ -11,7 +11,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx, depth_draw_opaque;
 
 // ===== 公共 uniform（契约 §2，名字/默认值逐字一致）=====
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec4 albedo_tint : source_color = vec4(1.0);
+uniform vec4 albedo_tint = vec4(1.0);
 uniform bool use_vertex_color = true;
 uniform float vertex_color_gain = 2.0;
 uniform bool use_alpha_cutout = false;
@@ -30,7 +30,7 @@ uniform sampler2D gloss_texture : filter_linear, repeat_enable;   // 只用 .a �
 uniform bool use_paint = false;
 uniform vec3 paint_color = vec3(1.0);                             // car_colors.def 运行时选择
 uniform bool use_legacy_env = false;                              // 默认 false：用 Godot 探针/Sky/SSR
-uniform samplerCube legacy_reflection : filter_linear_mipmap;     // 原版 vehicle_reflection 6 面
+uniform samplerCube legacy_reflection : source_color, filter_linear_mipmap;     // 原版 vehicle_reflection 6 面
 uniform vec3 environment_tint = vec3(1.0);                        // sun_data.environment/255 * env_factor
 uniform float fresnel_scale = 0.5;
 uniform float fresnel_bias = 0.05;

@@ -1,5 +1,7 @@
 # P0 材质适配实现状态（首批 6+1 个 Shader）
 
+> **后续 P1（色彩/雾标定 + 混合/多纹理）见 [material-p1-status.md](material-p1-status.md)。**
+
 > 对应计划：[`material-p0-plan.md`](material-p0-plan.md)、接口契约：[`material-shader-contract.md`](material-shader-contract.md)。
 > 状态：**P0 首批已落地并在真实 Godot 4.6.3（Vulkan / Forward+）工程中完成渲染验证**。
 > 截图证据：`artifacts/material-p0/`（已 gitignore，含原版贴图，不提交）。
