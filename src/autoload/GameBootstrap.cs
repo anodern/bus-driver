@@ -15,6 +15,13 @@ public partial class GameBootstrap : Node {
             GamePaths.DataPath = DataPathOverride;
         }
 
+        // Debug/A-B switch: BUSDRIVER_GRAPHICS_PROFILE=classic runs the legacy heuristic materials.
+        string? profile = System.Environment.GetEnvironmentVariable("BUSDRIVER_GRAPHICS_PROFILE");
+        if (!string.IsNullOrWhiteSpace(profile) &&
+            profile.Trim().Equals("classic", System.StringComparison.OrdinalIgnoreCase)) {
+            GraphicsSettings.Profile = GraphicsProfile.Classic;
+        }
+
         var baseOverride = string.IsNullOrWhiteSpace(BasePathOverride) ? null : BasePathOverride;
         GamePaths.MountGameData(baseOverride);
 

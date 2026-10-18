@@ -49,6 +49,7 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
     readonly Vector3[] _vertices;
     readonly Vector3[] _normals;
     readonly Vector2[] _uvs;
+    readonly Color[] _colors;
     readonly int[] _indices;
 
     bool _forceUpdate = true;
@@ -104,6 +105,10 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
             Vec2 uv = _skin.Uvs[v];
             _uvs[v] = new Vector2(uv.x, -uv.y);
         }
+
+        // 蒙皮顶点就是源网格顶点（PmgSkinnedMesh 按源顺序 1:1 克隆，本文件也不裁剪/重映射），
+        // 所以源顶点色可直接按下标拷贝；网格没有颜色数据时退化为白色。
+        _colors = PmgMeshBuilder.BuildVertexColors(mesh, _skin.VertexCount);
 
         _indices = new int[_skin.Indices.Length];
         Array.Copy(_skin.Indices, _indices, _indices.Length);
@@ -283,6 +288,8 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
         _arrays[(int)Mesh.ArrayType.Vertex] = Variant.From(_vertices);
         _arrays[(int)Mesh.ArrayType.Normal] = Variant.From(_normals);
         _arrays[(int)Mesh.ArrayType.TexUV] = Variant.From(_uvs);
+        // 顶点色与蒙皮无关，但每次重建 surface 都要重新发布（Variant.From 拷贝数据）。
+        _arrays[(int)Mesh.ArrayType.Color] = Variant.From(_colors);
         if (_indices.Length > 0) {
             _arrays[(int)Mesh.ArrayType.Index] = Variant.From(_indices);
         }

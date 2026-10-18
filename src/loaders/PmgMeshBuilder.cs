@@ -566,6 +566,9 @@ public static class PmgMeshBuilder {
         var vertices = new Vector3[vertCount];
         var normals = new Vector3[vertCount];
         var uvs = new Vector2[vertCount];
+        // 源顶点色按源网格下标取：remap 是"组内顶点 → 源顶点"的映射，颜色不随骨骼变换改变。
+        Color[] sourceColors = BuildVertexColors(pmgMesh, pmgMesh.vertex.Length);
+        var colors = new Color[vertCount];
 
         for (int i = 0; i < vertCount; i++) {
             int source = remap[i];
@@ -580,6 +583,7 @@ public static class PmgMeshBuilder {
             vertices[i] = new Vector3(local.x, local.y, local.z);
             normals[i] = new Vector3(localNormal.x, localNormal.y, localNormal.z);
             uvs[i] = new Vector2(pmgMesh.uv[source].x, -pmgMesh.uv[source].y);
+            colors[i] = sourceColors[source];
         }
 
         var arrays = new Godot.Collections.Array();
@@ -587,6 +591,7 @@ public static class PmgMeshBuilder {
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
         arrays[(int)Mesh.ArrayType.Index] = indices;
 
         var mesh = new ArrayMesh();
@@ -603,6 +608,7 @@ public static class PmgMeshBuilder {
         var vertices = new Vector3[vertCount];
         var normals = new Vector3[vertCount];
         var uvs = new Vector2[vertCount];
+        Color[] colors = BuildVertexColors(pmgMesh, vertCount);
 
         for (int i = 0; i < vertCount; i++) {
             float z = pmgMesh.vertex[i].z;
@@ -621,11 +627,13 @@ public static class PmgMeshBuilder {
         }
 
         if (flipZ) {
-            // Reflection: flip winding so regenerated normals face outward.
+            // Reflection: flip winding so regenerated normals face outward. The vertex colours are
+            // mirror-invariant (only Z is negated), so they are copied unchanged.
             var st = new SurfaceTool();
             st.Begin(Mesh.PrimitiveType.Triangles);
             for (int i = 0; i < vertCount; i++) {
                 st.SetUV(uvs[i]);
+                st.SetColor(colors[i]);
                 st.AddVertex(vertices[i]);
             }
             for (int i = 0; i < indices.Length; i += 3) {
@@ -642,11 +650,39 @@ public static class PmgMeshBuilder {
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
         arrays[(int)Mesh.ArrayType.Index] = indices;
 
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
+    }
+
+    /// <summary>
+    /// PMG 的每顶点颜色是 D3DCOLOR 语义（<c>0xAARRGGBB</c>）；Godot 顶点色是 RGBA 浮点。
+    /// 逐字节 /255 保持数据原样，不做 sRGB↔线性转换 —— 色彩空间由材质/着色器决定。
+    /// </summary>
+    internal static Color ToVertexColor(uint d3dColor) => new(
+        ((d3dColor >> 16) & 0xFF) / 255f,
+        ((d3dColor >> 8) & 0xFF) / 255f,
+        (d3dColor & 0xFF) / 255f,
+        ((d3dColor >> 24) & 0xFF) / 255f);
+
+    /// <summary>
+    /// 每顶点颜色数组（长度 = <paramref name="vertCount"/>）。顶点色会被材质乘进反照率，
+    /// 所以缺色时输出白色（不是黑色）—— 白色是唯一"不改变贴图"的缺省值。
+    /// </summary>
+    internal static Color[] BuildVertexColors(PmgFile.Mesh pmgMesh, int vertCount) {
+        var colors = new Color[vertCount];
+        if (pmgMesh.color == null || pmgMesh.color.Length < vertCount) {
+            Array.Fill(colors, Colors.White);
+            return colors;
+        }
+
+        for (int i = 0; i < vertCount; i++) {
+            colors[i] = ToVertexColor(pmgMesh.color[i]);
+        }
+        return colors;
     }
 
     static string ResolveMatPath(PmdFile pmd, int lookIndex, int materialSlot, string pmdPath) {
