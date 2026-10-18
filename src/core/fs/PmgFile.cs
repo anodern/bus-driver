@@ -85,6 +85,14 @@ namespace BusDriver.Core.fs {
                 locators[i] = new Locator(br);
             }
 
+            if (locaterNameSize > 0 && locaterNameOffset >= 0) {
+                br.BaseStream.Seek(locaterNameOffset, SeekOrigin.Begin);
+                byte[] nameBlock = br.ReadBytes(locaterNameSize);
+                for (int i = 0; i < locators.Length; i++) {
+                    locators[i].Name = ReadNameFromBlock(nameBlock, locators[i].nameOffset);
+                }
+            }
+
             br.BaseStream.Seek(meshOffset,SeekOrigin.Begin);
             meshes = new Mesh[meshCount];
             for(int i = 0;i<meshCount;i++) {
@@ -194,6 +202,15 @@ namespace BusDriver.Core.fs {
             public float scale;     //always 1.0f
             public Vec4 rotation;//quaternion
             public int nameOffset;  //offset to string buffer, or -1 if no name.
+
+            /// <summary>
+            /// Full locator name from the PMG name block (<see cref="locaterNameOffset"/>). Sign models
+            /// store their overlay slot names here (<c>sign.city1_0</c>, <c>sign.arrow_1</c>, ...); the
+            /// 8-byte <see cref="name"/> token is a truncated hash and is not usable for a lookup.
+            /// Empty when the locator has no name block entry (<see cref="nameOffset"/> == -1).
+            /// </summary>
+            public string Name = "";
+
             public Locator(BinaryReader br) {
                 name = new Token(br);
                 position = Util.ReadVector3(br);
@@ -201,6 +218,17 @@ namespace BusDriver.Core.fs {
                 rotation = Util.ReadVector4(br);
                 nameOffset = br.ReadInt32();
             }
+        }
+
+        static string ReadNameFromBlock(byte[] block, int offset) {
+            if (offset < 0 || offset >= block.Length) {
+                return "";
+            }
+            int end = offset;
+            while (end < block.Length && block[end] != 0) {
+                end++;
+            }
+            return Encoding.ASCII.GetString(block, offset, end - offset);
         }
 
         public class Mesh {

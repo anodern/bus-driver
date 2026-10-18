@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://csignphys001"]
+
+[ext_resource type="Script" path="res://src/world/dev/SignPhysicsTestScene.cs" id="1_scene"]
+
+[node name="SignPhysicsTest" type="Node3D"]
+script = ExtResource("1_scene")

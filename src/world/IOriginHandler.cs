@@ -19,6 +19,12 @@ public sealed class OriginSpawnContext {
     /// <summary>Also attaches the Mover's MBD path as a <see cref="Path3D"/>. A path has no geometry by
     /// itself — it is an inspection aid in the editor's debug/draw view, not something that renders.</summary>
     public bool ShowMoverPaths { get; init; }
+
+    /// <summary>
+    /// Builds the sign objects attached to roads (map-authored sign records plus the repeated road-side
+    /// lamp/pillar rows). Default true; turning it off leaves the bare road geometry.
+    /// </summary>
+    public bool SpawnSigns { get; init; } = true;
 }
 
 public interface IOriginHandler {

@@ -19,6 +19,7 @@ public partial class WorldChunkManager : Node {
     [Export] public bool SpawnModels = true;
     [Export] public bool SpawnBuildings = true;
     [Export] public bool SpawnMovers = true;
+    [Export] public bool SpawnSigns = true;
     [Export] public bool ShowMoverPaths;
     [Export] public bool ShowDebugMarkers;
     [Export] public bool SpawnAllChunksOnReady;
@@ -99,6 +100,7 @@ public partial class WorldChunkManager : Node {
         PrefabLibrary.ClearCache();
         BuildingSpawner.ClearCache();
         BusStopSpawner.ClearTemplateCache();
+        SignSpawner.ClearTemplateCache();
         WorldRegistry.Clear();
 
         _mapRoot = ResolveMapRoot();
@@ -225,6 +227,7 @@ public partial class WorldChunkManager : Node {
                 ShowDebugMarkers = ShowDebugMarkers,
                 SpawnMovers = SpawnMovers,
                 ShowMoverPaths = ShowMoverPaths,
+                SpawnSigns = SpawnSigns,
             };
 
             var node = handler.Spawn(ctx, origin);
