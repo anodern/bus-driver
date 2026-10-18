@@ -57,14 +57,15 @@ public static class EnvironmentLighting {
     /// <summary>
     /// 原版平方指数雾 → Godot 指数雾的密度换算系数。
     ///
-    /// <para>原版（ARB2 顶点/片元程序实测）：<c>f = exp(-(density·d)²)</c>，d 为视图空间深度；
-    /// Godot 指数雾：<c>f = exp(-density_g·d)</c>。取 <c>density_g = FogDensityScale·density</c> 时，
-    /// 两条曲线在 <c>d_ref = FogDensityScale/density</c> 处精确重合，其余视距只是近似：
-    /// 晴天 0.0015 → 约 967 m、多云 0.0029 → 约 500 m、雨 0.008 → 约 181 m、大雾 0.014 → 约 104 m。
-    /// 因为原版 exp² 曲线"近处平缓、远处陡降"，同一视距下近景 Godot 雾会略厚、远景略薄；
-    /// 需要逐像素精确时由 P1 的 <c>StyleToggles</c> exp² 雾覆写 shader 的 <c>FOG</c>（P0 不启用）。</para>
+    /// <para>原版（ARB2 顶点/片元程序实测）：<c>vis = exp(-(density·d)²)</c>，d 为视图空间深度；
+    /// Godot 指数雾：<c>fog = 1-exp(-density_g·d)</c>。两条曲线无法完全同形（exp² vs exp），
+    /// 标定场景 <c>scenes/dev/ColorCalibration.tscn</c> 实测（sky00 ρ=0.0015、线性 tonemap）：
+    /// 原版半雾距离 555 m，Godot 取 <c>density_g = 0.8326·ρ</c> 时半雾距离正好 555 m
+    /// （d=50/200/800/1200 m 雾因子：原版 0.006/0.086/0.763/0.961，Godot 0.061/0.221/0.632/0.777）。
+    /// 旧值 1.45 在 200 m 处已 0.35（原版 0.086），是此前场景"发灰/太雾"的主因；现取半雾距离匹配值 0.83。
+    /// 需要逐像素精确时由 P1 的 exp² 雾覆写 shader 的 <c>FOG</c> 内建（暂未启用）。</para>
     /// </summary>
-    public const float FogDensityScale = 1.45f;
+    public const float FogDensityScale = 0.83f;
 
     /// <summary>
     /// 晴天/薄雾时雾对天空的遮盖比例：只轻微染地平线，保留物理天空的蓝天（P0 折中值，待截图/标定）。
@@ -178,6 +179,29 @@ public static class EnvironmentLighting {
         environment.FogSkyAffect = IsOvercast(sky) ? FogSkyAffectOvercast : FogSkyAffectClear;
 
         ApplySkyTone(environment, sun, sky);
+
+        // —— 调试/标定开关（P1 色彩标定）：BUSDRIVER_TONEMAP=linear 关闭 AgX 用于线性核对；
+        //    BUSDRIVER_EXPOSURE=<float> 覆盖曝光。默认保持 AgX（现代观感）。
+        string? tonemap = System.Environment.GetEnvironmentVariable("BUSDRIVER_TONEMAP");
+        if (!string.IsNullOrWhiteSpace(tonemap) &&
+            tonemap.Trim().Equals("linear", System.StringComparison.OrdinalIgnoreCase)) {
+            environment.TonemapMode = Godot.Environment.ToneMapper.Linear;
+            environment.TonemapExposure = 1f;
+            environment.TonemapWhite = 1f;
+        }
+        if (float.TryParse(System.Environment.GetEnvironmentVariable("BUSDRIVER_EXPOSURE"),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float exposure)) {
+            environment.TonemapExposure = exposure;
+        }
+        // Godot 4.6 AgX 的白点是独立的 TonemapAgxWhite（默认 16.29），TonemapWhite 对 AgX 无效。
+        // 标定场景实测：默认白点下 80% 反照率屏幕 0.796（线性目标 0.906），高光偏压；
+        // agx_white=1.45 时恢复到 0.842。默认保留 AgX 标准观感，需要更亮的高光时用环境变量覆盖。
+        if (float.TryParse(System.Environment.GetEnvironmentVariable("BUSDRIVER_AGX_WHITE"),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float agxWhite)) {
+            environment.TonemapAgxWhite = agxWhite;
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -237,6 +261,17 @@ public static class EnvironmentLighting {
     static void SyncMaterialGlobals(SunDef sun, SkyDef sky) {
         MaterialGlobals.SetSunSky(sun, sky);
         MaterialGlobals.NightBlend = sun.Night ? 1f : 0f;
+
+        // 路灯开关来自 sun_data 的 "lamps" 列（不是 night；night 含雨天/清晨等仅影响材质状态）。
+        // 调试：BUSDRIVER_LAMPS=1/0 强制开/关。
+        bool lamps = sun.Lamps;
+        string? lampsOverride = System.Environment.GetEnvironmentVariable("BUSDRIVER_LAMPS");
+        if (lampsOverride == "1") {
+            lamps = true;
+        } else if (lampsOverride == "0") {
+            lamps = false;
+        }
+        MaterialGlobals.LampsOn = lamps;
     }
 
     static void ApplySunNode(Node3D root, SunDef sun) {

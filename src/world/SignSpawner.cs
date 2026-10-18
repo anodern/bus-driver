@@ -187,6 +187,8 @@ public static class SignSpawner {
         }
 
         holder.AddChild(model);
+        // 夜景照明：路灯（sign0/sign6..13）在 lamps 预设开灯时补一盏真实 OmniLight3D。
+        NightLighting.AttachToSign(holder, entry.ModelPath);
         model.Name = $"model_{suffix}";
 
         int overlays = AttachOverlays(holder, entry, instance, suffix);

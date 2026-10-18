@@ -53,6 +53,7 @@ public static class VehicleLoader {
         VehicleLoadLog.Info($"VehicleController '{vehicle.Name}' added to '{parent.Name}'.");
 
         AttachBodyVisual(vehicle, geometry);
+        VehicleLights.Attach(vehicle);
         AttachAnimations(vehicle, geometry, data);
         ApplyPmcCollider(vehicle, data.collision);
 
