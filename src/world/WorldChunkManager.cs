@@ -247,6 +247,16 @@ public partial class WorldChunkManager : Node {
             }
         }
 
+        // 相邻地形条带通常是不同 origin 的独立 Mesh；区块加载完后统一世界坐标相同的顶点法线，
+        // 让跨网格接缝的高光/反射连续。
+        if (_mapRoot != null) {
+            try {
+                TerrainNormalStitcher.Stitch(_mapRoot);
+            } catch (Exception e) {
+                GD.PushWarning($"Terrain normal stitching failed: {e.Message}");
+            }
+        }
+
         chunk.MarkLoaded();
         _activeChunks.Add(chunk.Coord);
         LoadedChunkCount = _activeChunks.Count;

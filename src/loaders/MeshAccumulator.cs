@@ -29,6 +29,8 @@ public sealed class MeshAccumulator {
 
     public Vector3 GetVertex(int index) => _vertices[index];
 
+
+
     /// <summary>Computes the default per-vertex normals and stores them for later overrides.</summary>
     public void EnsureNormals() {
         _normals = BuildNormals();
