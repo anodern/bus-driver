@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://ccolorcalib01"]
+
+[ext_resource type="Script" path="res://src/world/dev/ColorCalibrationScene.cs" id="1_calib"]
+
+[node name="ColorCalibration" type="Node3D"]
+script = ExtResource("1_calib")
