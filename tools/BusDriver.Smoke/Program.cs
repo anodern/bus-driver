@@ -28,6 +28,18 @@ internal static class Program {
             return 0;
         }
 
+        if (args.Length > 0 && args[0] == "--sign-probe") {
+            return SignProbe.Run(args);
+        }
+
+        if (args.Length > 0 && args[0] == "--sign-assets") {
+            return SignAssetProbe.Run(args);
+        }
+
+        if (args.Length > 0 && args[0] == "--sign-tests") {
+            return SignTests.Run() == 0 ? 0 : 5;
+        }
+
         if (args.Length > 0 && args[0] == "--map-feature-probe") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {
@@ -98,6 +110,7 @@ internal static class Program {
         terrainUnit |= TerrainTransitionTests.Run();
         terrainUnit |= TerrainNoiseProbe.Run();
         terrainUnit |= MissionPointLayoutTest.Run();
+        terrainUnit |= SignTests.Run();
         if (terrainUnit != 0) {
             return 4;
         }
