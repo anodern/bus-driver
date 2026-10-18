@@ -14,6 +14,7 @@ config/name="Bus Driver"
 config/description="Bus Driver rewrite in godot"
 run/main_scene="res://ui.tscn"
 config/features=PackedStringArray("4.6", "C#")
+run/max_fps=60
 boot_splash/stretch_mode=0
 boot_splash/image="res://shezhi.png"
 config/icon="res://shezhi.png"
