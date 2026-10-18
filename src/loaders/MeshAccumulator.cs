@@ -9,6 +9,7 @@ public sealed class MeshAccumulator {
     readonly List<Vector2> _uvs = [];
     readonly List<Color> _colors = [];
     readonly List<int> _indices = [];
+    Vector3[]? _normals;
 
     public int VertexCount => _vertices.Count;
     public int IndexCount => _indices.Count;
@@ -26,6 +27,22 @@ public sealed class MeshAccumulator {
         _indices.Add(c);
     }
 
+    public Vector3 GetVertex(int index) => _vertices[index];
+
+    /// <summary>Computes the default per-vertex normals and stores them for later overrides.</summary>
+    public void EnsureNormals() {
+        _normals = BuildNormals();
+    }
+
+    /// <summary>Overrides one vertex normal (call <see cref="EnsureNormals"/> first).</summary>
+    public void SetNormal(int index, Vector3 normal) {
+        if (_normals == null || index < 0 || index >= _normals.Length) {
+            return;
+        }
+
+        _normals[index] = normal.LengthSquared() > 1e-10f ? normal.Normalized() : Vector3.Up;
+    }
+
     public ArrayMesh BuildArrayMesh() {
         while (_uvs.Count < _vertices.Count) {
             _uvs.Add(Vector2.Zero);
@@ -37,10 +54,12 @@ public sealed class MeshAccumulator {
             }
         }
 
+        if (_normals == null) { _normals = BuildNormals(); }
+
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
-        arrays[(int)Mesh.ArrayType.Normal] = BuildNormals();
+        arrays[(int)Mesh.ArrayType.Normal] = _normals!;
         arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
         if (_colors.Count > 0) {
             arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();

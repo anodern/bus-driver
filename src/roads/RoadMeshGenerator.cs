@@ -111,6 +111,9 @@ public static class RoadMeshGenerator {
         // 没有前向插值，也没有对 roadSize/人行道宽的插值。
         float prevRoadOffset = ResolveAdjacentRoadOffset(mbd, road, atStart: true, out bool hasPrevOffset);
 
+        var prevAdjacentRoad = ResolveAdjacentRoad(mbd, road, atStart: true);
+        bool hasPrevAdjacent = prevAdjacentRoad != null && !terrainOnly;
+
         var nextAdjacentRoad = ResolveAdjacentRoad(mbd, road, atStart: false);
         bool hasNextAdjacent = nextAdjacentRoad != null && !terrainOnly;
         float nextBaseDistL = hasNextAdjacent ? ResolveSideBaseDistance(nextAdjacentRoad!, isLeft: true) : 0f;
@@ -344,6 +347,11 @@ public static class RoadMeshGenerator {
             }
         }
 
+        // 两段道路地形在共享节点处是两套独立网格；把边界列的法线改成按节点切向/该列横向差分的
+        // 统一法线，使两侧使用相同法线，反光/高光跨接缝连续。
+        StitchTerrainNormals(meshTerL, quadL, segmentNum, startDir, endDir, hasPrevAdjacent, hasNextAdjacent);
+        StitchTerrainNormals(meshTerR, quadR, segmentNum, startDir, endDir, hasPrevAdjacent, hasNextAdjacent);
+
         var root = new Node3D {
             Name = $"road_{nodeStart.thisOrigin}",
             Position = startPos,
@@ -456,6 +464,59 @@ public static class RoadMeshGenerator {
         }
     }
 
+    /// <summary>
+    /// 给地形条带两端边界列写入统一的边界法线：法线只由「该列横向差分」与「节点切向」决定，
+    /// 因此相邻两段道路在共享节点处会得到完全相同的法线，反光不再在接缝处跳变。
+    /// </summary>
+    static void StitchTerrainNormals(
+        MeshAccumulator? mesh,
+        int rowCount,
+        uint segmentNum,
+        Vector3 startTangent,
+        Vector3 endTangent,
+        bool stitchStart,
+        bool stitchEnd) {
+        if (mesh == null) {
+            return;
+        }
+
+        mesh.EnsureNormals();
+        int stride = rowCount + 1;
+        if (stitchStart) {
+            ApplyBoundaryNormals(mesh, 0, rowCount, startTangent);
+        }
+
+        if (stitchEnd) {
+            ApplyBoundaryNormals(mesh, (int)segmentNum * stride, rowCount, endTangent);
+        }
+    }
+
+    static void ApplyBoundaryNormals(MeshAccumulator mesh, int baseIndex, int rowCount, Vector3 tangent) {
+        tangent = FlattenXz(tangent);
+        if (tangent.LengthSquared() < 1e-8f) {
+            return;
+        }
+
+        tangent = tangent.Normalized();
+        int count = rowCount + 1;
+        for (int j = 0; j < count; j++) {
+            int prev = baseIndex + (j > 0 ? j - 1 : 0);
+            int next = baseIndex + (j < count - 1 ? j + 1 : count - 1);
+            if (next <= prev) {
+                continue;
+            }
+
+            var across = mesh.GetVertex(next) - mesh.GetVertex(prev);
+            var normal = across.Cross(tangent);
+            if (normal.LengthSquared() < 1e-10f) {
+                normal = Vector3.Up;
+            } else if (normal.Y < 0f) {
+                normal = -normal;
+            }
+
+            mesh.SetNormal(baseIndex + j, normal);
+        }
+    }
     static float ColumnT(int index, uint segmentNum) {
         if (segmentNum == 0) {
             return 0f;
