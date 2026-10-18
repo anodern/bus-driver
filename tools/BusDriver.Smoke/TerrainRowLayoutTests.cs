@@ -31,6 +31,25 @@ static class TerrainRowLayoutTests {
         };
         failures += AssertEqual(-30f, TerrainRowLayout.GetProfileHeight(downRock, 5), "down rock row5 after anchor height0");
 
+        var segmentRoad = new MbdFile.Road { tangent = 150.96f, flag = (uint)MbdFile.Road.Flag.HalfRoadStep };
+        failures += AssertEqual(31, TerrainColumnLayout.ComputeSegmentCount(segmentRoad), "segment count 5 m (ceil)");
+        segmentRoad.flag = 0;
+        failures += AssertEqual(11, TerrainColumnLayout.ComputeSegmentCount(segmentRoad), "segment count 15 m (ceil)");
+        segmentRoad.tangent = 7.4f;
+        failures += AssertEqual(0, TerrainColumnLayout.ComputeSegmentCount(segmentRoad), "segment count below half step");
+        segmentRoad.tangent = 7.5f;
+        failures += AssertEqual(1, TerrainColumnLayout.ComputeSegmentCount(segmentRoad), "segment count at half step");
+
+        // Prefab 邻居地形块下标：后向 左=本节点/右=下一节点；前向 右=本节点/左=下一节点。
+        failures += AssertEqual(0, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(0, 3, true, false), "prefab back left");
+        failures += AssertEqual(1, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(0, 3, false, false), "prefab back right");
+        failures += AssertEqual(2, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(2, 3, true, false), "prefab back left wrap");
+        failures += AssertEqual(0, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(2, 3, false, false), "prefab back right wrap");
+        failures += AssertEqual(0, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(0, 3, false, true), "prefab fwd right");
+        failures += AssertEqual(1, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(0, 3, true, true), "prefab fwd left");
+        failures += AssertEqual(2, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(2, 3, false, true), "prefab fwd right slot2");
+        failures += AssertEqual(0, RoadTerrainAdjacency.ResolvePrefabTerrainBlockIndex(2, 3, true, true), "prefab fwd left wrap");
+
         Console.WriteLine(failures == 0
             ? "TerrainRowLayoutTests: PASS"
             : $"TerrainRowLayoutTests: FAIL ({failures})");

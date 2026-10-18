@@ -25,9 +25,10 @@ static class RoadTerrainIndexProbe {
                 continue;
             }
 
-            uint segmentNum = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.HalfRoadStep)
-                ? (uint)Math.Max((int)(road.tangent / 5f), 1)
-                : (uint)Math.Max((int)(road.tangent / 15f), 1);
+            uint segmentNum = (uint)TerrainColumnLayout.ComputeSegmentCount(road);
+            if (segmentNum == 0) {
+                continue;
+            }
 
             checkedRoads++;
             failures += ValidateSide(mbd, road, i, quadL, (int)segmentNum, isLeft: true);
@@ -44,9 +45,8 @@ static class RoadTerrainIndexProbe {
         }
 
         int columns = segmentNum + 1;
-        // Road terrain columns contain the fixed road-edge vertex, one canonical
-        // boundary anchor, and then the sampled terrain rows.
-        int meshRowCount = rowCount + 1;
+        // Each terrain column has one road-edge anchor vertex plus rowCount explicit terrain rows.
+        int meshRowCount = rowCount;
         int vertexCount = columns * (meshRowCount + 1);
         int failures = 0;
         var profile = TerrainDefLoader.GetProfile(isLeft ? road.dataLeft.terrType : road.dataRight.terrType);
@@ -74,18 +74,18 @@ static class RoadTerrainIndexProbe {
         // Exercise transition path (should not throw)
         try {
             var prev = RoadTerrainAdjacency.GetBackwardSide(mbd, road, isLeft);
-            // 列 0..segmentNum 共 segmentNum+1 列；过渡终点列 k = 列数 − 宽度（夹 ≥ 1）。
-            int transitionEnd = TerrainTransitionResolver.GetTransitionEndColumn(
-                segmentNum + 1,
-                TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft));
+            // 列 0..segmentNum 共 segmentNum+1 列；后向过渡占据列 0..宽度−1。
+            int transitionColumns = TerrainTransitionResolver.GetTransitionColumns(road.flag, isLeft);
             for (int col = 0; col <= segmentNum; col++) {
-                float towardCurrent = 1f;
+                float heightFactor = 1f;
+                float lateralFactor = 1f;
                 TerrainProfile? blendProfile = null;
                 float blendCoef = coef;
-                if (col <= transitionEnd && prev.IsValid) {
-                    towardCurrent = TerrainTransitionResolver.GetEndBlendFactor(col, transitionEnd);
-                    blendProfile = TerrainDefLoader.GetProfile(prev.Data.terrType);
-                    blendCoef = prev.Data.terrCoef;
+                if (col < transitionColumns && prev.IsValid) {
+                    heightFactor = TerrainTransitionResolver.GetBackwardHeightFactor(col, transitionColumns);
+                    lateralFactor = TerrainTransitionResolver.GetBackwardLateralFactor(col, transitionColumns);
+                    blendProfile = prev.Profile;
+                    blendCoef = prev.Coef;
                 }
 
                 _ = TerrainStripSampler.SampleCrossSection(
@@ -97,7 +97,8 @@ static class RoadTerrainIndexProbe {
                     ResolveNoiseFrame(mbd, road, isLeft),
                     blendProfile,
                     blendCoef,
-                    towardCurrent);
+                    heightFactor,
+                    lateralFactor);
             }
         } catch (Exception e) {
             failures++;

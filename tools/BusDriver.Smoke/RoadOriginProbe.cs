@@ -15,9 +15,7 @@ static class RoadOriginProbe {
         RoadDefLoader.EnsureLoaded();
 
         var look = RoadDefLoader.GetLook(road.roadNum);
-        uint segmentNum = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.HalfRoadStep)
-            ? (uint)Math.Max((int)(road.tangent / 5f), 1)
-            : (uint)Math.Max((int)(road.tangent / 15f), 1);
+        uint segmentNum = (uint)TerrainColumnLayout.ComputeSegmentCount(road);
 
         Console.WriteLine($"=== Road origin {originIndex} ===");
         Console.WriteLine($"roadNum={road.roadNum} look={look.name} mat={road.matNum} tangent={road.tangent:F2} seg={segmentNum}");
@@ -43,7 +41,7 @@ static class RoadOriginProbe {
         var prev = RoadTerrainAdjacency.GetBackwardSide(mbd, road, isLeft: true);
         var next = RoadTerrainAdjacency.GetForwardSide(mbd, road, isLeft: true);
         string previousDetails = prev.IsValid
-            ? $"coef={prev.Data.terrCoef:F3} quad={prev.Data.terrQuad}"
+            ? $"coef={prev.Coef:F3} quad={prev.RowCount} prefab={prev.IsPrefab}"
             : "none";
         Console.WriteLine($"adjacency L: back={prev.OriginIndex} valid={prev.IsValid} {previousDetails} fwd={next.OriginIndex} valid={next.IsValid}");
 
@@ -52,28 +50,29 @@ static class RoadOriginProbe {
         Console.WriteLine($"linkedRows L={linkedL} R={linkedR}");
 
         if (prev.IsValid && road.dataLeft.terrQuad > 0) {
-            DumpTransition("LEFT", road.dataLeft, prev.Data, road.flag, isLeft: true,
-                rowCount: linkedL, segmentColumns: (int)segmentNum + 1);
+            DumpTransition("LEFT", road.dataLeft, prev, road.flag, isLeft: true,
+                rowCount: linkedL, segmentColumns: (int)segmentNum);
         }
     }
 
     static void DumpTransition(
         string label,
         MbdFile.RoadData current,
-        MbdFile.RoadData prev,
+        RoadTerrainAdjacency.SideTerrain prev,
         uint flag,
         bool isLeft,
         int rowCount,
         int segmentColumns) {
         var curProfile = TerrainDefLoader.GetProfile(current.terrType);
-        var prevProfile = TerrainDefLoader.GetProfile(prev.terrType);
+        var prevProfile = prev.Profile;
         int trans = TerrainTransitionResolver.GetTransitionColumns(flag, isLeft);
-        int transitionEnd = TerrainTransitionResolver.GetTransitionEndColumn(segmentColumns, trans);
+        int lastColumn = Math.Min(trans, segmentColumns);
         Console.WriteLine(
-            $"  {label} transition cols 0..{transitionEnd - 1} (k={transitionEnd}, width {trans}, " +
-            $"segmentColumns {segmentColumns}, row2 height):");
-        for (int col = 0; col <= transitionEnd; col++) {
-            float t = TerrainTransitionResolver.GetEndBlendFactor(col, transitionEnd);
+            $"  {label} backward transition cols 0..{lastColumn} (width {trans}, segmentColumns {segmentColumns}, " +
+            $"row2 height):");
+        for (int col = 0; col <= lastColumn; col++) {
+            float hf = TerrainTransitionResolver.GetBackwardHeightFactor(col, trans);
+            float lf = TerrainTransitionResolver.GetBackwardLateralFactor(col, trans);
             var rows = TerrainStripSampler.SampleCrossSection(
                 curProfile,
                 current.terrCoef,
@@ -82,13 +81,14 @@ static class RoadOriginProbe {
                 TerrainNoiseLevel.Percent0,
                 TerrainCrossSectionFrame.None,
                 prevProfile,
-                prev.terrCoef,
-                t,
-                TerrainStripSampler.ResolveSideHeightOffset(prev),
-                prev.terrQuad);
+                prev.Coef,
+                hf,
+                lf,
+                blendHeightOffsetMeters: 0f,
+                prev.RowCount);
             float h = rows.Length > 1 ? rows[1].HeightY : 0f;
-            float coef = TerrainTransitionBlend.LerpCoef(prev.terrCoef, current.terrCoef, t);
-            Console.WriteLine($"    col={col} t={t:F3} coef~{coef:F3} row2h={h:F2}");
+            float coef = TerrainTransitionBlend.LerpCoef(prev.Coef, current.terrCoef, hf);
+            Console.WriteLine($"    col={col} h={hf:F3} lat={lf:F3} coef~{coef:F3} row2h={h:F2}");
         }
     }
 

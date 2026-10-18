@@ -31,13 +31,21 @@ public static class RoadMeshGenerator {
 
         int quadL = TerrainStripMeshBuilder.ResolveRowCount(mbd, road, isLeft: true, road.dataLeft);
         int quadR = TerrainStripMeshBuilder.ResolveRowCount(mbd, road, isLeft: false, road.dataRight);
-        // Terrain 标志：仅地形道路，编辑器左侧不可编辑，只生成右侧 railing/地形等
+        // Terrain 标志：仅地形道路。该路径只构建**右侧**地形条带（左侧行数不写入），
+        // 无路面/人行道/车道线/中央带/标志/brush/裂缝；横向基点取中心线。
         bool terrainOnly = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.Terrain);
         bool hasRoad = !terrainOnly;
+
+        uint segmentNum = RoadRailingChain.ComputeSegmentNum(road);
+        if (segmentNum == 0) {
+            return null;
+        }
+
+        bool railChain = segmentNum > 1;
         bool terL = hasRoad && quadL > 0;
         bool terR = quadR > 0;
-        bool hasRailL = hasRoad && road.dataLeft.railNum != 0xFFFF;
-        bool hasRailR = road.dataRight.railNum != 0xFFFF;
+        bool hasRailL = hasRoad && railChain && road.dataLeft.railNum != 0xFFFF;
+        bool hasRailR = railChain && road.dataRight.railNum != 0xFFFF;
 
         if (!hasRoad && !terL && !terR && !hasRailL && !hasRailR) {
             return null;
@@ -46,24 +54,20 @@ public static class RoadMeshGenerator {
         var look = RoadDefLoader.GetLook(road.roadNum);
         float roadSize = look.roadSize;
         float roadOffset = look.roadOffset;
-        bool hasCenter = hasRoad && roadOffset > 0.1f;
+        // 原版中央隔离带判据是 roadOffset > 0（不是经验阈值 0.1）。
+        bool hasCenter = hasRoad && roadOffset > 0f;
         bool hasLines = hasRoad && RoadLineUvMapper.ShouldGenerateLines(look);
-        // 护栏横向基准与 Unity 一致：roadOffset>0 即计入隔离带宽度，与是否绘制路面无关
-        bool useCenterOffset = roadOffset > 0.1f;
-        float totalWidth = (roadSize + roadOffset) * 2f;
+        // 护栏横向基准：只有带路面的道路才计入隔离带宽度；terrain-only 的原版 railing 不读 road_look。
+        bool useCenterOffset = hasRoad && roadOffset > 0f;
         bool hasSide = hasRoad && GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.CityRoad);
         float widthL = hasSide ? road.SidewalkWidthL : 0f;
         float widthR = hasSide ? road.SidewalkWidthR : 0f;
         bool hasSideL = hasSide && widthL > 0f;
         bool hasSideR = hasSide && widthR > 0f;
         // 普通 Road（非 CityRoad）：路面外缘与 CityRoad 无路牙平面时的总宽度一致（含路牙 1m）
-        float roadEdgeHalf = totalWidth * 0.5f;
         float pavementExtra = hasRoad && !hasSide ? KerbHorizontalReach : 0f;
-        float outerHalf = roadEdgeHalf + pavementExtra;
 
         float tangentLen = road.tangent / 3f;
-        uint segmentNum = RoadRailingChain.ComputeSegmentNum(road);
-
         float segmentLength = road.tangent / segmentNum;
 
         RoadRailingSpan railSpanL = default;
@@ -101,6 +105,36 @@ public static class RoadMeshGenerator {
         var profileL = TerrainDefLoader.GetProfile(road.dataLeft.terrType);
         var profileR = TerrainDefLoader.GetProfile(road.dataRight.terrType);
 
+        // 原版只有“后向邻段”的 roadOffset 逐列插值：
+        // 当前段 roadOffset>0、与后向邻段 roadNum 不同且邻段 roadOffset>0 时，
+        // 列 0 取邻段值，末列（i=N）回到本段值，中间线性（desc+0x38/0x3c/0x48，标志 desc+0x32）。
+        // 没有前向插值，也没有对 roadSize/人行道宽的插值。
+        float prevRoadOffset = ResolveAdjacentRoadOffset(mbd, road, atStart: true, out bool hasPrevOffset);
+
+        var nextAdjacentRoad = ResolveAdjacentRoad(mbd, road, atStart: false);
+        bool hasNextAdjacent = nextAdjacentRoad != null && !terrainOnly;
+        float nextBaseDistL = hasNextAdjacent ? ResolveSideBaseDistance(nextAdjacentRoad!, isLeft: true) : 0f;
+        float nextBaseDistR = hasNextAdjacent ? ResolveSideBaseDistance(nextAdjacentRoad!, isLeft: false) : 0f;
+        float nextBaseHeight = hasNextAdjacent
+            && GameFlags.GetFlag(nextAdjacentRoad!.flag, (uint)MbdFile.Road.Flag.CityRoad)
+            ? KerbHeight
+            : 0f;
+
+        // 原版横断面行方向不是局部垂线，而是指向 201 m 外侧参考曲线上的同 f 点：
+        // far0/1 = 端点 ± N*e04（e04 = roadSize + 201，terrain-only 为 201），
+        // 参考曲线与中心线共用切向控制点（仅四控制点整体侧移 A/B）。
+        float farOffset = (terrainOnly ? 0f : roadSize) + 201f;
+        var n0 = ComputeRight(startDir);
+        var n1 = ComputeRight(endDir);
+        var farR0 = p0 + n0 * farOffset;
+        var farR1 = p1 + n1 * farOffset;
+        var farRC1 = c1 + n0 * farOffset;
+        var farRC2 = c2 + n1 * farOffset;
+        var farL0 = p0 - n0 * farOffset;
+        var farL1 = p1 - n1 * farOffset;
+        var farLC1 = c1 - n0 * farOffset;
+        var farLC2 = c2 - n1 * farOffset;
+
         Vector3 rightOld = ComputeRight(startDir);
 
         for (int i = 0; i <= segmentNum; i++) {
@@ -126,22 +160,26 @@ public static class RoadMeshGenerator {
             var offsetL = Vector3.Zero;
             var offsetR = Vector3.Zero;
 
+            float roadOffsetCol = ResolveColumnRoadOffset(
+                i, (int)segmentNum, roadOffset, prevRoadOffset, hasPrevOffset);
+
             if (hasRoad) {
                 float vCoord = i * segmentLength * 0.25f;
-                float lineVCoord = i * segmentLength * RoadLineUvMapper.LineVCoordFactor;
+                float lineDistance = i * segmentLength;
+                float lineOffsetDelta = roadOffsetCol - roadOffset;
 
                 if (hasCenter) {
-                    float outerLane = roadOffset + roadSize + pavementExtra;
-                    var leftV = thisPos - roadOffset * right;
-                    var rightV = thisPos + roadOffset * right;
+                    float outerLane = roadOffsetCol + roadSize + pavementExtra;
+                    var leftV = thisPos - roadOffsetCol * right;
+                    var rightV = thisPos + roadOffsetCol * right;
                     meshCenter!.Add(leftV);
                     meshCenter.Add(rightV);
                     meshCenter.AddUv(new Vector2(leftV.X * 0.25f, leftV.Z * 0.25f));
                     meshCenter.AddUv(new Vector2(rightV.X * 0.25f, rightV.Z * 0.25f));
 
-                    meshRoad!.Add(thisPos - roadOffset * right);
+                    meshRoad!.Add(thisPos - roadOffsetCol * right);
                     meshRoad.Add(thisPos - outerLane * right);
-                    meshRoad.Add(thisPos + roadOffset * right);
+                    meshRoad.Add(thisPos + roadOffsetCol * right);
                     meshRoad.Add(thisPos + outerLane * right);
                     // 与 Unity 一致：每侧车道 inner→textureLeft, outer→textureRight
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
@@ -150,27 +188,34 @@ public static class RoadMeshGenerator {
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
 
                     if (hasLines && lineStripCount > 0) {
-                        AppendLineSlice(meshLines!, thisPos, right, lineVCoord, lineStrips!, look);
+                        AppendLineSlice(meshLines!, thisPos, right, lineDistance, lineOffsetDelta, lineStrips!);
                     }
                 } else {
-                    meshRoad!.Add(thisPos - outerHalf * right);
-                    meshRoad.Add(thisPos + outerHalf * right);
+                    // 半宽 = roadSize + roadOffset（再叠加路缘水平量），不要乘 0.5。
+                    float outerHalfCol = roadSize + roadOffsetCol + pavementExtra;
+                    meshRoad!.Add(thisPos - outerHalfCol * right);
+                    meshRoad.Add(thisPos + outerHalfCol * right);
                     meshRoad.AddUv(new Vector2(look.textureLeft, vCoord));
                     meshRoad.AddUv(new Vector2(look.textureRight, vCoord));
 
                     if (hasLines && lineStripCount > 0) {
-                        AppendLineSlice(meshLines!, thisPos, right, lineVCoord, lineStrips!, look);
+                        AppendLineSlice(meshLines!, thisPos, right, lineDistance, lineOffsetDelta, lineStrips!);
                     }
                 }
 
-                offsetL = -outerHalf * right;
-                offsetR = outerHalf * right;
+                float roadEdgeHalfCol = roadSize + roadOffsetCol;
+                float outerHalfEdgeCol = roadEdgeHalfCol + pavementExtra;
+                offsetL = -outerHalfEdgeCol * right;
+                offsetR = outerHalfEdgeCol * right;
 
                 if (hasSide) {
-                    offsetL = -roadEdgeHalf * right;
-                    offsetR = roadEdgeHalf * right;
-                    AppendKerbSlice(meshSide!, thisPos, ref offsetL, right, vCoord, isLeft: true);
-                    AppendKerbSlice(meshSide, thisPos, ref offsetR, right, vCoord, isLeft: false);
+                    offsetL = -roadEdgeHalfCol * right;
+                    offsetR = roadEdgeHalfCol * right;
+                    // 路缘截面 U 按 1.2 m 路径铺满 0..1；V 用同一密度（每米 1/1.2），
+                    // 保证纹素方正，水平面与竖直面沿路方向都不被拉伸。
+                    float kerbVCoord = lineDistance * 0.1f;
+                    AppendKerbSlice(meshSide!, thisPos, ref offsetL, right, kerbVCoord, isLeft: true);
+                    AppendKerbSlice(meshSide, thisPos, ref offsetR, right, kerbVCoord, isLeft: false);
 
                     if (hasSideL) {
                         meshSideL!.Add(thisPos + offsetL);
@@ -191,21 +236,53 @@ public static class RoadMeshGenerator {
             }
 
             if (terL) {
-                var boundaryAdjustment = TerrainStripMeshBuilder.ResolveBoundaryBaseAdjustment(
-                    mbd, road, isLeft: true, i, (int)segmentNum);
+                float ownBaseDistL = hasRoad
+                    ? roadSize + roadOffsetCol + KerbHorizontalReach + (hasSide ? widthL : 0f)
+                    : 0f;
+                float ownBaseHeightL = hasSide ? KerbHeight : 0f;
+                bool endToNextL = hasNextAdjacent && i == segmentNum
+                    && (Math.Abs(nextBaseDistL - ownBaseDistL) > 1e-4f
+                        || Math.Abs(nextBaseHeight - ownBaseHeightL) > 1e-4f);
+                var rowBaseL = endToNextL
+                    ? thisPos - right * nextBaseDistL + new Vector3(0f, nextBaseHeight, 0f)
+                    : thisPos + offsetL;
+                var farL = CubicBezier(farL0, farL1, farLC1, farLC2, ColumnT(i, segmentNum));
+                var dirL = FlattenXz(farL - rowBaseL);
+                if (dirL.LengthSquared() < 1e-8f) {
+                    dirL = -right;
+                } else {
+                    dirL = dirL.Normalized();
+                }
+
                 TryAppendTerrainColumn(
                     meshTerL!, mbd, road, chainOriginIndex, isLeft: true, i, (int)segmentNum, quadL,
                     profileL, road.dataLeft.terrCoef, road.dataLeft,
-                    thisPos + offsetL, boundaryAdjustment, right, startPos);
+                    rowBaseL, dirL, startPos);
             }
 
             if (terR) {
-                var boundaryAdjustment = TerrainStripMeshBuilder.ResolveBoundaryBaseAdjustment(
-                    mbd, road, isLeft: false, i, (int)segmentNum);
+                float ownBaseDistR = hasRoad
+                    ? roadSize + roadOffsetCol + KerbHorizontalReach + (hasSide ? widthR : 0f)
+                    : 0f;
+                float ownBaseHeightR = hasSide ? KerbHeight : 0f;
+                bool endToNextR = hasNextAdjacent && i == segmentNum
+                    && (Math.Abs(nextBaseDistR - ownBaseDistR) > 1e-4f
+                        || Math.Abs(nextBaseHeight - ownBaseHeightR) > 1e-4f);
+                var rowBaseR = endToNextR
+                    ? thisPos + right * nextBaseDistR + new Vector3(0f, nextBaseHeight, 0f)
+                    : thisPos + offsetR;
+                var farR = CubicBezier(farR0, farR1, farRC1, farRC2, ColumnT(i, segmentNum));
+                var dirR = FlattenXz(farR - rowBaseR);
+                if (dirR.LengthSquared() < 1e-8f) {
+                    dirR = right;
+                } else {
+                    dirR = dirR.Normalized();
+                }
+
                 TryAppendTerrainColumn(
                     meshTerR!, mbd, road, chainOriginIndex, isLeft: false, i, (int)segmentNum, quadR,
                     profileR, road.dataRight.terrCoef, road.dataRight,
-                    thisPos + offsetR, boundaryAdjustment, right, startPos);
+                    rowBaseR, dirR, startPos);
             }
 
             if (hasRailL && i < segmentNum) {
@@ -213,7 +290,7 @@ public static class RoadMeshGenerator {
                 var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanL.TotalSegments);
                 AppendRailingSegment(
                     meshRailL!, road.dataLeft.railNum, road.dataLeft.railOffset,
-                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffset,
+                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffsetCol,
                     p0, p1, c1, c2, startDir, endDir, flipX: false, mirrorTemplateX: hasRoad);
             }
 
@@ -222,7 +299,7 @@ public static class RoadMeshGenerator {
                 var role = RailingDefLoader.GetChainSegmentRole(globalIndex, railSpanR.TotalSegments);
                 AppendRailingSegment(
                     meshRailR!, road.dataRight.railNum, road.dataRight.railOffset,
-                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffset,
+                    segmentLength, segmentNum, i, role, useCenterOffset, roadOffsetCol,
                     p0, p1, c1, c2, startDir, endDir, flipX: true, mirrorTemplateX: hasRoad);
             }
 
@@ -259,11 +336,11 @@ public static class RoadMeshGenerator {
             }
 
             if (terL) {
-                TerrainStripMeshBuilder.ConnectStripColumns(meshTerL!, quadL + 1, index, baseVertex: 0);
+                TerrainStripMeshBuilder.ConnectStripColumns(meshTerL!, quadL, index, baseVertex: 0);
             }
 
             if (terR) {
-                TerrainStripMeshBuilder.ConnectStripColumnsMirrored(meshTerR!, quadR + 1, index, baseVertex: 0);
+                TerrainStripMeshBuilder.ConnectStripColumnsMirrored(meshTerR!, quadR, index, baseVertex: 0);
             }
         }
 
@@ -333,7 +410,12 @@ public static class RoadMeshGenerator {
         return root.GetChildCount() > 0 ? root : null;
     }
 
-    static void TryAppendTerrainColumn(
+    /// <summary>
+    /// 后向邻段地形外缘与本段路缘相距一段时，用一条“带状”三角形网格把两段地形的每个 step 顶点
+    /// 逐行直接连接起来（官方即此行为）：邻段最后一列的 anchor/row1.. 与本段第 0 列对应顶点成对连成四边形，
+    /// 从而封住节点处因人行道宽度/高度差产生的楔形缺口，而不是靠移动本段地形基点。
+    /// </summary>
+    static TerrainCrossSectionRow[]? TryAppendTerrainColumn(
         MeshAccumulator meshTer,
         MbdFile mbd,
         MbdFile.Road road,
@@ -346,30 +428,43 @@ public static class RoadMeshGenerator {
         float terrCoef,
         MbdFile.RoadData sideData,
         Vector3 edgePos,
-        Vector3 boundaryAdjustment,
-        Vector3 right,
-        Vector3 rootWorldPos) {
+        Vector3 rowDir,
+        Vector3 rootWorldPos,
+        float backwardBaseBias = 0f,
+        float backwardHeightBias = 0f) {
         try {
             // 原版按顶点世界坐标取整查噪声表。道路根节点只有平移，
-            // 因此世界 XZ = 根节点世界坐标 + 网格局部坐标（路缘点 + 边界修正）。
-            var profileAnchor = rootWorldPos + edgePos + boundaryAdjustment;
+            // 因此世界 XZ = 根节点世界坐标 + 网格局部坐标（地形基点）。
+            var worldAnchor = rootWorldPos + edgePos;
             var noiseFrame = new TerrainCrossSectionFrame {
-                Anchor = new Vec3(profileAnchor.X, 0f, profileAnchor.Z),
-                LateralDir = new Vec3(right.X, 0f, right.Z),
-                LateralSign = isLeft ? -1f : 1f,
+                Anchor = new Vec3(worldAnchor.X, 0f, worldAnchor.Z),
+                LateralDir = new Vec3(rowDir.X, 0f, rowDir.Z),
+                LateralSign = 1f,
             };
 
             var rows = TerrainStripMeshBuilder.BuildCrossSection(
                 mbd, road, chainOriginIndex, isLeft, columnIndex, segmentColumns, rowCount,
-                profile, terrCoef, sideData, noiseFrame);
+                profile, terrCoef, sideData, noiseFrame, backwardBaseBias, backwardHeightBias);
 
-            TerrainStripMeshBuilder.AppendRoadCrossSection(
-                meshTer, edgePos, boundaryAdjustment, right, lateralPositive: !isLeft, rows);
+            TerrainStripMeshBuilder.AppendCrossSection(
+                meshTer, edgePos, rowDir, lateralPositive: true, rows);
+            return rows;
         } catch (Exception e) {
             CoreLog.Warn(
                 $"road {chainOriginIndex} terrain{(isLeft ? "L" : "R")} col={columnIndex} failed: {e.Message}");
+            return null;
         }
     }
+
+    static float ColumnT(int index, uint segmentNum) {
+        if (segmentNum == 0) {
+            return 0f;
+        }
+
+        return index >= segmentNum ? 1f : index / (float)segmentNum;
+    }
+
+    static Vector3 FlattenXz(Vector3 v) => new(v.X, 0f, v.Z);
 
     static void TryAddSurfaceOnly(Node3D root, string name, MeshAccumulator acc, string? matPath) {
         try {
@@ -390,23 +485,119 @@ public static class RoadMeshGenerator {
     /// <summary>CityRoad 路牙在路面外侧水平延伸量（AppendKerbSlice 两段各 0.5m）。</summary>
     const float KerbHorizontalReach = 1.0f;
 
+    /// <summary>CityRoad 路牙抬升高度；地形基点在该侧同样抬升 0.2 m。</summary>
+    const float KerbHeight = 0.2f;
+
+    /// <summary>车道线贴花相对路面的抬升量，避免共面 z-fighting。</summary>
+    const float LineDecalLift = 0.02f;
+
     static void AppendLineSlice(
         MeshAccumulator acc,
         Vector3 thisPos,
         Vector3 right,
-        float vCoord,
-        IReadOnlyList<RoadLineStrip> strips,
-        RoadLookData look) {
-        float halfW = RoadLineUvMapper.StripHalfWidth;
+        float distance,
+        float lateralOffsetDelta,
+        IReadOnlyList<RoadLineStrip> strips) {
+        // 标线是贴花：整体抬高 2 cm，避免与路面/中央带/人行道共面时被后绘制的网格遮住。
+        var lift = Vector3.Up * LineDecalLift;
         for (int s = 0; s < strips.Count; s++) {
             var strip = strips[s];
-            float u = RoadLineUvMapper.GetAtlasU(strip.Kind, look);
-            float lateral = strip.LateralOffset;
-            acc.Add(thisPos + (lateral - halfW) * right);
-            acc.Add(thisPos + (lateral + halfW) * right);
-            acc.AddUv(new Vector2(u, vCoord));
-            acc.AddUv(new Vector2(u, vCoord));
+            float v = distance * (strip.IsCenter
+                ? RoadLineUvMapper.CenterVPerMeter
+                : RoadLineUvMapper.SideVPerMeter);
+            float lateral = strip.LateralOffset + lateralOffsetDelta;
+            acc.Add(thisPos + (lateral - strip.HalfWidth) * right + lift);
+            acc.Add(thisPos + (lateral + strip.HalfWidth) * right + lift);
+            acc.AddUv(new Vector2(strip.U0, v));
+            acc.AddUv(new Vector2(strip.U1, v));
         }
+    }
+
+    /// <summary>相邻段 roadOffset（仅用于跨段宽度平滑）；无相邻道路或同 roadNum 时返回本段值。</summary>
+    static float ResolveAdjacentRoadOffset(MbdFile mbd, MbdFile.Road road, bool atStart, out bool valid) {
+        valid = false;
+        uint mapNodeIndex = atStart ? road.startIndex : road.endIndex;
+        if (mapNodeIndex >= mbd.nodes.Length) {
+            return 0f;
+        }
+
+        var node = mbd.nodes[mapNodeIndex];
+        uint candidate = atStart ? node.backOrigin : node.thisOrigin;
+        if (candidate >= mbd.originCount || mbd.origins[candidate] is not MbdFile.Road other) {
+            return 0f;
+        }
+
+        bool connects = atStart
+            ? other.endIndex == road.startIndex
+            : other.startIndex == road.endIndex;
+        if (!connects || other.roadNum == road.roadNum) {
+            return 0f;
+        }
+
+        float otherOffset = RoadDefLoader.GetLook(other.roadNum).roadOffset;
+        float ownOffset = RoadDefLoader.GetLook(road.roadNum).roadOffset;
+        if (otherOffset <= 0f || ownOffset <= 0f) {
+            return 0f;
+        }
+
+        valid = true;
+        return otherOffset;
+    }
+
+    /// <summary>相邻的同向道路段（仅用于地形基点差扇形过渡）。</summary>
+    static MbdFile.Road? ResolveAdjacentRoad(MbdFile mbd, MbdFile.Road road, bool atStart) {
+        uint mapNodeIndex = atStart ? road.startIndex : road.endIndex;
+        if (mapNodeIndex >= mbd.nodes.Length) {
+            return null;
+        }
+
+        var node = mbd.nodes[mapNodeIndex];
+        uint candidate = atStart ? node.backOrigin : node.thisOrigin;
+        if (candidate >= mbd.originCount || mbd.origins[candidate] is not MbdFile.Road other) {
+            return null;
+        }
+
+        bool connects = atStart
+            ? other.endIndex == road.startIndex
+            : other.startIndex == road.endIndex;
+        return connects ? other : null;
+    }
+
+    /// <summary>
+    /// 某段端点一侧的地形基点横向距离 = roadSize + roadOffset + 1（路缘）
+    /// + CityRoad 人行道宽。用于计算后向邻段/本段的外缘差。
+    /// </summary>
+    static float ResolveSideBaseDistance(MbdFile.Road road, bool isLeft) {
+        var look = RoadDefLoader.GetLook(road.roadNum);
+        bool cityRoad = GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.CityRoad);
+        float distance = look.roadSize + look.roadOffset + KerbHorizontalReach;
+        if (cityRoad) {
+            distance += isLeft ? road.SidewalkWidthL : road.SidewalkWidthR;
+        }
+
+        return distance;
+    }
+
+    /// <summary>
+    /// 原版 desc+0x38/0x3c/0x48（标志 desc+0x32）的后向邻段 roadOffset 逐列插值：
+    /// 列 0 = 邻段值，末列 = 本段值，中间线性；无前向插值。
+    /// </summary>
+    static float ResolveColumnRoadOffset(
+        int columnIndex,
+        int segmentColumns,
+        float ownOffset,
+        float prevOffset,
+        bool hasPrev) {
+        if (!hasPrev || segmentColumns <= 0) {
+            return ownOffset;
+        }
+
+        if (columnIndex >= segmentColumns) {
+            return ownOffset;
+        }
+
+        float t = columnIndex / (float)segmentColumns;
+        return prevOffset + (ownOffset - prevOffset) * t;
     }
 
     static void ConnectLineStrip(MeshAccumulator acc, int index, int stripCount, int stripIndex) {
@@ -415,6 +606,11 @@ public static class RoadMeshGenerator {
         AddQuadStrip(acc, prev, prev + 1, cur, cur + 1);
     }
 
+    /// <summary>
+    /// CityRoad 路缘：原版是「平段 0.5 m → 竖直抬高 0.2 m → 平段 0.5 m」的直角路缘，
+    /// 不是单段斜面。每侧输出 4 个顶点（路面边缘/竖脚/竖顶/人行道内缘），
+    /// offset 最终停在抬高后的人行道内缘。
+    /// </summary>
     static void AppendKerbSlice(
         MeshAccumulator acc,
         Vector3 thisPos,
@@ -422,30 +618,24 @@ public static class RoadMeshGenerator {
         Vector3 right,
         float vCoord,
         bool isLeft) {
+        float sign = isLeft ? -1f : 1f;
         acc.Add(thisPos + offset);
         acc.AddUv(new Vector2(1f, vCoord));
 
-        if (isLeft) {
-            offset -= 0.5f * right;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0.66f, vCoord));
-            offset += 0.2f * Vector3.Up;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0.33f, vCoord));
-            offset -= 0.5f * right;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0f, vCoord));
-        } else {
-            offset += 0.5f * right;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0.66f, vCoord));
-            offset += 0.2f * Vector3.Up;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0.33f, vCoord));
-            offset += 0.5f * right;
-            acc.Add(thisPos + offset);
-            acc.AddUv(new Vector2(0f, vCoord));
-        }
+        // 平段 1（路面同高）：占贴图横向 1/3
+        offset += sign * 0.5f * right;
+        acc.Add(thisPos + offset);
+        acc.AddUv(new Vector2(0.5826f, vCoord));
+
+        // 竖直面：单独占贴图横向 1/3（完整展开，不压缩）
+        offset += 0.2f * Vector3.Up;
+        acc.Add(thisPos + offset);
+        acc.AddUv(new Vector2(0.4166f, vCoord));
+
+        // 平段 2（人行道同高）：占贴图横向最后 1/3
+        offset += sign * 0.5f * right;
+        acc.Add(thisPos + offset);
+        acc.AddUv(new Vector2(0f, vCoord));
     }
 
     static void AppendRailingSegment(
@@ -594,20 +784,20 @@ public static class RoadMeshGenerator {
 
     static void ConnectCenterStrip(MeshAccumulator acc, int index) => ConnectRoadStrip(acc, index);
 
+    /// <summary>路缘条带：每截面 8 个顶点（左 4：路面缘/竖脚/竖顶/人行道缘，右 4 同）。</summary>
     static void ConnectKerbStrip(MeshAccumulator acc, int index) {
-        int i8 = index * 8;
-        acc.AddTriangle(i8, i8 - 8, i8 - 7);
-        acc.AddTriangle(i8, i8 - 7, i8 + 1);
-        acc.AddTriangle(i8 + 1, i8 - 7, i8 - 6);
-        acc.AddTriangle(i8 + 1, i8 - 6, i8 + 2);
-        acc.AddTriangle(i8 + 2, i8 - 6, i8 - 5);
-        acc.AddTriangle(i8 + 2, i8 - 5, i8 + 3);
-        acc.AddTriangle(i8 + 5, i8 - 3, i8 - 4);
-        acc.AddTriangle(i8 + 5, i8 - 4, i8 + 4);
-        acc.AddTriangle(i8 + 6, i8 - 2, i8 - 3);
-        acc.AddTriangle(i8 + 6, i8 - 3, i8 + 5);
-        acc.AddTriangle(i8 + 7, i8 - 1, i8 - 2);
-        acc.AddTriangle(i8 + 7, i8 - 2, i8 + 6);
+        int cur = index * 8;
+        int prev = cur - 8;
+        for (int p = 0; p < 3; p++) {
+            acc.AddTriangle(cur + p, prev + p, prev + p + 1);
+            acc.AddTriangle(cur + p, prev + p + 1, cur + p + 1);
+        }
+
+        for (int p = 0; p < 3; p++) {
+            int a = 4 + p;
+            acc.AddTriangle(cur + a + 1, prev + a + 1, prev + a);
+            acc.AddTriangle(cur + a + 1, prev + a, cur + a);
+        }
     }
 
     static void ConnectLeftLane(MeshAccumulator acc, int index) {
@@ -666,4 +856,6 @@ public static class RoadMeshGenerator {
         return new Vector3(-flat.Z, 0f, flat.X);
     }
 }
+
+
 

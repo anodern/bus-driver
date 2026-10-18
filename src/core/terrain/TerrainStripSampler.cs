@@ -37,7 +37,8 @@ public readonly struct TerrainCrossSectionFrame {
 public static class TerrainStripSampler {
     /// <summary>
     /// 采样一条地形横断面。噪声按顶点世界坐标查表（<paramref name="noiseFrame"/>），
-    /// 且只对 <c>rowOneBased &gt; 2</c> 的行生效（原版只对横断面索引 &gt; 1 的顶点加噪声 = 跳过前两行路缘/人行道）；
+    /// 且只对横断面**顶点索引 &gt; 1** 的行生效：索引 0 是道路边缘锚点、索引 1 是第一行地形，
+    /// 因此<b>只有第一条显式横断面行不加噪声</b>（rowOneBased = 1）。
     /// **过渡混合期间同样加噪声**（原版无条件施加）。
     /// </summary>
     public static TerrainCrossSectionRow[] SampleCrossSection(
@@ -49,11 +50,13 @@ public static class TerrainStripSampler {
         TerrainCrossSectionFrame noiseFrame = default,
         TerrainProfile? blendProfile = null,
         float blendCoef = 0f,
-        float blendTowardCurrent = 1f,
+        float blendHeightFactor = 1f,
+        float blendLateralFactor = 1f,
         float blendHeightOffsetMeters = 0f,
         int blendTerrQuad = -1,
         int currentTerrQuad = -1) {
-        bool inTransition = blendProfile != null && blendTowardCurrent < 1f;
+        bool inTransition = blendProfile != null
+            && (blendHeightFactor < 1f || blendLateralFactor < 1f);
         var rows = new TerrainCrossSectionRow[rowCount];
         for (int j = 0; j < rowCount; j++) {
             int rowOneBased = j + 1;
@@ -67,15 +70,15 @@ public static class TerrainStripSampler {
                 var blend = TerrainTransitionBlend.SampleProfileRow(
                     blendProfile!, blendCoef, rowOneBased, blendHeightOffsetMeters);
                 var interpolated = TerrainTransitionBlend.LerpRows(
-                    blend, current, blendTowardCurrent);
+                    blend, current, blendHeightFactor, blendLateralFactor);
                 lateral = interpolated.Lateral;
                 height = interpolated.Height;
             }
 
-            // 原版对该处**无条件**对横断面索引 > 1 的顶点加噪声：噪声项在剖面过渡混合与不混合
-            // 两个分支里都执行，且噪声在混合结果之后再累加。
-            // 因此过渡混合期间**同样**加噪声，不存在互斥分支。
-            if (rowOneBased > 2) {
+            // 原版条件为「横断面顶点索引 > 1」：索引 0 = 道路边缘锚点，索引 1 = 第一行地形。
+            // 本方法只采样显式地形行（rowOneBased = 1 起），因此仅第 1 行不加噪声。
+            // 噪声在剖面过渡混合之后累加，过渡期间同样施加。
+            if (rowOneBased > 1) {
                 noiseFrame.ResolveVertexXz(lateral, out float worldX, out float worldZ);
                 height += TerrainNoiseSampler.Sample(noise, worldX, worldZ);
             }

@@ -40,6 +40,8 @@ mesh = SubResource("BoxMesh_mo1ya")
 [node name="Camera3D" type="Camera3D" parent="." unique_id=175870080]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4620309, 1.1729808, 10.421673)
 script = ExtResource("3_uwhlk")
+move_speed = 20.0
+fast_move_multiplier = 10.0
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1847688199]
 transform = Transform3D(0.56898236, 0.48060656, -0.66729075, 0.3798084, 0.56613183, 0.73160136, 0.72938675, -0.66971076, 0.13958055, -8.687096, 7.180152, 9.047883)

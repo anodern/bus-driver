@@ -18,8 +18,15 @@ Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistr
 `RoadOriginHandler` delegates to `RoadMeshGenerator`:
 
 - Bezier strips for pavement, center divider, sidewalks, terrain shoulders, railings
+- Longitudinal segment count `N = ceil(tangent / step)` (15 m, 5 m with `HalfRoadStep`; terrain-only roads use 4/12/16 m Quad size); columns `0..N`
+- Cross-segment road width smoothing (original `desc+0x32/0x33`): when the adjacent segment has a different `roadNum` and both `roadOffset`s are positive, the first/last `transitionWidth` columns blend `roadOffset` from/to the neighbor value; the same per-column offset drives pavement, median, line decals, kerbs/sidewalks, terrain bases and railings
+- Prefab terrain records are indexed by the **Node # slot** `s = (nodeIndex + k) mod nodeCount` (terrain block, PDD edge points and noise side all use `s`), while row directions use `indexs[k] / indexs[k−1]`; indexing terrain by the loop counter k shifts quad/coef/type to the wrong edge for prefabs with `nodeIndex != 0`
+- Terrain row direction follows the original fanning rule: `dir = normalize_xz(far(f) − base(f))`, where the far reference curve is the centerline Bezier with all four control points shifted sideways by the endpoint normals × `(roadSize + 201)` (terrain-only: 201); local perpendiculars are wrong on curves
+- Prefab terrain rows are built from PDD terrain points with the original **horizontal slerp** row direction between `dA = firstPoint − node[indexs[k]]` and `dB = lastPoint − node[indexs[k−1]]`; row noise uses adjacent road side flags (first row `node[indexs[k]]`, remaining rows `node[indexs[k−1]]`) in world space
 - `RoadDefLoader` (`src/core/fs/RoadDefLoader.cs`) reads `road.def` look data (lane count, center line, etc.)
-- `RoadLineUvMapper` tiles 10 cm line strips from `lines.dds` (8-column atlas); **line surfaces have no collision**
+- `RoadLineUvMapper` builds markings from road_look flags following the original rules: lateral positions are hard-coded lane indices (`4.5/9/13.5 m`) plus the interpolated `roadOffset` (laneCount fields are not used); `centerLine==1` = 20 cm yellow center band, `whiteStyle` 1 = solid white / other = long white dash, the 8th field (`useWhiteHalf`) adds white lane dashes; side V = 0.1/m (5 m dash / 5 m gap), center V = 0.2/m. `lines.dds` is 128×256 with three usable bands (A solid white, B long white dash, C yellow); strips are decals lifted 2 cm to avoid z-fighting; **line surfaces have no collision**
+- PDD 程序化路面（`PrefabMeshBuilder`）是移植期占位几何，默认关闭；原版路口路面由 Prefab PMD 自带（调试可设 `BUSDRIVER_PDD_ROADS=1`）
+- Prefab terrain strips (PDD) use the original **row direction**: horizontal slerp between endpoint node directions `dA = firstPoint − node[indexs[k]]` and `dB = lastPoint − node[indexs[k−1]]`; per-point polyline normals are wrong at bent PDD edges (up to 31° / tens of metres at the outer rows)
 - `RoadCollisionBuilder` adds `StaticBody3D` + `ConcavePolygonShape3D` for drivable surfaces
 - `RoadMeshProbe` (dev) validates sidewalk widths and line UV mapping in smoke tests
 
@@ -79,6 +86,15 @@ Set `SpawnAllChunksOnReady = true` to load the entire map (dev / MapDriveTest).
 | City / QuestPoint / NoWeather | marker handlers | `WorldRegistry` only |
 | CutPlane / Mover | debug handlers | Optional debug visuals |
 | Mover | path placeholder | `Path3D` when `ShowDebugMarkers` |
+
+### Models
+
+`Model` / `MissionModel` / `AnimatedModel` origins resolve `modelNum` through
+`/def/world/model.def`. The leading `use` column is **not** a spawn switch: the shipped map
+places origins that reference entries marked `false`, and the original renders them
+(checked at origin 2438 → model 26 `/model/plaza/corner2_parking.pmd`). Only an empty PMD
+path (or an out-of-range index) makes an origin unbuildable; `--origin-info <index>|all-models`
+reports the mapping.
 
 ## Buildings
 

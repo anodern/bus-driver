@@ -3,13 +3,23 @@ using BusDriver.Core.fs;
 
 namespace BusDriver.Core.terrain;
 
-/// <summary>Find adjacent road terrain data at segment endpoints for profile blending.</summary>
+/// <summary>Find adjacent road/prefab terrain data at segment endpoints for profile blending.</summary>
 public static class RoadTerrainAdjacency {
     public const uint InvalidOrigin = uint.MaxValue;
 
+    /// <summary>
+    /// Resolved neighbor profile for one side. The original strip builder fixes the side pairing by
+    /// storage order (right side of the current road belongs to the first RoadData / first prefab
+    /// terrain block); it never swaps sides by travel direction.
+    /// </summary>
     public readonly struct SideTerrain {
-        public MbdFile.RoadData Data { get; init; }
+        public TerrainProfile Profile { get; init; }
+        public float Coef { get; init; }
+        public int RowCount { get; init; }
+        /// <summary>噪声倍率：道路邻居用邻居该侧档位；Prefab 邻居用本段档位（原版 prefab 分支不覆盖邻段倍率）。</summary>
+        public TerrainNoiseLevel Noise { get; init; }
         public uint OriginIndex { get; init; }
+        public bool IsPrefab { get; init; }
         public bool IsValid => OriginIndex != InvalidOrigin;
     }
 
@@ -22,18 +32,18 @@ public static class RoadTerrainAdjacency {
 
         uint mapNodeIndex = road.startIndex;
         uint candidate = mbd.nodes[mapNodeIndex].backOrigin;
-        var other = GetRoad(mbd, candidate);
-        if (other != null && ConnectsAtStart(mbd, other, road)) {
-            var data = PickMatchingSide(mbd, road, isLeft, other, otherEndsAtSharedNode: true);
-            if (GameFlags.GetFlag(other.flag, (uint)MbdFile.Road.Flag.Terrain)
-                && ReferenceEquals(data, other.dataLeft)) {
-                return Invalid;
-            }
+        if (candidate >= mbd.originCount) {
+            return Invalid;
+        }
 
-            return new SideTerrain {
-                Data = data,
-                OriginIndex = candidate,
-            };
+        var origin = mbd.origins[candidate];
+        if (origin is MbdFile.Road other && ConnectsAtStart(mbd, other, road)) {
+            var side = isLeft ? other.dataLeft : other.dataRight;
+            return CreateRoadSide(side, other.flag, isLeft, candidate);
+        }
+
+        if (origin is MbdFile.Prefab prefab) {
+            return CreatePrefabSide(prefab, mapNodeIndex, isLeft, TerrainNoiseSampler.Resolve(road.flag, isLeft), candidate, forward: false);
         }
 
         return Invalid;
@@ -45,15 +55,92 @@ public static class RoadTerrainAdjacency {
         }
 
         uint candidate = mbd.nodes[road.endIndex].thisOrigin;
-        var other = GetRoad(mbd, candidate);
-        if (other == null || !ConnectsAtEnd(mbd, road, other)) {
+        if (candidate >= mbd.originCount) {
             return Invalid;
         }
 
+        var origin = mbd.origins[candidate];
+        if (origin is MbdFile.Road other && ConnectsAtEnd(mbd, road, other)) {
+            var side = isLeft ? other.dataLeft : other.dataRight;
+            return CreateRoadSide(side, other.flag, isLeft, candidate);
+        }
+
+        if (origin is MbdFile.Prefab prefab) {
+            return CreatePrefabSide(prefab, road.endIndex, isLeft, TerrainNoiseSampler.Resolve(road.flag, isLeft), candidate, forward: true);
+        }
+
+        return Invalid;
+    }
+
+    static SideTerrain CreateRoadSide(MbdFile.RoadData data, uint flag, bool isLeft, uint originIndex) {
         return new SideTerrain {
-            Data = PickMatchingSide(mbd, road, isLeft, other, otherEndsAtSharedNode: false),
-            OriginIndex = candidate,
+            Profile = TerrainDefLoader.GetProfile(data.terrType),
+            Coef = data.terrCoef,
+            RowCount = data.terrQuad,
+            Noise = TerrainNoiseSampler.Resolve(flag, isLeft),
+            OriginIndex = originIndex,
         };
+    }
+
+    /// <summary>
+    /// Prefab neighbor profile. The prefab terrain block for the map node the road connects to is
+    /// selected by the node's index within <c>prefab.indexs</c>; the right side uses the next block
+    /// (clockwise PDD edge order), matching the original strip builder's phase+1 rule.
+    /// </summary>
+    static SideTerrain CreatePrefabSide(
+        MbdFile.Prefab prefab,
+        uint sharedMapNode,
+        bool isLeft,
+        TerrainNoiseLevel noise,
+        uint originIndex,
+        bool forward) {
+        if (prefab.terrain.Length == 0 || prefab.indexs.Length == 0) {
+            return Invalid;
+        }
+
+        int nodeCount = Math.Min(prefab.indexs.Length, prefab.terrain.Length);
+        int slot = -1;
+        for (int i = 0; i < nodeCount; i++) {
+            if (prefab.indexs[i] == sharedMapNode) {
+                slot = i;
+                break;
+            }
+        }
+
+        if (slot < 0) {
+            return Invalid;
+        }
+
+        // 原版 Prefab 地形记录按 Node # 槽位索引：s = (nodeIndex + MBD 子节点下标) mod count。
+        // 旧的按 MBD 子节点下标取块，在 nodeIndex ≠ 0 的 Prefab 上会选到错误的边（如 4524 nodeIndex=2），
+        // 道路向 Prefab 的剖面过渡因此对不上，表现为路口两侧地形接不上。
+        int baseSlot = ((prefab.nodeIndex + slot) % nodeCount + nodeCount) % nodeCount;
+        int blockIndex = ResolvePrefabTerrainBlockIndex(baseSlot, nodeCount, isLeft, forward);
+        var block = prefab.terrain[blockIndex];
+        return new SideTerrain {
+            Profile = TerrainDefLoader.GetProfile(block.terrType),
+            Coef = block.terCoef,
+            RowCount = block.terrQuad,
+            Noise = noise,
+            OriginIndex = originIndex,
+            IsPrefab = true,
+        };
+    }
+
+    /// <summary>
+    /// Prefab 地形块下标：后向（道路起点接 Prefab）左 = 本节点块、右 = 下一节点块；
+    /// 前向（道路终点接 Prefab）右 = 本节点块、左 = 下一节点块。下标基于 MBD 文件中的子节点序
+    /// （原版内存数组按绝对 PDD 节点序，二者相差 prefab.nodeIndex，取模后相互抵消）。
+    /// </summary>
+    public static int ResolvePrefabTerrainBlockIndex(int slot, int nodeCount, bool isLeft, bool forward) {
+        if (nodeCount <= 0) {
+            return 0;
+        }
+
+        int index = forward
+            ? (isLeft ? slot + 1 : slot)
+            : (isLeft ? slot : slot + 1);
+        return (index % nodeCount + nodeCount) % nodeCount;
     }
 
     /// <summary>
@@ -66,83 +153,6 @@ public static class RoadTerrainAdjacency {
         _ = road;
         _ = isLeft;
         return TerrainRowLayout.ResolveRowCount(sideData.terrQuad);
-    }
-
-    public static bool IsLeftSide(MbdFile.Road road, MbdFile.RoadData data) =>
-        ReferenceEquals(road.dataLeft, data);
-
-    /// <summary>Picks the road side facing a prefab edge direction at a shared map node.</summary>
-    public static MbdFile.RoadData PickRoadSideAtNode(
-        MbdFile mbd,
-        MbdFile.Road road,
-        uint mapNodeIndex,
-        Vec3 prefabEdgeDir) {
-        if (mapNodeIndex >= mbd.nodes.Length) {
-            return road.dataRight.terrQuad >= road.dataLeft.terrQuad ? road.dataRight : road.dataLeft;
-        }
-
-        Vec3 roadDir = road.startIndex == mapNodeIndex
-            ? mbd.nodes[mapNodeIndex].direction
-            : NegateFlat(mbd.nodes[mapNodeIndex].direction);
-        Vec3 roadRight = FlatRight(roadDir);
-        Vec3 prefabOut = FlatRight(prefabEdgeDir);
-        if (roadRight.x == 0f && roadRight.z == 0f) {
-            return road.dataRight.terrQuad >= road.dataLeft.terrQuad ? road.dataRight : road.dataLeft;
-        }
-
-        float alignment = roadRight.x * prefabOut.x + roadRight.z * prefabOut.z;
-        return alignment >= 0f ? road.dataRight : road.dataLeft;
-    }
-
-    static MbdFile.RoadData PickMatchingSide(
-        MbdFile mbd,
-        MbdFile.Road current,
-        bool currentIsLeft,
-        MbdFile.Road other,
-        bool otherEndsAtSharedNode) {
-        uint sharedNode = otherEndsAtSharedNode ? current.startIndex : current.endIndex;
-        if (sharedNode >= mbd.nodes.Length) {
-            return currentIsLeft ? other.dataLeft : other.dataRight;
-        }
-
-        Vec3 currentDir = otherEndsAtSharedNode
-            ? mbd.nodes[current.startIndex].direction
-            : mbd.nodes[current.endIndex].direction;
-        Vec3 otherDir = otherEndsAtSharedNode
-            ? mbd.nodes[other.endIndex].direction
-            : mbd.nodes[other.startIndex].direction;
-
-        bool sameTravel = DotFlat(currentDir, otherDir) > 0f;
-        bool otherIsLeft = currentIsLeft == sameTravel;
-        return otherIsLeft ? other.dataLeft : other.dataRight;
-    }
-
-    static float DotFlat(Vec3 a, Vec3 b) {
-        return a.x * b.x + a.z * b.z;
-    }
-
-    static Vec3 NegateFlat(Vec3 v) => new(-v.x, -v.y, -v.z);
-
-    static Vec3 FlatRight(Vec3 forward) {
-        float x = forward.x;
-        float z = forward.z;
-        float lenSq = x * x + z * z;
-        if (lenSq < 1e-8f) {
-            return new Vec3(1f, 0f, 0f);
-        }
-
-        float inv = 1f / MathF.Sqrt(lenSq);
-        x *= inv;
-        z *= inv;
-        return new Vec3(-z, 0f, x);
-    }
-
-    static MbdFile.Road? GetRoad(MbdFile mbd, uint originIndex) {
-        if (originIndex >= mbd.originCount) {
-            return null;
-        }
-
-        return mbd.origins[originIndex] as MbdFile.Road;
     }
 
     static bool ConnectsAtStart(MbdFile mbd, MbdFile.Road previous, MbdFile.Road current) {
@@ -177,7 +187,6 @@ public static class RoadTerrainAdjacency {
         float dz = pa.z - pb.z;
         return dx * dx + dy * dy + dz * dz < 0.01f;
     }
-
 }
 
 /// <summary>Final world-space base anchor of a road terrain strip, including kerb and sidewalk.</summary>

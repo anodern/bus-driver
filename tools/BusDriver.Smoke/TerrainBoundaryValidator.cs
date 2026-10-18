@@ -31,39 +31,43 @@ static class TerrainBoundaryValidator {
                 }
 
                 var previous = RoadTerrainAdjacency.GetBackwardSide(mbd, current, isLeft);
-                if (!previous.IsValid || previous.OriginIndex >= mbd.originCount
-                    || mbd.origins[previous.OriginIndex] is not MbdFile.Road previousRoad) {
+                if (!previous.IsValid || previous.OriginIndex >= mbd.originCount) {
                     continue;
                 }
 
-                bool previousIsLeft = RoadTerrainAdjacency.IsLeftSide(previousRoad, previous.Data);
-                int previousRows = RoadTerrainAdjacency.ResolveLinkedRowCount(
-                    mbd, previousRoad, previousIsLeft, previous.Data);
+                var previousOrigin = mbd.origins[previous.OriginIndex];
+                var previousRoad = previousOrigin as MbdFile.Road;
+                int previousRows = previous.RowCount;
 
-                var previousProfile = TerrainDefLoader.GetProfile(previous.Data.terrType);
                 var currentProfile = TerrainDefLoader.GetProfile(side.terrType);
                 var previousEnd = TerrainBoundarySampler.SampleForwardAnchor(
-                    previousProfile,
-                    previous.Data.terrCoef,
+                    previous.Profile,
+                    previous.Coef,
                     previousRows,
-                    TerrainStripSampler.ResolveSideHeightOffset(previous.Data),
-                    previous.Data.terrQuad);
+                    0f,
+                    previous.RowCount,
+                    previous.Noise,
+                    TerrainCrossSectionFrame.None);
                 var currentStart = TerrainBoundarySampler.SampleBackwardAnchor(
                     previous,
                     currentProfile,
                     side.terrCoef,
                     currentRows,
                     TerrainStripSampler.ResolveSideHeightOffset(side),
-                    side.terrQuad);
+                    side.terrQuad,
+                    TerrainNoiseSampler.Resolve(current.flag, isLeft),
+                    TerrainCrossSectionFrame.None);
 
-                Vec3 previousAnchor = RoadTerrainBoundaryGeometry.ResolveAnchor(
-                    mbd, previousRoad, previousIsLeft, atEnd: true);
-                Vec3 unadjustedAnchor = RoadTerrainBoundaryGeometry.ResolveAnchor(
-                    mbd, current, isLeft, atEnd: false);
-                float anchorMove = Distance(previousAnchor, unadjustedAnchor);
-                if (anchorMove > 0.05f) {
-                    largestAnchorMoves.Add((anchorMove, i, previous.OriginIndex, isLeft,
-                        mbd.nodes[current.startIndex].position));
+                if (previousRoad != null) {
+                    Vec3 previousAnchor = RoadTerrainBoundaryGeometry.ResolveAnchor(
+                        mbd, previousRoad, isLeft, atEnd: true);
+                    Vec3 unadjustedAnchor = RoadTerrainBoundaryGeometry.ResolveAnchor(
+                        mbd, current, isLeft, atEnd: false);
+                    float anchorMove = Distance(previousAnchor, unadjustedAnchor);
+                    if (anchorMove > 0.05f) {
+                        largestAnchorMoves.Add((anchorMove, i, previous.OriginIndex, isLeft,
+                            mbd.nodes[current.startIndex].position));
+                    }
                 }
                 // Compare only rows that both serialized topologies actually own. Different
                 // quad counts overlap at the junction; inventing rows and collapsing them to

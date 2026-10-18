@@ -9,6 +9,7 @@ public static class PrefabSpawner {
     public const string MeshChildName = PrefabLaneDebugBuilder.MeshChildName;
 
     public static Node3D? Spawn(MbdFile mbd, MbdFile.Prefab prefab, uint originIndex) {
+
         if (prefab.prefabNum >= Cache.GetPddCount()) {
             return null;
         }
@@ -52,7 +53,9 @@ public static class PrefabSpawner {
         var root = new Node3D {
             Name = $"prefab_{originIndex}_{prefab.prefabNum}",
             Position = FsVec.ToGodot(anchorNode.position),
-            Basis = WorldCoordinateFix.UnityPrefabRotationBasis(prefab.rotY, prefab.rotZ),
+            Basis = WorldCoordinateFix.UnityPrefabRotationBasis(
+                System.Environment.GetEnvironmentVariable("BUSDRIVER_PREFAB_NEG_ROT") == "1" ? -prefab.rotY : prefab.rotY,
+                prefab.rotZ),
         };
 
         var instance = template.Duplicate() as Node3D;
@@ -66,13 +69,19 @@ public static class PrefabSpawner {
         }
 
         root.AddChild(instance);
-        try {
-            PrefabMeshBuilder.Build(instance, pdd, prefab.lookNum);
-        } catch (Exception e) {
-            CoreLog.Warn($"Prefab {originIndex} PDD road mesh failed: {e.Message}");
+        // PDD 程序化路面是移植期的占位几何：原版路口路面由 Prefab PMD 自带。
+        // 默认关闭，避免它覆盖真实道路/标线；需要调试时设 BUSDRIVER_PDD_ROADS=1。
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_PDD_ROADS") == "1") {
+            try {
+                PrefabMeshBuilder.Build(instance, pdd, prefab.lookNum);
+            } catch (Exception e) {
+                CoreLog.Warn($"Prefab {originIndex} PDD road mesh failed: {e.Message}");
+            }
         }
 
-        PrefabTerrainMeshBuilder.Build(instance, mbd, prefab, pdd);
+        PrefabTerrainMeshBuilder.Build(instance, mbd, prefab, pdd, root.Transform);
         return root;
     }
 }
+
+

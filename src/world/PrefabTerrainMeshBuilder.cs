@@ -14,25 +14,33 @@ namespace BusDriver.World;
 public static class PrefabTerrainMeshBuilder {
     public const string TerrainRootName = "terrain";
 
-    public static void Build(Node3D meshParent, MbdFile mbd, MbdFile.Prefab prefab, PddFile pdd) {
+    public static void Build(Node3D meshParent, MbdFile mbd, MbdFile.Prefab prefab, PddFile pdd, Transform3D rootTransform) {
         var existing = meshParent.GetNodeOrNull(TerrainRootName);
         existing?.QueueFree();
 
-        var surfaces = new Dictionary<byte, MeshAccumulator>();
-        for (int pddNodeIndex = 0; pddNodeIndex < pdd.node.Length; pddNodeIndex++) {
-            int prefabSlot = JunctionTerrainAligner.MapPddNodeToPrefabSlot(prefab, pddNodeIndex);
-            if (prefabSlot < 0 || prefabSlot >= prefab.terrain.Length) {
+        int count = Math.Min(prefab.indexs.Length, prefab.terrain.Length);
+        if (count <= 0 || pdd.node.Length < 2) {
+            return;
+        }
+
+        // 原版：Prefab 地形条带按“循环序号 k=0..count-1”组织，沿边方向 = indexs[k] → indexs[k-1]；
+        // **PDD 节点 / terrain 记录 = (prefab.nodeIndex + k) mod nodeCount**（不是 k！）。
+        // nodeIndex≠0 的 Prefab 若按 k 取 terrain 会把地形剖面挂到错误的边上（Node #0 缺失）。
+        var toWorld = rootTransform * meshParent.Transform;
+
+        var surfaces = new Dictionary<ushort, MeshAccumulator>();
+        for (int slot = 0; slot < count; slot++) {
+            int pddNodeIndex = PositiveModulo(prefab.nodeIndex + slot, pdd.node.Length);
+            if (pddNodeIndex >= prefab.terrain.Length) {
                 continue;
             }
 
-            var terrain = prefab.terrain[prefabSlot];
+            var terrain = prefab.terrain[pddNodeIndex];
             var edgePoints = pdd.GetNodeTerrainPoints(pddNodeIndex);
             if (edgePoints.Length < 2) {
                 continue;
             }
 
-            var junctionBlend = JunctionTerrainAligner.ResolveEndpointBlend(
-                mbd, prefab, pdd, pddNodeIndex, edgePoints);
             int rowCount = TerrainStripMeshBuilder.ResolvePrefabRowCount(terrain);
             if (rowCount == 0) {
                 continue;
@@ -48,18 +56,28 @@ public static class PrefabTerrainMeshBuilder {
                 surfaces[terrain.terrMatNum] = acc;
             }
 
-            var nodeDir = FsVec.ToGodot(pdd.node[pddNodeIndex].dir);
             var profile = TerrainDefLoader.GetProfile(terrain.terrType);
+            if (!TryResolveRowDirections(
+                    mbd, prefab, edge, toWorld, slot, count,
+                    out var dirA, out var dirB)) {
+                continue;
+            }
+
+            ResolveEdgeNoiseLevels(mbd, prefab, edge, toWorld, slot, count,
+                out var noiseFirst, out var noiseRest);
 
             AppendTerrainStrip(
                 acc,
                 edge,
-                nodeDir,
+                dirA,
+                dirB,
                 rowCount,
                 terrain.terCoef,
                 terrain.terrQuad,
                 profile,
-                junctionBlend);
+                toWorld,
+                noiseFirst,
+                noiseRest);
         }
 
         if (surfaces.Count == 0) {
@@ -78,6 +96,81 @@ public static class PrefabTerrainMeshBuilder {
         }
     }
 
+
+    static int PositiveModulo(int value, int modulus) {
+        int result = value % modulus;
+        return result < 0 ? result + modulus : result;
+    }
+
+    /// <summary>
+    /// 原版行方向不是逐点折线法线，而是两端节点方向的四元数 slerp：
+    /// dA = normalize_xz(world(首 PDD 点) − node[indexs[k]]),
+    /// dB = normalize_xz(world(末 PDD 点) − node[indexs[k−1]]).
+    /// 这里先在世界空间求出 dA/dB，再转回 meshParent 局部空间。
+    /// </summary>
+    static bool TryResolveRowDirections(
+        MbdFile mbd,
+        MbdFile.Prefab prefab,
+        IReadOnlyList<Vector3> edge,
+        Transform3D toWorld,
+        int slot,
+        int count,
+        out Vector3 dirA,
+        out Vector3 dirB) {
+        dirA = Vector3.Zero;
+        dirB = Vector3.Zero;
+
+        int nodeAIndex = (int)prefab.indexs[slot];
+        int nodeBIndex = (int)prefab.indexs[(slot - 1 + count) % count];
+        if (nodeAIndex >= mbd.nodes.Length || nodeBIndex >= mbd.nodes.Length) {
+            return false;
+        }
+
+        var nodeA = FsVec.ToGodot(mbd.nodes[nodeAIndex].position);
+        var nodeB = FsVec.ToGodot(mbd.nodes[nodeBIndex].position);
+
+        var firstWorld = toWorld * edge[0];
+        var lastWorld = toWorld * edge[edge.Count - 1];
+
+        var aWorld = FlattenXz(firstWorld - nodeA);
+        var bWorld = FlattenXz(lastWorld - nodeB);
+        if (aWorld.LengthSquared() < 1e-8f || bWorld.LengthSquared() < 1e-8f) {
+            return false;
+        }
+
+        var invBasis = toWorld.Basis.Inverse();
+        dirA = FlattenXz(invBasis * aWorld).Normalized();
+        dirB = FlattenXz(invBasis * bWorld).Normalized();
+        return dirA.LengthSquared() > 0.5f && dirB.LengthSquared() > 0.5f;
+    }
+
+    static Vector3 FlattenXz(Vector3 v) => new(v.X, 0f, v.Z);
+
+    static Vector3 SlerpDirection(Vector3 a, Vector3 b, float t) {
+        a = FlattenXz(a).Normalized();
+        b = FlattenXz(b).Normalized();
+        float dot = Mathf.Clamp(a.Dot(b), -1f, 1f);
+        if (dot > 0.9995f) {
+            return FlattenXz(a.Lerp(b, t)).Normalized();
+        }
+
+        if (dot < -0.9995f) {
+            // 相反方向：原版四元数 slerp 的路径等价于绕竖直轴旋转 π。
+            var axis = Vector3.Up.Cross(a);
+            if (axis.LengthSquared() < 1e-8f) {
+                axis = Vector3.Right;
+            }
+
+            axis = axis.Normalized();
+            float angle = Mathf.Pi * t;
+            return (a * Mathf.Cos(angle) + axis * Mathf.Sin(angle)).Normalized();
+        }
+
+        float theta = Mathf.Acos(dot);
+        float sinTheta = Mathf.Sin(theta);
+        return ((a * Mathf.Sin((1f - t) * theta) + b * Mathf.Sin(t * theta)) / sinTheta).Normalized();
+    }
+
     static List<Vector3> ToGodotEdge(ReadOnlySpan<PddFile.TerrainPoint> edgePoints) {
         var samples = new List<Vector3>(edgePoints.Length);
         for (int i = 0; i < edgePoints.Length; i++) {
@@ -90,29 +183,36 @@ public static class PrefabTerrainMeshBuilder {
     static void AppendTerrainStrip(
         MeshAccumulator meshTer,
         IReadOnlyList<Vector3> edge,
-        Vector3 nodeDir,
+        Vector3 dirA,
+        Vector3 dirB,
         int rowCount,
         float terCoef,
         int currentTerrQuad,
         TerrainProfile profile,
-        JunctionTerrainAligner.EndpointBlend junctionBlend) {
-        var nodeRight = ComputeRight(nodeDir);
-        Vector3 rightOld = ComputeOutward(edge[1] - edge[0], nodeRight);
+        Transform3D toWorld,
+        TerrainNoiseLevel noiseFirst,
+        TerrainNoiseLevel noiseRest) {
         int baseVertex = meshTer.VertexCount;
+        int last = edge.Count - 1;
 
         for (int i = 0; i < edge.Count; i++) {
-            var edgePos = edge[i];
-            var fwd = ComputeForward(edge, i);
-            var right = ComputeOutward(fwd, nodeRight);
-            if (right.LengthSquared() < 1e-6f) {
-                right = rightOld;
+            float t = last > 0 ? i / (float)last : 0f;
+            var dir = i == 0 ? dirA : i == last ? dirB : SlerpDirection(dirA, dirB, t);
+            if (dir.LengthSquared() < 1e-8f) {
+                dir = i == 0 ? dirB : dirA;
             }
 
-            var rows = SamplePrefabRows(
-                profile, terCoef, currentTerrQuad, rowCount, i, edge.Count - 1, junctionBlend);
-            TerrainStripMeshBuilder.AppendCrossSection(meshTer, edgePos, right, lateralPositive: true, rows);
+            var worldAnchor = toWorld * edge[i];
+            var worldDir = FlattenXz(toWorld.Basis * dir);
+            var noiseFrame = new TerrainCrossSectionFrame {
+                Anchor = new Vec3(worldAnchor.X, 0f, worldAnchor.Z),
+                LateralDir = new Vec3(worldDir.X, 0f, worldDir.Z),
+                LateralSign = 1f,
+            };
 
-            rightOld = right;
+            var level = i == 0 ? noiseFirst : noiseRest;
+            var rows = SamplePrefabRows(profile, terCoef, currentTerrQuad, rowCount, level, noiseFrame);
+            TerrainStripMeshBuilder.AppendCrossSection(meshTer, edge[i], dir, lateralPositive: true, rows);
         }
 
         for (int index = 1; index < edge.Count; index++) {
@@ -120,143 +220,88 @@ public static class PrefabTerrainMeshBuilder {
         }
     }
 
+    /// <summary>
+    /// 原版 Prefab 地形噪声倍率来自该 PDD 边两端节点相邻道路的该侧 flags：
+    /// 首行（r=0）用 node[indexs[k]]、其余行用 node[indexs[k-1]]；无相邻道路则 0。
+    /// 侧别由「道路行进方向右侧向量」与「指向 Prefab 边中点」的点积决定。
+    /// </summary>
+    static void ResolveEdgeNoiseLevels(
+        MbdFile mbd,
+        MbdFile.Prefab prefab,
+        IReadOnlyList<Vector3> edge,
+        Transform3D toWorld,
+        int slot,
+        int count,
+        out TerrainNoiseLevel first,
+        out TerrainNoiseLevel rest) {
+        first = TerrainNoiseLevel.Percent0;
+        rest = TerrainNoiseLevel.Percent0;
+        int nodeAIndex = (int)prefab.indexs[slot];
+        int nodeBIndex = (int)prefab.indexs[(slot - 1 + count) % count];
+        var edgeMid = toWorld * edge[edge.Count / 2];
+        first = ResolveNodeNoiseLevel(mbd, nodeAIndex, edgeMid);
+        rest = ResolveNodeNoiseLevel(mbd, nodeBIndex, edgeMid);
+    }
+
+    static TerrainNoiseLevel ResolveNodeNoiseLevel(MbdFile mbd, int nodeIndex, Vector3 edgeMidWorld) {
+        if (nodeIndex < 0 || nodeIndex >= mbd.nodes.Length) {
+            return TerrainNoiseLevel.Percent0;
+        }
+
+        var node = mbd.nodes[nodeIndex];
+        foreach (uint candidate in new[] { node.thisOrigin, node.backOrigin }) {
+            if (candidate >= mbd.originCount || mbd.origins[candidate] is not MbdFile.Road road) {
+                continue;
+            }
+
+            if (road.startIndex != nodeIndex && road.endIndex != nodeIndex) {
+                continue;
+            }
+
+            if (road.startIndex >= mbd.nodes.Length || road.endIndex >= mbd.nodes.Length) {
+                continue;
+            }
+
+            var a = FsVec.ToGodot(mbd.nodes[road.startIndex].position);
+            var b = FsVec.ToGodot(mbd.nodes[road.endIndex].position);
+            var travel = FlattenXz(b - a);
+            if (travel.LengthSquared() < 1e-8f) {
+                continue;
+            }
+
+            travel = travel.Normalized();
+            var right = new Vector3(-travel.Z, 0f, travel.X);
+            var nodePos = FsVec.ToGodot(node.position);
+            var towardPrefab = FlattenXz(edgeMidWorld - nodePos);
+            bool isLeft = towardPrefab.Dot(right) < 0f;
+            return TerrainNoiseSampler.Resolve(road.flag, isLeft);
+        }
+
+        return TerrainNoiseLevel.Percent0;
+    }
+
+    /// <summary>
+    /// Prefab 地形条带只使用该 PDD 节点自己的 terrType/terCoef/terrQuad，
+    /// 不与相邻道路剖面混合（原版行为；道路一侧由道路前向/后向过渡负责）。
+    /// </summary>
     static TerrainCrossSectionRow[] SamplePrefabRows(
         TerrainProfile profile,
         float terCoef,
         int currentTerrQuad,
         int rowCount,
-        int columnIndex,
-        int totalColumns,
-        JunctionTerrainAligner.EndpointBlend junctionBlend) {
-        bool hasStart = junctionBlend.StartProfile != null;
-        bool hasEnd = junctionBlend.EndProfile != null;
-        int maxZone = hasStart && hasEnd ? totalColumns / 2 : totalColumns;
-        int startColumns = TerrainTransitionResolver.ClampTransitionColumns(
-            junctionBlend.StartTransitionColumns, maxZone);
-        int endColumns = TerrainTransitionResolver.ClampTransitionColumns(
-            junctionBlend.EndTransitionColumns, maxZone);
-
-        TerrainProfile? blendProfile = null;
-        float blendCoef = terCoef;
-        float blendHeightOffset = 0f;
-        int blendTerrQuad = 0;
-        float towardCurrent = 1f;
-
-        // Endpoints must match their roads even when the PDD edge has too few columns
-        // to fit a normal transition zone.
-        if (hasStart && columnIndex == 0) {
-            blendProfile = junctionBlend.StartProfile;
-            blendCoef = junctionBlend.StartCoef;
-            blendHeightOffset = junctionBlend.StartHeightOffset;
-            blendTerrQuad = junctionBlend.StartTerrQuad;
-            towardCurrent = 0f;
-        } else if (hasEnd && columnIndex == totalColumns) {
-            blendProfile = junctionBlend.EndProfile;
-            blendCoef = junctionBlend.EndCoef;
-            blendHeightOffset = junctionBlend.EndHeightOffset;
-            blendTerrQuad = junctionBlend.EndTerrQuad;
-            towardCurrent = 0f;
-        } else if (hasStart && columnIndex <= startColumns) {
-            blendProfile = junctionBlend.StartProfile;
-            blendCoef = junctionBlend.StartCoef;
-            blendHeightOffset = junctionBlend.StartHeightOffset;
-            blendTerrQuad = junctionBlend.StartTerrQuad;
-            towardCurrent = TerrainTransitionResolver.GetEndBlendFactor(columnIndex, startColumns);
-        } else if (hasEnd && totalColumns - columnIndex <= endColumns) {
-            int remaining = totalColumns - columnIndex;
-            blendProfile = junctionBlend.EndProfile;
-            blendCoef = junctionBlend.EndCoef;
-            blendHeightOffset = junctionBlend.EndHeightOffset;
-            blendTerrQuad = junctionBlend.EndTerrQuad;
-            towardCurrent = endColumns > 0 ? remaining / (float)endColumns : 0f;
-        }
-
-        var rows = TerrainStripSampler.SampleCrossSection(
+        TerrainNoiseLevel noise,
+        TerrainCrossSectionFrame noiseFrame) {
+        return TerrainStripSampler.SampleCrossSection(
             profile,
             terCoef,
             rowCount,
             sideHeightOffsetMeters: 0f,
-            TerrainNoiseLevel.Percent0,
-            TerrainCrossSectionFrame.None,
-            blendProfile,
-            blendCoef,
-            towardCurrent,
-            blendHeightOffset,
-            blendTerrQuad,
-            currentTerrQuad);
-
-        // A connected road with no terrain rows terminates at the PDD boundary.
-        // Collapse the prefab rows only for that explicit zero-row endpoint and
-        // unfold them through its transition zone. Non-zero row-count differences
-        // keep the prefab's own topology and are allowed to overlap.
-        bool collapseFromStart = hasStart && junctionBlend.StartTerrQuad == 0
-            && columnIndex <= startColumns;
-        bool collapseFromEnd = hasEnd && junctionBlend.EndTerrQuad == 0
-            && totalColumns - columnIndex <= endColumns;
-        float topologyWeight = 1f;
-        if (collapseFromStart) {
-            topologyWeight = Math.Min(topologyWeight, towardCurrent);
-        }
-        if (collapseFromEnd) {
-            int remaining = totalColumns - columnIndex;
-            float fromEnd = endColumns > 0 ? remaining / (float)endColumns : 0f;
-            topologyWeight = Math.Min(topologyWeight, fromEnd);
-        }
-
-        if (topologyWeight < 1f) {
-            for (int row = 0; row < rows.Length; row++) {
-                rows[row] = new TerrainCrossSectionRow {
-                    LateralDistance = rows[row].LateralDistance * topologyWeight,
-                    HeightY = rows[row].HeightY * topologyWeight,
-                };
-            }
-        }
-
-        return rows;
+            noise,
+            noiseFrame,
+            currentTerrQuad: currentTerrQuad);
     }
 
-    static Vector3 ComputeForward(IReadOnlyList<Vector3> edge, int index) {
-        if (edge.Count < 2) {
-            return Vector3.Forward;
-        }
-
-        if (index == 0) {
-            return edge[1] - edge[0];
-        }
-
-        if (index == edge.Count - 1) {
-            return edge[index] - edge[index - 1];
-        }
-
-        return edge[index + 1] - edge[index - 1];
-    }
-
-    static Vector3 ComputeOutward(Vector3 forward, Vector3 nodeRight) {
-        if (forward.LengthSquared() < 1e-8f) {
-            return nodeRight;
-        }
-
-        var flat = new Vector3(forward.X, 0f, forward.Z);
-        if (flat.LengthSquared() < 1e-8f) {
-            return nodeRight;
-        }
-
-        flat = flat.Normalized();
-        var right = new Vector3(-flat.Z, 0f, flat.X);
-        return right.Dot(nodeRight) >= 0f ? right : -right;
-    }
-
-    static Vector3 ComputeRight(Vector3 dir) {
-        var flat = new Vector3(dir.X, 0f, dir.Z);
-        if (flat.LengthSquared() < 1e-8f) {
-            return Vector3.Right;
-        }
-
-        flat = flat.Normalized();
-        return new Vector3(-flat.Z, 0f, flat.X);
-    }
-
-    static void AddTerrainSurface(Node3D root, MeshAccumulator acc, byte matNum) {
+    static void AddTerrainSurface(Node3D root, MeshAccumulator acc, ushort matNum) {
         var mesh = acc.BuildArrayMesh();
         var body = new StaticBody3D {
             Name = $"terrain_{matNum}",

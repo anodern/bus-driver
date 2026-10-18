@@ -7,11 +7,13 @@
 ```powershell
 dotnet run --project tools/BusDriver.Smoke
 dotnet run --project tools/BusDriver.Smoke -- --terrain-tests
+dotnet run --project tools/BusDriver.Smoke -- --terrain-audit
 ```
 
-- `TerrainRowLayoutTests` / `TerrainTransitionTests`：行宽、Prefab 节点轮转映射、短路段过渡与完整截面插值
+- `TerrainRowLayoutTests` / `TerrainTransitionTests`：行宽、Prefab 节点轮转映射、短路段过渡、后向过渡（高度 smoothstep + 横向线性）、前向 Prefab 过渡与完整截面插值
 - `MbdTerrainResearch`：`bus1.mbd` 道路标志分布
-- `TerrainBoundaryValidator`：逐行检查相邻道路共有剖面行的连续性（当前 `bus1.mbd` 为 693 组），同时报告但不强拉道路宽度/人行道/terrain-only 造成的基点差异；不同 `terrQuad` 的额外行保持各段自身拓扑
+- `TerrainLoadingAuditProbe`（`--terrain-audit`）：`tangent` 与曲线长度一致性、段数公式（含 terrain-only 的 4/12/16 m）、terrain-only 数据分布、Prefab 邻居数量与剖面跳变
+- `TerrainBoundaryValidator`：逐行检查相邻道路（含 Prefab 邻居）共有剖面行的连续性（当前 `bus1.mbd` 为 856 组），同时报告但不强拉道路宽度/人行道/terrain-only 造成的基点差异；不同 `terrQuad` 的额外行保持各段自身拓扑
 - `JunctionHeightValidator`：统计路口原始剖面差异；生成器会在 PDD 边界两端对齐，不作为失败数
 
 ## 编辑器场景
@@ -33,7 +35,7 @@ $env:BUS_DRIVER_DEBUG_CAPTURE='D:\temp\terrain.png'
 
 | 编号 | 实现关联 |
 |------|----------|
-| M1-10 | 相邻段剖面连续；道路—道路保留原始基点覆盖关系，Prefab 端点才通过显式连接行对齐 PDD 边界 |
+| M1-10 | 相邻段剖面连续（列 0 = 后向邻段剖面）；道路—道路保留原始基点覆盖关系；Prefab 端点由道路侧前向剖面过渡对齐，不移动基点 |
 | M1-11 | `TerrainRowLayout` + `TerrainTransitionResolver` |
 | M1-20 | `PrefabMeshBuilder` PDD 程序化路面 |
 | M1-21 | PDD→MBD 轮转节点映射 + 顺时针边拓扑 + Prefab 自有行数 + 路口条带首尾端点道路 profile 对齐（含 `terrQuad=0` 收拢） |

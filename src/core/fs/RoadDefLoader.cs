@@ -18,11 +18,11 @@ public sealed class RoadLookData {
     public string name = "";
 
     public bool HasLineMarkings() {
+        // 原版标线函数只读取 centerLine / whiteStyle / useWhiteHalf（第 8 字段）；
+        // 不使用 laneCountLeft/Right（我方旧规则据其生成虚线，已废弃）。
         return centerLine > 0
             || whiteStyle > 0
-            || doubleWLine
-            || laneCountLeft > 1
-            || laneCountRight > 1;
+            || useWhiteHalf;
     }
 }
 

@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using BusDriver.Core.fs;
 
@@ -12,206 +11,124 @@ public enum RoadLineKind {
     CenterDouble,
 }
 
+/// <summary>
+/// One road marking quad strip: lateral center offset from the road centerline,
+/// half width in metres, and the lines.dds U window used across the strip.
+/// </summary>
 public readonly struct RoadLineStrip {
     public readonly float LateralOffset;
+    public readonly float HalfWidth;
+    public readonly float U0;
+    public readonly float U1;
+    public readonly bool IsCenter;
     public readonly RoadLineKind Kind;
 
-    public RoadLineStrip(float lateralOffset, RoadLineKind kind) {
+    public RoadLineStrip(
+        float lateralOffset,
+        float halfWidth,
+        float u0,
+        float u1,
+        bool isCenter,
+        RoadLineKind kind) {
         LateralOffset = lateralOffset;
+        HalfWidth = halfWidth;
+        U0 = u0;
+        U1 = u1;
+        IsCenter = isCenter;
         Kind = kind;
     }
 }
 
 /// <summary>
-/// Builds thin (10 cm) road marking strips at def-driven lateral positions.
-/// lines.dds is 128×256 with 8 horizontal atlas columns (U band width = 0.125).
+/// Builds road marking strips from road_look flags using the original rules:
+/// positions are hard-coded lane-line indices (4.5/9/13.5 m) around the interpolated
+/// roadOffset, not laneCount fields. lines.dds is 128×256 with three usable bands:
+/// A = solid white, B = long white dash, C = yellow.
 /// </summary>
 public static class RoadLineUvMapper {
-    /// <summary>Half-width of each marking strip in meters (total width = 10 cm).</summary>
-    public const float StripHalfWidth = 0.05f;
+    // lines.dds UV windows measured from the original exe constants / texture alpha.
+    const float UWhiteSolid0 = 0.0f;
+    const float UWhiteSolid1 = 0.265625f;
+    const float UWhiteDash0 = 0.328125f;
+    const float UWhiteDash1 = 0.578125f;
+    const float UYellow0 = 0.7421875f;
+    const float UYellow1 = 1.0f;
 
-    /// <summary>V tiling along road (half of road surface 0.25 → dash length ×2).</summary>
-    public const float LineVCoordFactor = 0.125f;
+    /// <summary>0.16 m quad for side/dashed lines (visible width ≈10–12 cm through the atlas).</summary>
+    const float SideHalfWidth = 0.08f;
 
-    // Column centers for lines.dds (128 px wide, 8 columns).
-    const float UCol1 = 0.1875f;   // solid white
-    const float UCol2 = 0.3125f;   // white dash style 0
-    const float UCol3 = 0.4375f;   // white dash style 1
-    const float UCol4 = 0.5625f;   // white dash style 2
-    const float UCol5 = 0.6875f;   // yellow single
-    const float UCol6 = 0.8125f;   // yellow double / solid yellow edge
+    /// <summary>0.20 m yellow center band.</summary>
+    const float CenterHalfWidth = 0.10f;
 
-    const float UBandStep = 0.125f;
+    /// <summary>Original side-line V rate: 0.1 per metre (10 m period, 5 m dash / 5 m gap).</summary>
+    public const float SideVPerMeter = 0.10f;
+
+    /// <summary>Original center-line V rate: 0.2 per metre (5 m period).</summary>
+    public const float CenterVPerMeter = 0.20f;
+
+    // Hard-coded lane-line indices from the original marking builder (lane width 4.5 m).
+    const float Lane1 = 4.5f;
+    const float Lane2 = 9.0f;
+    const float Lane3 = 13.5f;
+
+    // centerLine==1 yellow band sits 4..24 cm outside the interpolated roadOffset.
+    const float CenterBandInset = 0.04f;
+    const float CenterBandWidth = 0.20f;
+    const float CenterBandCenter = CenterBandInset + CenterBandWidth * 0.5f;
 
     public static bool ShouldGenerateLines(RoadLookData look) => look.HasLineMarkings();
 
     public static IReadOnlyList<RoadLineStrip> CollectStrips(RoadLookData look) {
-        if (look.oneWay) {
-            return CollectOneWayStrips(look);
-        }
-        return CollectTwoWayStrips(look);
-    }
-
-    static IReadOnlyList<RoadLineStrip> CollectTwoWayStrips(RoadLookData look) {
         var strips = new List<RoadLineStrip>();
 
-        CollectSideStrips(strips, look, isLeft: true);
-        CollectCenterStrips(strips, look);
-        CollectSideStrips(strips, look, isLeft: false);
-
-        return strips;
-    }
-
-    /// <summary>
-    /// Per-side lane markings. Controlled by <see cref="RoadLookData.whiteStyle"/>:
-    /// 2=city (dashed incl. before empty shoulder), 1=hw (solid outer edge), 0=dashes only.
-    /// </summary>
-    static void CollectSideStrips(List<RoadLineStrip> strips, RoadLookData look, bool isLeft) {
-        int laneCount = isLeft ? look.laneCountLeft : look.laneCountRight;
-        if (laneCount <= 0) {
-            return;
+        // A. center markings
+        if (look.centerLine == 1) {
+            AddPair(strips, look, look.roadOffset + CenterBandCenter, CenterHalfWidth,
+                UYellow0, UYellow1, isCenter: true, RoadLineKind.CenterDouble);
+        } else if (look.centerLine == 2) {
+            AddPair(strips, look, look.roadOffset, SideHalfWidth,
+                UWhiteDash0, UWhiteDash1, isCenter: true, RoadLineKind.CenterSingle);
         }
 
-        float sign = isLeft ? -1f : 1f;
-        float inner = look.roadOffset;
-
-        if (look.whiteStyle >= 2) {
-            AppendCityShoulderMarks(strips, inner, look.roadSize, laneCount, signed: true, sign);
-        } else if (look.whiteStyle == 1) {
-            AppendHwShoulderMarks(strips, inner, look.roadSize, laneCount, signed: true, sign);
-        } else {
-            AppendLaneDashesOnly(strips, inner, look.roadSize, laneCount, signed: true, sign);
-        }
-    }
-
-    static void CollectCenterStrips(List<RoadLineStrip> strips, RoadLookData look) {
-        if (look.roadOffset > 0.1f && look.centerLine > 0) {
-            var centerKind = look.doubleWLine ? RoadLineKind.CenterDouble : RoadLineKind.CenterSingle;
-            strips.Add(new RoadLineStrip(-look.roadOffset, centerKind));
-            strips.Add(new RoadLineStrip(+look.roadOffset, centerKind));
-        } else if (look.centerLine > 0 && look.roadOffset <= 0.1f) {
-            strips.Add(new RoadLineStrip(0f, look.doubleWLine ? RoadLineKind.CenterDouble : RoadLineKind.CenterSingle));
-        }
-    }
-
-    /// <summary>
-    /// One-way: city shoulder layout (dashed before empty lane), no yellow lines.
-    /// Uses city layout when whiteStyle>=2, otherwise same city rules for all one-way roads.
-    /// </summary>
-    static IReadOnlyList<RoadLineStrip> CollectOneWayStrips(RoadLookData look) {
-        var strips = new List<RoadLineStrip>();
-        int lanes = look.laneCountLeft;
-        float outer = look.roadSize;
-
-        float rangeMin;
-        float rangeMax;
-        if (look.laneCountRight == 0 && lanes > 0) {
-            rangeMin = -outer;
-            rangeMax = 0f;
-        } else if (lanes == 0 && look.laneCountRight > 0) {
-            lanes = look.laneCountRight;
-            rangeMin = 0f;
-            rangeMax = outer;
-        } else {
-            lanes = Math.Max(lanes, 1);
-            rangeMin = -outer;
-            rangeMax = outer;
+        // B. side main line
+        if (look.whiteStyle > 0) {
+            float off = look.doubleWLine ? Lane3 : (look.useWhiteHalf ? Lane2 : Lane1);
+            bool solid = look.whiteStyle == 1;
+            AddPair(strips, look, look.roadOffset + off, SideHalfWidth,
+                solid ? UWhiteSolid0 : UWhiteDash0,
+                solid ? UWhiteSolid1 : UWhiteDash1,
+                isCenter: false,
+                solid ? RoadLineKind.EdgeWhite : RoadLineKind.LaneDash);
         }
 
-        float span = rangeMax - rangeMin;
-        if (look.whiteStyle == 1) {
-            AppendHwShoulderMarks(strips, rangeMin, span, lanes, signed: false, sign: 1f);
-        } else {
-            AppendCityShoulderMarks(strips, rangeMin, span, lanes, signed: false, sign: 1f);
+        // C. extra white lane dashes enabled by the 8th road_look field
+        if (look.useWhiteHalf) {
+            if (look.doubleWLine) {
+                AddLaneDashPair(strips, look, look.roadOffset + Lane2);
+                AddLaneDashPair(strips, look, look.roadOffset + Lane1);
+            } else {
+                AddLaneDashPair(strips, look, look.roadOffset + Lane1);
+            }
         }
 
         return strips;
     }
 
-    /// <summary>City (whiteStyle>=2): dashed at every boundary incl. driving|empty; no outer edge line.</summary>
-    static void AppendCityShoulderMarks(
+    static void AddLaneDashPair(List<RoadLineStrip> strips, RoadLookData look, float offset) {
+        AddPair(strips, look, offset, SideHalfWidth,
+            UWhiteDash0, UWhiteDash1, isCenter: false, RoadLineKind.LaneDash);
+    }
+
+    static void AddPair(
         List<RoadLineStrip> strips,
-        float origin,
-        float span,
-        int laneCount,
-        bool signed,
-        float sign) {
-        if (laneCount <= 0 || span < 1e-4f) {
-            return;
-        }
-
-        int slots = laneCount + 1;
-        float laneWidth = span / slots;
-        for (int i = 1; i <= laneCount; i++) {
-            float offset = origin + i * laneWidth;
-            strips.Add(new RoadLineStrip(signed ? sign * Math.Abs(offset) : offset, RoadLineKind.LaneDash));
-        }
-    }
-
-    /// <summary>Highway (whiteStyle==1): dashed between lanes; solid white at outer edge.</summary>
-    static void AppendHwShoulderMarks(
-        List<RoadLineStrip> strips,
-        float origin,
-        float span,
-        int laneCount,
-        bool signed,
-        float sign) {
-        if (laneCount <= 0 || span < 1e-4f) {
-            return;
-        }
-
-        float laneWidth = span / laneCount;
-        for (int i = 1; i < laneCount; i++) {
-            float offset = origin + i * laneWidth;
-            strips.Add(new RoadLineStrip(signed ? sign * Math.Abs(offset) : offset, RoadLineKind.LaneDash));
-        }
-
-        float outer = origin + span;
-        strips.Add(new RoadLineStrip(signed ? sign * Math.Abs(outer) : outer, RoadLineKind.EdgeWhite));
-    }
-
-    /// <summary>whiteStyle==0: dashed between driving lanes only.</summary>
-    static void AppendLaneDashesOnly(
-        List<RoadLineStrip> strips,
-        float origin,
-        float span,
-        int laneCount,
-        bool signed,
-        float sign) {
-        if (laneCount <= 1 || span < 1e-4f) {
-            return;
-        }
-
-        float laneWidth = span / laneCount;
-        for (int i = 1; i < laneCount; i++) {
-            float offset = origin + i * laneWidth;
-            strips.Add(new RoadLineStrip(signed ? sign * Math.Abs(offset) : offset, RoadLineKind.LaneDash));
-        }
-    }
-
-    public static float GetAtlasU(RoadLineKind kind, RoadLookData look) {
-        return kind switch {
-            RoadLineKind.EdgeWhite => UCol1,
-            // UCol5 is empty in lines.dds; yellow markings use UCol6.
-            RoadLineKind.EdgeYellow => UCol6,
-            RoadLineKind.LaneDash => GetWhiteDashU(look),
-            RoadLineKind.CenterSingle => UCol5,
-            RoadLineKind.CenterDouble => UCol6,
-            _ => UCol2,
-        };
-    }
-
-    static float GetWhiteDashU(RoadLookData look) {
-        // When whiteStyle is 0 (common on one-way), fall back to centerLine for dash variant.
-        int style = look.whiteStyle > 0 ? look.whiteStyle : look.centerLine;
-        float u = style switch {
-            1 => UCol3,
-            2 => UCol4,
-            _ => UCol2,
-        };
-        if (look.useWhiteHalf && style > 0) {
-            u -= UBandStep;
-        }
-        return u;
+        RoadLookData look,
+        float rightOffset,
+        float halfWidth,
+        float u0,
+        float u1,
+        bool isCenter,
+        RoadLineKind kind) {
+        strips.Add(new RoadLineStrip(-rightOffset, halfWidth, u0, u1, isCenter, kind));
+        strips.Add(new RoadLineStrip(+rightOffset, halfWidth, u0, u1, isCenter, kind));
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
+using BusDriver.Core.terrain;
 using Godot;
 
 namespace BusDriver;
@@ -29,10 +30,13 @@ public static class RoadRailingChain {
         };
     }
 
+    /// <summary>
+    /// 原版纵向采样段数：<c>N = ceil(曲线长度 / 段长)</c>，曲线长度即 MBD 道路记录里的 tangent；
+    /// 段长 5 m（HalfRoadStep）或 15 m；曲线长度低于半个段长时 N = 0（不生成网格）。
+    /// 网格列号为 0..N（共 N+1 列）。
+    /// </summary>
     public static uint ComputeSegmentNum(MbdFile.Road road) {
-        return GameFlags.GetFlag(road.flag, (uint)MbdFile.Road.Flag.HalfRoadStep)
-            ? (uint)Math.Max((int)(road.tangent / 5f), 1)
-            : (uint)Math.Max((int)(road.tangent / 15f), 1);
+        return (uint)TerrainColumnLayout.ComputeSegmentCount(road);
     }
 
     public static List<(uint OriginIndex, MbdFile.Road Road)> ResolveChain(

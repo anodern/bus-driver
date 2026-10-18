@@ -19,4 +19,5 @@ public sealed class RoadOriginHandler : IOriginHandler {
             return null;
         }
     }
+
 }

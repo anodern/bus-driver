@@ -585,7 +585,7 @@ public class MbdFile {
     
     public class PrefabTerrain {
         public byte terrQuad;      // 横向四边形层数（编辑器 Quad Count）
-        public byte terrMatNum;    // terrain.def 材质索引（Terrain shader）
+        public ushort terrMatNum;  // terrain.def 材质索引（Terrain shader），原版按 u16 读取
         public ushort terrType;    // terrain.def 剖面索引（Terrain profile）
         public float terCoef;      // 剖面高度系数（Profile coef.）
         public ushort tree;        // 植被
@@ -602,7 +602,7 @@ public class MbdFile {
             terrQuad = br.ReadByte();
             terrType = br.ReadByte();
             _ = br.ReadUInt16(); // reserved; all known Bus Driver data stores zero
-            terrMatNum = (byte)br.ReadUInt16();
+            terrMatNum = br.ReadUInt16();
             terCoef = br.ReadSingle();
             tree = br.ReadUInt16();
         }
@@ -611,7 +611,7 @@ public class MbdFile {
             bw.Write(terrQuad);
             bw.Write((byte)terrType);
             bw.Write((ushort)0); // reserved
-            bw.Write((ushort)terrMatNum);
+            bw.Write(terrMatNum);
             bw.Write(terCoef);
             bw.Write(tree);
         }

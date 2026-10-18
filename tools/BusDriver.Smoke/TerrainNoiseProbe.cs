@@ -123,7 +123,10 @@ static class TerrainNoiseProbe {
         return failures;
     }
 
-    /// <summary>只有横断面 rowOneBased &gt; 2 的行才位移，且位移随世界坐标变化。</summary>
+    /// <summary>
+    /// 原版条件为「横断面顶点索引 &gt; 1」：索引 0 = 道路边缘锚点、索引 1 = 第一条显式地形行。
+    /// 因此只有第一条地形行（rowOneBased = 1）不加噪声，第 2 行起都随世界坐标位移。
+    /// </summary>
     static int AssertRowRule() {
         var profile = new TerrainProfile {
             height = [0f, 1f, 2f, 3f, 4f],
@@ -133,7 +136,7 @@ static class TerrainNoiseProbe {
         const float lateralStep = 5f;
         float anchorX = 0f;
         for (int x = 0; x < 4096; x++) {
-            if (MathF.Abs(TerrainNoiseSampler.SampleTable(x + 3f * lateralStep, 9f)) > 0.05f) {
+            if (MathF.Abs(TerrainNoiseSampler.SampleTable(x + 2f * lateralStep, 9f)) > 0.05f) {
                 anchorX = x;
                 break;
             }
@@ -149,12 +152,11 @@ static class TerrainNoiseProbe {
             profile, 1f, 5, 0f, TerrainNoiseLevel.Percent100, frame);
 
         int failures = 0;
-        // 前两行（路缘/人行道）位移恒为 0。
+        // 第一行地形（rowOneBased = 1）位移恒为 0。
         failures += AssertNear(1f, rows[0].HeightY, "row 1 displacement must be 0");
-        failures += AssertNear(2f, rows[1].HeightY, "row 2 displacement must be 0");
 
-        // 第 3 行起 = 剖面高度 + 按世界坐标查表的位移。
-        for (int j = 2; j < rows.Length; j++) {
+        // 第 2 行起 = 剖面高度 + 按世界坐标查表的位移。
+        for (int j = 1; j < rows.Length; j++) {
             int rowOneBased = j + 1;
             float lateral = TerrainTransitionBlend.SampleProfileRow(profile, 1f, rowOneBased, 0f).Lateral;
             float expected = TerrainTransitionBlend.SampleProfileRow(profile, 1f, rowOneBased, 0f).Height
@@ -163,9 +165,9 @@ static class TerrainNoiseProbe {
             failures += AssertNear(expected, rows[j].HeightY, $"row {rowOneBased} displacement");
         }
 
-        failures += Assert(MathF.Abs(rows[2].HeightY - 3f) > 0.01f, "row 3 must be perturbed");
+        failures += Assert(MathF.Abs(rows[1].HeightY - 2f) > 0.01f, "row 2 must be perturbed");
 
-        // 位移必须依赖世界坐标：换一个锚点后第 3 行位移应不同。
+        // 位移必须依赖世界坐标：换一个锚点后第 2 行位移应不同。
         var shiftedFrame = new TerrainCrossSectionFrame {
             Anchor = new Vec3(anchorX + 37f, 0f, 9f),
             LateralDir = new Vec3(1f, 0f, 0f),
@@ -174,8 +176,8 @@ static class TerrainNoiseProbe {
         var shifted = TerrainStripSampler.SampleCrossSection(
             profile, 1f, 5, 0f, TerrainNoiseLevel.Percent100, shiftedFrame);
         failures += Assert(
-            MathF.Abs(rows[2].HeightY - shifted[2].HeightY) > 0.001f,
-            "row 3 displacement must follow world coordinates");
+            MathF.Abs(rows[1].HeightY - shifted[1].HeightY) > 0.001f,
+            "row 2 displacement must follow world coordinates");
 
         return failures;
     }

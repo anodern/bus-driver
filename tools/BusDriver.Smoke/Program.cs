@@ -39,6 +39,10 @@ internal static class Program {
             return 0;
         }
 
+        if (args.Length > 0 && args[0] == "--origin-info") {
+            return OriginInfoProbe.Run(args);
+        }
+
         if (args.Length > 0 && args[0] == "--pma-probe") {
             return PmaProbe.Run();
         }
@@ -64,6 +68,16 @@ internal static class Program {
 
         if (args.Length > 0 && args[0] == "--mbd-tests") {
             return MissionPointLayoutTest.Run() == 0 ? 0 : 4;
+        }
+
+        if (args.Length > 0 && args[0] == "--terrain-audit") {
+            GamePaths.MountGameData();
+            if (!GamePaths.ValidateBase(out _)) {
+                return 1;
+            }
+
+            var auditMbd = new MbdFile("/map/bus1.mbd");
+            return TerrainLoadingAuditProbe.Run(auditMbd);
         }
 
         if (args.Length > 0 && args[0] == "--mover-info") {

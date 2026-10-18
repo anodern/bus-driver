@@ -6,7 +6,15 @@ namespace BusDriver.Core.fs;
 public sealed class ModelDefEntry {
     /// <summary>Index of this entry in <c>model.def</c> (the number MBD records reference).</summary>
     public uint ModelNum;
+
+    /// <summary>
+    /// The leading <c>use</c> column of <c>model.def</c>. Purely informational: it does not gate
+    /// spawning, because the shipped map places origins that reference entries marked <c>false</c>
+    /// (e.g. model 26, <c>/model/plaza/corner2_parking.pmd</c>, at origin 2438) and the original
+    /// engine still builds them.
+    /// </summary>
     public bool Enabled;
+
     public string PmdPath = "";
     public int DistanceType;
 }
@@ -66,7 +74,8 @@ public static class ModelDefLoader {
 
     /// <summary>
     /// Reverse lookup by PMD path. Used by the mover route, whose <c>mover.def</c> names a PMD that may
-    /// or may not also appear in <c>model.def</c>.
+    /// or may not also appear in <c>model.def</c>. The <c>use</c> column is ignored: an explicit PMD
+    /// reference always wins.
     /// </summary>
     public static ModelDefEntry? FindByPmd(string pmdPath) {
         if (string.IsNullOrWhiteSpace(pmdPath)) {
@@ -76,7 +85,7 @@ public static class ModelDefLoader {
         string normalized = GamePaths.NormalizeRelativePath(pmdPath);
         EnsureLoaded();
         foreach (ModelDefEntry entry in _models) {
-            if (entry.Enabled && string.Equals(
+            if (!string.IsNullOrWhiteSpace(entry.PmdPath) && string.Equals(
                     GamePaths.NormalizeRelativePath(entry.PmdPath), normalized, StringComparison.OrdinalIgnoreCase)) {
                 return entry;
             }
@@ -84,6 +93,11 @@ public static class ModelDefLoader {
         return null;
     }
 
+    /// <summary>
+    /// Entry used to build an explicitly placed model (MBD <c>Model</c> / <c>MissionModel</c> /
+    /// <c>AnimatedModel</c> origins). Only a missing path makes an entry unusable; see
+    /// <see cref="ModelDefEntry.Enabled"/> for why the <c>use</c> column is not consulted.
+    /// </summary>
     public static ModelDefEntry? GetModel(uint modelNum) {
         EnsureLoaded();
         if (modelNum >= _models.Length) {
@@ -91,7 +105,7 @@ public static class ModelDefLoader {
         }
 
         var entry = _models[modelNum];
-        if (!entry.Enabled || string.IsNullOrWhiteSpace(entry.PmdPath)) {
+        if (string.IsNullOrWhiteSpace(entry.PmdPath)) {
             return null;
         }
         return entry;
