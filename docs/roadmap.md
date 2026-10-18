@@ -66,6 +66,7 @@
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
 | 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
 | 道路物理碰撞 | `RoadCollisionBuilder` | 完整（road / terrain 层） |
+| 道路附属 sign（显式记录 + 路侧自动行 + 随机街具） | `SignPlacement`、`SignSpawner`、`SignOverlay`、`RoadSideSigns`、`RoadRandomSigns` | 可用（890 显式 + 2332 自动 + 66 随机街具；fall 为刚体；见 `sign-generation.md`） |
 | 地图 Model / Prefab 实例化 | `MbdModelSpawner`、`PrefabSpawner` | 完整 |
 | Building 沿边生成 | `BuildingSpawner`、`building.def` | 可用（见 `building-generation.md`） |
 | BusStop 触发区 | `BusStopZone`、`BusStopOriginHandler` | 可用 |
@@ -80,6 +81,7 @@
 | 项 | 现状 | 阻塞 |
 |----|------|------|
 | Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD | PDD 程序化路口网格未移植 |
+| 道路附属 sign 高级行为 | 模型/文本板/灯贴花/`.pmc` 碰撞/`fall` 刚体/`short` 剔除/随机街具已实现（`SignPhysicsTest` 无头回归） | 物理质量与低重心为近似值；随机街具 PRNG 序列与原版不同（同分布）；灯贴花投影盒精确系数未确认；见 `sign-generation.md` §9 |
 | Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
 | AnimatedModel | 静态 Model 回退（+ `PmaRig` 动画） | **`.pma` 格式已完全解出**（56 B 记录：局部旋转/位移/缩放；通道=PMG 骨骼索引）+ 每骨 Node3D rig 与轨道已实现；剩 PMG 顶点绑定未做，可见网格暂不随动画运动 |
 | Mover | 调试 `Path3D` 占位 | 运行时运动未实现；**语义已确认**：速度/端点延迟/切线/节点路径在 MBD Mover 记录，`mover.def` 只给模型/动画/声音 |
@@ -471,6 +473,7 @@ P3（发布形态）
 | [vfs.md](./vfs.md) | VFS 挂载与 `.scs` 支持 |
 | [world-pipeline.md](./world-pipeline.md) | 地图分块加载与 Origin Handler |
 | [building-generation.md](./building-generation.md) | Building 生成笔记 |
+| [sign-generation.md](./sign-generation.md) | 道路附属 sign（显式记录 / 文本板 / 路侧模型行 / 随机街具 / fall 物理）生成机制 |
 | [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
 | [../README.md](../README.md) | 项目安装与快速开始 |
 
@@ -502,3 +505,5 @@ P3（发布形态）
 | 2026-10-17 | **修正静止 Mover 的停放点**。作者发现两架停放飞机的机身有一部分越出机场围墙（原版完全在墙内）。上一版把静止 mover 摆在**最后一个节点**，这与移动 mover 的"首节点起步"不一致，且恰好把飞机沿机身方向外移约 **30 m（半个机身）**。用**俯视对比**判定三个候选（首节点 / 中点=记录 `dataHead` 盒心 / 末节点）：末节点时机头正压在围墙线上、右侧那架越线；**首节点**两架整体退回墙内且有余量。据此把默认改为**首节点**（与移动 mover 统一），并保留运行时开关 `BUSDRIVER_PARK_AT=first|mid|last` 供与原版对照（作者确认首节点行为正确后，该调试开关已连同 `MoverPath.ParkPlacement` 一并移除）。区块归属同步改为按首节点。实测 2181 `initial=(2593.71,28.10,2505.92)`（节点 5004，原为 5005）、`parked=True`、`yaw=-35.5°`；探针改为断言"起点=首节点"；全部探针 PASS、smoke OK、MapDriveTest 26 mover/0 错误 |
 | 2026-10-17 | **修正长航线 Mover 的加载机制（多区块归属 + 引用计数）**。作者验证 4700（航线节点 10912→10915，约 5.3 km）时发现：只在 10912 附近能看到它，到 10915 附近整条 mover 已被卸载。原因是每个 origin 只登记到**单个**区块（mover 用首节点）。改为：mover 按**航线实际经过的每个区块**登记（沿 `MoverPath` 以 1/4 区块=64 m 步长采样，覆盖曲线而非仅弦线），`WorldChunkManager` 对这类"多区块 origin"做**引用计数**——挂到 map root（不属于任何区块）、任一宿主区块加载时首次生成、最后一个宿主区块卸载时才释放，因此**不会重复生成**。实测：索引 485 区块（原 462）、**15 个多区块 origin**；相机放在 10915 附近时 `mover_4700_4` **已加载并逐秒移动**（修复前完全不生成），放在 10912 附近同样只生成 1 次；`MapDriveTest` 仍是 26 个 mover、无重复；全部探针 PASS、smoke OK |
 | 2026-10-17 | **修复 `model.def` 的 `use` 列被误当成生成开关**。作者对照原版发现 origin 2438（`(911.52,5.60,-399.18)`）处应有停车场模型，而移植版该处是空地。根因：`ModelDefLoader.GetModel` 把 `model.def` 首列 `use=false` 当作"不生成"，但地图本身放着 **20 个**引用 `use=false` 条目的 Model origin（2438 → model 26 `/model/plaza/corner2_parking.pmd`，另有 model 1 / 25 / 26 等）→ 这些对象被静默跳过。改为：**显式放置的 origin 只要有 PMD 路径就生成**，`use` 列仅作信息保留（`FindByPmd` 同步不再过滤 `Enabled`；空路径/越界仍返回 null）。实测：相机对准 2438 前后截图对比，修复前该处为纯空地，修复后出现整片停车场标线；同一视角 `Origins spawned 179 → 180`（仅多出这一个 origin）。新增 `--origin-info <index>|all-models` 探针；全部探针 PASS、smoke OK |
+| 2026-10-18 | **道路附属 sign 生成**：搞清原版两类来源并移植——MBD Road 记录里的显式 sign 数组（96 B/条：`signNum`/`offset`/`flag`/`posCoef`/`height`/`rotation` + 3 块板的 road/city/dir token）与 `RoadData.modelNum/modelOffset/modelDistance` 的路侧自动重复行（单位 cm，按段中点向两端等距布置）。放置 = 节点方向构造的三次 Bezier 曲线（`posCoef` 为参数）+ 横向 `offset` + 竖直 `height`，朝向按 `offset` 侧别对准各侧来车；文本板 overlay 按 PMG locator 名称块（`sign.city1_N`/`sign.arrow_N` 等）挂 `city/road/dir/arrow.pmd` 的 look，箭头编码来自 `flag` 位。新增 `src/core/world/{SignPlacement,SignOverlay,RoadSideSigns}.cs`、`src/world/SignSpawner.cs`、`SignDefLoader`、`WorldChunkManager.SpawnSigns` 开关与 `--sign-probe`/`--sign-tests`（含在默认 smoke），并写 `docs/sign-generation.md`。实测 bus1：890 显式 sign / 237 条道路 + 2332 路侧自动实例（路灯/桥墩）；截图验证 origin 18 门架（3 块中文城市板 + 直行箭头）与 origin 26（2 板中型牌、4 个可撞倒桶、中央灯杆）；MapDriveTest 无 sign 相关 ERROR。遗留：倒地物理、`short` 距离剔除、`random_signs` 池、限速牌自动生成、灯贴花 offset 精确语义（见 `sign-generation.md` §9） |
+| 2026-10-18 | **sign 剩余行为收尾**：① `fall=true` 条目改为 `RigidBody3D`（碰撞来自 `.pmc`，缺失时用模型 AABB 兜底；质量按碰撞体积估算、低重心、可休眠），车辆可把桶/锥/灯撞倒；新增 `scenes/dev/SignPhysicsTest.tscn` 无头回归（静置 0 漂移、灯杆倾角 0.2°、重盒撞桶位移 6.6 m，PASS）。② 实现第三类来源 `random_signs` 随机街具：条件（CityRoad、无 NoRandomSign、铺装人行道等）+ 每路 3–5 个池内随机家具 + 按道路 origin 确定性 LCG；bus1 实测 16 条路/66 个实例，截图确认长椅/电话亭落在人行道。③ `--sign-probe furniture` 探针、`SignTests` 增加随机街具回归（含在默认 smoke）。④ MapDriveTest 全图加载（含全部 sign 刚体）7.0 s、无 sign 相关 ERROR。剩余近似：物理质量/重心参数、随机街具 PRNG 样本与原版不同、灯贴花投影盒系数（见 `sign-generation.md` §9） |

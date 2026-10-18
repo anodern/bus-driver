@@ -48,6 +48,30 @@ intersections or overlapping endpoints that can choose the wrong branch and make
 an internal segment receive `start`/`end` geometry, which appears as a broken
 wall/railing.
 
+### Road signs
+
+Road origins also carry **sign objects** (the original editor's "Sign Add" tool writes them
+into the road record; see `sign-generation.md`). Three sources feed the same pipeline:
+
+- the map-authored sign list on the road record (890 records on 237 roads in `bus1`),
+- the implicit road-side rows stored in each side's `modelNum / modelOffset / modelDistance`
+  fields (2332 instances — mostly street lamps and bridge pillars),
+- the random street furniture of ordinary city roads from the `random_signs` pool
+  (66 instances on 16 roads in `bus1`).
+
+`RoadOriginHandler` builds them with `SignSpawner` and parents them to the road node, so they
+stream with their road chunk. Placement is `SignPlacement` (`src/core/world/`, engine free):
+Bezier curve at `posCoef`, lateral `offset`, vertical `height`, plus the record's own rotation;
+boards face the traffic of their own side. Navigation boards get overlay plates attached to
+named PMG locators (`sign.city1_N` / `sign.arrow_N`), and lamps get an additive ground decal.
+Collision comes from the model's `.pmc` boxes (AABB fallback when the file has no box locators),
+skipped for `nocollide` entries. `fall = true` entries are dynamic `RigidBody3D` objects (the bus
+can knock barrels, cones and lamps over); the rest are static. `scenes/dev/SignPhysicsTest.tscn`
+is the headless idle-stability + knock-down regression.
+
+`WorldChunkManager.SpawnSigns` (default true) is the switch; dev scenes can set
+`BUSDRIVER_SIGNS=0` / `BUSDRIVER_SIGN_PHYSICS=0` for an A/B render.
+
 ## Physics layers
 
 | Layer | Bit | Name | Usage |
@@ -76,7 +100,7 @@ Set `SpawnAllChunksOnReady = true` to load the entire map (dev / MapDriveTest).
 
 | Type | Handler | Output |
 |------|---------|--------|
-| Road | `RoadOriginHandler` | Bezier road mesh + collision |
+| Road | `RoadOriginHandler` | Bezier road mesh + collision + road signs (`SignSpawner`) |
 | Model | `ModelOriginHandler` | PMD instance |
 | Prefab | `PrefabOriginHandler` | PMD from `prefab.def` + PDD offset; PDD lane debug overlay when `ShowDebugMarkers` |
 | Building | `BuildingOriginHandler` | MBD building edge generation; see `docs/building-generation.md` |
@@ -133,7 +157,7 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 dotnet run --project tools/BusDriver.Smoke
 ```
 
-Prints MBD origin type distribution, `prefab.def` entry count, and `road.def` look verification (`city 2_no_lines`, `city 9_s4.5`, `hw 9_s4.5`).
+Prints MBD origin type distribution, `prefab.def` entry count, `road.def` look verification (`city 2_no_lines`, `city 9_s4.5`, `hw 9_s4.5`) and the sign regressions (`SignTests`: 890 map signs / 237 roads, placement/overlay/road-side rows, 96 B record round-trip). `--sign-tests` runs them alone; `--sign-probe <mode>` dumps sign data.
 
 ## Known limits (Phase 1)
 
@@ -142,5 +166,6 @@ Prints MBD origin type distribution, `prefab.def` entry count, and `road.def` lo
 - AnimatedModel / Mover: no animation playback (static model or debug `Path3D`)
 - Prefab: PMD placement from `prefab.def` only — **no PDD procedural junction mesh**
 - Prefab–road junctions may have small visual gaps
+- Signs: static collision only (`fall` objects do not topple), `short` distance culling and the `random_signs` street-furniture pool are not implemented; lamp ground decals are approximate. See `sign-generation.md` §9
 - No mesh LOD or static merging
 - Lighting: fixed `OutdoorSceneLighting` (not `Mission.sun_idx` / `sky_idx`)
