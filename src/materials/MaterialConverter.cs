@@ -71,12 +71,25 @@ public static class MaterialConverter {
         }
         ApplyPriority(material, spec);
         ApplyAlphaSmooth(material, spec);
+        // 多 pass 材质（asmooth / add.env）pass2 跟随 pass1 的队列优先级，避免两 pass 被其它透明物插队。
+        if (material.NextPass is ShaderMaterial nextPass) {
+            nextPass.RenderPriority = material.RenderPriority;
+        }
         return material;
     }
 
     /// <summary>Families rendered by the lit PBR surface shaders (P1 asmooth / lit decal variants).</summary>
     static bool IsLitSurfaceFamily(MaterialFamily family) => family is MaterialFamily.Surface
         or MaterialFamily.SurfaceCutout or MaterialFamily.SurfaceDiffuse or MaterialFamily.SurfaceEnv;
+
+    /// <summary>
+    /// 原版两 pass 的半透明环境反射族（目前只有 <c>bus.dif_opac.add.env</c>，9 个材质）。
+    /// 效果名末 token 是 <c>env</c>（光照项而非混合模式），Classifier 会把 Blend 判成 Opaque；
+    /// 这里按效果名识别为"半透明族"，不改分类器、不影响其它 <c>add.env</c> 族。
+    /// </summary>
+    static bool IsOpacEnv(MaterialSpec spec) => spec.Family == MaterialFamily.SurfaceEnv
+        && spec.EffectName.Contains("opac", StringComparison.Ordinal)
+        && spec.EffectName.Contains("add.env", StringComparison.Ordinal);
 
     static string? SelectShader(MaterialSpec spec) {
         // P1 (contract §4.5): two/three-texture weight/over/mask families. The classifier only sets
@@ -94,6 +107,12 @@ public static class MaterialConverter {
             if (spec.Blend == MaterialBlend.Multiply) {
                 return "pbr_decal_mult";
             }
+        }
+
+        // P1e：dif_opac.add.env 的 pass1 是半透明基础色（over），环境项由 NextPass 加法叠加，
+        // 不能用不透明 pbr_surface_env，也不能退化成无 env 的 pbr_decal_over。
+        if (IsOpacEnv(spec)) {
+            return "pbr_surface_alphablend";
         }
 
         bool transparent = spec.Blend is MaterialBlend.Over or MaterialBlend.Add
@@ -117,6 +136,10 @@ public static class MaterialConverter {
                 return "pbr_decal_over";
             case MaterialFamily.SurfaceEnv:
                 return transparent ? "pbr_decal_over" : "pbr_surface_env";
+            case MaterialFamily.SurfaceEnvAlpha:
+                // 原版 dif_spec.add.env.over/tintadd 是单 pass 透明 env 面：
+                // 受光 PBR + 逐像素 α + EMISSION 里的立方环境项，不能套不透明 pbr_surface_env。
+                return "pbr_surface_env_alphablend";
             case MaterialFamily.SurfaceCutout:
                 return transparent ? "pbr_decal_over" : "pbr_surface_cutout";
             case MaterialFamily.Surface:
@@ -146,7 +169,10 @@ public static class MaterialConverter {
         material.SetShaderParameter("use_depth_bias", spec.Decal);
         material.SetShaderParameter("depth_bias", 0.002f);
 
-        bool planar = GraphicsSettings.UsePlanarUv && spec.PlanarUv && spec.Aux0 is { Length: >= 2 };
+        // 平面 UV 的 base 层：普通 tg0/tg1 效果保持 P0 行为；weight2 族的 tg1 只作用于 over 层
+        // （原版 arb2_tg1.vp 只重写 texcoord[1]），因此 weight2 的 base 仅在有 tg0 时才启用平面投影。
+        bool basePlanar = spec.TwoTexture ? spec.Tg0 : spec.PlanarUv;
+        bool planar = GraphicsSettings.UsePlanarUv && basePlanar && spec.Aux0 is { Length: >= 2 };
         material.SetShaderParameter("use_planar_uv", planar);
         material.SetShaderParameter("uv_scale", planar
             ? new Vector2(MathF.Max(spec.Aux0![0], 1e-4f), MathF.Max(spec.Aux0[1], 1e-4f))
@@ -175,6 +201,11 @@ public static class MaterialConverter {
                 material.SetShaderParameter("night_blend", MaterialGlobals.NightBlend);
                 break;
             case MaterialFamily.SurfaceEnv:
+                if (IsOpacEnv(spec)) {
+                    // 原版 dif_opac.add.env：pass1 半透明基础色（over）+ pass2 加法环境反射。
+                    ApplyOpacEnvPass1(material, spec);
+                    break;
+                }
                 ApplyLegacyEnvironment(material, spec);
                 if (spec.GlossTobj != null) {
                     SetTexture(material, "gloss_texture", spec.GlossTobj);
@@ -184,6 +215,9 @@ public static class MaterialConverter {
                 material.SetShaderParameter("paint_color", usePaint
                     ? new Vector3(spec.Tint![0], spec.Tint[1], spec.Tint[2])
                     : Vector3.One);
+                break;
+            case MaterialFamily.SurfaceEnvAlpha:
+                ApplySurfaceEnvAlpha(material, spec);
                 break;
             case MaterialFamily.Water:
                 ApplyWater(material, spec);
@@ -197,6 +231,10 @@ public static class MaterialConverter {
                     1f);
                 material.SetShaderParameter("tint_color", tintColor);
                 material.SetShaderParameter("tint_opacity", spec.TintOpacity);
+                // 单 pass 兜底保留 P0.5 的强高光（glass_tint 现在读 specular_amount）；
+                // 一旦挂上 pass2，AttachEnvReflectionPass 会把它清零，反射只来自环境加法项。
+                material.SetShaderParameter("specular_amount", 1f);
+                AttachEnvReflectionPass(material, spec);
                 break;
             case MaterialFamily.UnlitAdd:
                 material.SetShaderParameter("hdr_gain", 1f);
@@ -211,6 +249,131 @@ public static class MaterialConverter {
                 material.SetShaderParameter("albedo_tint", Colors.White);
                 break;
         }
+    }
+
+    /// <summary>
+    /// 单 pass 透明 env 族（<c>*.add.env.over</c> / <c>*.add.env.tintadd</c>）。
+    /// 原版 state：<c>depth.write=false</c> + <c>blend(src_alpha, one_minus_src_alpha | const_color)</c>；
+    /// 着色器：<c>color = 2·D·tex + tex.a·S + f·tex.a·environment·cube(R)</c>，α = COLOR0.a·tex.a。
+    /// <para>over 变体的 tint 不参与着色（<c>x_xxxxx_over.rs</c> 只做 over），保持 Diffuse；
+    /// tintadd 变体的 tint 是 <c>glBlendColor</c> 的 dst 因子，Godot 没有逐对象 blend constant，
+    /// 按约定折进 albedo（把“背景被 tint 着色”近似成“表面被 tint 着色”），属有意取舍。</para>
+    /// <para>α 仍取 tex.a：原版 over/tintadd 都不使用 tint_opacity（66 个 tintadd 材质均未写该键），
+    /// 因此不会把解析器默认的 0.5 当成真实透明度。</para>
+    /// </summary>
+    static void ApplySurfaceEnvAlpha(ShaderMaterial material, MaterialSpec spec) {
+        bool tintAdd = spec.Blend == MaterialBlend.TintAdd;
+        float[]? diffuse = spec.Diffuse;
+        float[]? tint = spec.Tint;
+        float r = diffuse is { Length: >= 3 } ? diffuse[0] : 1f;
+        float g = diffuse is { Length: >= 3 } ? diffuse[1] : 1f;
+        float b = diffuse is { Length: >= 3 } ? diffuse[2] : 1f;
+        if (tintAdd && tint is { Length: >= 3 }) {
+            r *= tint[0];
+            g *= tint[1];
+            b *= tint[2];
+        }
+        // 原版 α = COLOR0.a·tex.a；albedo_tint.a 保持 1（tintadd 的 tint_opacity 不是混合 α）。
+        material.SetShaderParameter("albedo_tint", new Color(r, g, b, 1f));
+        // 原版 S 项本身乘 tex.a；新 shader 把 tex.a 折进 SPECULAR/EMISSION，
+        // 再由 ALPHA=COLOR0.a·tex.a 的混合统一乘一次，避免 env/S 比原版亮 (1/tex.a) 倍。
+        material.SetShaderParameter("specular_amount", spec.SpecularAmount);
+
+        if (spec.GlossTobj != null) {
+            SetTexture(material, "gloss_texture", spec.GlossTobj);
+        }
+
+        Cubemap? cube = null;
+        if (spec.ReflectionTobj != null) {
+            try {
+                cube = CubemapLibrary.Get(spec.ReflectionTobj);
+            } catch (Exception e) {
+                WarnOnce($"env-alpha-cube-error:{spec.EffectName}",
+                    $"MaterialConverter: cubemap for {spec.EffectName} failed ({e.Message}), using Godot reflections (first: {spec.MatPath})");
+            }
+        }
+        material.SetShaderParameter("use_legacy_env", cube != null);
+        if (cube != null) {
+            material.SetShaderParameter("legacy_reflection", cube);
+        }
+        material.SetShaderParameter("environment_tint", MaterialGlobals.EnvironmentTint(spec.EnvFactor));
+        // 与 P1e pass2 保持同一套玻璃 Fresnel（原版是 (1−N·V)·w+z 的线性形式，这里沿用 pow4 近似）。
+        material.SetShaderParameter("fresnel_amount", 0.85f);
+        material.SetShaderParameter("fresnel_bias", 0.04f);
+        material.SetShaderParameter("env_energy", 1f);
+    }
+
+    /// <summary>
+    /// P1e：<c>bus.dif_opac.add.env</c> 的 pass1（over + 受光 PBR）。
+    /// 原版 pass1：color = 2·v.diffuse·tex·tint.rgb，α = tex.a·tint.a。
+    /// 顶点色 gain=2 已承担 2×；这里把 diffuse×tint 合进 <c>albedo_tint.rgb</c>，alpha 用 <c>tint_opacity</c>
+    /// （<c>pbr_surface_alphablend</c> 的 ALPHA = tex.a·albedo_tint.a·COLOR.a）。
+    /// </summary>
+    static void ApplyOpacEnvPass1(ShaderMaterial material, MaterialSpec spec) {
+        float[]? diffuse = spec.Diffuse;
+        float[]? tint = spec.Tint;
+        material.SetShaderParameter("albedo_tint", new Color(
+            (diffuse is { Length: >= 3 } ? diffuse[0] : 1f) * (tint is { Length: >= 3 } ? tint[0] : 1f),
+            (diffuse is { Length: >= 3 } ? diffuse[1] : 1f) * (tint is { Length: >= 3 } ? tint[1] : 1f),
+            (diffuse is { Length: >= 3 } ? diffuse[2] : 1f) * (tint is { Length: >= 3 } ? tint[2] : 1f),
+            Math.Clamp(spec.TintOpacity, 0f, 1f)));
+        AttachEnvReflectionPass(material, spec);
+    }
+
+    /// <summary>
+    /// P1e：给两族半透明材质挂 pass2（<c>env_reflection_add</c>，加法环境反射）。
+    /// 原版 pass2：color = v.specular + cube(R)·environment·fresnel。
+    /// 反射立方取 <see cref="MaterialSpec.ReflectionTobj"/>（材质 texture_reflection 槽）；
+    /// 缺失或立方创建失败时保持单 pass（pass1 的 PBR 高光兜底）并只告警一次。
+    /// </summary>
+    static void AttachEnvReflectionPass(ShaderMaterial pass1, MaterialSpec spec) {
+        Shader? shader = LoadShader("env_reflection_add");
+        if (shader == null) {
+            WarnOnce("envpass2-shader-missing",
+                $"MaterialConverter: shader not found ({ShaderDir}env_reflection_add.gdshader), keeping single pass (first: {spec.MatPath})");
+            return;
+        }
+        Cubemap? cube = null;
+        if (spec.ReflectionTobj != null) {
+            try {
+                cube = CubemapLibrary.Get(spec.ReflectionTobj);
+            } catch (Exception e) {
+                // 坏 DDS/面数不一致时 CreateCubemap 一般返回 null；这里兜底异常，避免一个材质打断整批加载。
+                WarnOnce($"envpass2-cube-error:{spec.EffectName}",
+                    $"MaterialConverter: cubemap for {spec.EffectName} failed ({e.Message}), keeping single pass (first: {spec.MatPath})");
+            }
+        }
+        if (cube == null) {
+            WarnOnce($"envpass2-no-cube:{spec.EffectName}",
+                $"MaterialConverter: no reflection cubemap for {spec.EffectName}, keeping single pass (first: {spec.MatPath})");
+            return;
+        }
+
+        var pass2 = new ShaderMaterial {
+            ResourceName = $"{spec.MatPath}#env_add",
+            Shader = shader,
+        };
+        pass2.SetShaderParameter("legacy_reflection", cube);
+        // 原版 environment 项 = sun_data.environment × 材质 env_factor（见 MaterialGlobals）。
+        pass2.SetShaderParameter("env_tint", MaterialGlobals.EnvironmentTint(spec.EnvFactor));
+        pass2.SetShaderParameter("specular_color", SpecularColor(spec));
+        // 原版 pass2 没有逐材质 fresnel 字段：取统一斜率 0.85 + 电介质 F0 0.04。
+        pass2.SetShaderParameter("fresnel_amount", 0.85f);
+        pass2.SetShaderParameter("fresnel_bias", 0.04f);
+        pass2.SetShaderParameter("env_energy", 1f);
+        pass1.NextPass = pass2;
+        // pass1 关闭 Godot 的 PBR 高光/环境反射，避免与 pass2 的环境项叠加（原版反射只在 pass2）。
+        pass1.SetShaderParameter("specular_amount", 0f);
+    }
+
+    /// <summary>材质 specular 颜色：.mat 中为 0–1 线性值，直接作为 pass2 的常量高光色。</summary>
+    static Vector3 SpecularColor(MaterialSpec spec) {
+        return spec.Specular is { Length: >= 3 }
+            ? new Vector3(
+                Math.Clamp(spec.Specular[0], 0f, 1f),
+                Math.Clamp(spec.Specular[1], 0f, 1f),
+                Math.Clamp(spec.Specular[2], 0f, 1f))
+            : Vector3.Zero;
     }
 
     /// <summary>
@@ -230,6 +393,16 @@ public static class MaterialConverter {
         SetTexture(material, "mask_texture", spec.MaskTobj);
         material.SetShaderParameter("use_over_texture", spec.OverTobj?.ImageData != null);
         material.SetShaderParameter("use_mask_texture", spec.MaskTobj?.ImageData != null);
+
+        // over 层的第二套 UV：原版 tg1 用对象空间位置做平面投影，且只影响 over（base 仍是网格/ tg0 UV）。
+        // 工程约定 uv = object_pos.xz / scale，scale 取 aux[1]（缺失回退 aux[0]，再缺省 (1,1)）。
+        // 注意这里不跟 GraphicsSettings.UsePlanarUv 开关：该开关只为 tg0 的 base 保留（道路/地形网格已
+        // 自带标定 UV）；over 在网格里没有对应 UV，只能按原版平面投影，否则会误用为 base 标定的 UV。
+        bool overPlanar = spec.Tg1;
+        material.SetShaderParameter("over_use_planar_uv", overPlanar);
+        material.SetShaderParameter("over_uv_scale", overPlanar
+            ? new Vector2(spec.OverUvScale.X, spec.OverUvScale.Y)
+            : Vector2.One);
     }
 
     /// <summary>

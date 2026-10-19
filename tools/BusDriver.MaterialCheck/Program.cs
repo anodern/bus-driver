@@ -13,12 +13,25 @@ namespace BusDriver.MaterialCheck;
 /// <para>Usage: <c>dotnet run --project tools/BusDriver.MaterialCheck -- [basePath] [--report=path]</c></para>
 /// </summary>
 internal static class Program {
+    static bool _dumpVerts;
     static int Main(string[] args) {
         string? baseOverride = null;
         string reportPath = Path.Combine(Path.GetTempPath(), "material-coverage.md");
+        string? locatorsPath = null;
+        string? pmgInfoPath = null;
+        string? ddsRawArg = null;
         foreach (string arg in args) {
             if (arg.StartsWith("--report=", StringComparison.Ordinal)) {
                 reportPath = arg["--report=".Length..];
+            } else if (arg.StartsWith("--locators=", StringComparison.Ordinal)) {
+                locatorsPath = arg["--locators=".Length..];
+            } else if (arg.StartsWith("--pmg-info=", StringComparison.Ordinal)) {
+                pmgInfoPath = arg["--pmg-info=".Length..];
+            } else if (arg.StartsWith("--pmg-verts=", StringComparison.Ordinal)) {
+                pmgInfoPath = arg["--pmg-verts=".Length..];
+                _dumpVerts = true;
+            } else if (arg.StartsWith("--dds-raw=", StringComparison.Ordinal)) {
+                ddsRawArg = arg["--dds-raw=".Length..];
             } else if (!arg.StartsWith("--", StringComparison.Ordinal)) {
                 baseOverride = arg;
             }
@@ -37,6 +50,26 @@ internal static class Program {
         }
         Console.WriteLine(mountMessage);
 
+        // Debug dumps for specific model files (lamp locators, skybox mesh/UV/vertex-colour layout).
+        CoreLog.InfoHandler = Console.WriteLine;
+        CoreLog.WarnHandler = Console.WriteLine;
+        CoreLog.ErrorHandler = Console.Error.WriteLine;
+        if (locatorsPath != null) {
+            return DumpPmdLocators(locatorsPath);
+        }
+        if (pmgInfoPath != null) {
+            return DumpPmgInfo(pmgInfoPath);
+        }
+        if (ddsRawArg != null) {
+            int sep = ddsRawArg.IndexOf(':');
+            string inPath = sep > 0 ? ddsRawArg[..sep] : ddsRawArg;
+            string outPath = sep > 0 ? ddsRawArg[(sep + 1)..] : Path.ChangeExtension(inPath, ".rgba");
+            return DumpDdsRaw(inPath, outPath);
+        }
+        CoreLog.InfoHandler = _ => { };
+        CoreLog.WarnHandler = _ => warnings++;
+        CoreLog.ErrorHandler = _ => errors++;
+
         var matPaths = GamePaths.Vfs
             .EnumerateFiles("", "*.mat")
             .Where(path => path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
@@ -53,6 +86,9 @@ internal static class Program {
         int alphaTest = 0;
         int decals = 0;
         int planar = 0;
+        int tg0 = 0;
+        int tg1 = 0;
+        int weight2Tg1 = 0;
         int paint = 0;
         int twoTexture = 0;
         int alphaSmooth = 0;
@@ -78,10 +114,14 @@ internal static class Program {
             if (spec.AlphaTest) alphaTest++;
             if (spec.Decal) decals++;
             if (spec.PlanarUv) planar++;
+            if (spec.Tg0) tg0++;
+            if (spec.Tg1) tg1++;
             if (spec.Paint) paint++;
             if (spec.TwoTexture) {
                 twoTexture++;
                 multiTextureCounts[spec.MultiTexture] = multiTextureCounts.GetValueOrDefault(spec.MultiTexture) + 1;
+                // weight2 族里 over 层启用平面投影（原版 tg1）的数量。
+                if (spec.Tg1) weight2Tg1++;
             }
             if (spec.AlphaSmooth) alphaSmooth++;
             if (spec.Family == MaterialFamily.UnlitLight) unlitLight++;
@@ -122,6 +162,9 @@ internal static class Program {
         report.AppendLine($"| Alpha test | {alphaTest} |");
         report.AppendLine($"| Decals | {decals} |");
         report.AppendLine($"| Planar UV (tg0/tg1) | {planar} |");
+        report.AppendLine($"| `tg0` (base 层平面投影, aux[0]) | {tg0} |");
+        report.AppendLine($"| `tg1` (over 层平面投影, aux[1]) | {tg1} |");
+        report.AppendLine($"| weight2 中 `tg1`（over_use_planar_uv） | {weight2Tg1} |");
         report.AppendLine($"| Two-texture (weight/over/mask) | {twoTexture} |");
         report.AppendLine($"| Alpha-smooth (two-pass) | {alphaSmooth} |");
         report.AppendLine($"| Unlit light cones | {unlitLight} |");
@@ -215,11 +258,109 @@ internal static class Program {
         int unknown = familyCounts.GetValueOrDefault(MaterialFamily.Unknown);
         double knownRate = parsed == 0 ? 0 : (parsed - unknown) * 100.0 / parsed;
         Console.WriteLine($"parsed={parsed}/{matPaths.Count} unknown={unknown} knownRate={knownRate:F1}% failures={failures.Count} warnings={warnings} errors={errors}");
+        Console.WriteLine($"tg0={tg0} tg1={tg1} weight2_tg1={weight2Tg1} two_texture={twoTexture}");
         foreach (var pair in familyCounts.OrderByDescending(p => p.Value)) {
             Console.WriteLine($"  {pair.Key,-16} {pair.Value}");
         }
         Console.WriteLine($"sun presets={suns.Count} sky presets={skies.Count}");
         return failures.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>Dumps an uncompressed DDS as raw RGBA rows (+ a .json sidecar with width/height) for analysis.</summary>
+    static int DumpDdsRaw(string gamePath, string outPath) {
+        try {
+            var dds = new DdsFile(GamePaths.NormalizeRelativePath(gamePath));
+            if (dds.Image is not { } image) {
+                Console.Error.WriteLine($"DumpDdsRaw: no image for {gamePath}");
+                return 1;
+            }
+            Console.WriteLine($"DDS {gamePath}: {image.Width}x{image.Height} {image.Format} mips={image.MipMapCount} bytes={image.Data.Length}");
+            if (image.Format != DdsPixelFormat.Rgba8) {
+                Console.Error.WriteLine("DumpDdsRaw: only uncompressed RGBA8 is supported by this debug path.");
+                return 2;
+            }
+            int baseBytes = image.Width * image.Height * 4;
+            File.WriteAllBytes(outPath, image.Data.AsSpan(0, Math.Min(baseBytes, image.Data.Length)).ToArray());
+            File.WriteAllText(outPath + ".json", $"{{\"width\":{image.Width},\"height\":{image.Height},\"mips\":{image.MipMapCount}}}");
+            Console.WriteLine($"raw: {Path.GetFullPath(outPath)}");
+            return 0;
+        } catch (Exception e) {
+            Console.Error.WriteLine($"DumpDdsRaw failed for {gamePath}: {e}");
+            return 1;
+        }
+    }
+
+    /// <summary>Dumps a PMD/PMG locator table (name/position/rotation) — used for lamp light placement.</summary>
+    static int DumpPmdLocators(string path) {
+        string normalized = GamePaths.NormalizeRelativePath(path);
+        try {
+            var pmd = new PmdFile(normalized);
+            var pmg = pmd.pmgFile;
+            Console.WriteLine($"MODEL {normalized}");
+            Console.WriteLine($"  materials={pmd.matPath.Length} groups={pmg.groups.Length} meshes={pmg.meshes.Length} locators={pmg.locators.Length}");
+            for (int i = 0; i < pmd.matPath.Length; i++) {
+                Console.WriteLine($"  mat[{i}]={pmd.matPath[i]}");
+            }
+            for (int g = 0; g < pmg.groups.Length; g++) {
+                var group = pmg.groups[g];
+                Console.WriteLine($"  group[{g}] name={group.name.Text} meshes={group.meshCount}@{group.meshID} locators={group.locatorCount}@{group.locatorID}");
+            }
+            for (int i = 0; i < pmg.locators.Length; i++) {
+                var loc = pmg.locators[i];
+                Console.WriteLine($"  locator[{i}] name='{loc.Name}' pos=({loc.position.x:F3},{loc.position.y:F3},{loc.position.z:F3}) " +
+                                  $"rot=({loc.rotation.x:F3},{loc.rotation.y:F3},{loc.rotation.z:F3},{loc.rotation.w:F3}) scale={loc.scale:F3}");
+            }
+            return 0;
+        } catch (Exception e) {
+            Console.Error.WriteLine($"DumpPmdLocators failed for {normalized}: {e}");
+            return 1;
+        }
+    }
+
+    /// <summary>Dumps a PMG's group/mesh layout: UV ranges and vertex-colour values per mesh.</summary>
+    static int DumpPmgInfo(string path) {
+        string normalized = GamePaths.NormalizeRelativePath(path);
+        try {
+            var pmg = new PmgFile(normalized);
+            Console.WriteLine($"PMG {normalized}");
+            Console.WriteLine($"  groups={pmg.groups.Length} meshes={pmg.meshes.Length} locators={pmg.locators.Length}");
+            for (int g = 0; g < pmg.groups.Length; g++) {
+                var group = pmg.groups[g];
+                Console.WriteLine($"  group[{g}] name={group.name.Text} meshes={group.meshCount}@{group.meshID} locators={group.locatorCount}@{group.locatorID}");
+            }
+            for (int i = 0; i < pmg.locators.Length; i++) {
+                var loc = pmg.locators[i];
+                Console.WriteLine($"  locator[{i}] name='{loc.Name}' pos=({loc.position.x:F3},{loc.position.y:F3},{loc.position.z:F3})");
+            }
+            for (int m = 0; m < pmg.meshes.Length; m++) {
+                var mesh = pmg.meshes[m];
+                float u0 = float.MaxValue, u1 = float.MinValue, v0 = float.MaxValue, v1 = float.MinValue;
+                foreach (var uv in mesh.uv) {
+                    u0 = Math.Min(u0, uv.x); u1 = Math.Max(u1, uv.x);
+                    v0 = Math.Min(v0, uv.y); v1 = Math.Max(v1, uv.y);
+                }
+                var colors = new Dictionary<uint, int>();
+                foreach (uint c in mesh.color) {
+                    colors[c] = colors.GetValueOrDefault(c) + 1;
+                }
+                string colorSummary = string.Join(", ", colors.OrderByDescending(kv => kv.Value).Take(8)
+                    .Select(kv => $"0x{kv.Key:X8}x{kv.Value}"));
+                Console.WriteLine($"  mesh[{m}] verts={mesh.vertsCount} tris={mesh.triangleCount} material={mesh.material} " +
+                                  $"uv=[{u0:F3},{u1:F3}]x[{v0:F3},{v1:F3}] colors={colors.Count} ({colorSummary})");
+                if (_dumpVerts) {
+                    int limit = Math.Min((int)Math.Min(mesh.vertsCount, 200), 200);
+                    for (int v = 0; v < limit; v++) {
+                        var p = mesh.vertex[v];
+                        var t = mesh.uv[v];
+                        Console.WriteLine($"    v[{v}] pos=({p.x:F3},{p.y:F3},{p.z:F3}) uv=({t.x:F4},{t.y:F4}) color=0x{mesh.color[v]:X8}");
+                    }
+                }
+            }
+            return 0;
+        } catch (Exception e) {
+            Console.Error.WriteLine($"DumpPmgInfo failed for {normalized}: {e}");
+            return 1;
+        }
     }
 
     static void CheckTextures(IReadOnlyList<string> tobjPaths, TextureStats stats) {

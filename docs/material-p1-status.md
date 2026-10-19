@@ -28,6 +28,8 @@ shaders/materials/pbr_decal_add.gdshader           # 受光加色贴花（光池
 shaders/materials/pbr_decal_mult.gdshader          # 受光乘法贴花
 shaders/materials/pbr_surface_alphablend.gdshader  # 通用透明受光面（asmooth pass2 等）
 shaders/materials/unlit_light.gdshader             # 光锥乘色（原版 2·src·dst）
+shaders/materials/env_reflection_add.gdshader      # P1e：opac/玻璃的 pass2 加法立方环境反射
+shaders/materials/pbr_surface_env_alphablend.gdshader  # P1f：透明受光 env（tintadd/over 单 pass，85 个材质）
 ```
 
 ---
@@ -104,6 +106,39 @@ shaders/materials/unlit_light.gdshader             # 光锥乘色（原版 2·sr
 - `tools/BusDriver.MaterialCheck`：报告新增 Two-texture / Multi-texture modes / Alpha-smooth / Unlit light 统计。
 - 新 shader/场景的 `.uid` 已由 Godot 编辑器导入生成（随源码提交）。
 
+### 3.5 P1e：最后两族多 pass（窗/玻璃/透明环境反射）
+
+现代路径（arb2）实测只有 4 个 2-pass 效果；其中 asmooth 已在 P1 完成，本轮补齐剩余两族：
+
+| 效果 | 材质数 | pass1 | pass2 |
+|---|---:|---|---|
+| `bus.dif_opac.add.env` | 9 | `pbr_surface_alphablend`（`albedo_tint = Diffuse×Tint`，`.a=TintOpacity`，over 混合） | `env_reflection_add`（加法立方反射） |
+| `bus.none_spec.add.env.tintadd`（Glass，含 wos） | 103 | `glass_tint`（tint+alpha；挂 pass2 时 `specular_amount=0`，反射全交给 pass2） | `env_reflection_add`（加法立方反射） |
+
+- `env_reflection_add`：`blend_add, depth_draw_never, unshaded, cull_back, fog_disabled`；`R=reflect(-V,N)` 转 world，`fresnel=pow(1-N·V,4)*0.85+0.04`，`ALBEDO=specular_color + cube·env_tint·fresnel`。立方来自 `MaterialSpec.ReflectionTobj`（`CubemapLibrary.Get`），`env_tint` 来自 `sun.environment/255 × mat.env_factor`。
+- 无 `ReflectionTobj`/非 cube/立方创建失败时保持单 pass + `WarnOnce`；目标 112 个材质全部有 cube（`vehicle_reflection.tobj`/`generic_reflection.tobj`）。
+- 验证：MaterialProbe 30 items / **0 fallback**，日志出现 `Glass -> glass_tint + env_reflection_add`、`Opac -> pbr_surface_alphablend + env_reflection_add`，无 `SHADER ERROR`；证据 `artifacts/material-p1e/`。
+- 未覆盖：`tintadd` 的 `dst=const_color` 精确混合语义、pass2 的 `ALPHA/雾`（当前 `ALPHA=1`、`fog_disabled`）、legacy 立方六面朝向/Fresnel 标定仍属近似；`dif_spec.add.env.tintadd`(66)/`wos`(9)/`building.add.env.night` 等其它变体仍走单 pass 映射。
+
+### 3.6 P1f：weight2 的 tg1 第二套 UV（over 层平面投影）
+
+- 原版 `bus.dif.weight.dif.tg1` / `bus.dif_spec.weight.*.tg1` 等 142 个双纹理材质：base 用网格 UV，**over 层用 object-space 平面投影**（`arb2_tg1.vp`：`texcoord[1] = DP4(vertex.position, texgen_1.gen_x/gen_y)`，gen 为 float4，由 `.mat aux[1]` 的 `{s,s}` 决定）。
+- 实现：
+  - `MaterialSpec` 新增 `Tg0`/`Tg1`（按效果名 token；`PlanarUv = Tg0||Tg1` 保持兼容）与 `OverUvScale`（`aux[1]` → 回退 `aux[0]` → `(1,1)`）。
+  - `pbr_weight2` 新增 `over_use_planar_uv` / `over_uv_scale` 与 `local_pos = VERTEX`：`uv_over = local_pos.xz / max(over_uv_scale,1e-4)`；base 的 tg0 仍用 P0 的 `world_pos.xz / aux[0]`（受 `GraphicsSettings.UsePlanarUv` 控制）。
+  - Converter：weight2 的 base 只在 `Tg0` 开平面 UV；`Tg1` 时 over 开平面 UV（不受全局开关控制——over 没有自己的网格 UV）。
+- 数据统计：**tg0=42、tg1=142、weight2_tg1=142**（`tg0+tg1` 同时出现=0）；aux[1] 分布 10×10×59、7×7×42、5×5×19、20×20×9、缺失 13（回退 1 m）。
+- 近似：只取 XZ、无旋转/平移（原版 gen 矩阵未逐材质还原）；over 用 local（贴近原版）而 base tg0 用 world；曲面/斜坡会拉伸、x=0/z=0 有接缝；mask 层仍用 base UV。
+- 验证：构建 0 错误、Smoke PASS、MaterialProbe 30/0、无 SHADER ERROR（两个 Weight2 项仍走 `pbr_weight2`）；MaterialCheck 3550/3550、unknown=2 不变。
+
+### 3.7 P1f：透明受光 env 族（单 pass tintadd/over，85 个材质）
+
+- 审计：`bus.dif_spec.add.env.tintadd`(66) / `wos...tintadd`(9) / `bus.dif_spec.add.env.over`(9) / `wos...over`(1) 在原版都是**单 pass 透明受光 env**（`.rs` depth.write=false，blend over/tintadd），此前被映射到 `pbr_decal_over`（无 env、无 tint 语义）。66+9 个 tintadd 的 base 贴图在数据里 66/66、9/9 缺失且 0 模型引用；4/9 个 over 材质被 `vehicle/driveable/generic1` 引用。
+- 新增 `MaterialFamily.SurfaceEnvAlpha`（`add.env` + 非 decal + Blend=Over/TintAdd）与 `pbr_surface_env_alphablend.gdshader`：`blend_mix, depth_draw_never`；受光 PBR + legacy 立方反射（有 cube 才启用），tintadd 的 albedo = Diffuse×Tint、over 不乘 tint；`ALPHA = tex.a`；`SPECULAR/EMISSION` 折入 tex.a 以匹配原版 `α·(tex.a·S + f·tex.a·env)`；`tint_opacity` 未写时不当透明度。
+- 数据/回归：`SurfaceEnv 1385→1300`、`SurfaceEnvAlpha 0→85`，Glass 103 / DecalOver 42 / Surface 613 等不变；MaterialCheck 3550/3550、unknown=2。证据不足的变体（`bus.dif_spec.tintadd` 1、`add.env_nofresnel` 1）保持原映射；`building.add.env.night` 经 `.rfx` 确认是 `dif_lum` 不透明自发光，保持 `pbr_emissive`。
+- 验证：构建 0 错误、Smoke PASS；MaterialProbe 30 items / 0 fallback / 无 SHADER ERROR（新族专项临时 32 items 截图确认）；WorldLoadTest 白昼/夜景改前改后像素差分 max 2/255（白昼）、9/255（夜景，>2 级仅 0.023%），无玻璃/建筑变黑或漏光。
+- 风险：tintadd 的 `dst=const_color` 语义用"albedo×tint"近似（66+9 当前 0 引用/底图缺失）；有 cube 时 legacy 立方 + Godot PBR 反射可能双重环境；fresnel 沿用 P1e 的 pow4 近似。
+
 ---
 
 ## 4. 验证证据（`artifacts/material-p1/`）
@@ -136,11 +171,11 @@ $env:BUS_DRIVER_DEBUG_CAMERA_POS="1700,45,-700"; $env:BUS_DRIVER_DEBUG_CAMERA_TA
 
 ## 5. 已知缺口（下一批）
 
-1. **夜景路灯/地面光池**：`projection`（投影衰减）与路灯模型尚未发光；`bus.light` 已用 `unlit_light`，但夜间整体仍暗。需要把 lamp/sign 模型位置接入 `OmniLight3D`/自发光光池。
-2. **多 pass 剩余族**：`dif_opac.add.env`（窗/半透明）、`tintadd` 精确双 pass、lit `sub` 贴花、`diffuse over opac` 等仍走近似。
-3. **weight2 第二套 UV**：原版 `tg1` 的 UV 生成矩阵/缩放未接入；当前 over 纹理复用主 UV。
-4. **原版天空美术**：仍用 `PhysicalSkyMaterial`；skybox DDS 双层天空 shader 未接。
+1. ~~夜景路灯/地面光池~~ **已完成**：路灯按模型 `flare.lamp*` locator 挂真实 `OmniLight3D` + 原版 flare 光晕，玩家巴士有前大灯/尾灯，见 [night-lighting-status.md](night-lighting-status.md)。
+2. ~~多 pass 剩余族~~ **已完成（P1e）**：`dif_opac.add.env`（9）+ Glass `none_spec.add.env.tintadd`（103）已按原版两 pass 拆分（见 §3.5）；剩余近似只有 `tintadd` 的 `dst=const_color` 精确混合、pass2 的 alpha/雾，以及 `dif_spec.add.env.tintadd`(66)/`building.add.env.night` 等单 pass 变体。
+3. ~~weight2 第二套 UV~~ **已完成（P1f）**：over 层按原版 `arb2_tg1.vp` 的 object-space 平面投影接入（`local_pos.xz / aux[1]`），见 §3.6；剩余近似是原版 gen 矩阵的旋转/平移与轴向未逐材质还原。
+4. ~~原版天空美术~~ **已完成**：三档天空 `godot`/`original`/`hybrid`（默认 hybrid = 原版天空视觉 + Godot 天空光照/反射），见 [skybox-status.md](skybox-status.md)。
 5. **精确 exp² 雾**：当前是"半雾距离匹配"的指数雾近似；逐像素精确需 shader `FOG` 覆写（P2）。
-6. **性能**：599 个材质场景未做帧时间基准；`MaterialCache` LRU 未实现（依赖纹理/资源缓存）。
+6. **性能**：已做首轮帧时间基准（城市白昼 ~480 fps / 2.08 ms、夜景 ~625–681 fps，见 [performance-benchmark.md](performance-benchmark.md)）；完整驾驶场景 + 阴影 + 全地图基准、`MaterialCache` LRU 仍未做。
 7. **legacy 立方反射**：开关与实现已通，六面朝向/Fresnel 仍未标定，默认关。
 8. **色彩管线后续**：默认 AgX 保留（现代观感）；`A-Parity` 线性档可切换，但尚未与参考帧做像素级量测。

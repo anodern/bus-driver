@@ -1,6 +1,8 @@
-// glass_tint.gdshader — P0.5 S7：bus.none_spec.add.env.tintadd（车窗 / 建筑玻璃，100 材质）
+// glass_tint.gdshader — P0.5 S7 / P1e：bus.none_spec.add.env.tintadd（车窗 / 建筑玻璃，100 材质）
 // 原版两 pass：pass1 over(2·D·tint.rgb, α=tint_opacity) + pass2 add(S + f·environment·cube)
-// P0.5 用半透明 tint 玻璃近似（后续 P1 再做屏幕折射 / tintadd 精确混合）。
+// P1e：pass1 仍用本 shader（tint + alpha + 受光），pass2 由 Converter 挂 env_reflection_add.gdshader；
+//      挂上 pass2 时 Converter 把 specular_amount 置 0，反射只来自环境加法项，避免 PBR 高光叠加。
+//      单 pass 兜底（无反射立方）时 Converter 仍设 specular_amount=1，保留 P0.5 的强高光观感。
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -24,7 +26,8 @@ uniform float emission_energy = 0.0;
 uniform vec4 tint_color = vec4(1.0);
 uniform float tint_opacity = 0.55;
 // 本族不使用 albedo_texture / use_alpha_cutout / alpha_scissor / use_depth_bias / depth_bias /
-// use_planar_uv / uv_scale / roughness / specular_amount / metallic / emission_energy。
+// use_planar_uv / uv_scale / roughness / metallic / emission_energy。
+// specular_amount 由 Converter 控制：单 pass=1（P0.5 强高光），挂 pass2=0（反射交给加法环境项）。
 
 varying vec3 vertex_color_rgb;
 varying float vertex_color_alpha;
@@ -41,8 +44,8 @@ void fragment() {
 	ALBEDO = tint_color.rgb * vcol;
 	ALPHA = tint_opacity * albedo_tint.a;
 
-	// 原版玻璃高光极强、几乎镜面：固定 ROUGHNESS/SPECULAR（契约 §3.5）
+	// 原版玻璃高光极强、几乎镜面：ROUGHNESS 固定 0.06；SPECULAR 由 Converter 按是否挂 pass2 设置。
 	ROUGHNESS = 0.06;
-	SPECULAR = 1.0;
+	SPECULAR = specular_amount;
 	METALLIC = 0.0;
 }

@@ -18,6 +18,12 @@ public enum MaterialFamily {
     DecalOver,
     /// <summary>Opaque lit material with environment reflection (<c>*.add.env*</c>).</summary>
     SurfaceEnv,
+    /// <summary>
+    /// 单 pass 透明受光环境反射族（<c>*.add.env.over</c> / <c>*.add.env.tintadd</c>）。
+    /// 原版这两个变体的 <c>.rs</c> 都是 <c>depth.write=false</c> + blend（over / tintadd），
+    /// 不能套不透明 <see cref="SurfaceEnv"/> 的 <c>pbr_surface_env</c>。
+    /// </summary>
+    SurfaceEnvAlpha,
     /// <summary>Self-illuminated material; texture alpha is a luminance mask (<c>bus.dif_lum*</c>).</summary>
     Emissive,
     /// <summary>Unlit sign using <c>tex × vertex color</c> with alpha cutout (<c>bus.sign</c>/<c>dry.sign</c>).</summary>
@@ -62,7 +68,12 @@ public sealed class MaterialClassification {
     public bool AlphaTest;
     public bool AlphaSmooth;
     public bool Decal;
+    /// <summary>兼容字段：效果名含 <c>tg0</c> 或 <c>tg1</c>（任一层使用平面投影 UV）。</summary>
     public bool PlanarUv;
+    /// <summary>效果名含 <c>tg0</c>：主纹理（base）用对象空间平面投影，缩放取 <c>aux[0]</c>。</summary>
+    public bool Tg0;
+    /// <summary>效果名含 <c>tg1</c>：第二纹理（over）用对象空间平面投影，缩放取 <c>aux[1]</c>。</summary>
+    public bool Tg1;
     public bool Paint;
     public bool UsesSpecular;
     public bool UsesEnv;
@@ -107,7 +118,11 @@ public static class MaterialClassifier {
         bool isGlass = n.Contains("none_spec") && n.Contains("tintadd");
 
         result.Decal = has;
-        result.PlanarUv = tokens.Contains("tg0") || tokens.Contains("tg1");
+        // tg0 / tg1 是每层独立的纹理坐标生成标记：tg0 作用于 base（texcoord[0]），
+        // tg1 作用于 over（texcoord[1]），两者可同时出现。
+        result.Tg0 = tokens.Contains("tg0");
+        result.Tg1 = tokens.Contains("tg1");
+        result.PlanarUv = result.Tg0 || result.Tg1;
         result.Paint = tokens.Contains("paint");
         result.AlphaSmooth = tokens.Contains("asmooth");
         result.AlphaTest = tokens.Contains("a") || result.AlphaSmooth || isSign || isGlass;
@@ -155,8 +170,12 @@ public static class MaterialClassifier {
             return result;
         }
         if (isEnv) {
-            result.Family = MaterialFamily.SurfaceEnv;
             result.UsesEnv = true;
+            // 原版单 pass 的 over/tintadd 环境族走透明混合（x_xxxxx_over/tintadd.rs：depth.write=false）；
+            // 带 decal 的变体仍按贴花处理，不进入透明 env 族。
+            bool transparentEnv = !result.Decal
+                && result.Blend is MaterialBlend.Over or MaterialBlend.TintAdd;
+            result.Family = transparentEnv ? MaterialFamily.SurfaceEnvAlpha : MaterialFamily.SurfaceEnv;
             return result;
         }
         // Skybox meshes are unlit textured surfaces in this pipeline (P0 fallback; a dedicated sky
@@ -247,7 +266,12 @@ public sealed class MaterialSpec {
     public bool AlphaSmooth { get; private set; }
     public float AlphaRef { get; private set; }
     public bool Decal { get; private set; }
+    /// <summary>兼容字段：<see cref="Tg0"/> 或 <see cref="Tg1"/>（任一层使用平面投影 UV）。</summary>
     public bool PlanarUv { get; private set; }
+    /// <summary>效果名含 <c>tg0</c>：base 层平面投影（缩放 <see cref="Aux0"/>）。</summary>
+    public bool Tg0 { get; private set; }
+    /// <summary>效果名含 <c>tg1</c>：over 层平面投影（缩放 <see cref="OverUvScale"/>）。</summary>
+    public bool Tg1 { get; private set; }
     public bool Paint { get; private set; }
     public int QueueBias { get; private set; }
     /// <summary>True when the effect blends a second material texture (weight/over/mask families).</summary>
@@ -265,6 +289,21 @@ public sealed class MaterialSpec {
     public float[]? Aux1 { get; private set; }
     public float[]? Aux2 { get; private set; }
     public float[]? Aux3 { get; private set; }
+
+    /// <summary>
+    /// weight2 族 over 层（<see cref="Tg1"/>）平面投影的缩放，语义为“米 / 一次平铺”：
+    /// <c>uv = object_pos.xz / OverUvScale</c>。原版 gen 向量由材质 <c>aux[1]</c> 派生；
+    /// <c>aux[1]</c> 缺失时回退 <c>aux[0]</c>，再缺省 <c>(1,1)</c>。返回值已钳到 ≥1e-4，避免除零。
+    /// </summary>
+    public (float X, float Y) OverUvScale {
+        get {
+            float[]? scale = Aux1 is { Length: >= 2 } ? Aux1 : Aux0;
+            if (scale is { Length: >= 2 }) {
+                return (MathF.Max(scale[0], 1e-4f), MathF.Max(scale[1], 1e-4f));
+            }
+            return (1f, 1f);
+        }
+    }
 
     public string[] TexturePaths { get; }
     public TobjFile[] Tobjs { get; }
@@ -329,6 +368,8 @@ public sealed class MaterialSpec {
         MultiTexture = classification.MultiTexture;
         Decal = classification.Decal;
         PlanarUv = classification.PlanarUv;
+        Tg0 = classification.Tg0;
+        Tg1 = classification.Tg1;
         Paint = classification.Paint;
         QueueBias = source.queue_bias ?? 0;
         AlphaRef = source.alpha_ref ?? (AlphaTest ? 0.05f : 0f);
@@ -371,7 +412,7 @@ public sealed class MaterialSpec {
             }
             return;
         }
-        if (Family == MaterialFamily.SurfaceEnv || Family == MaterialFamily.Glass) {
+        if (Family is MaterialFamily.SurfaceEnv or MaterialFamily.SurfaceEnvAlpha or MaterialFamily.Glass) {
             // double_textured_env.ts: base + reflection; triple_textured_env.ts: base + gloss/spec + reflection.
             if (Tobjs.Length >= 3) {
                 GlossTexturePath = TexturePaths[1];

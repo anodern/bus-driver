@@ -1,4 +1,4 @@
-# 材质 shader 接口契约（P0 首批 6+1 个 shader）
+# 材质 shader 接口契约（P0–P1e）
 
 > 本文件是 `src/materials/MaterialConverter.cs`（C#，Lead 维护）与 `shaders/materials/*.gdshader`（shader 模块）之间的**唯一接口约定**。改 uniform 名/语义必须同步改本文档与 Converter。
 
@@ -17,6 +17,13 @@
 | `shaders/materials/unlit_shadow_sub.gdshader` | `dry.*.decal.sub` | unshaded + blend_mix 黑 albedo |
 | `shaders/materials/water.gdshader` | `bus.water` | 不透明，自定义法线 + 距离三段色 + 可选 legacy 反射 |
 | `shaders/materials/glass_tint.gdshader` | `bus.none_spec.add.env.tintadd`（P0.5） | 半透明，tint 玻璃 |
+| `shaders/materials/pbr_weight2.gdshader` | `dif_weight_dif` / `dif_over_dif_opac` / `dif_mask` 双/三纹理 | 受光 PBR + 顶点/over/mask alpha 混合（P1） |
+| `shaders/materials/pbr_decal_add.gdshader` | 受光族 `.decal.add` | 受光 PBR + 加法贴花（P1） |
+| `shaders/materials/pbr_decal_mult.gdshader` | 受光族 `.decal.mult` | 受光 PBR + 乘法贴花（P1） |
+| `shaders/materials/pbr_surface_alphablend.gdshader` | `dif_opac.add.env` pass1 / asmooth pass2 | 受光 PBR + `blend_mix`（P1） |
+| `shaders/materials/unlit_light.gdshader` | `bus.light.mult` 光锥 | unshaded + `blend_mul` 近似 2·src·dst（P1） |
+| `shaders/materials/env_reflection_add.gdshader` | `dif_opac.add.env`/`none_spec.add.env.tintadd` pass2 | unshaded + `blend_add` 立方环境反射（P1e） |
+| `shaders/materials/pbr_surface_env_alphablend.gdshader` | `dif_spec.add.env.tintadd/over` 单 pass 透明受光 env（P1f，85 个） | `blend_mix` + `depth_draw_never`，受光 + legacy 立方反射 |
 
 所有文件放在 `shaders/materials/`；Godot 4.6 spatial shader，不用 `#include`（避免运行时 include 问题）。
 
@@ -111,9 +118,10 @@ uniform float water_roughness = 0.12;
 uniform vec4 tint_color : source_color = vec4(1.0);
 uniform float tint_opacity = 0.55;
 ```
-- `ALBEDO = tint_color.rgb * vcol; ALPHA = tint_opacity * albedo_tint.a; ROUGHNESS = 0.06; SPECULAR = 1.0;`
+- `ALBEDO = tint_color.rgb * vcol; ALPHA = tint_opacity * albedo_tint.a; ROUGHNESS = 0.06; SPECULAR = specular_amount;`
 - `tint_color` 是**线性乘子/颜色**（原版 tint 直接参与线性着色运算），不要加 `source_color` 提示（标定见 §5）。
 - `render_mode blend_mix, depth_draw_never, cull_back;`（后续 P1 再做屏幕折射）。
+- P1e 起本族挂 `env_reflection_add.gdshader` 作 `NextPass`：pass1 的 `specular_amount` 设 0（反射全部来自 pass2 的立方环境 + Fresnel），opac 族同此约定。
 
 ## 4. P1 扩展（第二批）
 
@@ -126,9 +134,14 @@ uniform sampler2D mask_texture : filter_linear_mipmap_anisotropic, repeat_enable
 uniform bool use_over_texture = false;
 uniform bool use_mask_texture = false;
 uniform int  multi_texture_mode = 0;   // 0=VertexAlpha, 1=OverAlpha, 2=MaskAlpha
+// P1f（tg1）：over 层的纹理坐标生成（原版 arb2_tg1.vp 的 texgen_1，object-space 平面投影）。
+uniform bool over_use_planar_uv = false;
+uniform vec2 over_uv_scale = vec2(1.0);         // = .mat aux[1]（缺失回退 aux[0]/1,1）
 ```
 - `w`：mode 0 → `COLOR.a`（顶点色权重）；mode 1 → `over.a`；mode 2 → `mask.a`。
 - `mixed = mix(base.rgb, over.rgb, clamp(w,0,1))`；`ALBEDO = mixed * albedo_tint.rgb * vcol`。
+- **tg1 的 over UV**：`uv_over = over_use_planar_uv ? local_pos.xz / max(over_uv_scale,1e-4) : uv`（`local_pos = VERTEX`，对象空间）。base 的 `use_planar_uv`/`uv_scale` 仍是 P0 的 tg0 语义（world XZ / aux[0]）。
+- 覆盖：3550 个 .mat 中 **tg0=42、tg1=142、weight2_tg1=142**（tg0+tg1 同时出现为 0）。
 - 用于：`bus.dif.weight.dif*`（terrain/road 双纹理）、`bus.dif_spec.weight.weight*`、`bus.dif_over_dif_opac`、`bus.dif_spec.mask_dif_spec`。
 - 不透明写深度（原族无混合状态时）；ROUGHNESS/SPECULAR/METALLIC 同 `pbr_surface`。
 
@@ -155,6 +168,24 @@ uniform float hdr_gain = 2.0;   // 原版 light.mult = 2·src·dst
 - `Family == UnlitLight` → `unlit_light`（`hdr_gain=2`）。
 - `AlphaSmooth` → 两 pass：pass1 = `pbr_surface_cutout`（`alpha_scissor=0.9`，写深度），`NextPass` = `pbr_surface_alphablend`（`alpha_scissor=0.05`，`use_alpha_cutout=true`），两 pass 共享纹理/参数。
 - 其余 P0 规则不变。
+
+### 4.6 nv_reflection_add.gdshader（P1e，pass2 加法环境反射）
+``glsl
+uniform samplerCube legacy_reflection : source_color, filter_linear_mipmap;
+uniform vec3 env_tint = vec3(1.0);        // sun.environment/255 × mat.env_factor
+uniform vec3 specular_color = vec3(1.0); // .mat specular（0–1 线性）
+uniform float fresnel_amount = 0.85;
+uniform float fresnel_bias = 0.04;
+uniform float env_energy = 1.0;
+``n- ender_mode blend_add, depth_draw_never, unshaded, cull_back, fog_disabled;；**不声明**第 2 节公共 uniform（精简 pass）。
+- R_world = INV_VIEW_MATRIX * reflect(-normalize(VIEW), normalize(NORMAL))；resnel = clamp(pow(1-N·V,4)*fresnel_amount + fresnel_bias, 0, 1)；ALBEDO = specular_color + cube(R_world)·env_tint·fresnel·env_energy; ALPHA = 1.0。
+- Converter 在 dif_opac.add.env（pass1=pbr_surface_alphablend）和 Glass（pass1=glass_tint）上按 ReflectionTobj 存在性挂载；缺 cube/无 shader 时保持单 pass 并 WarnOnce。
+
+### 4.7 `pbr_surface_env_alphablend.gdshader`（P1f，透明受光 env 单 pass）
+- 族：`MaterialFamily.SurfaceEnvAlpha`（`add.env` 且 `!decal` 且 Blend=Over/TintAdd；原 85 个材质）。
+- `render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx`；公共 uniform 同第 2 节；族 uniform：`gloss_texture`、`use_legacy_env`、`legacy_reflection`、`environment_tint`、`fresnel_amount=0.85`、`fresnel_bias=0.04`、`env_energy=1`。
+- `ALBEDO = tex.rgb·albedo_tint.rgb·vcol`（tintadd 时 `albedo_tint=Diffuse×Tint`，over 时 `=Diffuse`）；`ALPHA = tex.a·albedo_tint.a·COLOR.a`；`SPECULAR=specular_amount·tex.a`；`EMISSION=fresnel·gloss·tex.a·environment_tint·cube·env_energy`（匹配原版 α·(tex.a·S + f·tex.a·env)）。
+- `tint_opacity` 未写时不作透明度（这些 tintadd/over 材质均未写）；alpha test 用显式 discard。
 
 ## 5. 色彩/雾标定结论（2026-10-18，实测）
 
