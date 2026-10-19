@@ -43,6 +43,25 @@ public partial class SignPhysicsTestScene : Node3D {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
 
+        int dynamicBodies = 0;
+        int sleepingBodies = 0;
+        bool expectSleep = System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_SLEEP") != "0";
+        foreach (var child in GetChildren()) {
+            CountRigidBodies(child, ref dynamicBodies, ref sleepingBodies);
+        }
+        GD.Print($"SignPhysicsTest: rigidBodies={dynamicBodies} sleeping={sleepingBodies}");
+        if (dynamicBodies == 0) {
+            GD.PrintErr("SignPhysicsTest: no fall sign became a rigid body");
+            GetTree().Quit(1);
+            return;
+        }
+        if (expectSleep && sleepingBodies != dynamicBodies) {
+            GD.PrintErr($"SignPhysicsTest: only {sleepingBodies}/{dynamicBodies} fall bodies are asleep " +
+                        "— spawn sleep is not holding");
+            GetTree().Quit(1);
+            return;
+        }
+
         for (int i = 0; i < _bodies.Count; i++) {
             var entry = _bodies[i];
             if (GodotObject.IsInstanceValid(entry.Node)) {
@@ -82,20 +101,18 @@ public partial class SignPhysicsTestScene : Node3D {
         GD.Print($"SignPhysicsTest: bodies={_bodies.Count} worstDrift={worstDrift:F3} " +
                  $"worstLampTilt={worstTilt:F1}deg");
 
-        int dynamicBodies = 0;
-        foreach (var child in GetChildren()) {
-            CountRigidBodies(child, ref dynamicBodies);
-        }
-        GD.Print($"SignPhysicsTest: rigidBodies={dynamicBodies}");
-        if (dynamicBodies == 0) {
-            GD.PrintErr("SignPhysicsTest: no fall sign became a rigid body");
-            failed++;
-        }
-
         // Knock-down test: drive a heavy box into one of origin 26's barrels.
         var barrel = FindDeep(this, "sign_26_m3") as Node3D;
         if (barrel == null) {
             GD.PrintErr("SignPhysicsTest: knock-down barrel not found");
+            GetTree().Quit(1);
+            return;
+        }
+
+        bool barrelSleepingBefore = barrel is RigidBody3D sleepingBarrel && sleepingBarrel.Sleeping;
+        GD.Print($"SignPhysicsTest: barrel sleeping before impact={barrelSleepingBefore}");
+        if (expectSleep && !barrelSleepingBefore) {
+            GD.PrintErr("SignPhysicsTest: knock-down barrel is not asleep before impact");
             GetTree().Quit(1);
             return;
         }
@@ -174,12 +191,15 @@ public partial class SignPhysicsTestScene : Node3D {
         return facing;
     }
 
-    static void CountRigidBodies(Node node, ref int count) {
-        if (node is RigidBody3D) {
+    static void CountRigidBodies(Node node, ref int count, ref int sleeping) {
+        if (node is RigidBody3D body) {
             count++;
+            if (body.Sleeping) {
+                sleeping++;
+            }
         }
         foreach (var child in node.GetChildren()) {
-            CountRigidBodies(child, ref count);
+            CountRigidBodies(child, ref count, ref sleeping);
         }
     }
 

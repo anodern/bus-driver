@@ -52,6 +52,20 @@ public static class SignSpawner {
     static readonly bool PhysicsEnabled =
         System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_PHYSICS") != "0";
 
+    /// <summary>
+    /// 出生即睡眠：<c>fall = true</c> 的刚体进入场景树后立刻置为睡眠，不计算重力/接触力，
+    /// 因此保持数据里写好的初始姿态（不会因出生时与路面轻微穿透、悬空或位于高架边缘而自己
+    /// 倒下/掉落），直到被车辆或其它运动物体碰撞唤醒。对应原版"物体一直立着，撞到才倒"的
+    /// 可观察行为；<c>BUSDRIVER_SIGN_SLEEP=0</c> 可关闭（A/B 对照）。
+    /// </summary>
+    static readonly bool SleepOnSpawn =
+        System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_SLEEP") != "0";
+
+    static readonly bool SleepTrace =
+        System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_SLEEP_TRACE") == "1";
+
+    static int _sleepTraceBudget = 40;
+
     /// <summary>Collision primitive of a sign model (a box from the <c>.pmc</c> file or an AABB fallback).</summary>
     readonly struct CollisionBox {
         public readonly Vector3 Center;
@@ -187,6 +201,7 @@ public static class SignSpawner {
             // Keep the centre of mass low so lamps and bollards stand until a vehicle hits them.
             body.CenterOfMassMode = RigidBody3D.CenterOfMassModeEnum.Custom;
             body.CenterOfMass = new Vector3(0f, 0.35f, 0f);
+            ArmSpawnSleep(body);
             colliders = AttachBodyCollision(body, boxes);
             holder = body;
         } else {
@@ -216,11 +231,60 @@ public static class SignSpawner {
                      $"rot=({rotation.x:F2},{rotation.y:F2}) " +
                      $"offset={instance.Offset:F2} posCoef={instance.PosCoef:F3} " +
                      $"overlays={overlays} colliders={colliders} decal={decal} " +
-                     $"fall={entry.Fall} body={dynamicBody}");
+                     $"fall={entry.Fall} body={dynamicBody} sleep={dynamicBody && SleepOnSpawn}");
         }
 
         parent.AddChild(holder);
+        if (dynamicBody && SleepOnSpawn && holder is RigidBody3D sleepingBody && sleepingBody.IsInsideTree()) {
+            // Re-assert after the node is in the physics space: on the first frame a freshly added body
+            // can otherwise be woken by the initial contact with the static road.
+            sleepingBody.Sleeping = true;
+        }
         return true;
+    }
+
+    /// <summary>
+    /// Puts a <c>fall = true</c> rigid body to sleep as soon as it enters the scene tree, so it keeps
+    /// the authored pose (no gravity, no penetration resolution) until another body collides with it.
+    /// </summary>
+    static void ArmSpawnSleep(RigidBody3D body) {
+        if (!SleepOnSpawn) {
+            return;
+        }
+        // Jolt can reset the sleeping flag on the frame the body enters the physics space, so a
+        // short-lived guard keeps re-asserting sleep for the first few physics frames.
+        body.AddChild(new SignSleepGuard { Name = "spawn_sleep_guard", HoldFrames = 8 });
+        body.TreeEntered += () => {
+            if (!GodotObject.IsInstanceValid(body)) {
+                return;
+            }
+            body.Sleeping = true;
+            if (SleepTrace) {
+                body.SetMeta("spawn_frame", (long)Engine.GetPhysicsFrames());
+                body.ContactMonitor = true;
+                body.MaxContactsReported = 8;
+                if (!body.Sleeping && _sleepTraceBudget > 0) {
+                    _sleepTraceBudget--;
+                    GD.Print($"[signs] sleep did not stick on '{body.Name}' at {body.GlobalPosition}");
+                }
+                body.SleepingStateChanged += () => {
+                    if (!GodotObject.IsInstanceValid(body) || body.Sleeping) {
+                        return;
+                    }
+                    if (_sleepTraceBudget > 0) {
+                        _sleepTraceBudget--;
+                        long spawnFrame = body.HasMeta("spawn_frame") ? body.GetMeta("spawn_frame").AsInt64() : -1;
+                        var names = new List<string>();
+                        foreach (var colliding in body.GetCollidingBodies()) {
+                            names.Add(colliding is Node n ? n.Name : colliding?.ToString() ?? "?");
+                        }
+                        GD.Print($"[signs] woke '{body.Name}' frame={Engine.GetPhysicsFrames()} " +
+                                 $"spawnFrame={spawnFrame} contacts={body.GetContactCount()} " +
+                                 $"bodies=[{string.Join(",", names)}] pos={body.GlobalPosition}");
+                    }
+                };
+            }
+        };
     }
 
     /// <summary>

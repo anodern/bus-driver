@@ -258,10 +258,18 @@ origin 索引播种，保证每次加载布局一致）。bus1 实测 **16 条�
   文件）退化为按模型 AABB 生成一个 box 碰撞体。
 - **fall**：原版对 `fall=true` 的条目使用**物理节点**（不是静态节点）并在节点上挂碰撞形状，
   倒地是物理模拟的自然结果，没有专门的倒地动画/状态机。移植版对 `fall=true` 且能求出碰撞
-  形状的条目生成 `RigidBody3D`（质量按碰撞体积 × 80 估算、低重心、摩擦 0.9、允许休眠），
+  形状的条目生成 `RigidBody3D`（质量按碰撞体积 × 80 估算、低重心、摩擦 0.9），
   车辆可直接把桶/锥/灯撞倒；`BUSDRIVER_SIGN_PHYSICS=0` 可退回静态碰撞做 A/B。
-  新增 `scenes/dev/SignPhysicsTest.tscn` 无头验证：静置 0 漂移、灯杆倾角 < 1°、
-  撞击后桶位移 > 0.2 m。
+- **出生即睡眠（`BUSDRIVER_SIGN_SLEEP`，默认开）**：`fall` 刚体进入场景树时即置
+  `Sleeping = true`，不计算重力/接触力，**保持数据里的初始姿态**，避免出生时与路面轻微
+  穿透/悬空/位于高架边缘就自己倒下或掉下去；直到被车辆或其它运动物体碰撞才由引擎唤醒。
+  Godot/Jolt 在刚体插入物理空间后的头 1–2 个物理帧可能重置睡眠状态，因此由一个短命
+  `SignSleepGuard` 节点在头 8 个物理帧内持续重申睡眠（之后自删）。`BUSDRIVER_SIGN_SLEEP=0`
+  可关闭该行为做 A/B。
+- **回归场景**：
+  - `scenes/dev/SignPhysicsTest.tscn`：origin 26/18 静置稳定性 + 重盒撞桶唤醒；
+  - `scenes/dev/SignIdleAudit.tscn`：**全地图**加载（默认只生成道路/sign，`BUSDRIVER_SIGN_AUDIT_FULL=1`
+    连 prefab/model/building/mover 一起生成），断言全部 fall 刚体保持睡眠、位置零漂移。
 - **short**：原版按 250 m 距离剔除 `short=true` 的 sign；移植版对这类实例的所有
   `MeshInstance3D` 设置 `VisibilityRangeEnd = 250`。
 - **归属/卸载**：sign 节点挂在**道路节点**下（`RoadOriginHandler`），因此随道路区块一起
@@ -281,7 +289,9 @@ origin 索引播种，保证每次加载布局一致）。bus1 实测 **16 条�
   文本板（city + arrow；dir/road/city2 代码路径也在但 bus1 无数据）全部生成；
 - 2332 个路侧自动行：路灯/桥墩模型、位置、碰撞；
 - 66 个随机街具（16 条城市道路，见 §7.1）；
-- `fall=true` 的条目为动态刚体，可被车辆撞倒（`SignPhysicsTest` 无头回归）；
+- `fall=true` 的条目为动态刚体，出生即睡眠、保持作者姿态，被车辆撞到才唤醒翻倒；
+- 全图 idle 审计（`SignIdleAudit`）：2898 个 fall 刚体全部睡眠、150 帧零漂移；关闭 spawn
+  sleep 时同一审计会失败（A/B 已对照）；
 - 灯贴花 quad（含横向 offset 与 200–300 m 淡出）；
 - `short` 条目的 250 m 距离剔除；
 - `--sign-probe stats|models|overlay|place|anomalies|roadsides|furniture` 数据探针、
@@ -294,15 +304,18 @@ origin 索引播种，保证每次加载布局一致）。bus1 实测 **16 条�
 
 1. **倒地物理参数**：质量（碰撞体积 × 80）、低重心与阻尼是移植的近似值；原版物理节点的
    200.0 参数语义未确认。被撞后翻倒方向/幅度可能与原版略有差异。
-2. **随机街具布局**：数量/类型/位置分布按原版规则复刻，但 PRNG 序列与原版不同
+2. **睡眠唤醒的边界**：出生后前 8 个物理帧由一个短命 guard 强制保持睡眠；若车辆恰好在这个
+   窗口内撞到刚生成的 sign，撞击响应会延迟到窗口结束（约 0.13 s，实际几乎不可见）。睡眠体
+   也可能被其它已经运动起来的 sign/车辆连锁唤醒，这是预期行为。
+3. **随机街具布局**：数量/类型/位置分布按原版规则复刻，但 PRNG 序列与原版不同
    （原版种子来源未确认），因此具体摆放位置是"同分布不同样本"；offset 用路面半宽近似。
-3. **限速牌多 look**：`sign40/41` 的模型有多个 look（35/45/65、50/70/110），但原版基座模型
+4. **限速牌多 look**：`sign40/41` 的模型有多个 look（35/45/65、50/70/110），但原版基座模型
    恒用 look 0（没有多 look 选择路径），因此不算缺口；bus1 也没有显式使用这两个 sign。
-4. **灯贴花投影盒**：尺寸三元组的中间分量（投影参数）与 ×0.5 半径换算的精确系数尚未确认；
+5. **灯贴花投影盒**：尺寸三元组的中间分量（投影参数）与 ×0.5 半径换算的精确系数尚未确认；
    当前按地面 quad 近似。
-5. **`dir` / `road` / `city2` overlay**：代码路径已支持，但数据里没有模型引用
+6. **`dir` / `road` / `city2` overlay**：代码路径已支持，但数据里没有模型引用
    （road.pmd 的 48 个 look 贴图整体缺失），未做纹理兜底。
-6. **曲线长度 L**：原版运行时用 4 段折线近似 Bezier 弧长重算；移植版用记录里的
+7. **曲线长度 L**：原版运行时用 4 段折线近似 Bezier 弧长重算；移植版用记录里的
    `road.tangent`（平缓弯道差异很小）。
 
 ---
@@ -323,6 +336,13 @@ dotnet run --project tools/BusDriver.Smoke -- --sign-tests
 
 # 物理回归：静置稳定性 + 撞击翻倒（无头）
 Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignPhysicsTest.tscn
+
+# 全图 idle 审计：所有 fall 刚体必须保持睡眠、零漂移（无头；约 1–2 分钟）
+Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignIdleAudit.tscn
+
+# 关闭出生睡眠做 A/B（预期：审计 FAIL、刚体自己倒/掉）
+$env:BUSDRIVER_SIGN_SLEEP='0'
+Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignIdleAudit.tscn
 
 # 截图验证（非 headless；BUSDRIVER_SIGNS=0 / BUSDRIVER_SIGN_PHYSICS=0 用于 A/B 对照）
 $env:BUS_DRIVER_DEBUG_CAMERA_POS='-240,32,-193'
