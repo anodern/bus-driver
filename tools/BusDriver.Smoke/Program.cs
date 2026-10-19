@@ -82,6 +82,10 @@ internal static class Program {
             return MissionPointLayoutTest.Run() == 0 ? 0 : 4;
         }
 
+        if (args.Length > 0 && args[0] == "--vegetation-tests") {
+            return VegetationCoreTests.Run() == 0 ? 0 : 6;
+        }
+
         if (args.Length > 0 && args[0] == "--terrain-audit") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {
@@ -111,6 +115,7 @@ internal static class Program {
         terrainUnit |= TerrainNoiseProbe.Run();
         terrainUnit |= MissionPointLayoutTest.Run();
         terrainUnit |= SignTests.Run();
+        terrainUnit |= VegetationCoreTests.Run();
         if (terrainUnit != 0) {
             return 4;
         }
