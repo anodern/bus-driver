@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.terrain;
+using BusDriver.Core.world;
 using BusDriver.World;
 using Godot;
 
@@ -99,6 +100,10 @@ public static class RoadMeshGenerator {
         var meshSideR = hasSideR ? new MeshAccumulator() : null;
         var meshTerL = terL ? new MeshAccumulator() : null;
         var meshTerR = terR ? new MeshAccumulator() : null;
+        // Vegetation generation needs the terrain strip vertex grid (column i × row r) in the same order the
+        // original walks it. Capture each column's vertices while the mesh is built (root-local space).
+        List<Vector3[]>? vegColsL = terL ? [] : null;
+        List<Vector3[]>? vegColsR = terR ? [] : null;
         var meshRailL = hasRailL ? new MeshAccumulator() : null;
         var meshRailR = hasRailR ? new MeshAccumulator() : null;
 
@@ -257,10 +262,13 @@ public static class RoadMeshGenerator {
                     dirL = dirL.Normalized();
                 }
 
-                TryAppendTerrainColumn(
+                var rowsL = TryAppendTerrainColumn(
                     meshTerL!, mbd, road, chainOriginIndex, isLeft: true, i, (int)segmentNum, quadL,
                     profileL, road.dataLeft.terrCoef, road.dataLeft,
                     rowBaseL, dirL, startPos);
+                if (rowsL != null) {
+                    vegColsL!.Add(BuildTerrainColumn(rowBaseL, dirL, rowsL));
+                }
             }
 
             if (terR) {
@@ -282,10 +290,13 @@ public static class RoadMeshGenerator {
                     dirR = dirR.Normalized();
                 }
 
-                TryAppendTerrainColumn(
+                var rowsR = TryAppendTerrainColumn(
                     meshTerR!, mbd, road, chainOriginIndex, isLeft: false, i, (int)segmentNum, quadR,
                     profileR, road.dataRight.terrCoef, road.dataRight,
                     rowBaseR, dirR, startPos);
+                if (rowsR != null) {
+                    vegColsR!.Add(BuildTerrainColumn(rowBaseR, dirR, rowsR));
+                }
             }
 
             if (hasRailL && i < segmentNum) {
@@ -415,7 +426,105 @@ public static class RoadMeshGenerator {
             TryAddSurfaceWithCollision(root, "railRight", meshRailR, railTemplate?.MatPath, WorldPhysicsLayers.Road);
         }
 
+        // 原版在道路网格构建完成后按 [右侧, 左侧] 顺序生成植被实例（固定 RNG 种子、两侧共用一个随机流）。
+        AttachVegetation(root, startPos, road, quadR, vegColsR, quadL, vegColsL);
+
         return root.GetChildCount() > 0 ? root : null;
+    }
+
+    /// <summary>Band 生成用的单列顶点：索引 0 = 地形内缘锚点，索引 r+1 = 第 r 行地形顶点（root 局部空间）。</summary>
+    static Vector3[] BuildTerrainColumn(Vector3 edgePos, Vector3 rowDir, TerrainCrossSectionRow[] rows) {
+        var column = new Vector3[rows.Length + 1];
+        column[0] = edgePos;
+        for (int r = 0; r < rows.Length; r++) {
+            column[r + 1] = edgePos + rowDir * rows[r].LateralDistance + Vector3.Up * rows[r].HeightY;
+        }
+
+        return column;
+    }
+
+    /// <summary>
+    /// 按原版规则为一条道路的两侧生成植被并与地形条带顶点对齐：
+    /// 右=dataRight(0)、左=dataLeft(1)，固定 MT19937 种子 221778，每侧逐列/逐行带查询 25×25 模板。
+    /// 位置是世界坐标（道路根节点只有平移）；渲染实例挂回道路根节点（区块流式加载时随之卸载）。
+    /// </summary>
+    static void AttachVegetation(
+        Node3D root,
+        Vector3 rootWorld,
+        MbdFile.Road road,
+        int quadR,
+        List<Vector3[]>? columnsR,
+        int quadL,
+        List<Vector3[]>? columnsL) {
+        if ((columnsR == null || columnsR.Count < 2) && (columnsL == null || columnsL.Count < 2)) {
+            return;
+        }
+
+        try {
+            VegetationDefLoader.EnsureLoaded();
+            var def = VegetationDefLoader.Def;
+            if (def.Schemes.Length == 0) {
+                return;
+            }
+
+            var instances = new List<VegetationInstance>();
+            var shadowQuads = new List<VegetationShadowQuad>();
+            // 原版种子 = (origin 的 3 字节 id + 0x29A) * 0x14D；id 恒 0 ⇒ 221778，每个道路 origin 重新播种。
+            var rng = new Mt19937(221778u);
+            var pattern = VegetationPattern.Active;
+
+            PlanVegetationSide(def, road.dataRight.tree, quadR, columnsR, rootWorld, pattern, rng, instances, shadowQuads);
+            PlanVegetationSide(def, road.dataLeft.tree, quadL, columnsL, rootWorld, pattern, rng, instances, shadowQuads);
+
+            if (instances.Count > 0) {
+                VegetationRenderer.Attach(root, root.Transform, instances, def);
+            }
+
+            if (shadowQuads.Count > 0) {
+                VegetationRenderer.AttachShadowQuads(root, root.Transform, shadowQuads);
+            }
+        } catch (Exception e) {
+            CoreLog.Warn($"road vegetation failed: {e.Message}");
+        }
+    }
+
+    static void PlanVegetationSide(
+        VegetationDef def,
+        ushort tree,
+        int rowCount,
+        List<Vector3[]>? columns,
+        Vector3 worldOrigin,
+        VegetationPattern pattern,
+        Mt19937 rng,
+        List<VegetationInstance> instances,
+        List<VegetationShadowQuad> shadowQuads) {
+        if (columns == null || columns.Count < 2 || rowCount <= 0 || tree == 0xFFFF) {
+            return;
+        }
+
+        var scheme = VegetationDefLoader.GetScheme(tree);
+        if (scheme == null || scheme.ModelIndices.Length == 0) {
+            return;
+        }
+
+        int instanceStart = instances.Count;
+        int shadowStart = shadowQuads.Count;
+
+        var worldColumns = new Vec3[columns.Count][];
+        for (int i = 0; i < columns.Count; i++) {
+            var local = columns[i];
+            var world = new Vec3[local.Length];
+            for (int r = 0; r < local.Length; r++) {
+                var p = worldOrigin + local[r];
+                world[r] = new Vec3(p.X, p.Y, p.Z);
+            }
+
+            worldColumns[i] = world;
+        }
+
+        VegetationPlanner.Plan(scheme, worldColumns, rowCount, pattern, rng, instances, shadowQuads);
+        VegetationBuildStats.RecordSide(tree, instances.Count - instanceStart, shadowQuads.Count - shadowStart,
+            roadSide: true);
     }
 
     /// <summary>

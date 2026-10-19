@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.terrain;
+using BusDriver.Core.world;
 using Godot;
 
 namespace BusDriver.World;
@@ -27,6 +28,14 @@ public static class PrefabTerrainMeshBuilder {
         // **PDD 节点 / terrain 记录 = (prefab.nodeIndex + k) mod nodeCount**（不是 k！）。
         // nodeIndex≠0 的 Prefab 若按 k 取 terrain 会把地形剖面挂到错误的边上（Node #0 缺失）。
         var toWorld = rootTransform * meshParent.Transform;
+
+        // 原版 Prefab 也有独立植被生成器（与道路同构）：每个地形槽用 tree=scheme 索引，
+        // 沿 PDD 边逐行带、跨断面逐 terrQuad 带查询 25×25 模板；每个 prefab 段一个固定种子的随机流。
+        VegetationDefLoader.EnsureLoaded();
+        var vegInstances = new List<VegetationInstance>();
+        var vegShadowQuads = new List<VegetationShadowQuad>();
+        var vegRng = new Mt19937(221778u);
+        bool vegAvailable = VegetationDefLoader.Def.Schemes.Length > 0;
 
         var surfaces = new Dictionary<ushort, MeshAccumulator>();
         for (int slot = 0; slot < count; slot++) {
@@ -66,7 +75,7 @@ public static class PrefabTerrainMeshBuilder {
             ResolveEdgeNoiseLevels(mbd, prefab, edge, toWorld, slot, count,
                 out var noiseFirst, out var noiseRest);
 
-            AppendTerrainStrip(
+            var columns = AppendTerrainStrip(
                 acc,
                 edge,
                 dirA,
@@ -78,6 +87,9 @@ public static class PrefabTerrainMeshBuilder {
                 toWorld,
                 noiseFirst,
                 noiseRest);
+            if (vegAvailable) {
+                PlanSlotVegetation(columns, rowCount, terrain.tree, toWorld, vegRng, vegInstances, vegShadowQuads);
+            }
         }
 
         if (surfaces.Count == 0) {
@@ -93,6 +105,20 @@ public static class PrefabTerrainMeshBuilder {
             }
 
             AddTerrainSurface(root, pair.Value, pair.Key);
+        }
+
+        if (vegInstances.Count > 0 || vegShadowQuads.Count > 0) {
+            try {
+                if (vegInstances.Count > 0) {
+                    VegetationRenderer.Attach(meshParent, toWorld, vegInstances, VegetationDefLoader.Def);
+                }
+
+                if (vegShadowQuads.Count > 0) {
+                    VegetationRenderer.AttachShadowQuads(meshParent, toWorld, vegShadowQuads);
+                }
+            } catch (Exception e) {
+                CoreLog.Warn($"prefab vegetation failed: {e.Message}");
+            }
         }
     }
 
@@ -180,7 +206,7 @@ public static class PrefabTerrainMeshBuilder {
         return samples;
     }
 
-    static void AppendTerrainStrip(
+    static List<Vector3[]> AppendTerrainStrip(
         MeshAccumulator meshTer,
         IReadOnlyList<Vector3> edge,
         Vector3 dirA,
@@ -194,6 +220,7 @@ public static class PrefabTerrainMeshBuilder {
         TerrainNoiseLevel noiseRest) {
         int baseVertex = meshTer.VertexCount;
         int last = edge.Count - 1;
+        var columns = new List<Vector3[]>(edge.Count);
 
         for (int i = 0; i < edge.Count; i++) {
             float t = last > 0 ? i / (float)last : 0f;
@@ -213,11 +240,66 @@ public static class PrefabTerrainMeshBuilder {
             var level = i == 0 ? noiseFirst : noiseRest;
             var rows = SamplePrefabRows(profile, terCoef, currentTerrQuad, rowCount, level, noiseFrame);
             TerrainStripMeshBuilder.AppendCrossSection(meshTer, edge[i], dir, lateralPositive: true, rows);
+            columns.Add(BuildTerrainColumn(edge[i], dir, rows));
         }
 
         for (int index = 1; index < edge.Count; index++) {
             TerrainStripMeshBuilder.ConnectStripColumnsMirrored(meshTer, rowCount, index, baseVertex);
         }
+
+        return columns;
+    }
+
+    /// <summary>与道路侧相同的单列顶点布局：索引 0 = 内缘锚点，索引 r+1 = 第 r 行（meshParent 局部空间）。</summary>
+    static Vector3[] BuildTerrainColumn(Vector3 edgePos, Vector3 rowDir, TerrainCrossSectionRow[] rows) {
+        var column = new Vector3[rows.Length + 1];
+        column[0] = edgePos;
+        for (int r = 0; r < rows.Length; r++) {
+            column[r + 1] = edgePos + rowDir * rows[r].LateralDistance + Vector3.Up * rows[r].HeightY;
+        }
+
+        return column;
+    }
+
+    /// <summary>
+    /// Prefab 单槽植被：tree=scheme 索引；沿 PDD 边为列、terrQuad 为行带，与道路同一 Planner 逻辑。
+    /// 列顶点先由 meshParent 局部空间转到世界空间，再交给 Planner（模板/噪声都按世界坐标）。
+    /// </summary>
+    static void PlanSlotVegetation(
+        IReadOnlyList<Vector3[]> columns,
+        int rowCount,
+        ushort tree,
+        Transform3D toWorld,
+        Mt19937 rng,
+        List<VegetationInstance> instances,
+        List<VegetationShadowQuad> shadowQuads) {
+        if (columns.Count < 2 || rowCount <= 0 || tree == 0xFFFF) {
+            return;
+        }
+
+        var scheme = VegetationDefLoader.GetScheme(tree);
+        if (scheme == null || scheme.ModelIndices.Length == 0) {
+            return;
+        }
+
+        int instanceStart = instances.Count;
+        int shadowStart = shadowQuads.Count;
+
+        var worldColumns = new Vec3[columns.Count][];
+        for (int i = 0; i < columns.Count; i++) {
+            var local = columns[i];
+            var world = new Vec3[local.Length];
+            for (int r = 0; r < local.Length; r++) {
+                var p = toWorld * local[r];
+                world[r] = new Vec3(p.X, p.Y, p.Z);
+            }
+
+            worldColumns[i] = world;
+        }
+
+        VegetationPlanner.Plan(scheme, worldColumns, rowCount, VegetationPattern.Active, rng, instances, shadowQuads);
+        VegetationBuildStats.RecordSide(tree, instances.Count - instanceStart, shadowQuads.Count - shadowStart,
+            roadSide: false);
     }
 
     /// <summary>

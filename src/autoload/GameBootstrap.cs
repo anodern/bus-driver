@@ -1,5 +1,6 @@
 using System.Text;
 using BusDriver.Core;
+using BusDriver.World;
 using Godot;
 
 namespace BusDriver;
@@ -31,5 +32,9 @@ public partial class GameBootstrap : Node {
         } else {
             GD.Print(message);
         }
+
+        // Optional positional-parity calibration: install the exact vegetation pattern table from a
+        // local text file (BUSDRIVER_VEG_PATTERN_FILE). No-op by default (recreated pattern is kept).
+        VegetationPatternCalibration.EnsureConfigured();
     }
 }
