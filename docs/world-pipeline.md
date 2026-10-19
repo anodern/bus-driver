@@ -66,8 +66,12 @@ boards face the traffic of their own side. Navigation boards get overlay plates 
 named PMG locators (`sign.city1_N` / `sign.arrow_N`), and lamps get an additive ground decal.
 Collision comes from the model's `.pmc` boxes (AABB fallback when the file has no box locators),
 skipped for `nocollide` entries. `fall = true` entries are dynamic `RigidBody3D` objects (the bus
-can knock barrels, cones and lamps over); the rest are static. `scenes/dev/SignPhysicsTest.tscn`
-is the headless idle-stability + knock-down regression.
+can knock barrels, cones and lamps over); the rest are static. Fall bodies **spawn asleep** and a
+short-lived `SignSleepGuard` keeps them asleep for the first physics frames, so they keep the
+authored pose (no tipping at spawn, no falling off viaducts) until a collision wakes them;
+`BUSDRIVER_SIGN_SLEEP=0` disables this for A/B. Two headless regressions cover it:
+`scenes/dev/SignPhysicsTest.tscn` (idle stability + projectile knock-down) and
+`scenes/dev/SignIdleAudit.tscn` (whole-map idle audit: all fall bodies asleep, zero drift).
 
 `WorldChunkManager.SpawnSigns` (default true) is the switch; dev scenes can set
 `BUSDRIVER_SIGNS=0` / `BUSDRIVER_SIGN_PHYSICS=0` for an A/B render.
@@ -166,6 +170,6 @@ Prints MBD origin type distribution, `prefab.def` entry count, `road.def` look v
 - AnimatedModel / Mover: no animation playback (static model or debug `Path3D`)
 - Prefab: PMD placement from `prefab.def` only — **no PDD procedural junction mesh**
 - Prefab–road junctions may have small visual gaps
-- Signs: static collision only (`fall` objects do not topple), `short` distance culling and the `random_signs` street-furniture pool are not implemented; lamp ground decals are approximate. See `sign-generation.md` §9
+- Signs: `fall` objects are dynamic rigid bodies that spawn asleep (collision wakes them); `short` culling and the `random_signs` street-furniture pool are implemented; lamp ground decals are approximate. See `sign-generation.md` §9
 - No mesh LOD or static merging
 - Lighting: fixed `OutdoorSceneLighting` (not `Mission.sun_idx` / `sky_idx`)
