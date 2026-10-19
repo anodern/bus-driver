@@ -83,5 +83,6 @@ dotnet run --project tools/BusDriver.Smoke
 - 水体材质（`bus.water.fx`）仍未按原版 effect 还原：当前 water 程序化材质偏暗且 `procedural/water_noise.tobj` 缺失，湖面在对比图中会表现为暗色/露出水下地形。
 - CityRoad 路缘截面已按原版改为「平 0.5 m → 竖直抬高 0.2 m → 平 0.5 m」的直角路缘（每侧 4 顶点），不再用单段斜面；地形基点的横向 +1.0 m / 竖向 +0.2 m 不变。
 - 标线按原版规则生成：位置是硬编码车道索引（`4.5/9/13.5 m`）+ 逐段 `roadOffset`，不使用 `laneCountLeft/Right`；`centerLine==1` 为 20 cm 黄色中央带，`whiteStyle==1` 白实边线、其余白长虚，第 8 字段 `useWhiteHalf` 追加白色车道虚线；侧线 V=0.1/m（5 m 画/5 m 空）、中央 V=0.2/m。仍需更多路口画面对照。
-- 急弯处中心线采样（贝塞尔参数 vs 弧长分布）与植被（`RoadData.tree`）尚未实现/核对。
+- 急弯处中心线采样（贝塞尔参数 vs 弧长分布）尚未实现/核对。
+- 植被（`RoadData.tree` / `PrefabTerrain.tree`）生成规律与移植见 [vegetation-generation.md](vegetation-generation.md)。
 

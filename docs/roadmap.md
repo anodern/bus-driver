@@ -64,6 +64,7 @@
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
 | 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（12 个 Handler；`0x05 mission_point` 仅解析，见 `world-pipeline.md`） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
+| 道路/路口植被（`vegetation.def` scheme + 25×25 模板 + billboard） | `VegetationDefLoader`、`VegetationPlanner`、`VegetationRenderer` | 可用（545 生成侧 ≈14.6k 实例；假阴影 overlay；见 `vegetation-generation.md`） |
 | 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
 | 道路物理碰撞 | `RoadCollisionBuilder` | 完整（road / terrain 层） |
 | 道路附属 sign（显式记录 + 路侧自动行 + 随机街具） | `SignPlacement`、`SignSpawner`、`SignOverlay`、`RoadSideSigns`、`RoadRandomSigns` | 可用（890 显式 + 2332 自动 + 66 随机街具；fall 为刚体；见 `sign-generation.md`） |
@@ -278,6 +279,7 @@ public interface IVehicleInputSource {
 | 碰撞层 `road` / `terrain` / `vehicle` / `trigger` | ✅ |
 | 车辆 `VehicleGroundMask`（road \| terrain） | ✅ |
 | 道路标线（无碰撞条带） | ✅ |
+| 道路/路口植被（billboard + 假阴影） | ✅ 实现（全图 14,575 实例，`VegetationAudit` PASS；待原版逐点对照，见 [vegetation-generation.md](vegetation-generation.md)） |
 
 #### 1.4 材质与 PBR 管线
 

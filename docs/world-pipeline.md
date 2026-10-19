@@ -76,6 +76,37 @@ authored pose (no tipping at spawn, no falling off viaducts) until a collision w
 `WorldChunkManager.SpawnSigns` (default true) is the switch; dev scenes can set
 `BUSDRIVER_SIGNS=0` / `BUSDRIVER_SIGN_PHYSICS=0` for an A/B render.
 
+## Vegetation
+
+Road sides and prefab terrain slots carry a `tree` u16 (`0xFFFF` = none) = `vegetation.def` scheme index.
+A scheme selects a billboard model list, a lateral band (`road_off_min..road_off_max`) and a `wrap_size`
+pattern period. Vegetation is generated per **terrain band**, not by along-road spacing: the original
+projects each band into a fixed 25×25 jittered point pattern tiled every `wrap_size` metres (density
+`625 / wrap_size²`), keeps the points inside the band, resolves their height on the band triangle, and
+picks a random model from the scheme with a deterministic per-road RNG. Positions/tint are world-anchored
+and deterministic; the only random quantity is the model index. When `shadows` is set, a fake ground-shadow
+overlay is added for the band (the original darkens the band's terrain vertex colours by 0.86).
+`bus1` generates 14,575 billboard instances (2,166 per-model batches, 8,478 shadow bands) from 545 built road
+side strips + 17 prefab slots.
+
+Billboard orientation follows the original: quads face the **camera position** (yaw from tree→camera
+horizontal vector), not the camera orientation — rotating the view leaves trees unchanged, translating the
+camera re-orients them (author-confirmed original behaviour, reproduced by the billboard shader).
+Material `tint` from the vegetation `.mat` files (0.7 for bush/leaf/desert/snow families) is folded into the
+billboard albedo. For positional parity the recreated 25×25 pattern can be replaced by the exact original
+625-point table at startup via `BUSDRIVER_VEG_PATTERN_FILE=<txt>` (local-only calibration file; total count
+14,496 with the exact table vs 14,575 with the recreated one).
+
+Implementation: `src/core/fs/VegetationDefLoader.cs` (def), `src/core/world/VegetationPlanner.cs`
+(band/pattern/RNG), `src/world/VegetationRenderer.cs` + `shaders/vegetation_billboard.gdshader`
+(MultiMesh billboards, alpha scissor, fake shadows), `src/world/VegetationPatternCalibration.cs` (optional
+exact-table override). Full spec and known deviations:
+[vegetation-generation.md](vegetation-generation.md). Regressions:
+`dotnet run --project tools/BusDriver.Smoke -- --vegetation-tests` and
+`scenes/dev/VegetationAudit.tscn` (whole-map count, headless) / `scenes/dev/VegetationRenderTest.tscn`
+(billboard render self-test; `BUSDRIVER_VEG_CAMERA_YAW` rotates the camera in place to check the
+rotation-vs-translation billboard rule).
+
 ## Physics layers
 
 | Layer | Bit | Name | Usage |
