@@ -31,6 +31,18 @@ public static class SignSpawner {
     static readonly Dictionary<string, Node3D> DecalTemplates = new();
     static readonly Dictionary<string, List<CollisionBox>> CollisionBoxes = new();
 
+    /// <summary>
+    /// 路灯光斑贴花的可见性覆盖：<c>BUSDRIVER_LAMP_DECALS=1</c> 强制常显、<c>=0</c> 强制隐藏
+    /// （A/B 调试用）；未设置（<c>null</c>）时跟随 <see cref="MaterialGlobals.LampsOn"/>，白天
+    /// 灯灭时不画贴花，避免与真实灯光/光晕叠加成双份亮度。
+    /// </summary>
+    static readonly bool? LampDecalVisibilityOverride =
+        System.Environment.GetEnvironmentVariable("BUSDRIVER_LAMP_DECALS") switch {
+            "1" => true,
+            "0" => false,
+            _ => null,
+        };
+
     static readonly bool Trace = System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_TRACE") == "1";
 
     /// <summary>
@@ -426,6 +438,8 @@ public static class SignSpawner {
     /// Ground light pool of a street lamp. The original projects a decal around the lamp; this port uses
     /// an additive horizontal quad with the decal texture and the size from <c>sign.def</c>.
     /// The exact lateral/along offset of the original decal is not reproduced yet (see docs).
+    /// <para>可见性默认跟随 <see cref="MaterialGlobals.LampsOn"/>（白天灯灭时隐藏，避免与真实灯光/
+    /// 光晕叠加成双份亮度）；<c>BUSDRIVER_LAMP_DECALS=1/0</c> 可强制常显/隐藏。位置/大小/材质不变。</para>
     /// </summary>
     static bool AddLampDecal(Node3D holder, SignDefEntry entry, float signOffset, string suffix) {
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_SIGN_DECALS") == "0") {
@@ -447,6 +461,8 @@ public static class SignSpawner {
         float along = entry.DecalOffset.Length > 1 ? entry.DecalOffset[1] : 0f;
         float localX = signOffset > 0f ? lateral : -lateral;
         decal.Position = new Vector3(localX, 0.02f, -along);
+        // 贴花与 lamps 开关联动：白天灯灭时隐藏，夜间与真实灯光/光晕同时出现。
+        decal.Visible = LampDecalVisibilityOverride ?? MaterialGlobals.LampsOn;
         holder.AddChild(decal);
         return true;
     }

@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3 uid="uid://cvehlightprb01"]
+[gd_scene format=3 uid="uid://h3kw5c1p36lg"]
 
 [ext_resource type="Script" path="res://src/world/dev/VehicleLightProbeScene.cs" id="1_probe"]
 
