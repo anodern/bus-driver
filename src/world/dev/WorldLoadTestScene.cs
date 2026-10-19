@@ -65,6 +65,8 @@ public partial class WorldLoadTestScene : Node3D {
         };
         AddChild(_hud);
 
+        InitBenchmark();
+
         string? capturePath = System.Environment.GetEnvironmentVariable("BUS_DRIVER_DEBUG_CAPTURE");
         if (!string.IsNullOrWhiteSpace(capturePath)) {
             _ = CaptureDebugFrame(capturePath);
@@ -81,6 +83,78 @@ public partial class WorldLoadTestScene : Node3D {
             $"Origins spawned: {_manager.LoadedOriginCount} / {_manager.TotalOriginCount}\n" +
             $"Prefab templates: {PrefabLibrary.LoadedTemplateCount}\n" +
             $"Materials: {MaterialConverter.CreatedCount} shader / {MaterialConverter.FallbackCount} fallback";
+
+        UpdateBenchmark(delta);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Optional frame-time benchmark (P1.7 performance check).
+    // BUSDRIVER_BENCH=1 + optional BUSDRIVER_BENCH_WARMUP (default 90) / BUSDRIVER_BENCH_FRAMES
+    // (default 120) / BUSDRIVER_BENCH_QUIT=0. Prints one BENCH line and quits by default so the
+    // run can be scripted for day/night/material/shadow comparisons.
+    // ------------------------------------------------------------------------------------------
+    bool _benchEnabled;
+    bool _benchQuit;
+    int _benchWarmup;
+    int _benchWindowFrames;
+    int _benchFrame;
+    int _benchSamples;
+    double _benchAccumMs;
+    double _benchMinMs = double.MaxValue;
+    double _benchMaxMs;
+
+    void InitBenchmark() {
+        _benchEnabled = System.Environment.GetEnvironmentVariable("BUSDRIVER_BENCH") == "1";
+        if (!_benchEnabled) {
+            return;
+        }
+        _benchWarmup = ParseEnvInt("BUSDRIVER_BENCH_WARMUP", 90);
+        _benchWindowFrames = ParseEnvInt("BUSDRIVER_BENCH_FRAMES", 120);
+        _benchQuit = System.Environment.GetEnvironmentVariable("BUSDRIVER_BENCH_QUIT") != "0";
+        // The project ships with a 60 FPS cap for normal play; benchmarks need the uncapped cost.
+        Engine.MaxFps = 0;
+        DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+        _benchFrame = 0;
+        _benchSamples = 0;
+        _benchAccumMs = 0;
+        _benchMinMs = double.MaxValue;
+        _benchMaxMs = 0;
+    }
+
+    void UpdateBenchmark(double delta) {
+        if (!_benchEnabled) {
+            return;
+        }
+        _benchFrame++;
+        if (_benchFrame <= _benchWarmup) {
+            return;
+        }
+        double ms = delta * 1000.0;
+        _benchSamples++;
+        _benchAccumMs += ms;
+        _benchMinMs = Math.Min(_benchMinMs, ms);
+        _benchMaxMs = Math.Max(_benchMaxMs, ms);
+        if (_benchSamples < _benchWindowFrames) {
+            return;
+        }
+
+        double avgMs = _benchAccumMs / _benchSamples;
+        double fps = avgMs > 0 ? 1000.0 / avgMs : 0;
+        GD.Print($"BENCH fps_avg={fps:F1} frame_ms_avg={avgMs:F2} frame_ms_min={_benchMinMs:F2} " +
+                 $"frame_ms_max={_benchMaxMs:F2} samples={_benchSamples} chunks={_manager?.LoadedChunkCount ?? 0} " +
+                 $"origins={_manager?.LoadedOriginCount ?? 0} materials_shader={MaterialConverter.CreatedCount} " +
+                 $"materials_fallback={MaterialConverter.FallbackCount} " +
+                 $"draw_calls={Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame)} " +
+                 $"primitives={Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame)} " +
+                 $"nodes={Performance.GetMonitor(Performance.Monitor.ObjectNodeCount)}");
+
+        _benchSamples = 0;
+        _benchAccumMs = 0;
+        _benchMinMs = double.MaxValue;
+        _benchMaxMs = 0;
+        if (_benchQuit) {
+            GetTree().Quit(0);
+        }
     }
 
     static void ApplyDebugCameraOverride(Camera3D camera) {
