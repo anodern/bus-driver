@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://7m522hpd7hoq"]
+
+[ext_resource type="Script" path="res://src/world/dev/VegetationAuditScene.cs" id="1_scene"]
+
+[node name="VegetationAudit" type="Node3D"]
+script = ExtResource("1_scene")

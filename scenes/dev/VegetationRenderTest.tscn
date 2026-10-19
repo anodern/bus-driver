@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cvrender00001"]
+
+[ext_resource type="Script" path="res://src/world/dev/VegetationRenderTestScene.cs" id="1_scene"]
+
+[node name="VegetationRenderTest" type="Node3D"]
+script = ExtResource("1_scene")
