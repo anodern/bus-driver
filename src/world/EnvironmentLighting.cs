@@ -136,6 +136,9 @@ public static class EnvironmentLighting {
         WorldEnvironment node = OutdoorSceneLighting.CreateWorldEnvironment();
         if (node.Environment is { } environment) {
             ApplyEnvironment(environment, sun, sky);
+            // 天空盒三档（original / godot / hybrid）。这里没有场景根节点：hybrid 的穹顶要等
+            // 场景侧调用 Apply(root, …) 时再挂；此处先给出对应模式的 Sky 资源（hybrid 用物理天空）。
+            SkyboxController.ApplyToEnvironment(environment, null!, sun, sky);
         }
         return node;
     }
@@ -224,7 +227,24 @@ public static class EnvironmentLighting {
         }
         ApplySunNode(root, sun);
         ApplyWorldEnvironmentNode(root, sun, sky);
+        ApplySkybox(root, sun, sky);
         SyncMaterialGlobals(sun, sky);
+    }
+
+    /// <summary>
+    /// 场景侧天空盒应用：original 档替换成原版贴图 Sky shader；godot 档保持
+    /// <see cref="PhysicalSkyMaterial"/>；hybrid 档用物理天空做光照/反射、另在场景里挂一只
+    /// 跟随相机的原版天空穹顶（见 <see cref="SkyboxController"/>）。
+    /// 切换模式/预设后重复调用幂等。
+    /// </summary>
+    static void ApplySkybox(Node3D root, SunDef sun, SkyDef sky) {
+        WorldEnvironment? node = FindExisting<WorldEnvironment>(root, WorldEnvironmentNodeName);
+        if (node?.Environment is not { } environment) {
+            return;
+        }
+        SkyboxController.ApplyToEnvironment(environment, root, sun, sky);
+        // controller 可能刚换成 PhysicalSkyMaterial；再跑一次物理天空适配（非物理 Sky 会自行跳过）。
+        ApplySkyTone(environment, sun, sky);
     }
 
     /// <summary>
