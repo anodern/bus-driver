@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cet2te37nm6o7"]
+
+[ext_resource type="Script" path="res://src/world/dev/SignIdleAuditScene.cs" id="1_scene"]
+
+[node name="SignIdleAudit" type="Node3D"]
+script = ExtResource("1_scene")
