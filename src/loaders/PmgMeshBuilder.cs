@@ -24,6 +24,8 @@ public static class PmgMeshBuilder {
         public int MaterialsApplied;
         public int MaterialsMissing;
         public int MaterialErrors;
+        /// <summary>Decal meshes whose shipped uniform-black COLOR0 was replaced by white (see above).</summary>
+        public int DecalVertexColorFixups;
         public readonly List<string> Groups = new();
 
         /// <summary>Bones in the model's PMG bone table (0 when the model has none).</summary>
@@ -201,15 +203,14 @@ public static class PmgMeshBuilder {
                 }
 
                 ArrayMesh arrayMesh;
-                try {
-                    arrayMesh = BuildArrayMesh(pmgMesh, flipZ);
-                } catch (Exception e) {
-                    report.MeshBuildErrors++;
-                    GD.PushWarning($"PmgMeshBuilder: mesh {meshId} group '{groupName}' in {pmdPath}: {e.Message}");
-                    continue;
-                }
-
                 if (isCollider) {
+                    try {
+                        arrayMesh = BuildArrayMesh(pmgMesh, flipZ);
+                    } catch (Exception e) {
+                        report.MeshBuildErrors++;
+                        GD.PushWarning($"PmgMeshBuilder: mesh {meshId} group '{groupName}' in {pmdPath}: {e.Message}");
+                        continue;
+                    }
                     if (includeCollision) {
                         var body = new StaticBody3D { Name = "mesh" };
                         body.AddChild(new CollisionShape3D {
@@ -229,12 +230,33 @@ public static class PmgMeshBuilder {
                     report.MaterialsMissing++;
                 } else {
                     try {
-                        material = MatMaterialFactory.Create(Cache.LoadMat(matPath));
+                        MatFile matFile = Cache.LoadMat(matPath);
+                        // Data quirk: the crossing-prefab road-marking decal meshes store
+                        // COLOR0 = 0xFF000000 (black RGB, full alpha) as an "unpainted" marker; the
+                        // marking colour comes from the texture. Multiplying that black into ALBEDO
+                        // turns white/wide line decals black. Other shipped meshes with black COLOR0
+                        // (signboards, vehicle trim, tree shadows) are intentional dark parts and stay
+                        // untouched because this rule only applies to decal-over materials.
+                        if (IsUnpaintedDecalMesh(matFile, pmgMesh)) {
+                            for (int v = 0; v < pmgMesh.color.Length; v++) {
+                                pmgMesh.color[v] = 0xFFFFFFFFu;
+                            }
+                            report.DecalVertexColorFixups++;
+                        }
+                        material = MatMaterialFactory.Create(matFile);
                         report.MaterialsApplied++;
                     } catch (Exception e) {
                         report.MaterialErrors++;
                         GD.PushWarning($"PmgMeshBuilder: material {matPath}: {e.Message}");
                     }
+                }
+
+                try {
+                    arrayMesh = BuildArrayMesh(pmgMesh, flipZ);
+                } catch (Exception e) {
+                    report.MeshBuildErrors++;
+                    GD.PushWarning($"PmgMeshBuilder: mesh {meshId} group '{groupName}' in {pmdPath}: {e.Message}");
+                    continue;
                 }
 
                 if (boneNodes != null && pmgMesh.vertex != null && pmgMesh.vertex.Length > 0) {
@@ -683,6 +705,28 @@ public static class PmgMeshBuilder {
             colors[i] = ToVertexColor(pmgMesh.color[i]);
         }
         return colors;
+    }
+
+    /// <summary>
+    /// True when a mesh's material is a decal-over effect and every vertex colour is black RGB with
+    /// meaningful alpha. In the shipped data these are road-marking decal meshes (crossing prefabs,
+    /// <c>line_white_cross</c>/<c>line_white_wide</c>); their colour is supposed to come from the
+    /// texture, so the black COLOR0 is an "unpainted" marker rather than a real black tint.
+    /// </summary>
+    static bool IsUnpaintedDecalMesh(MatFile matFile, PmgFile.Mesh mesh) {
+        if (mesh.color == null || mesh.color.Length == 0) {
+            return false;
+        }
+        string shader = matFile.shader ?? "";
+        if (shader.IndexOf("decal.over", StringComparison.OrdinalIgnoreCase) < 0) {
+            return false;
+        }
+        foreach (uint color in mesh.color) {
+            if ((color & 0x00FFFFFFu) != 0 || ((color >> 24) & 0xFF) < 128) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static string ResolveMatPath(PmdFile pmd, int lookIndex, int materialSlot, string pmdPath) {
