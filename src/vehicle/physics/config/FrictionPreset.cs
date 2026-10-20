@@ -12,7 +12,7 @@ namespace BusDriver.Vehicle;
 [GlobalClass]
 public partial class FrictionPreset : Resource {
     /// <summary>B, C, D, E parameters of the simplified Pacejka formula.</summary>
-    [Export] public Vector4 Bcde = new(10f, 1.9f, 1.0f, 0.97f);
+    [Export] public Vector4 Bcde = new(10f, 1.9f, 0.95f, 0.97f);
 
     /// <summary>Cached slip value at which friction peaks. Recomputed when parameters change.</summary>
     [Export] public float PeakSlip = 0.12f;
@@ -60,26 +60,31 @@ public partial class FrictionPreset : Resource {
     }
 
     /// <summary>Builds a tarmac-like preset (high grip, sharp peak).</summary>
-    public static FrictionPreset Tarmac() => new() { Bcde = new Vector4(10f, 1.9f, 1.0f, 0.97f) };
+    public static FrictionPreset Tarmac() => new() { Bcde = new Vector4(10f, 1.9f, 0.95f, 0.97f) };
 
     /// <summary>Builds a gravel-like preset (lower peak, broader plateau).</summary>
-    public static FrictionPreset Gravel() => new() { Bcde = new Vector4(9f, 2.3f, 0.82f, 1.0f) };
+    public static FrictionPreset Gravel() => new() { Bcde = new Vector4(9f, 2.3f, 0.75f, 1.0f) };
 
     /// <summary>Builds a wet/ice-like preset (low grip).</summary>
-    public static FrictionPreset Ice() => new() { Bcde = new Vector4(4f, 2.0f, 0.35f, 1.0f) };
+    public static FrictionPreset Ice() => new() { Bcde = new Vector4(4f, 2.0f, 0.3f, 1.0f) };
 
     /// <summary>
-    /// Builds a friction preset from an SII Pacejka coefficient array (ETS-style a[]).
-    /// The full a[] LUT is non-trivial to map exactly; we approximate the BCDE shape from
-    /// the available peak/stiffness coefficients and fall back to a tarmac default otherwise.
+    /// Builds a friction preset from an SII Pacejka coefficient array (SCS/Bus Driver <c>a[]</c>).
+    ///
+    /// <para>The original coefficients are defined for Prism3D's own formula and slip units
+    /// (<c>a[1]</c> ≈ peak friction scaled above 1, <c>a[3]</c> = 120 stiffness), so they cannot be
+    /// fed into the short Pacejka form verbatim. We keep the physically meaningful peak
+    /// (<c>a[1] × 0.68</c>, clamped to a realistic dry-tarmac window) and the load-sensitivity hint
+    /// (<c>a[5]</c>), and use the calibrated B/C/E shape that puts the longitudinal peak near a 12%
+    /// slip ratio.</para>
     /// </summary>
     public static FrictionPreset FromPacejkaCoefficients(float[] a) {
         if (a == null || a.Length == 0) {
             return Tarmac();
         }
-        // Heuristic mapping. a[1]~peak factor (D), a[3]~shape, others scale stiffness.
-        float d = a.Length > 1 && a[1] > 0.01f ? Mathf.Clamp(a[1], 0.3f, 1.6f) : 1.0f;
-        float b = a.Length > 3 && Mathf.Abs(a[3]) > 0.01f ? Mathf.Clamp(Mathf.Abs(a[3]), 4f, 18f) : 10f;
-        return new FrictionPreset { Bcde = new Vector4(b, 1.9f, d, 0.97f) };
+
+        float peak = a.Length > 1 && a[1] > 0.05f ? a[1] * 0.68f : 0.95f;
+        float d = Mathf.Clamp(peak, 0.55f, 1.05f);
+        return new FrictionPreset { Bcde = new Vector4(10f, 1.9f, d, 0.97f) };
     }
 }

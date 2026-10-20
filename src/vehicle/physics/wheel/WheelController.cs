@@ -51,6 +51,33 @@ public partial class WheelController : Node3D {
     public float ForwardSlip => _forward.Slip;
     public float SidewaysSlip => _side.Slip;
 
+    /// <summary>Longitudinal tyre force at the contact patch, N (positive = forward).</summary>
+    public float LongitudinalForce => _forward.Force;
+
+    /// <summary>Lateral tyre force at the contact patch, N (positive = +X / right).</summary>
+    public float LateralForce => _side.Force;
+
+    /// <summary>Raw longitudinal slip ratio (ωR − vx)/max(|vx|, ε) before Pacejka scaling.</summary>
+    public float SlipRatio { get; private set; }
+
+    /// <summary>Relaxed tyre slip angle in degrees (positive = sliding right).</summary>
+    public float SlipAngleDegrees { get; private set; }
+
+    /// <summary>Rolling resistance torque currently applied at this wheel, Nm.</summary>
+    public float RollingResistanceTorque { get; private set; }
+
+    /// <summary>Last friction force applied to the chassis, world space (telemetry/diagnostics).</summary>
+    public Vector3 LastAppliedFriction { get; private set; }
+
+    /// <summary>Last vertical (spring + damper) force applied to the chassis, world space (diagnostics).</summary>
+    public Vector3 LastAppliedNormal { get; private set; }
+
+    /// <summary>Normal returned by the ground cast (diagnostics).</summary>
+    public Vector3 LastGroundNormal => _hit.Normal;
+
+    /// <summary>Number of friction force applications since spawn (telemetry/diagnostics).</summary>
+    public int AppliedForceCount { get; private set; }
+
     public readonly IGroundDetection GroundDetection = new AdaptiveGroundDetection();
 
     private readonly Spring _spring = new();
@@ -59,7 +86,14 @@ public partial class WheelController : Node3D {
     private readonly WheelFrictionState _side = new();
 
     private FrictionPreset _friction;
+    private TireModelPreset _tireModel;
     private WheelHit _hit;
+
+    // Tyre relaxation state: the lateral (and longitudinal) force lags the geometric slip by the
+    // relaxation length, which is what gives a car its self-stabilising, non-instant steering feel.
+    private float _sideSlipAngle;
+    private float _forwardSlipFiltered;
+    private static readonly TireModelPreset DefaultTireModel = new();
 
     private float _radius = 0.52f;
     private float _width = 0.32f;
@@ -117,6 +151,72 @@ public partial class WheelController : Node3D {
 
     public void SetFrictionPreset(FrictionPreset preset) {
         _friction = preset;
+    }
+
+    /// <summary>Sets the shared tyre model (load sensitivity / relaxation / rolling resistance).</summary>
+    public void SetTireModel(TireModelPreset preset) {
+        _tireModel = preset;
+    }
+
+    /// <summary>Effective tyre model: the vehicle preset's one, or built-in defaults.</summary>
+    private TireModelPreset TireModel => _tireModel ?? DefaultTireModel;
+
+    /// <summary>
+    /// Load-sensitive friction multiplier: real tyres lose grip as the vertical load rises
+    /// (the tyre's contact patch does not grow proportionally with load). μ(Fz) is modelled as a
+    /// linear fall-off around the nominal load, clamped so extreme load transfer stays sane.
+    /// </summary>
+    private float ResolveLoadSensitivity(float load) {
+        TireModelPreset tire = _tireModel;
+        if (tire == null || tire.LoadSensitivity <= 0f) {
+            return 1f;
+        }
+        float nominal = Mathf.Max(tire.NominalLoad, 1f);
+        float factor = 1f - tire.LoadSensitivity * (load / nominal - 1f);
+        return Mathf.Clamp(factor, tire.MinLoadFactor, tire.MaxLoadFactor);
+    }
+
+    /// <summary>
+    /// Rolling resistance as a load- and speed-dependent force (Crr × Fz) instead of a constant
+    /// torque. A heavy tyre at low speed costs more than a light one; above ~30 m/s the hysteretic
+    /// loss grows roughly linearly.
+    /// </summary>
+    private float ResolveRollingResistanceTorque() {
+        TireModelPreset tire = _tireModel;
+        if (tire == null || tire.RollingResistanceCoefficient <= 0f || !IsGrounded) {
+            RollingResistanceTorque = _rollingResistanceTorque;
+            return _rollingResistanceTorque;
+        }
+
+        float speedRef = Mathf.Max(tire.RollingResistanceSpeedReference, 1f);
+        float speedFactor = 1f + 0.5f * Mathf.Clamp(Mathf.Abs(_forward.Speed) / speedRef, 0f, 2f);
+        RollingResistanceTorque = tire.RollingResistanceCoefficient * speedFactor * Load * _radius;
+        return RollingResistanceTorque;
+    }
+
+    /// <summary>
+    /// First-order relaxation of the tyre slip states over the relaxation distance. Tiny steps and
+    /// very low speeds are wrapped in a bounded rate so the solver cannot oscillate.
+    /// </summary>
+    private void UpdateSlipRelaxation(float absoluteForwardSpeed, float rawForwardSlip, float rawSideSlipAngle, float dt) {
+        TireModelPreset tire = _tireModel;
+        float lateralLength = tire?.LateralRelaxationLength ?? 0f;
+        if (lateralLength > 0.01f) {
+            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / lateralLength;
+            float alpha = 1f - Mathf.Exp(-rate * dt);
+            _sideSlipAngle += (rawSideSlipAngle - _sideSlipAngle) * alpha;
+        } else {
+            _sideSlipAngle = rawSideSlipAngle;
+        }
+
+        float longitudinalLength = tire?.LongitudinalRelaxationLength ?? 0f;
+        if (longitudinalLength > 0.01f) {
+            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / longitudinalLength;
+            float alpha = 1f - Mathf.Exp(-rate * dt);
+            _forwardSlipFiltered += (rawForwardSlip - _forwardSlipFiltered) * alpha;
+        } else {
+            _forwardSlipFiltered = rawForwardSlip;
+        }
     }
 
     /// <summary>Binds the visual node directly (used when wheels are built in code).</summary>
@@ -180,8 +280,10 @@ public partial class WheelController : Node3D {
 
     /// <summary>Wheel basis after steer (about local Y), excluding spin.</summary>
     private Basis GetSteeredBasis(Transform3D xf) {
-        // Godot positive Y rotation turns +Z toward +X (right); negate so +SteerAngle = turn right.
-        return xf.Basis.Rotated(xf.Basis.Y.Normalized(), -Mathf.DegToRad(SteerAngle));
+        // Local frame is +Z forward / +X right / +Y up (right-handed), so a positive rotation about
+        // +Y turns +Z toward +X, i.e. a right turn. SteerAngle > 0 = right, matching the preset and
+        // the steering controller's Ackermann inner/outer assignment.
+        return xf.Basis.Rotated(xf.Basis.Y.Normalized(), Mathf.DegToRad(SteerAngle));
     }
 
     private Transform3D GetSteeredTransform(Transform3D xf, Vector3 pos) {
@@ -246,6 +348,7 @@ public partial class WheelController : Node3D {
             if (damperForce != 0f) {
                 body.ApplyForce(_hit.Normal * damperForce, contactOffset);
             }
+            LastAppliedNormal = _hit.Normal * (springForce + damperForce);
         } else {
             Load = 0f;
         }
@@ -255,6 +358,9 @@ public partial class WheelController : Node3D {
         if (!IsGrounded) {
             _forward.Speed = 0f;
             _side.Speed = 0f;
+            // Airborne: the tyres are unloaded, so the relaxed force state decays immediately.
+            _sideSlipAngle = 0f;
+            _forwardSlipFiltered = 0f;
             return;
         }
 
@@ -285,8 +391,12 @@ public partial class WheelController : Node3D {
         float loadContribution = combinedLoad <= 0f ? 1f : Load / combinedLoad;
 
         float loadClamped = Mathf.Clamp(Load, 0f, _loadRating);
-        float forwardLoadFactor = loadClamped * 1.35f;
-        float sideLoadFactor = loadClamped * 1.9f;
+        // Realistic tyre: peak force scales with the load times a load-sensitive μ, not with an
+        // arbitrary multiplier. Load transfer therefore changes the available grip per wheel.
+        float muLoad = ResolveLoadSensitivity(loadClamped);
+        float forwardLoadFactor = loadClamped * muLoad;
+        float sideLoadFactor = loadClamped * muLoad;
+        float rollingTorque = ResolveRollingResistanceTorque();
 
         float loadPercent = Mathf.Clamp(Load / _loadRating, 0f, 1f);
         float slipLoadModifier = 1f - loadPercent * 0.4f;
@@ -301,7 +411,7 @@ public partial class WheelController : Node3D {
 
         // ---- Longitudinal force (independent of angular velocity for stability) ----
         float peakForwardForce = _friction.D * forwardLoadFactor * _forward.Grip;
-        float absCombinedBrakeTorque = BrakeTorque + _rollingResistanceTorque;
+        float absCombinedBrakeTorque = BrakeTorque + rollingTorque;
         if (absCombinedBrakeTorque < 0f) {
             absCombinedBrakeTorque = 0f;
         }
@@ -360,12 +470,17 @@ public partial class WheelController : Node3D {
             (signedCombinedBrakeForce - _forward.Force) * _radius,
             -inertia * absAngularVelocity, inertia * absAngularVelocity);
 
-        _forward.Slip = (_forward.Speed - AngularVelocity * _radius) / clampedAbsForwardSpeed;
-        _forward.Slip *= _forward.Stiffness * slipLoadModifier;
+        // ---- Tyre slip states (relaxed: force follows the geometric slip with a lag) ----
+        float rawForwardSlip = (_forward.Speed - AngularVelocity * _radius) / clampedAbsForwardSpeed;
+        float rawSideSlipAngle = Mathf.Atan2(_side.Speed, clampedAbsForwardSpeed);
+        UpdateSlipRelaxation(absForwardSpeed, rawForwardSlip, rawSideSlipAngle, dt);
+        SlipRatio = rawForwardSlip;
+        SlipAngleDegrees = Mathf.RadToDeg(_sideSlipAngle);
+
+        _forward.Slip = _forwardSlipFiltered * _forward.Stiffness * slipLoadModifier;
 
         // ---- Lateral force ----
-        _side.Slip = (Mathf.RadToDeg(Mathf.Atan2(_side.Speed, clampedAbsForwardSpeed))) * 0.01111f;
-        _side.Slip *= _side.Stiffness * slipLoadModifier;
+        _side.Slip = Mathf.RadToDeg(_sideSlipAngle) * 0.01111f * _side.Stiffness * slipLoadModifier;
         float sideSlipSign = _side.Slip < 0f ? -1f : 1f;
         float absSideSlip = Mathf.Abs(_side.Slip);
         float peakSideForce = _friction.D * sideLoadFactor * _side.Grip;
@@ -430,6 +545,8 @@ public partial class WheelController : Node3D {
             Vector3 frictionForce = _hitSideDir * _side.Force + _hitForwardDir * _forward.Force;
             Vector3 forcePos = _hit.Point + up * (ForceApplicationPointDistance * _spring.MaxLength);
             body.ApplyForce(frictionForce, forcePos - body.GlobalPosition);
+            LastAppliedFriction = frictionForce;
+            AppliedForceCount++;
         }
     }
 
@@ -454,7 +571,7 @@ public partial class WheelController : Node3D {
         _axleAngle = Mathf.Wrap(_axleAngle + AngularVelocity * dt, -Mathf.Tau, Mathf.Tau);
         // NWH order: roll about the axle first, then steer the assembly (steer * roll).
         var roll = new Basis(Vector3.Right, _axleAngle);
-        var steer = new Basis(Vector3.Up, -Mathf.DegToRad(SteerAngle));
+        var steer = new Basis(Vector3.Up, Mathf.DegToRad(SteerAngle));
         Basis b = steer * roll;
         _visual.Transform = new Transform3D(b, new Vector3(0f, -_spring.Length, 0f));
     }

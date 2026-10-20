@@ -30,9 +30,53 @@ public partial class VehicleController : RigidBody3D {
     [Export] public PackedScene WheelVisualScene;
 
     public readonly VehicleInputState Input = new();
+
+    /// <summary>Discrete driver commands (doors, lights, wipers, indicators, retarder, parking brake).</summary>
+    public readonly VehicleCommandState Commands = new();
+
+    /// <summary>Live state of the electronic driving aids and auxiliary brakes.</summary>
+    public readonly DriverAidState Aids = new();
+
+    /// <summary>
+    /// Optional input device abstraction. When <see cref="ReadPlayerInput"/> is true and this is
+    /// null, a default <see cref="GodotVehicleInputSource"/> (keyboard + gamepad) is created on
+    /// ready. Tests/replays set a <see cref="ScriptedInputSource"/> instead.
+    /// </summary>
+    public IVehicleInputSource InputSource { get; set; }
+
+    /// <summary>Service-door state machine.</summary>
+    public VehicleDoorSystem Doors { get; private set; }
+
+    /// <summary>Wiper state machine.</summary>
+    public WiperSystem Wipers { get; private set; }
+
+    /// <summary>Exterior lighting controller.</summary>
+    public VehicleLightSystem Lights { get; private set; }
+
+    /// <summary>Electronic driving aids (ABS/ASR/ESC) and auxiliary brakes (engine brake/retarder).</summary>
+    public VehicleDrivingSystems DrivingSystems { get; private set; }
+
+    public SteeringController Steering => _steering;
+    public BrakeController Brakes => _brakes;
     public IReadOnlyList<VehicleAxle> Axles => _axles;
     public Powertrain Powertrain => _powertrain;
     public float ForwardSpeed { get; private set; }
+
+    // ---- Live telemetry (written every physics step; consumed by tests, HUD and gameplay) ----
+    /// <summary>Absolute road speed in km/h.</summary>
+    public float SpeedKmh { get; private set; }
+    /// <summary>Yaw rate around the vehicle's up axis, rad/s (positive = turning left in Godot +Y).</summary>
+    public float YawRate { get; private set; }
+    /// <summary>Lateral acceleration, m/s² (positive = right).</summary>
+    public float LateralAcceleration { get; private set; }
+    /// <summary>Longitudinal acceleration, m/s² (positive = forward).</summary>
+    public float LongitudinalAcceleration { get; private set; }
+    /// <summary>Body roll angle in degrees.</summary>
+    public float RollAngleDegrees { get; private set; }
+    /// <summary>Body pitch angle in degrees (positive = nose up).</summary>
+    public float PitchAngleDegrees { get; private set; }
+    /// <summary>Number of wheels currently touching the ground.</summary>
+    public int GroundedWheelCount => _groundedWheelCount;
 
     public VehicleCameraProfile CameraProfile { get; set; }
 
@@ -55,6 +99,7 @@ public partial class VehicleController : RigidBody3D {
     private int _groundedWheelCount;
     private float _prevForwardSpeed;
     private float _smoothedLongAccel;
+    private Vector3 _prevLinVel;
 
     public override void _Ready() {
         if (Preset == null) {
@@ -80,9 +125,19 @@ public partial class VehicleController : RigidBody3D {
             _powertrain = new Powertrain(Preset, _axles);
         }
 
+        Doors = new VehicleDoorSystem(this);
+        Wipers = new WiperSystem(this);
+        Lights = new VehicleLightSystem(this);
+        DrivingSystems = new VehicleDrivingSystems(this, Preset, Aids);
+
+        if (ReadPlayerInput && InputSource == null) {
+            InputSource = new GodotVehicleInputSource();
+        }
+
         foreach (WheelController wheel in _wheels) {
             wheel.Configure(GroundMask, _exclude);
             wheel.SetFrictionPreset(wheel.Preset?.Friction ?? _defaultFriction);
+            wheel.SetTireModel(Preset.TireModel);
         }
     }
 
@@ -94,8 +149,13 @@ public partial class VehicleController : RigidBody3D {
         CenterOfMass = Preset.CenterOfMass;
         CanSleep = false;
         ContinuousCd = true;
-        LinearDamp = 0.05f;
-        AngularDamp = 0.2f;
+        // Damping is a *numerical* stabiliser, not the aero drag model (ApplyAeroDrag handles that).
+        // Godot combines the body damp with the project default (0.1), which silently capped heavy
+        // vehicles at ~30 km/h and damped yaw. Replace mode keeps only the small values below.
+        LinearDampMode = DampMode.Replace;
+        AngularDampMode = DampMode.Replace;
+        LinearDamp = 0.01f;
+        AngularDamp = 0.05f;
     }
 
     private void BuildColliderIfNeeded() {
@@ -197,7 +257,17 @@ public partial class VehicleController : RigidBody3D {
         }
 
         if (ReadPlayerInput) {
-            ReadInput();
+            if (InputSource != null) {
+                InputSource.Poll(Input, Commands, dt);
+            } else {
+                ReadInput();
+            }
+        }
+
+        // Door interlock: the vehicle must not be driven away with the service doors open (or
+        // moving). Gameplay/route logic can read Doors.CanDriveAway for the violation event.
+        if (Doors is { IsOpenOrMoving: true }) {
+            Input.Throttle = 0f;
         }
 
         PhysicsDirectSpaceState3D space = GetWorld3D().DirectSpaceState;
@@ -214,15 +284,12 @@ public partial class VehicleController : RigidBody3D {
         ForwardSpeed = linVel.Dot(forward);
 
         _steering.Update(
-            Input.Steer,
-            ReadPlayerInput ? Godot.Input.GetActionStrength("steer_left") : 0f,
-            ReadPlayerInput ? Godot.Input.GetActionStrength("steer_right") : 0f,
+            Input,
+            InputSource?.ProvidesAnalogSteering ?? false,
             ForwardSpeed,
             linVel.Length(),
             _axles,
-            dt,
-            ReadPlayerInput);
-        Input.Steer = _steering.CurrentSteer;
+            dt);
 
         foreach (WheelController wheel in _wheels) {
             wheel.MotorTorque = 0f;
@@ -230,6 +297,9 @@ public partial class VehicleController : RigidBody3D {
 
         _powertrain?.Update(Input.Throttle, Input.Clutch, Input.ShiftUp, Input.ShiftDown, ForwardSpeed, dt);
         _brakes.Update(Input.Brake, Input.Handbrake, _axles, dt);
+
+        // Electronic aids override brake/drive torques for this step before the wheels integrate.
+        DrivingSystems?.Update(Input, Commands, ForwardSpeed, dt);
 
         // No drive torque while fully airborne (prevents in-air wheel spin feeding landing impulses).
         if (_groundedWheelCount == 0) {
@@ -261,11 +331,48 @@ public partial class VehicleController : RigidBody3D {
         _combinedLoad = load > 1f ? load : 1f;
         _groundedWheelCount = grounded;
 
+        Doors?.Update(Input, Commands, dt);
+        Wipers?.Update(Commands, dt);
+        Lights?.Update(Input, Commands, Aids, dt);
+        UpdateTelemetry(bodyState, linVel, angVel, forward, dt);
+
         // Consume edge-triggered inputs.
         Input.ShiftUp = false;
         Input.ShiftDown = false;
+        Commands.ClearEdges();
 
         _prevForwardSpeed = ForwardSpeed;
+    }
+
+    /// <summary>
+    /// Publishes the per-step telemetry used by the dashboard, camera effects and the headless
+    /// dynamics tests. Accelerations are derived from the velocity delta, so they include tyre,
+    /// brake and aerodynamic effects rather than only the commanded inputs.
+    /// </summary>
+    private void UpdateTelemetry(
+        PhysicsDirectBodyState3D bodyState,
+        Vector3 linVel,
+        Vector3 angVel,
+        Vector3 forward,
+        float dt) {
+        Vector3 up = GlobalTransform.Basis.Y.Normalized();
+        Vector3 right = GlobalTransform.Basis.X.Normalized();
+
+        SpeedKmh = linVel.Length() * 3.6f;
+        YawRate = angVel.Dot(up);
+
+        Vector3 accel = dt > 1e-6f ? (linVel - _prevLinVel) / dt : Vector3.Zero;
+        LongitudinalAcceleration = accel.Dot(forward);
+        LateralAcceleration = accel.Dot(right);
+        _prevLinVel = linVel;
+
+        RollAngleDegrees = Mathf.RadToDeg(Mathf.Atan2(right.Y, up.Y));
+        PitchAngleDegrees = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(-forward.Y, -1f, 1f)));
+
+        // Force feedback for a physical steering wheel (if one is attached).
+        if (InputSource is WheelInputSource wheelSource) {
+            wheelSource.ForceFeedbackTorque = _steering?.SelfAligningTorque ?? 0f;
+        }
     }
 
     /// <summary>
@@ -350,6 +457,8 @@ public partial class VehicleController : RigidBody3D {
         Input.Clutch = Godot.Input.GetActionStrength("clutch");
         Input.Handbrake = Godot.Input.GetActionStrength("handbrake");
         Input.Steer = Godot.Input.GetActionStrength("steer_right") - Godot.Input.GetActionStrength("steer_left");
+        Input.SteerLeft = Godot.Input.GetActionStrength("steer_left") > 0.01f;
+        Input.SteerRight = Godot.Input.GetActionStrength("steer_right") > 0.01f;
         if (Godot.Input.IsActionJustPressed("gear_up")) {
             Input.ShiftUp = true;
         }

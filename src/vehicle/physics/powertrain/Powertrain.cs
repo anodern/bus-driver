@@ -4,24 +4,44 @@ using Godot;
 namespace BusDriver.Vehicle;
 
 /// <summary>
-/// Coordinates the powertrain chain Engine -> Clutch -> Transmission -> (per-axle) Differential -> Wheels.
-/// Engine RPM is derived from the driven-wheel speeds through the gearing (a robust, single-pass
-/// solve), then drive torque flows back out to the wheels split by power bias and differential type.
+/// 动力总成总控：发动机 → （自动挡：液力变矩器 / 手动挡：离合器）→ 变速箱 → 各驱动桥差速器 → 车轮。
+///
+/// <para><b>求解顺序（每物理步）</b>：
+/// 1) 由驱动轮平均角速度 × 总传动比反推涡轮（变速箱输入）转速；
+/// 2) 换挡规律用 min(轮端转速, 路速转速) 判断，避免空转虚升挡；
+/// 3) 自动挡由 <see cref="TorqueConverterComponent"/> 给出本帧发动机目标转速、扭矩放大倍率与
+///    倒拖传递系数；手动挡由 <see cref="ClutchComponent"/> 给出离合接合度；
+/// 4) 发动机输出扭矩经变矩器/离合器、挡比、主减、机械效率变成轮端扭矩；
+/// 5) 按 PowerBias 分配到各驱动桥，再由差速器分左右轮。</para>
+///
+/// <para><b>稳定性</b>：整个链条是“单次前向求解”而非迭代动力学，发动机转速用一阶平滑跟随，
+/// 变矩器扭矩做容量因子封顶，因此不会出现发动机-车轮互相激励的数值发散；空中/换挡/空挡时
+/// 轮端扭矩归零由 <see cref="VehicleController"/> 与本类共同保证。</para>
 /// </summary>
 public sealed class Powertrain {
     public readonly EngineComponent Engine;
     public readonly ClutchComponent Clutch;
     public readonly TransmissionComponent Transmission;
+    public readonly TorqueConverterComponent Converter;
 
     private readonly List<DifferentialComponent> _axleDiffs = new();
     private readonly List<float> _axleBias = new();
+    private readonly bool _automatic;
+    private readonly bool _useConverter;
     private float _totalBias;
     private float _avgWheelRadius = 0.52f;
+    private float _prevForwardSpeed;
+    private float _smoothedAccel;
 
     public Powertrain(VehiclePreset preset, List<VehicleAxle> axles) {
+        TransmissionPreset transmissionPreset = preset.Transmission ?? new TransmissionPreset();
         Engine = new EngineComponent(preset.Engine ?? new EnginePreset());
         Clutch = new ClutchComponent();
-        Transmission = new TransmissionComponent(preset.Transmission ?? new TransmissionPreset());
+        Transmission = new TransmissionComponent(transmissionPreset);
+        Converter = new TorqueConverterComponent(transmissionPreset);
+        _automatic = transmissionPreset.Automatic;
+        // 液力变矩器只用于自动挡：手动挡保留离合器的滑磨起步手感。
+        _useConverter = transmissionPreset.Automatic && transmissionPreset.TorqueConverterEnabled;
 
         float radiusSum = 0f;
         int radiusCount = 0;
@@ -49,37 +69,92 @@ public sealed class Powertrain {
 
     public float EngineRpm => Engine.Rpm;
     public int Gear => Transmission.Gear;
-    public float ClutchEngagement => Clutch.Engagement;
+    public float ClutchEngagement => _useConverter ? (Transmission.IsShifting ? 0f : 1f) : Clutch.Engagement;
     public bool HasDrivenAxles => _axleDiffs.Count > 0;
 
-    /// <summary>Runs the powertrain for one physics step, writing motor torque to the driven wheels.</summary>
+    /// <summary>本帧排气制动是否在产生倒拖扭矩（HUD/遥测用，由 DrivingSystems 设置开关）。</summary>
+    public bool EngineBrakeActive => Engine.ExhaustBrakeActive;
+
+    /// <summary>变矩器当前扭矩放大倍率（调试/遥测用）。</summary>
+    public float ConverterTorqueMultiplier => Converter.TorqueMultiplier;
+
+    /// <summary>变矩器锁止离合器是否接合（调试/遥测用）。</summary>
+    public bool ConverterLocked => Converter.IsLocked;
+
+    /// <summary>
+    /// 设置驾驶员排气制动开关（由 <see cref="VehicleDrivingSystems"/> 根据 EngineBrakeToggle 调用）。
+    /// 开关只在收油且车速足够时才会实际产生制动力矩（逻辑在 <see cref="EngineComponent"/>）。
+    /// </summary>
+    public void SetEngineBrakeActive(bool active) {
+        Engine.ExhaustBrakeRequested = active;
+    }
+
+    /// <summary>推进一个物理步，把驱动扭矩写到驱动轮上。</summary>
     public void Update(float throttle, float clutchInput, bool shiftUp, bool shiftDown, float forwardSpeed, float dt) {
-        // Average driven-wheel angular velocity, weighted by power bias.
+        if (dt < 1e-6f) {
+            dt = 1e-6f;
+        }
+
+        // ---- 驱动轮平均角速度（按 PowerBias 加权）----
         float drivetrainW = 0f;
         for (int i = 0; i < _axleDiffs.Count; i++) {
             drivetrainW += _axleDiffs[i].AverageAngularVelocity * _axleBias[i];
         }
         drivetrainW /= _totalBias;
 
+        // ---- 纵向加速度估计（平滑，供换挡规律做上下坡迟滞）----
+        float rawAccel = (forwardSpeed - _prevForwardSpeed) / dt;
+        _prevForwardSpeed = forwardSpeed;
+        _smoothedAccel = Mathf.Lerp(_smoothedAccel, Mathf.Clamp(rawAccel, -4f, 4f),
+            1f - Mathf.Exp(-dt / 0.3f));
+
+        // ---- 换挡规律：用轮端/路速转速的较小值，避免空转虚升挡 ----
         float totalRatio = Transmission.TotalRatio;
         float wheelSpinRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
-
-        // Road-speed RPM: prevents upshifts when wheels spin but the vehicle barely moves (hard turn / burnout).
         float roadOmega = _avgWheelRadius > 1e-4f ? Mathf.Abs(forwardSpeed) / _avgWheelRadius : 0f;
         float roadSpeedRpm = Mathf.Abs(roadOmega * totalRatio) * 60f / Mathf.Tau;
         float shiftRpm = Mathf.Min(wheelSpinRpm, roadSpeedRpm);
-
-        Transmission.Update(shiftRpm, forwardSpeed, throttle, shiftUp, shiftDown, dt);
+        Transmission.Update(shiftRpm, forwardSpeed, throttle, _smoothedAccel,
+            shiftUp, shiftDown, dt);
 
         totalRatio = Transmission.TotalRatio;
-        wheelSpinRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
+        float turbineRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
+        bool gearEngaged = Transmission.Gear != 0 && Mathf.Abs(totalRatio) > 1e-4f;
 
-        Clutch.Update(clutchInput, Transmission.IsShifting, wheelSpinRpm, forwardSpeed, Engine.Rpm, Engine.IdleRpm, throttle);
-        Engine.Update(throttle, wheelSpinRpm, Clutch.Engagement, dt);
+        // ---- 发动机转速目标 & 扭矩传递 ----
+        float transmittedTorque;
+        if (_useConverter) {
+            // 自动挡：变矩器承担起步滑差，换挡时短时断开（发动机自由降转）。
+            float targetRpm = Converter.ComputeEngineRpmTarget(
+                turbineRpm, throttle, gearEngaged, Transmission.IsShifting,
+                forwardSpeed, Engine.IdleRpm, Engine.MaxRpm, dt);
+            Engine.Update(throttle, targetRpm, dt);
 
-        float wheelTorque = Engine.OutputTorque * totalRatio * Transmission.Efficiency * Clutch.Engagement;
+            if (!gearEngaged || Transmission.IsShifting) {
+                transmittedTorque = 0f;
+            } else {
+                // 容量因子限制泵轮吸功扭矩，再做变矩（放大/倒拖）。
+                float pumpTorque = Converter.ApplyCapacityLimit(Engine.OutputTorque, Engine.Rpm);
+                transmittedTorque = Converter.TransformTorque(pumpTorque);
+            }
+        } else {
+            // 手动挡：离合器滑磨起步，发动机转速在自由转速与轮端转速之间按接合度混合。
+            Clutch.Update(clutchInput, Transmission.IsShifting, turbineRpm, forwardSpeed,
+                Engine.Rpm, Engine.IdleRpm, throttle);
+            float freeRevRpm = Mathf.Lerp(Engine.IdleRpm, Engine.MaxRpm, Mathf.Clamp(throttle, 0f, 1f));
+            float coupledRpm = Mathf.Max(Engine.IdleRpm, turbineRpm);
+            float targetRpm = Mathf.Lerp(freeRevRpm, coupledRpm, Clutch.Engagement);
+            Engine.Update(throttle, targetRpm, dt);
 
-        bool neutral = Transmission.Gear == 0 || Mathf.Abs(totalRatio) < 1e-4f;
+            transmittedTorque = gearEngaged && !Transmission.IsShifting
+                ? Engine.OutputTorque * Clutch.Engagement
+                : 0f;
+        }
+
+        // ---- 轮端扭矩 = 涡轮/离合输出 × 挡比 × 主减 × 机械效率 ----
+        float wheelTorque = transmittedTorque * totalRatio * Transmission.Efficiency;
+
+        bool neutral = !gearEngaged;
         for (int i = 0; i < _axleDiffs.Count; i++) {
             if (neutral) {
                 _axleDiffs[i].OutputA.ApplyMotorTorque(0f);

@@ -1,0 +1,329 @@
+using System.Collections.Generic;
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// 每物理步运行的电子驾驶辅助与辅助制动：逐轮 ABS、ASR 驱动防滑、可选 ESC 车身稳定、
+/// 发动机排气制动、多挡缓速器与弹簧驻车制动开关。
+///
+/// <para><b>调用位置</b>：由 <see cref="VehicleController"/> 在 <see cref="BrakeController.Update"/>
+/// 之后、<c>WheelController.Step</c> 之前调用，因此本类可以直接改写本帧各轮的
+/// <see cref="WheelController.BrakeTorque"/> 与 <see cref="WheelController.MotorTorque"/>。
+/// 所有开关都来自 <see cref="VehiclePreset.DrivingAids"/>；全部关闭时本类只清零遥测标志，
+/// 不改动任何扭矩 —— 即回到纯机械行为。</para>
+///
+/// <para><b>ABS 原理</b>：制动时轮胎纵向滑移率超过峰值附着附近（约 0.12）后，附着系数反而下降、
+/// 且失去侧向导向能力，所以 ABS 用“卸压—保压—加压”循环把滑移率控制在目标值附近。本实现
+/// 用 <see cref="WheelController.SlipRatio"/>（原始纵向滑移率）做阈值判断，逐轮乘一个 0..1 的
+/// 压力系数：超过目标+滞回 → 按 AbsReleaseRate 快速卸压；低于目标-滞回 → 按 AbsApplyRate 缓慢回压。</para>
+///
+/// <para><b>ASR 原理</b>：驱动轮滑移（加速时轮速高于车速）超过目标时，先削减驱动扭矩，仍打滑则
+/// 对空转轮施加制动，等效于差速锁/发动机扭矩限制。</para>
+///
+/// <para><b>缓速器</b>：在驱动轮上施加与挡位、车速相关的减速扭矩；车速越低效果越弱
+/// （液力缓速器低速几乎无制动力），到 <see cref="DrivingAidsPreset.RetarderMinSpeedMs"/> 以下自动退出。</para>
+/// </summary>
+public sealed class VehicleDrivingSystems {
+    private readonly VehicleController _vehicle;
+    private readonly VehiclePreset _preset;
+    private readonly DriverAidState _aids;
+    private readonly DrivingAidsPreset _aidsPreset;
+    private readonly List<WheelController> _wheels = new();
+    private readonly List<WheelController> _drivenWheels = new();
+    private readonly List<WheelController> _frontWheels = new();
+    private readonly float[] _absModifier;
+    private readonly float _wheelbase;
+
+    private bool _parkingRequested;
+    private bool _engineBrakeSwitch;
+
+    /// <summary>驻车制动手柄是否处于请求状态（HUD/测试可读）。</summary>
+    public bool ParkingBrakeRequested => _parkingRequested;
+
+    /// <summary>排气制动开关是否打开（HUD/测试可读）。</summary>
+    public bool EngineBrakeSwitch => _engineBrakeSwitch;
+
+    public VehicleDrivingSystems(VehicleController vehicle, VehiclePreset preset, DriverAidState aids) {
+        _vehicle = vehicle;
+        _preset = preset;
+        _aids = aids;
+        _aidsPreset = preset?.DrivingAids ?? new DrivingAidsPreset();
+        _aids.RetarderLevelCount = Mathf.Max(_aidsPreset.RetarderLevels, 0);
+
+        if (vehicle != null) {
+            IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
+            _wheels.AddRange(wheels);
+            IReadOnlyList<VehicleAxle> axles = vehicle.Axles;
+            float frontZ = 0f;
+            int frontCount = 0;
+            float rearZ = 0f;
+            int rearCount = 0;
+            foreach (VehicleAxle axle in axles) {
+                if (axle.Preset.IsPowered) {
+                    _drivenWheels.Add(axle.Left);
+                    _drivenWheels.Add(axle.Right);
+                }
+                if (axle.Preset.IsSteering) {
+                    _frontWheels.Add(axle.Left);
+                    _frontWheels.Add(axle.Right);
+                    frontZ += axle.Preset.PositionZ;
+                    frontCount++;
+                } else {
+                    rearZ += axle.Preset.PositionZ;
+                    rearCount++;
+                }
+            }
+            if (frontCount > 0 && rearCount > 0) {
+                _wheelbase = Mathf.Max(Mathf.Abs(frontZ / frontCount - rearZ / rearCount), 1f);
+            } else {
+                _wheelbase = 3.6f;
+            }
+        }
+        _wheelbase = Mathf.Max(_wheelbase, 1f);
+        _absModifier = new float[_wheels.Count];
+        for (int i = 0; i < _absModifier.Length; i++) {
+            _absModifier[i] = 1f;
+        }
+    }
+
+    /// <summary>推进一个物理步的辅助系统。</summary>
+    /// <param name="input">模拟输入（油门/制动/手刹）。</param>
+    /// <param name="commands">边沿命令（缓速器/排气制动/驻车制动开关）。</param>
+    /// <param name="forwardSpeed">纵向车速 (m/s，带符号)。</param>
+    /// <param name="dt">物理步长 (s)。</param>
+    public void Update(VehicleInputState input, VehicleCommandState commands, float forwardSpeed, float dt) {
+        if (dt <= 1e-6f) {
+            return;
+        }
+        _aids.BeginStep();
+
+        float speedAbs = Mathf.Abs(forwardSpeed);
+        float idleRpm = _preset?.Engine?.IdleRpm ?? 600f;
+        float maxBrakeTorque = Mathf.Max(_preset?.MaxBrakeTorque ?? 16000f, 0f);
+        BrakeController brakes = _vehicle?.Brakes;
+        Powertrain powertrain = _vehicle?.Powertrain;
+
+        // ---- 气压系统遥测：从 BrakeController 同步到共享 Aids 契约 ----
+        if (brakes != null) {
+            _aids.BrakePressureBar = brakes.BrakePressureBar;
+            _aids.ReservoirPressureBar = brakes.ReservoirPressureBar;
+            _aids.LowPressureWarning = brakes.LowPressureWarning;
+        }
+
+        // ---- 驻车弹簧制动开关（边沿翻转；缺压时 BrakeController 会自动抱死）----
+        if (commands.ParkingBrakeToggle) {
+            _parkingRequested = !_parkingRequested;
+        }
+        if (brakes != null) {
+            brakes.ParkingBrakeRequested = _parkingRequested;
+        }
+        _aids.ParkingBrakeEngaged = _parkingRequested || (brakes != null && brakes.ParkingBrakeEngaged);
+
+        // ---- 排气制动：开关 + 收油 + 有车速时生效（引擎侧下一帧真正出力）----
+        if (commands.EngineBrakeToggle && _aidsPreset.EngineBrakeEnabled) {
+            _engineBrakeSwitch = !_engineBrakeSwitch;
+        }
+        bool engineBrakeProducing = _engineBrakeSwitch
+                                    && _aidsPreset.EngineBrakeEnabled
+                                    && input.Throttle < 0.05f
+                                    && speedAbs > _aidsPreset.ExhaustBrakeMinSpeedMs;
+        powertrain?.SetEngineBrakeActive(engineBrakeProducing);
+        _aids.EngineBrakeActive = engineBrakeProducing
+                                  && powertrain != null
+                                  && powertrain.EngineRpm > idleRpm * 1.1f;
+
+        // ---- 缓速器挡位：用 Aids.RetarderLevel 作为唯一状态（外部清零/测试写入立即生效）----
+        int retarderLevels = _aidsPreset.RetarderEnabled
+            ? Mathf.Max(_aidsPreset.RetarderLevels, 0)
+            : 0;
+        _aids.RetarderLevelCount = retarderLevels;
+        int level = Mathf.Clamp(_aids.RetarderLevel, 0, retarderLevels);
+        if (retarderLevels > 0) {
+            if (commands.RetarderUp) {
+                level = Mathf.Min(level + 1, retarderLevels);
+            }
+            if (commands.RetarderDown) {
+                level = Mathf.Max(level - 1, 0);
+            }
+        } else {
+            level = 0;
+        }
+        _aids.RetarderLevel = level;
+
+        // ---- 缓速器：先于 ABS 叠加到制动扭矩上（这样 ABS 也能调节缓速器造成的抱死趋势）----
+        if (level > 0 && _drivenWheels.Count > 0) {
+            float minSpeed = Mathf.Max(_aidsPreset.RetarderMinSpeedMs, 0f);
+            float fullSpeed = Mathf.Max(_aidsPreset.RetarderFullEffectSpeedMs, minSpeed + 0.1f);
+            float speedFactor = Mathf.Clamp((speedAbs - minSpeed) / (fullSpeed - minSpeed), 0f, 1f);
+            if (speedFactor > 0f) {
+                float totalTorque = Mathf.Max(_aidsPreset.RetarderMaxTorque, 0f)
+                                    * (level / (float)retarderLevels)
+                                    * speedFactor;
+                if (totalTorque > 1f) {
+                    float perWheel = totalTorque / _drivenWheels.Count;
+                    foreach (WheelController wheel in _drivenWheels) {
+                        wheel.BrakeTorque += perWheel;
+                    }
+                    _aids.RetarderActive = true;
+                }
+            }
+        }
+
+        // ---- ABS：逐轮调节基础制动扭矩 ----
+        ApplyAbs(speedAbs, dt);
+
+        // ---- ASR：削减驱动扭矩 / 给空转轮加制动 ----
+        ApplyTractionControl(forwardSpeed);
+
+        // ---- ESC（可选）：过度转向时制动外侧前轮 ----
+        ApplyStabilityControl(speedAbs, maxBrakeTorque);
+    }
+
+    /// <summary>
+    /// 逐轮 ABS：用原始纵向滑移率调节各轮制动扭矩比例，把滑移率控制在目标值附近。
+    /// </summary>
+    private void ApplyAbs(float speedAbs, float dt) {
+        bool enabled = _aidsPreset.AbsEnabled;
+        float target = Mathf.Clamp(_aidsPreset.AbsSlipTarget, 0.01f, 0.5f);
+        float hysteresis = Mathf.Max(_aidsPreset.AbsSlipHysteresis, 0.005f);
+        int absWheelCount = 0;
+        float activitySum = 0f;
+        int activityCount = 0;
+
+        for (int i = 0; i < _wheels.Count; i++) {
+            WheelController wheel = _wheels[i];
+            float baseTorque = wheel.BrakeTorque;
+            float modifier = 1f;
+
+            bool wheelEligible = enabled
+                                 && wheel.IsGrounded
+                                 && wheel.Load > 500f
+                                 && speedAbs > _aidsPreset.AbsMinSpeedMs
+                                 && baseTorque > _aidsPreset.AbsMinBrakeTorque;
+            if (wheelEligible) {
+                // 滑移率：以轮端原始纵向滑移率为主；同时用轮角速度换算一个等效滑移率并取较大者。
+                // 这样即使轮胎求解器把轮速“拉回”滚动状态，也能识别出车轮被制动扭矩抱死的趋势
+                // （WheelController 的独立轮速求解器只在扭矩超过车轮惯量/步长阈值时才真正锁死）。
+                float slipRatio = wheel.SlipRatio;
+                float wheelSurfaceSpeed = Mathf.Abs(wheel.AngularVelocity) * wheel.Radius;
+                float wheelBasedSlip = speedAbs > 1e-3f
+                    ? (speedAbs - wheelSurfaceSpeed) / speedAbs
+                    : 0f;
+                // 正 = 车轮比地面慢（制动滑移，可能抱死）
+                float slip = Mathf.Max(slipRatio, wheelBasedSlip);
+                if (slip > target + hysteresis) {
+                    // 接近/已经抱死：快速卸压，让车轮恢复转动。
+                    _absModifier[i] = Mathf.MoveToward(_absModifier[i],
+                        Mathf.Clamp(_aidsPreset.AbsMinPressureFraction, 0f, 0.5f),
+                        Mathf.Max(_aidsPreset.AbsReleaseRatePerSecond, 0f) * dt);
+                } else if (slip < target - hysteresis) {
+                    // 滑移率已低于目标：缓慢回压，恢复制动力。
+                    _absModifier[i] = Mathf.MoveToward(_absModifier[i], 1f,
+                        Mathf.Max(_aidsPreset.AbsApplyRatePerSecond, 0f) * dt);
+                }
+                modifier = Mathf.Clamp(_absModifier[i], 0f, 1f);
+                if (slip > target) {
+                    absWheelCount++;
+                }
+                if (modifier < 0.999f) {
+                    activitySum += 1f - modifier;
+                    activityCount++;
+                }
+            } else {
+                // 未接地/低速/未制动：复位，避免下次制动从“半压力”开始。
+                _absModifier[i] = 1f;
+            }
+
+            wheel.BrakeTorque = Mathf.Max(baseTorque * modifier, 0f);
+        }
+
+        _aids.AbsWheelCount = absWheelCount;
+        _aids.AbsActivity = activityCount > 0 ? activitySum / activityCount : 0f;
+        _aids.AbsActive = enabled && (activityCount > 0 || absWheelCount > 0);
+    }
+
+    /// <summary>
+    /// ASR 驱动防滑：驱动轮加速滑移超过目标时削减 <see cref="WheelController.MotorTorque"/>，
+    /// 滑移过大再对该轮加制动。削扭比例写入 <see cref="DriverAidState.TractionCutFraction"/>。
+    /// </summary>
+    private void ApplyTractionControl(float forwardSpeed) {
+        float maxCut = 0f;
+        if (_aidsPreset.TractionControlEnabled && _drivenWheels.Count > 0) {
+            float target = Mathf.Clamp(_aidsPreset.TractionSlipTarget, 0.03f, 0.6f);
+            float cutRange = Mathf.Max(target * 2f, 0.05f);
+            float direction = forwardSpeed >= 0f ? 1f : -1f;
+
+            foreach (WheelController wheel in _drivenWheels) {
+                if (!wheel.IsGrounded) {
+                    continue;
+                }
+                float slip = wheel.SlipRatio;
+                // 驱动打滑：轮速高于地面速度 → 滑移率与前进方向相反。
+                float spin = -slip * direction;
+                if (spin <= target) {
+                    continue;
+                }
+
+                float over = spin - target;
+                float cut = Mathf.Clamp(over / cutRange, 0f, 1f)
+                            * Mathf.Clamp(_aidsPreset.TractionTorqueCut, 0f, 1f);
+                wheel.MotorTorque *= 1f - cut;
+                maxCut = Mathf.Max(maxCut, cut);
+
+                // 削减发动机扭矩仍压不住空转时，直接对该轮施加制动（模拟 ASR 的制动干预）。
+                if (spin > target * 1.4f) {
+                    float brakeGain = Mathf.Clamp((spin - target * 1.4f) / 0.35f, 0f, 1f);
+                    wheel.BrakeTorque += Mathf.Max(_aidsPreset.TractionBrakeTorque, 0f) * brakeGain;
+                }
+            }
+        }
+        _aids.TractionCutFraction = maxCut;
+        _aids.TractionControlActive = maxCut > 0.01f;
+    }
+
+    /// <summary>
+    /// 可选车身稳定辅助（ESC）：以“方向盘期望横摆率 vs 实际横摆率”的误差判断过度转向，
+    /// 对产生反向横摆力矩的外侧前轮施加制动。默认关闭（<see cref="DrivingAidsPreset.StabilityControlEnabled"/>）。
+    /// </summary>
+    private void ApplyStabilityControl(float speedAbs, float maxBrakeTorque) {
+        if (!_aidsPreset.StabilityControlEnabled
+            || speedAbs < _aidsPreset.StabilityMinSpeedMs
+            || _frontWheels.Count == 0) {
+            return;
+        }
+
+        float steer = _vehicle?.Steering?.CurrentSteer ?? 0f;
+        // 期望横摆率 = 方向盘位置 × 车速 / 轴距（自行车模型），高速时按不足转向趋势折减。
+        float desiredYaw = steer * speedAbs / _wheelbase;
+        float highSpeed = Mathf.Clamp(speedAbs / 25f, 0f, 1f);
+        desiredYaw *= Mathf.Lerp(1f, 0.55f, highSpeed);
+
+        float actualYaw = _vehicle?.YawRate ?? 0f;
+        float yawError = actualYaw - desiredYaw;
+        if (Mathf.Abs(yawError) <= _aidsPreset.StabilityYawErrorThreshold) {
+            return;
+        }
+
+        // 过度转向修正：正横摆误差（右转过多）→ 制动左侧车轮（局部 -X）产生反向横摆力矩。
+        float correction = Mathf.Clamp(Mathf.Abs(yawError) * _aidsPreset.StabilityGain, 0f, 1f)
+                           * maxBrakeTorque
+                           * Mathf.Clamp(_aidsPreset.StabilityMaxBrakeFraction, 0f, 1f);
+        if (correction <= 1f) {
+            return;
+        }
+
+        float wantedSide = -Mathf.Sign(yawError);
+        bool applied = false;
+        foreach (WheelController wheel in _frontWheels) {
+            if (!wheel.IsGrounded || Mathf.Abs(wheel.Position.X) < 0.05f) {
+                continue;
+            }
+            if (Mathf.Sign(wheel.Position.X) == wantedSide) {
+                wheel.BrakeTorque += correction;
+                applied = true;
+            }
+        }
+        _aids.StabilityControlActive = applied;
+    }
+}

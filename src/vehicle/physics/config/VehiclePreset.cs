@@ -93,6 +93,31 @@ public partial class VehiclePreset : Resource {
     /// <summary>Keyboard mode: auto-center lerp divisor (legacy ETS2-style uses ~350).</summary>
     [Export] public float SteerAutoCenterDivisor = 350f;
 
+    /// <summary>
+    /// Shape of the speed-sensitive steering reduction. 1 = linear (legacy), &gt;1 reduces the tyre
+    /// angle faster at low/medium speed and then holds the high-speed cap (more realistic).
+    /// </summary>
+    [Export(PropertyHint.Range, "0.5,4,0.1")] public float SteerSpeedCurveExponent = 1.6f;
+
+    /// <summary>Steering slew rate at high speed, degrees per second (Direct mode).</summary>
+    [Export] public float SteerHighSpeedRate = 16f;
+
+    /// <summary>Analog steering deadzone (normalized) applied before the steering controller.</summary>
+    [Export(PropertyHint.Range, "0,0.2,0.005")] public float SteerDeadzone = 0.02f;
+
+    /// <summary>Steering wheel lock-to-lock travel in degrees, used to map a physical wheel input.</summary>
+    [Export] public float SteerWheelRangeDegrees = 900f;
+
+    [ExportGroup("Driving Simulation")]
+    /// <summary>Advanced tyre model (load sensitivity, relaxation, rolling resistance). Null = defaults.</summary>
+    [Export] public TireModelPreset TireModel;
+
+    /// <summary>Pneumatic brake system description. Null = defaults.</summary>
+    [Export] public BrakeSystemPreset BrakeSystem;
+
+    /// <summary>Electronic driving aids and auxiliary brakes. Null = defaults.</summary>
+    [Export] public DrivingAidsPreset DrivingAids;
+
     [ExportGroup("Brakes")]
     /// <summary>Maximum service brake torque per wheel, Nm.</summary>
     [Export] public float MaxBrakeTorque = 18000f;

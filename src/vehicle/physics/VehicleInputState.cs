@@ -20,6 +20,13 @@ public sealed class VehicleInputState {
     /// <summary>Hand/park brake [0..1].</summary>
     public float Handbrake;
 
+    /// <summary>
+    /// Raw keyboard steering holds. Only meaningful when the input source does not provide an
+    /// absolute analog axis; the keyboard-simulation steering filter uses them directly.
+    /// </summary>
+    public bool SteerLeft;
+    public bool SteerRight;
+
     /// <summary>Edge-triggered shift requests for manual mode.</summary>
     public bool ShiftUp;
     public bool ShiftDown;

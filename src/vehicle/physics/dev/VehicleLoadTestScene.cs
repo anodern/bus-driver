@@ -31,11 +31,19 @@ public partial class VehicleLoadTestScene : Node3D {
         };
         AddChild(cam);
 
-        var hud = new VehicleDebugHud {
-            Name = "Hud",
+        var dash = new VehicleDashboardHud {
+            Name = "Dashboard",
             Target = vehicle,
-            Camera = cam,
         };
-        AddChild(hud);
+        AddChild(dash);
+
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD") == "1") {
+            var hud = new VehicleDebugHud {
+                Name = "Hud",
+                Target = vehicle,
+                Camera = cam,
+            };
+            AddChild(hud);
+        }
     }
 }

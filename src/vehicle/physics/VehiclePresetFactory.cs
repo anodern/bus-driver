@@ -8,6 +8,17 @@ namespace BusDriver.Vehicle;
 /// semi-trailer and are intended as a tuning starting point.
 /// </summary>
 public static class VehiclePresetFactory {
+    /// <summary>
+    /// Attaches the realistic driving-system resources shared by every code-built preset: tyre model
+    /// (load sensitivity, relaxation, rolling resistance), air-brake system and electronic aids.
+    /// A .tres preset can still override any of these.
+    /// </summary>
+    private static void ApplySimulationPresets(VehiclePreset preset) {
+        preset.TireModel ??= new TireModelPreset();
+        preset.BrakeSystem ??= new BrakeSystemPreset();
+        preset.DrivingAids ??= new DrivingAidsPreset();
+    }
+
     private static WheelPreset SteerWheel() => new() {
         Radius = 0.52f,
         Width = 0.38f,
@@ -66,6 +77,7 @@ public static class VehiclePresetFactory {
             Transmission = new TransmissionPreset(),
             MaxSteerAngle = 38f,
         };
+        ApplySimulationPresets(preset);
 
         preset.Axles.Add(new AxlePreset {
             Name = "Front",
@@ -121,6 +133,7 @@ public static class VehiclePresetFactory {
             MaxBrakeTorque = 16000f,
             HandbrakeTorque = 18000f,
         };
+        ApplySimulationPresets(preset);
 
         float[] axleZ = { -3.8f, -4.9f, -6.0f };
         for (int i = 0; i < axleZ.Length; i++) {
@@ -159,34 +172,67 @@ public static class VehiclePresetFactory {
         var preset = new VehiclePreset {
             DisplayName = "City Bus",
             Mass = 13500f,
-            CenterOfMass = new Vector3(0f, 1.0f, -0.3f),
+            // Body origin sits ~0.95 m above the ground at rest; the centre of mass is ~1.4 m above
+            // the road (typical low-floor city bus), which keeps the rollover threshold realistic.
+            CenterOfMass = new Vector3(0f, 0.45f, -0.3f),
             CenterOfMassHeightRatio = 0.42f,
             CenterOfMassLongitudinalRatio = 0.42f,
             AutoCenterOfMass = true,
-            BodyColliderExtents = new Vector3(1.3f, 1.35f, 6.0f),
-            BodyColliderOffset = new Vector3(0f, 1.1f, 0f),
-            DragArea = 7.5f,
+            BodyColliderExtents = new Vector3(1.25f, 1.5f, 6.0f),
+            BodyColliderOffset = new Vector3(0f, 0.9f, 0f),
+            DragArea = 7.2f,
             DefaultFriction = FrictionPreset.Tarmac(),
-            Engine = new EnginePreset { MaxTorque = 1800f, IdleRpm = 600f, MaxRpm = 2200f, PeakTorqueRpm = 1200f },
-            Transmission = new TransmissionPreset(),
-            MaxSteerAngle = 48f,
-            MaxBrakeTorque = 20000f,
+            // A 12–13 t city bus: ~1600 Nm, governed to ~2200 rpm, 5-speed automatic with a
+            // short final drive (top gear cruises at ~1500 rpm at 80 km/h).
+            Engine = new EnginePreset {
+                MaxTorque = 1600f,
+                IdleRpm = 600f,
+                MaxRpm = 2200f,
+                PeakTorqueRpm = 1200f,
+                EngineBrakingCoeff = 0.9f,
+            },
+            Transmission = new TransmissionPreset {
+                ForwardGearRatios = new[] { 3.36f, 2.0f, 1.42f, 1.0f, 0.75f },
+                FinalDriveRatio = 5.0f,
+                Efficiency = 0.92f,
+                UpshiftRpm = 1700f,
+                DownshiftRpm = 1000f,
+                ShiftTime = 0.55f,
+                PostShiftBan = 1.0f,
+                MinUpshiftSpeed = 2.0f,
+                Automatic = true,
+            },
+            MaxSteerAngle = 45f,
+            HighSpeedSteerFactor = 0.3f,
+            SteerSpeedReference = 22f,
+            SteerRate = 120f,
+            SteerHighSpeedRate = 18f,
+            SteerSpeedCurveExponent = 1.6f,
+            MaxBrakeTorque = 16000f,
+            HandbrakeTorque = 20000f,
         };
+        ApplySimulationPresets(preset);
+        preset.BrakeSystem.FrontBrakeShare = 0.58f;
 
         preset.Axles.Add(new AxlePreset {
             Name = "Front",
             PositionZ = 3.2f,
-            MountHeight = 0.75f,
+            // Wheel axle hangs ~0.20 m below the body origin; with a 0.52 m tyre + 35% spring
+            // compression this puts the body origin ~0.95 m above the road at rest.
+            MountHeight = -0.20f,
             TrackWidth = 2.06f,
             Wheel = SteerWheel(),
             IsSteering = true,
             SteerCoefficient = 1f,
             BrakeCoefficient = 0.85f,
+            // A bus rolls visibly (but must not tip at 0.5–0.6 g): stiffer bars keep the body roll
+            // under ~8° at the limit while the tyre load transfer still limits lateral grip.
+            AntiRollBarForce = 22000f,
         });
         preset.Axles.Add(new AxlePreset {
             Name = "Rear",
             PositionZ = -2.8f,
-            MountHeight = 0.75f,
+            MountHeight = -0.21f,
             TrackWidth = 1.86f,
             // Bus rear axle carries most of the mass — use a stiffer wheel than the 6×4 drive tire.
             Wheel = BusRearWheel(),
@@ -195,6 +241,7 @@ public static class VehiclePresetFactory {
             Differential = DifferentialType.Open,
             BrakeCoefficient = 1f,
             HandbrakeCoefficient = 1f,
+            AntiRollBarForce = 20000f,
         });
 
         return preset;

@@ -4,53 +4,93 @@ using Godot;
 namespace BusDriver.Vehicle;
 
 /// <summary>
-/// Computes per-wheel steer angles with optional Ackermann geometry and speed-sensitive scaling.
-/// Supports ETS2-style keyboard steering (hold to turn, auto-center only while moving).
+/// Computes per-wheel steer angles with Ackermann geometry, speed-sensitive angle scaling and two
+/// input models:
+/// <list type="bullet">
+/// <item><b>Analog</b> (gamepad stick / steering wheel / scripted): the steer input is followed
+/// directly, with a speed-dependent slew limit so a flicked stick cannot snap the wheel.</item>
+/// <item><b>Keyboard simulation</b> (ETS-style): hold A/D to wind the wheel toward a speed-dependent
+/// target, auto-centre only while moving, faster counter-steer when reversing direction.</item>
+/// </list>
+/// The controller exposes the normalized wheel position for the HUD and a self-aligning torque
+/// estimate for force-feedback wheels.
 /// </summary>
 public sealed class SteeringController {
     private readonly VehiclePreset _preset;
-    private float _currentSteer; // normalized wheel position, roughly [-1..1]
+    private float _currentSteer; // normalized steering wheel position [-1..1]
+    private float _selfAligningTorque;
 
+    /// <summary>Normalized steering wheel position [-1..1], positive = right.</summary>
     public float CurrentSteer => _currentSteer;
+
+    /// <summary>Estimated self-aligning torque at the steering wheel (Nm, positive = pulls to centre).</summary>
+    public float SelfAligningTorque => _selfAligningTorque;
 
     public SteeringController(VehiclePreset preset) {
         _preset = preset;
     }
 
     public void Update(
-        float analogSteer,
-        float steerLeft,
-        float steerRight,
+        VehicleInputState input,
+        bool analogSteering,
         float forwardSpeed,
         float speedMagnitude,
         List<VehicleAxle> axles,
-        float dt,
-        bool useKeyboardInput) {
+        float dt) {
         if (dt < 1e-6f) {
             dt = 1e-6f;
         }
 
-        if (_preset.SteeringMode == SteeringInputMode.KeyboardSimulation && useKeyboardInput) {
-            if (Mathf.Abs(analogSteer) > 0.12f) {
-                UpdateDirect(analogSteer, dt);
+        float steerInput = ApplyDeadzone(input.Steer);
+
+        if (analogSteering) {
+            UpdateAnalog(steerInput, speedMagnitude, dt);
+        } else if (_preset.SteeringMode == SteeringInputMode.KeyboardSimulation) {
+            if (Mathf.Abs(steerInput) > 0.12f) {
+                UpdateDirect(steerInput, speedMagnitude, dt);
             } else {
-                UpdateKeyboardSimulation(steerLeft, steerRight, speedMagnitude, dt);
+                UpdateKeyboardSimulation(input.SteerLeft, input.SteerRight, speedMagnitude, dt);
             }
         } else {
-            UpdateDirect(analogSteer, dt);
+            UpdateDirect(steerInput, speedMagnitude, dt);
         }
 
         ApplyWheelAngles(forwardSpeed, axles);
+        UpdateSelfAligningTorque(axles, speedMagnitude);
     }
 
-    private void UpdateDirect(float steerInput, float dt) {
-        float rateNorm = _preset.SteerRate / Mathf.Max(_preset.MaxSteerAngle, 1f);
+    private float ApplyDeadzone(float steer) {
+        float deadzone = Mathf.Clamp(_preset.SteerDeadzone, 0f, 0.5f);
+        if (Mathf.Abs(steer) <= deadzone) {
+            return 0f;
+        }
+        float sign = steer < 0f ? -1f : 1f;
+        return sign * (Mathf.Abs(steer) - deadzone) / Mathf.Max(1f - deadzone, 1e-3f);
+    }
+
+    private void UpdateAnalog(float steerInput, float speed, float dt) {
+        float speedT = Mathf.Clamp(speed / Mathf.Max(_preset.SteerSpeedReference, 0.1f), 0f, 1f);
+        float slewDegrees = Mathf.Lerp(
+            Mathf.Max(_preset.SteerRate, 1f),
+            Mathf.Max(_preset.SteerHighSpeedRate, 1f),
+            speedT);
+        float maxStep = slewDegrees / Mathf.Max(_preset.MaxSteerAngle, 1f) * dt;
+        _currentSteer = Mathf.MoveToward(_currentSteer, Mathf.Clamp(steerInput, -1f, 1f), maxStep);
+    }
+
+    private void UpdateDirect(float steerInput, float speed, float dt) {
+        float speedT = Mathf.Clamp(speed / Mathf.Max(_preset.SteerSpeedReference, 0.1f), 0f, 1f);
+        float rateDegrees = Mathf.Lerp(
+            Mathf.Max(_preset.SteerRate, 1f),
+            Mathf.Max(_preset.SteerHighSpeedRate, 1f),
+            speedT);
+        float rateNorm = rateDegrees / Mathf.Max(_preset.MaxSteerAngle, 1f);
         _currentSteer = Mathf.MoveToward(_currentSteer, Mathf.Clamp(steerInput, -1f, 1f), rateNorm * dt);
     }
 
-    private void UpdateKeyboardSimulation(float steerLeft, float steerRight, float speed, float dt) {
-        bool left = steerLeft > 0.01f;
-        bool right = steerRight > 0.01f;
+    private void UpdateKeyboardSimulation(bool steerLeft, bool steerRight, float speed, float dt) {
+        bool left = steerLeft;
+        bool right = steerRight;
 
         if (left && !right) {
             SteerTowardHoldTarget(+1f, speed, dt);
@@ -110,7 +150,10 @@ public sealed class SteeringController {
 
     private void ApplyWheelAngles(float forwardSpeed, List<VehicleAxle> axles) {
         float speedT = Mathf.Clamp(Mathf.Abs(forwardSpeed) / Mathf.Max(_preset.SteerSpeedReference, 0.1f), 0f, 1f);
-        float speedFactor = Mathf.Lerp(1f, _preset.HighSpeedSteerFactor, speedT);
+        // Non-linear speed reduction: the tyre angle falls away quickly above walking speed and
+        // then settles on the high-speed cap. Exponent 1 reproduces the legacy linear curve.
+        float exponent = Mathf.Max(_preset.SteerSpeedCurveExponent, 0.1f);
+        float speedFactor = Mathf.Lerp(1f, _preset.HighSpeedSteerFactor, Mathf.Pow(speedT, exponent));
         float maxAngle = _preset.MaxSteerAngle * speedFactor;
         float baseAngle = _currentSteer * maxAngle;
 
@@ -143,6 +186,27 @@ public sealed class SteeringController {
                 axle.Right.SteerAngle = angle;
             }
         }
+    }
+
+    /// <summary>
+    /// Self-aligning torque estimate: the front tyres' lateral force acting behind the steering
+    /// axis (pneumatic trail + caster) pushes the wheel back to centre. Used as force-feedback
+    /// torque on a physical wheel; a small value at speed also tells the HUD how loaded the front is.
+    /// </summary>
+    private void UpdateSelfAligningTorque(List<VehicleAxle> axles, float speedMagnitude) {
+        float lateralForce = 0f;
+        foreach (VehicleAxle axle in axles) {
+            if (!axle.Preset.IsSteering) {
+                continue;
+            }
+            lateralForce += axle.Left.LateralForce + axle.Right.LateralForce;
+        }
+
+        // Pneumatic trail ~0.06 m plus a speed-dependent centring component.
+        float trail = 0.06f;
+        float baseTorque = -lateralForce * trail;
+        float centring = _currentSteer * Mathf.Clamp(speedMagnitude, 0f, 30f) * 2f;
+        _selfAligningTorque = Mathf.Clamp(baseTorque + centring, -60f, 60f);
     }
 
     private static float EstimateWheelbase(List<VehicleAxle> axles) {
