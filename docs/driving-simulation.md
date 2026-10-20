@@ -1,0 +1,335 @@
+# 车辆驾驶模拟系统（Realistic Driving Simulation）
+
+> 面向开发者与后续 AI 智能体的驾驶系统说明。
+> 技术栈：**Godot 4.6 + Jolt + C#**；实现位置 `src/vehicle/`。
+> 状态：**Phase 2 功能层第一版（2026-10-20）**——输入抽象、真实轮胎/动力/制动/辅助、车辆功能与仪表、
+> 无头动力学验收全部落地；物理层仍是"自定义刚体 + 逻辑轮"。
+
+---
+
+## 1. 定位
+
+原版 Bus Driver (2007) 的驾驶手感是**街机化**的：转向直接、加速度夸张、几乎没有轮胎/传动/制动系统的
+物理过程。本项目按用户要求**不以原版手感为对等目标**，而是做成**更真实、更有模拟性**的驾驶系统
+（Simulation-first），并保留逐项可关的驾驶辅助与配置入口，方便后续做 Classic/原版模式对照。
+
+设计原则：
+
+| 原则 | 说明 |
+|------|------|
+| 物理优先 | 所有"手感"来自可测量的物理量（载荷、滑移、压力、转速、变矩器速比），而不是动画/曲线贴片 |
+| 数据可调 | 每个子系统都有独立的 `*Preset` 资源（`.tres` 可覆盖），不把常量散落在代码里 |
+| 输入可换 | `IVehicleInputSource` 抽象：键盘/手柄/方向盘/脚本回放/自动驾驶用同一套物理 |
+| 视觉跟随逻辑 | 车门/雨刮/转向灯/刹车的**状态机是权威**，PMA 动画/灯光只是表现 |
+| 无头可验收 | 关键行为（加速、制动、转向、换挡、缓助、门锁）都有 headless PASS/FAIL 回归 |
+
+---
+
+## 2. 架构与每帧流程
+
+```
+输入源 (IVehicleInputSource)
+   │  Poll() → VehicleInputState（模拟量）+ VehicleCommandState（离散命令）
+   ▼
+VehicleController._PhysicsProcess
+   1. 输入轮询；车门未关 → 油门清零（联锁）
+   2. SteeringController.Update       → 各轮 SteerAngle（Ackermann、速度敏感、限速率）
+   3. Powertrain.Update               → 发动机 RPM/扭矩、变矩器、换挡、各驱动轮 MotorTorque
+   4. BrakeController.Update          → 空气压力模型 → 各轮 BrakeTorque（含比例阀/驻车弹簧）
+   5. VehicleDrivingSystems.Update    → ABS 逐轮调压、ASR 扭矩削减、ESC(可选)、缓速器、停车制动
+   6. WheelController.Step × N        → 地面检测、悬架、轮胎力（载荷敏感/松弛/滚动阻力）、反作用扭矩
+   7. 防倾杆、纵向载荷转移俯仰、空气阻力
+   8. 车门/雨刮/灯光状态机、遥测输出
+   9. 消费边沿命令（Commands.ClearEdges）
+```
+
+对应文件：
+
+| 子系统 | 主要文件 |
+|--------|---------|
+| 输入与命令 | `src/vehicle/input/`（`IVehicleInputSource`、`GodotVehicleInputSource`、`ScriptedInputSource`、`WheelInputSource`、`VehicleCommandState`） |
+| 整车控制 | `src/vehicle/physics/VehicleController.cs`、`VehicleAxle.cs`、`VehicleInputState.cs` |
+| 转向 | `physics/steering/SteeringController.cs` |
+| 轮胎/悬架 | `physics/wheel/`（`WheelController`、`Spring`、`Damper`、`AdaptiveGroundDetection`）、`config/WheelPreset.cs`、`config/TireModelPreset.cs`、`config/FrictionPreset.cs` |
+| 动力总成 | `physics/powertrain/`（`Powertrain`、`EngineComponent`、`TorqueConverterComponent`、`TransmissionComponent`、`ClutchComponent`、`DifferentialComponent`）、`config/EnginePreset.cs`、`config/TransmissionPreset.cs` |
+| 制动/辅助 | `physics/brakes/BrakeController.cs`、`physics/aids/`（`VehicleDrivingSystems`、`DriverAidState`）、`config/BrakeSystemPreset.cs`、`config/DrivingAidsPreset.cs` |
+| 车辆功能 | `systems/`（`VehicleDoorSystem`、`WiperSystem`、`VehicleLightSystem`） |
+| 仪表 | `ui/`（`VehicleDashboardData`、`VehicleDashboardHud`） |
+| 整车预设 | `VehiclePreset.cs`、`AxlePreset`、`VehiclePresetFactory.cs`（代码内置 6×4 牵引车 / 半挂 / 城市巴士） |
+| SII 桥接 | `VehiclePresetBuilder.cs`、`VehiclePhysicsBridge.cs`、`VehicleLoader.cs` |
+
+---
+
+## 3. 输入抽象与驾驶命令
+
+### 3.1 `IVehicleInputSource`
+
+```csharp
+public interface IVehicleInputSource {
+    string Name { get; }
+    bool ProvidesAnalogSteering { get; }
+    void Poll(VehicleInputState input, VehicleCommandState commands, float delta);
+}
+```
+
+| 实现 | 用途 |
+|------|------|
+| `GodotVehicleInputSource` | 默认实现：键盘 + 手柄（InputMap action；左摇杆为模拟转向，扳机轴为油门/刹车） |
+| `ScriptedInputSource` | 无头测试/回放/自动驾驶：直接写模拟量，`QueueCommand(...)` / `QueueShift(...)` 注入离散命令 |
+| `WheelInputSource` | 方向盘/踏板/FFB 预留：外部后端写 `SteeringWheelAngleDegrees`/踏板，读取 `ForceFeedbackTorque`（由 `SteeringController.SelfAligningTorque` 回填） |
+
+`VehicleController` 在 `ReadPlayerInput == true` 时每物理步 `Poll` 输入源；为兼容旧场景，若
+`InputSource == null` 则回退到旧的直接读 `Input` 单例（`ReadInput()`），但新代码应显式指定输入源。
+
+### 3.2 模拟量 `VehicleInputState` 与离散命令 `VehicleCommandState`
+
+模拟量：`Throttle/Brake/Clutch/Steer/Handbrake`、键盘转向原始按键 `SteerLeft/SteerRight`、
+换挡边沿 `ShiftUp/ShiftDown`、挂车 `TrailerAttachDetach`。
+
+离散命令（边沿在帧末由 `Commands.ClearEdges()` 清除）：
+
+| 字段 | 触发 | 行为 |
+|------|------|------|
+| `DoorToggle` | `T` / 手柄 Y | 车门开关（受联锁限制） |
+| `LightsCycle` | `L` | 大灯 Off → LowBeam → HighBeam → Off |
+| `IndicatorLeft/Right` | `[` / `]` | 左/右转向灯（互斥） |
+| `HazardToggle` | `H` | 双闪 |
+| `WiperCycle` | `P` | 雨刮 Off → 间歇 → 慢 → 快 → Off |
+| `RetarderUp/Down` | `;` / `'` | 缓速器挡位 ±1 |
+| `EngineBrakeToggle` | `E` | 排气/发动机制动开关 |
+| `ParkingBrakeToggle` | `M` | 驻车制动开关（缺气时弹簧制动自动保持） |
+| `Horn` | `B` / 手柄 X | 喇叭（长按） |
+| `Camera*` | `1`–`7`, `0` | 多视角相机（沿用原 action） |
+
+### 3.3 转向手感
+
+- **模拟输入**（手柄/方向盘/脚本）：直接跟随，但按车速限制**转向速率**（`SteerRate` 低速 →
+  `SteerHighSpeedRate` 高速），并在输入端做 `SteerDeadzone` 死区。
+- **键盘模拟**（`SteeringMode = KeyboardSimulation`）：按住 A/D 把方向盘转向一个随车速降低的目标
+  （`SteerKeyboardMaxPosition` → `SteerKeyboardHighSpeedCap`），松手只在行驶中回正
+  （`SteerAutoCenter*`），反打方向更快（`SteerCountersteerRate`）。
+- **速度敏感前轮角**：`maxAngle = MaxSteerAngle × lerp(1, HighSpeedSteerFactor, (v/SteerSpeedReference)^SteerSpeedCurveExponent)`。
+- **Ackermann 几何**：内外轮按轴距/轮距分配，`AxlePreset.SteerCoefficient` 支持后轮反相/辅助转向。
+- **自回正力矩**：`SteeringController.SelfAligningTorque` 由前轮侧向力 × 气胎拖距估算，写入
+  `WheelInputSource.ForceFeedbackTorque`（方向盘 FFB 预留给设备后端）。
+
+---
+
+## 4. 轮胎模型（`WheelController` + `TireModelPreset` + `FrictionPreset`）
+
+| 特性 | 实现 | 物理依据 |
+|------|------|---------|
+| 载荷敏感摩擦 | `μ(Fz) = clamp(1 − LoadSensitivity·(Fz/NominalLoad − 1), MinLoadFactor, MaxLoadFactor)`，峰值力 = `D·μ·Fz·grip` | 轮胎接触斑不随载荷线性增长，重载时 μ 下降（转向/制动时载荷转移会真实改变抓地） |
+| 侧向松弛长度 | 一阶滞后：`α̇ = (α_geo − α)·v / LateralRelaxationLength` | 轮胎力建立需要滚动一段距离，带来真实的转向迟滞与自稳定感 |
+| 纵向松弛 | 同上，用于组合滑移权重 | 急加速/抱死时滑移力不会瞬间跳变 |
+| 滚动阻力 | `F = Crr·(1+0.5·v/v_ref)·Fz`，力矩 = F·R | 原来为常数力矩；现在随载荷与车速变化 |
+| Pacejka | 简化 Magic Formula `D·sin(C·atan(Bs − E(Bs − atan(Bs))))`；`FrictionPreset.Tarmac` 默认 D=0.95 | 干沥青重载轮胎 μ≈0.9–1.0，峰值滑移 ~12% |
+| SII Pacejka 映射 | `a[1]≈1.37` 峰值 × 0.68 并夹取 0.55–1.05；B/C/E 使用标定形状 | 原版系数按 Prism3D 公式与滑移单位定义，不能逐字套用 |
+| 摩擦圆 | 组合滑移耦合，但驱动工况下不削减纵向力（防"大油门推头"数值病态） | — |
+| 遥测 | `SlipRatio`、`SlipAngleDegrees`、`LongitudinalForce`、`LateralForce`、`Load`、`RollingResistanceTorque` | HUD/无头断言使用 |
+
+> 参考 `docs/vehicle-physics.md` 了解悬架弹簧/阻尼、接触检测与坐标约定。
+
+---
+
+## 5. 动力总成
+
+### 5.1 发动机（`EnginePreset` / `EngineComponent`）
+
+- 重型柴油机外特性：怠速 55% → 峰值 (`PeakTorqueRpm`) 100% → 额定 70%，两段 smoothstep 连续可导；
+  也可用 `TorqueCurve` 完全自定义。
+- 摩擦 + 泵气损失：`EngineFrictionTorque + EngineBrakingCoeff·ω`（收油拖曳）。
+- 怠速调速器（比例增益）+ `IdleCreepTorque`：自动挡怠速蠕行的物理来源（默认 34 Nm，经变矩器放大）。
+- **排气制动**：`ExhaustBrakeTorque`（默认 420 Nm），`EngineBrakeToggle` 开关，收油且转速高于怠速时出力，
+  `Aids.EngineBrakeActive` 反映状态。
+
+### 5.2 液力变矩器（`TorqueConverterComponent`）
+
+- 失速扭矩比 `ConverterStallTorqueRatio`（2.2）、失速转速 `ConverterStallRpm`（1800 rpm）、
+  容量因子 `ConverterCapacityFactor`（0.035 Nm/(rad/s)²，封顶低转速传递扭矩）。
+- 3 工况：失速区（扭矩放大）→ 滑差区（抛物线衰减到 1）→ 耦合区（≈1）。
+- **锁止离合器**：高速/高 SR/非大油门时一阶锁止，消除巡航滑差；解锁时倒拖扭矩按速比衰减（停车不"拽车"）。
+- 自动挡忽略离合踏板（由变矩器承担起步滑差）；手动挡仍走 `ClutchComponent`。
+
+### 5.3 变速箱与换挡规律（`TransmissionPreset` / `TransmissionComponent`）
+
+- 自动换挡点随油门开度变化：升挡 `UpshiftRpm → +UpshiftThrottleBoostRpm`（1700→2100），
+  降挡 `DownshiftRpm → +DownshiftThrottleBoostRpm`（950→1250），`ThrottleShiftCurve` 控制经济性倾向。
+- **Kickdown**：油门 >0.75 且转速 <1350 rpm 时强制降 1 挡（超车/爬坡）。
+- **坡度/载荷迟滞**：纵向加速度修正升/降挡点（±60/50 rpm per m/s²）；`UpshiftDownshiftGapRpm` +
+  `PostShiftBan` + "换挡后转速不得越界"双向校验，消除换挡循环。
+- 无头验收中 0–50 km/h 只出现 2 次升挡、0 次抖动（`VehicleDynamicsTest` T2）。
+
+### 5.4 SII 标定（`VehiclePresetBuilder`）
+
+原版 SII 数值单位与 Prism3D 内部单位不同，直接当 Nm 用会得到 100–1e9 的荒谬值。当前映射含注释常量：
+
+| 字段 | 映射 | remark1 实测 |
+|------|------|-------------|
+| `engine_data.torque` | `clamp(650 + 3.2×legacy, 800, 3200) Nm`；>5000 视为占位并夹取 | 110 → 1002 Nm |
+| `transmission_data.ratios` | `ratios[0]` 为倒挡幅值，正值 ≥2 个才覆盖；`differential_ratio∈[1.5,8]`、`rpm_limit∈[1200,3200]` 才采用 | 6 挡、final 2.8 |
+| `brakes_data.torque` | `clamp(torque×22, 10000, 30000) Nm` | 1000 → 22000 Nm/轮 |
+| `brakes_data.balance` | `FrontBrakeShare = clamp(balance, 0.25, 0.8)` | 0.65 |
+| `chasis_data` | `CdA = clamp(cdrag×frontal_area×0.1, 4, 12) m²`；`Crr = clamp(ccr×0.00016, 0.005, 0.02)` | CdA 10、Crr 0.008 |
+
+---
+
+## 6. 制动系统与驾驶辅助
+
+### 6.1 气压制动（`BrakeSystemPreset` / `BrakeController`）
+
+制动踏板是**压力命令（bar）**而不是扭矩：
+
+- 储气筒 `NominalPressureBar=8`、工作压力 `MaxServicePressureBar=7.5`；apply 14 bar/s、release 9 bar/s；
+  空压机 0.4 bar/s（建压消耗、低压报警 4.5 bar）。
+- 轴分配：`FrontBrakeShare` + 载荷感知比例阀（后轴实际/额定轴荷修正），轮端扭矩 =
+  2×轴份额×压力比×`MaxBrakeTorque`×轴系数。
+- **弹簧驻车制动**（fail-safe）：气压不足时自动抱死；`ParkingBrakeToggle` 控制，`Aids.ParkingBrakeEngaged` 反映。
+- 挂车：均分制动、由牵引车信号驱动（虚拟气路），`Update` 签名与旧版兼容。
+
+### 6.2 ABS / ASR / ESC / 缓速器（`VehicleDrivingSystems` + `DrivingAidsPreset`）
+
+| 系统 | 行为 | 关键参数 | 状态输出 |
+|------|------|---------|---------|
+| ABS（逐轮） | 目标滑移 0.12±0.04，卸压 28 bar/s / 回压 7 bar/s，检测 `SlipRatio` 或由 `AngularVelocity/R` 反推等效滑移 | `AbsSlipTarget`、`AbsCycleRateHz` | `Aids.AbsActive/AbsActivity/AbsWheelCount` |
+| ASR | 驱动轮滑移 >0.15 时削减扭矩（最多 70%）并对空转轮加制动 | `TractionSlipTarget`、`TractionTorqueCut` | `Aids.TractionControlActive/TractionCutFraction` |
+| ESC（默认关） | yaw 误差 → 外侧前轮制动（符号按 +Y=右转推导，启用前需实测） | `StabilityGain` | `Aids.StabilityControlActive` |
+| 缓速器 | 3 挡，总制动扭矩 2600 Nm，2→15 m/s 线性衰减；`;`/`'` 调挡 | `RetarderLevels/MaxTorque` | `Aids.RetarderLevel/RetarderActive` |
+| 排气制动 | 见 §5.1 | `ExhaustBrakeTorque` | `Aids.EngineBrakeActive` |
+
+全部辅助可单项关闭；关闭后只剩纯机械制动/传动行为（用于 A/B 对照）。
+
+---
+
+## 7. 车辆功能层
+
+### 7.1 车门（`VehicleDoorSystem`）
+
+状态机 `Closed → Opening → Open → Closing`，`OpenFraction` 0..1 权威输出。
+
+- **联锁**：`CanOpen` = 车速 <0.5 m/s 且（手刹 >0.5 或 `Aids.ParkingBrakeEngaged`）；
+  车门未关（`IsOpenOrMoving`）时 `VehicleController` 把油门清零——**开门不能起步**。
+- 动画：优先用车辆 SII 的 `door_open`/`door_close` PMA（时长取 `Pma.Duration`，可中途反向续播），
+  缺失时用固定 1.0 s 计时；动画与逻辑解耦，纯代码车辆也能工作。
+- 查询：`CanOpen`、`CanClose`、`CanDriveAway`、`LastDeniedReason`、`ClampThrottle()`，供后续线路玩法使用。
+
+### 7.2 雨刮（`WiperSystem`）
+
+`Off → Intermittent → Slow → Fast → Off`，`SpeedFactor` 0/0.25/0.6/1；有 `wipers` PMA 时驱动动画并
+调 `AnimationPlayer.SpeedScale`，间歇模式"扫一次 + 停 2.5 s"，无动画时固定 sweep 计时。
+
+### 7.3 灯光（`VehicleLightSystem`）
+
+- 大灯三档（Off/Low/High）：Low = 沿用 `VehicleLights` 原始能量/射程；High = ×1.8 能量 / ×1.35 射程；Off 隐藏。
+- 尾灯随 `Brake/Handbrake` 线性增亮（`BrakeLightOn`），倒车灯由倒挡或负车速点亮。
+- 转向灯/双闪：在 `VehicleLights` 根下幂等创建 4 盏琥珀灯 + 2 盏倒车灯，1.5 Hz 方波，`IndicatorPhase` 输出。
+- 夜间不回归：加载时若 `MaterialGlobals.LampsOn` 已点亮大灯，系统自动采用 LowBeam 而非关灯。
+
+---
+
+## 8. 仪表与调试 HUD
+
+- `VehicleDashboardHud`（`CanvasLayer`，MapDriveTest / VehicleLoadTest / WheelPhysicsTest 已挂载）：
+  速度表 0–120 km/h、转速表（红区）、挡位 N/R/1..、AIR/BRK 压力条、RET 缓速器挡、ABS/ASR/ESP/PARK/
+  LOW AIR/DOORS/RETARDER/ENG BRK 警示灯、左右转向箭头+双闪、DOORS/WIPERS/LIGHTS 状态行。
+  纯 `Control`/`_Draw`，无字体/贴图依赖，headless 安全；`Data` 每帧刷新可供测试读取。
+- `VehicleDebugHud`（`BUSDRIVER_DEBUG_HUD=1` 打开）：逐轮 load/slip/grounded、相机模式等开发者数据。
+- `VehicleTelemetry`（`src/vehicle/physics/dev/VehicleTelemetry.cs`）：每物理帧采样（速度/加速度/yaw/
+  roll/pitch/steer/rpm/gear/各轮 load+slip+grounded/ABS/TC/缓速器/驻车），可导出 JSON 摘要 + 全量样本 + CSV。
+
+---
+
+## 9. 无头验收（headless regression）
+
+### 9.1 动力学 `scenes/dev/VehicleDynamicsTest.tscn`
+
+```powershell
+D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_console.exe `
+  --path . --headless --fixed-fps 60 scenes/dev/VehicleDynamicsTest.tscn
+```
+
+- 代码内置 `CityBus2Axle`（无 base 数据依赖）、4000 m 平地、`ScriptedInputSource` 确定性输入；
+  每项测试前传送回原点、清速度、回 1 挡/空挡、等 1 s 稳定。
+- **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 8 项约 2 s 跑完。
+- 退出前 `GC.Collect(); GC.WaitForPendingFinalizers()`：规避 Godot C# `Godot.Collections.Array`
+  退出期 finalizer 崩溃（否则 PASS 也可能以非 0 退出码结束）。
+- 当前基线（2026-10-20，13.5 t 城市巴士，干沥青）：
+
+| 测试 | 内容 | 实测 | 阈值 |
+|------|------|------|------|
+| T1 | 空挡静止 5 s | 位移 0.059 m、倾角 0.49° | 位移 ≤0.2 m、倾角 ≤1° |
+| T2 | 全油门 0→50 km/h | 10.83 s / 98.3 m / 2 次升挡 / RPM 726–2174 | 8–20 s、≤8 次、无抖动 |
+| T3 | 50→0 km/h 全力制动 | 16.53 m、ABS 触发、滑移峰值 0.344 | 14–25 m、横向 ≤2 m、ABS 证据 |
+| T4 | 30 km/h 稳态转向 0.4 | yaw +0.354 rad/s（右转）、半径≈23.5 m、roll 2.62°、四轮接地 | yaw 符号正确、roll ≤10° |
+| T5 | 40 km/h 阶跃转向 0.8 | 转向到达 0.517 s、roll 4.76°、yaw 0.747 | 到达 ≤0.75 s、roll ≤11.5° |
+| T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.708 vs 0.428 m/s² | 0.4–1.5 且快 ≥0.2 m/s² |
+| T7 | D 挡怠速蠕行 3 s | 0.247 m/s、0 次换挡 | ≤3 m/s、≤2 次换挡 |
+| T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 降速 >70%、横向 ≤3 m |
+
+- 环境变量：`BUSDRIVER_DYNAMICS_TESTS=T2,T3` 跑子集；`BUSDRIVER_DYNAMICS_JSON/_CSV=<path>` 导出遥测。
+
+### 9.2 车辆功能 `scenes/dev/VehicleSystemsTest.tscn`
+
+```powershell
+...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
+```
+
+31 项断言：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致。结果 `31/31 PASS`。
+
+其它既有回归：`dotnet run --project tools/BusDriver.Smoke`（核心层）、`SignPhysicsTest`、`SignIdleAudit`、
+`VegetationAudit`（世界层）。
+
+---
+
+## 10. 调参指南（新车型 / 手感）
+
+1. **先几何**：`AxlePreset.PositionZ/MountHeight/TrackWidth` 与 `VehicleSpawnHelper.ComputeRestBodyY`
+   自洽（车身原点高度 = `radius + 静弹簧长度 − MountHeight`；`BodyColliderOffset` 让箱底高于轮胎
+   接地点）。SII 车辆由 PMG locator 覆盖轮位。
+2. **轮胎**：`TireModelPreset`（载荷敏感、松弛长度、滚动阻力）+ `WheelPreset`（半径/宽度/悬架/弹簧/阻尼/
+   `ForwardGrip`/`SidewaysGrip`）+ `FrictionPreset`（BCDE）。μ 由 `D` 决定：干沥青 0.9–1.0。
+3. **动力**：`EnginePreset.MaxTorque/PeakTorqueRpm`、`TransmissionPreset` 挡比+主减速比+换挡点/变矩器。
+   城市巴士参考：13.5 t、1600 Nm、5 挡（3.36/2.0/1.42/1.0/0.75）、final 5.0。
+4. **制动/辅助**：`BrakeSystemPreset` 压力/比例；`DrivingAidsPreset` 开关与目标滑移。
+5. **转向**：`MaxSteerAngle`、`HighSpeedSteerFactor`、`SteerSpeedReference`、`SteerSpeedCurveExponent`、
+   `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
+6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
+   **压缩侧受力向上**）、`DragArea`。
+7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（31 项）防止回归。
+
+### 10.1 已修正的历史坑（重要）
+
+| 问题 | 根因 | 现象 |
+|------|------|------|
+| 极速上不去 | `LinearDamp=0.05` 与项目默认 0.1 **叠加**成 0.15，阻尼力随速度吃掉驱动力 | 约 30 km/h 后加速停止；同时 yaw 被阻尼。修复：`DampMode.Replace` + 0.01/0.05 |
+| 按 D 却左转 | `WheelController` 对 steer 多取了一次负号（误用 Godot 默认 -Z 前向的旋转约定） | 转向反向。修复：+Z 前向系里正转 = 右转，直接使用正值 |
+| 加硬防倾杆反而更倾 | `VehicleAxle.ApplyAntiRollBar` 符号反了（压缩侧被向下压） | 侧倾放大、极限抓地下降。修复：压缩侧向上、伸展侧向下 |
+| 代码巴士悬空/箱体先着地 | `CityBus2Axle.MountHeight=0.75` 与车体原点高度不自洽 | 轮子悬空、靠箱体滑行。修复：MountHeight 负值 + CoM/碰撞盒重标 |
+
+---
+
+## 11. 已知差距与后续
+
+- **后视镜**（M2-23）未实现。
+- **方向盘设备后端**：`WheelInputSource` 接口/FFB 扭矩已预留，尚未接 HID/DirectInput。
+- **手柄实机验证**：InputMap 已加摇杆/扳机/按钮映射，未用实物手柄验收（M2-41）。
+- **Classic/原版手感切换**（M2-44）：当前 Simulation-first，未做"原版手感"开关；如需要可把
+  `DrivingAidsPreset` 全关 + 降低轮胎 μ/转向敏感度作为 Arcade 预设。
+- **ESC** 默认关闭，符号/增益需实车标定后再启用。
+- **挂车气路**：挂车使用虚拟空压机常充，未与牵引车储气筒耦合。
+- **SII 质量/轴荷**：`driveable_vehicle_data` 不含整备质量，当前用代码预设质量；后续可从 PMC/更多字段估算。
+- **蠕行标定**：默认 34 Nm 产生缓慢蠕行（3 s 约 0.25 m/s），如要 1.0–1.5 m/s 需继续增大并同步放宽
+  `VehicleDynamicsTest` T1（已改为空挡测量，不受影响）或 T7。
+- **音频**：发动机/制动/缓速器声音未接（Phase 4）。
+
+---
+
+## 12. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [vehicle-physics.md](vehicle-physics.md) | 车辆物理层：坐标、悬架、轮胎、挂接、调试场景 |
+| [roadmap.md](roadmap.md) | Phase 2 车辆里程碑与验收状态 |
+| [parity-checklist.md](parity-checklist.md) | 对等验收清单（M2 车辆项） |
+| [vehicle-route-driving-design.md](vehicle-route-driving-design.md) | 下一阶段线路驾驶/站点玩法设计 |

@@ -91,42 +91,46 @@
 
 ## M2 — 可驾驶（Phase 2）
 
+> **2026-10-20 说明**：按用户明确要求，驾驶层改为 **Simulation-first（更真实/更模拟化）**，不再以原版糟糕的
+> 驾驶手感为对等目标；M2-10 / M2-44 与原版对等目标冲突，保持 ☐ 并在备注记录偏差。新增的驾驶系统与无头
+> 验收（`VehicleDynamicsTest` T1–T8、`VehicleSystemsTest` 31 项）见 [driving-simulation.md](driving-simulation.md)。
+
 ### 2.1 车辆加载
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M2-01 | SII `driveable_vehicle_data` 加载车身 PMG | ☐ | | 车型： |
-| M2-02 | PMC 碰撞体应用 | ☐ | | |
-| M2-03 | 车轮视觉与逻辑轮对齐 | ☐ | | |
-| M2-04 | 至少 3 款不同车型加载成功 | ☐ | | 车型列表： |
-| M2-05 | 车辆静平衡生成高度合理 | ☐ | | |
+| M2-01 | SII `driveable_vehicle_data` 加载车身 PMG | ☑ | 2026-10-20 MapDriveTest headless：remark1 PMG 9 组/15 mesh、材质 0 missing、PMA 3 条绑定 | 车型：remark1 |
+| M2-02 | PMC 碰撞体应用 | ☑ | MapDriveTest headless：PMC 碰撞加载、车轮/车身分离 | |
+| M2-03 | 车轮视觉与逻辑轮对齐 | ☐ | | PMG locator 对齐日志已有，未逐车型目视验收 |
+| M2-04 | 至少 3 款不同车型加载成功 | ☐ | | 待用 3 个 driveable SII 跑 VehicleLoadTest |
+| M2-05 | 车辆静平衡生成高度合理 | ☑ | 2026-10-20 VehicleDynamicsTest T1：位移 0.059 m / 倾角 0.49°；MapDriveTest 生成 Y=0.23 | 修复了 CityBus2Axle 车高几何 bug |
 
 ### 2.2 物理手感
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M2-10 | 加速/换挡与原版主观一致 | ☐ | | Classic 模式 |
-| M2-11 | 制动距离合理 | ☐ | | |
-| M2-12 | 转向半径合理 | ☐ | | |
-| M2-13 | 上坡/下坡不异常弹飞 | ☐ | | |
-| M2-14 | 发动机转速与档位显示正确 | ☐ | | |
+| M2-10 | 加速/换挡与原版主观一致 | ☐ | | **用户要求模拟优先，不追求与原版一致**；模拟数据 T2 0–50 km/h 10.83 s/2 次换挡 |
+| M2-11 | 制动距离合理 | ☑ | T3：50→0 km/h 16.53 m（≈0.59 g），ABS 触发 | 干沥青、13.5 t 代码预设 |
+| M2-12 | 转向半径合理 | ☑ | T4：30 km/h steer 0.4 → 半径≈23.5 m、四轮接地、roll 2.62° | Ackermann 内外轮已启用 |
+| M2-13 | 上坡/下坡不异常弹飞 | ☐ | | 仅平地验证（VehicleTestWorld 有坡道但未做断言） |
+| M2-14 | 发动机转速与档位显示正确 | ☑ | VehicleSystemsTest S5（gear/rpm/maxRpm 合理）+ MapDriveTest 仪表截图 | |
 
 ### 2.3 车辆功能
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M2-20 | 车门开关 | ☐ | | |
-| M2-21 | 前/后灯光 | ☐ | | |
-| M2-22 | 雨刷（如有） | ☐ | | |
-| M2-23 | 后视镜可视 | ☐ | | |
-| M2-24 | 仪表盘信息正确 | ☐ | | |
+| M2-20 | 车门开关 | ☑ | VehicleSystemsTest S1：行驶中拒绝开门、停稳+驻车可开/关、开门油门清零且不能起步 | PMA `door_open/close` 有则驱动动画，无则 1 s 计时 |
+| M2-21 | 前/后灯光 | ☑ | VehicleSystemsTest S3/S4：大灯三档、转向灯/双闪、刹车灯；MapDriveTest 白天截图 | 夜间灯位沿用 `VehicleLights`（此前夜景已验证） |
+| M2-22 | 雨刷（如有） | ☑ | VehicleSystemsTest S2：四档循环 + SpeedFactor/StatusLine | PMA `wipers` 有则驱动动画 |
+| M2-23 | 后视镜可视 | ☐ | | 未实现 |
+| M2-24 | 仪表盘信息正确 | ☑ | VehicleSystemsTest S5（速度/门/灯光/雨刷/HUD 一致）+ 1600×900 截图（速度/转速/挡位/气压/缓速器/警示灯） | `VehicleDashboardHud` |
 
 ### 2.4 相机
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
 | M2-30 | 驾驶舱相机位置/FOV 与原版一致 | ☐ | | |
-| M2-31 | 跟车相机 | ☐ | | |
+| M2-31 | 跟车相机 | ☐ | | 可用（MapDriveTest 默认）但未与原版叠比 |
 | M2-32 | 轨道/环视相机 | ☐ | | |
 | M2-33 | 保险杠相机 | ☐ | | |
 | M2-34 | 站点相机（`bus_stop_camera`）预留可用 | ☐ | | |
@@ -136,11 +140,11 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M2-40 | 键盘驾驶完整可用 | ☐ | | |
-| M2-41 | 手柄驾驶可用 | ☐ | | |
-| M2-42 | `IVehicleInputSource` 可切换 | ☐ | | |
-| M2-43 | 方向盘接口已预留（配置项存在） | ☐ | | |
-| M2-44 | Enhanced 操控曲线可开关且不影响 Classic | ☐ | | |
+| M2-40 | 键盘驾驶完整可用 | ☑ | 动作映射齐全；2026-10-20 修复转向符号反转；键盘 ETS 模拟转向/油门/刹车/换挡/手刹 | 待人工手感试驾确认 |
+| M2-41 | 手柄驾驶可用 | ☐ | | InputMap 已加左摇杆/扳机/按钮映射与模拟转向，未接实物手柄验收 |
+| M2-42 | `IVehicleInputSource` 可切换 | ☑ | `IVehicleInputSource` + `GodotVehicleInputSource`/`ScriptedInputSource`/`WheelInputSource`；无头测试用 Scripted 驱动同一物理 | |
+| M2-43 | 方向盘接口已预留（配置项存在） | ☑ | `WheelInputSource`（角度→归一化转向、踏板、FFB 扭矩回填，`SteerWheelRangeDegrees` 可配） | 设备后端未接 |
+| M2-44 | Enhanced 操控曲线可开关且不影响 Classic | ☐ | | **Simulation-first 默认，未做 Classic 手感开关**（用户明确要求模拟化优先）；偏差记录于 driving-simulation.md §11 |
 
 ---
 

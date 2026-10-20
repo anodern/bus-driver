@@ -29,7 +29,7 @@
 |--------|------|----------|------------------------|
 | **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 | **代码完成、验收 0/7**：`base/` 零配置挂载；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（≈1.3 s）；`parity-checklist` 七项待正式勾选 |
 | **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 | **进行中、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 16 族、天空三档、夜灯均已实现；剩余缺口见 §2.2 / §2.3 |
-| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **物理层就绪、功能层未开始、验收 0/26**：`MapDriveTest` 可驾驶；缺输入抽象、门状态机、仪表、后视镜；镜头未与原版叠比 |
+| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **功能层大部分完成、验收 11/26**（2026-10-20）：输入抽象 + Simulation-first 驾驶系统（载荷敏感轮胎/松弛、液力变矩器+自动换挡、气压制动+ABS/ASR/缓速器、转向手感）、车门/雨刷/灯光状态机、仪表 HUD；无头回归 `VehicleDynamicsTest` 8/8 + `VehicleSystemsTest` 31/31 PASS。**按用户要求不再以原版糟糕手感为对等目标**；剩余：后视镜、手柄实物验收、相机叠比、上下坡断言、Classic 手感开关 |
 | **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **未开始（0 行玩法代码、验收 0/21）**：`src/game/`、`src/ui/`、`src/core/game/` 均不存在；任务/评分/时刻表 recon 已够开第一条线（见 §5 Phase 3） |
 | **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | 未开始（验收 0/24，依赖 M3） |
 | **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | 未开始（验收 0/16）；其中材质/天空/夜灯增强已提前落地 |
@@ -52,16 +52,16 @@
 
 ## 2. 现状评估
 
-> **状态快照（2026-10-20，HEAD `fcfd5a2`）**
+> **状态快照（2026-10-20，工作区未提交）**
 >
-> - **M0 代码完成、验收 0/7**：VFS + headless smoke；`dotnet build "Bus Driver.csproj"` 0 error / 382 warning；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（≈1.6 s，含编译）。
+> - **M0 代码完成、验收 0/7**：VFS + headless smoke；`dotnet build "Bus Driver.csproj"` 0 error；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（≈1.6 s，含编译）。
 > - **M1 代码约 80%、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 运动与 `.pma` 真动画、sign 三类来源与出生睡眠、植被全图 14,575 实例、材质 16 族、天空三档、夜灯均已实现。主要缺口：PDD 逐车道网格（现有简化 debug 实现默认关闭）、路口接缝碰撞/高度未断言、`Mission.sun_idx/sky_idx` 未接线、Classic/ORM 近似、植被与原版逐点对照未做。
-> - **M2 物理层就绪、功能层未开始、验收 0/26**：自定义物理 + `VehicleLoader` + `MapDriveTest` 可驾驶、8 模式相机、车灯、门/雨刷 PMA 绑定；缺 `IVehicleInputSource`、门状态机、仪表盘、后视镜。
+> - **M2 功能层大部分完成、验收 11/26**：2026-10-20 落地 **Simulation-first 驾驶系统**——`IVehicleInputSource`（键盘/手柄/脚本/方向盘预留）、载荷敏感轮胎 + 侧向松弛 + 滚动阻力、液力变矩器 + 油门相关自动换挡、bar 级气压制动 + 逐轮 ABS/ASR + 多挡缓速器、非线性速度敏感转向 + FFB 预留；车门/雨刷/灯光状态机 + `VehicleDashboardHud` 仪表；无头验收 `VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 31/31 PASS。剩余：后视镜、手柄实物验收、相机叠比、上下坡断言、Classic 手感开关。
 > - **M3 未开始（0 行玩法代码）、验收 0/21**：`src/game/`、`src/ui/`、`src/core/game/` 不存在，无 `MissionController`；任务字段、时刻表、准点评分、评分事件号等 recon 结论已足够支撑 bus_lane MVP。
-> - **最近提交（2026-10-20 21:35）**：路口标线贴花发黑修复（未绘制顶点色改白）、材质高光/环境反射按基础贴图 alpha 遮罩、mesh dump 探针转正（`e944e82` / `5e7ce24` / `fcfd5a2`）。
-> - **验收口径**：`parity-checklist.md` 的 ☐ 表示"尚未对照原版正式验收"，与"是否已实现"分开记录；当前 135 项中仅 M1-16 ☑（新增 M6 16 项见 §2.6）。
+> - **最近工作（2026-10-20 22:00–22:40）**：Simulation-first 驾驶系统落地；顺带修复 4 个真实 bug——整车阻尼与项目默认叠加把极速锁在 ~30 km/h、`WheelController` 转向符号反转（按 D 左转）、防倾杆符号相反（加硬反而更倾）、代码巴士悬架几何与车身原点不自洽（轮子悬空）。
+> - **验收口径**：`parity-checklist.md` 的 ☐ 表示"尚未对照原版正式验收"，与"是否已实现"分开记录；当前 135 项中 M1-16、M2 11 项（M2-01/02/05/11/12/14/20/21/22/24/40/42/43 中的 ☑）已勾选。
 >
-> 详见各专题文档与 §2.5「最近工作与验证入口」。
+> 详见各专题文档与 §2.5「最近工作与验证入口」；驾驶系统细节见 [driving-simulation.md](driving-simulation.md)。
 
 ### 2.1 已实现
 
@@ -87,6 +87,11 @@
 | 自定义车辆物理 + SII 桥接 | `src/vehicle/` | 成熟（见 `vehicle-physics.md`） |
 | SII 整车加载（PMG 视觉 + PMC 碰撞） | `VehicleLoader` | 可用 |
 | 多视角相机 + SII 视角 | `src/vehicle/camera/` | 可用 |
+| 输入抽象 + 离散驾驶命令 | `src/vehicle/input/` | 完整（`IVehicleInputSource`、键盘+手柄/脚本/方向盘预留、`VehicleCommandState`） |
+| 真实驾驶系统（Simulation-first） | `physics/{wheel,powertrain,brakes,aids}` + `config/{TireModel,BrakeSystem,DrivingAids}Preset` | 可用（载荷敏感轮胎+松弛+滚动阻力、液力变矩器+油门相关自动换挡、气压制动+逐轮 ABS/ASR/多挡缓速器；见 `driving-simulation.md`） |
+| 车辆功能状态机 | `src/vehicle/systems/` | 完整（车门联锁+PMA、雨刮、大灯/转向灯/双闪/刹车灯/倒车灯） |
+| 仪表 HUD | `src/vehicle/ui/` | 可用（速度/转速/挡位/气压/缓速器/ABS/ASR/车门/灯光；MapDriveTest 等已挂载） |
+| 无头车辆回归 | `VehicleDynamicsTest` / `VehicleSystemsTest` | **8/8 + 31/31 PASS**（`--headless --fixed-fps 60`） |
 | PDD 数据解析；简化程序化路面 | `src/core/fs/PddFile.cs`、`src/world/PrefabMeshBuilder.cs` | PDD 全量解析；几何仅有默认关闭的 7 m 条带 debug 实现 |
 
 ### 2.2 部分实现
@@ -114,8 +119,9 @@
 - 站点/乘客/评分运行时（recon 已就绪：任务字段/时刻表/准点评分/评分事件号，见 `busdriver-exe-recon.md`、`scoring-events-exe-recon.md`）
 - AI 交通
 - 音频系统（含 Mover 声音）
-- 输入设备抽象层（`IVehicleInputSource`、方向盘等）
-- 车门状态机 / 仪表盘 / 后视镜（灯光已实现近似；车门/雨刷仅数据与 PMA 绑定）
+- 后视镜（M2-23）
+- 方向盘设备后端（`WheelInputSource` 接口/FFB 已预留，未接 HID/DirectInput）
+- Classic/原版手感开关（当前 Simulation-first 为默认，见 `driving-simulation.md` §11）
 - `src/ui/` 界面层（不存在；`OptionsMenu` 等仅有 SII 数据类）
 - GPL LICENSE、发布打包（`THIRD_PARTY.md` 已有）
 - **原版地图编辑器**（2026-10-20 追加，Phase 7.3；原版 UI/资源/快捷键/文件格式已取证，见 §2.6）
@@ -134,9 +140,23 @@
 
 ### 2.5 最近工作与验证入口（2026-10-20）
 
+- **Simulation-first 驾驶系统落地（2026-10-20 22:00–22:40，本轮最大变更）**：
+  - 输入：`IVehicleInputSource`（键盘+手柄模拟轴 / `ScriptedInputSource` / `WheelInputSource` 预留）、
+    `VehicleCommandState`（车门/灯光/雨刷/转向灯/缓速器/驻车），project.godot 新增 10 组动作。
+  - 物理：载荷敏感轮胎 μ(Fz)、侧向/纵向松弛长度、载荷×车速滚动阻力、SII Pacejka 重标定；非线性速度敏感
+    转向 + 速率限制 + 回正 + FFB 自回正力矩；液力变矩器（失速比 2.2/容量因子/锁止）+ 油门相关自动换挡
+    （kickdown/坡度迟滞/双向防抖）；bar 级气压制动 + 载荷感知分配 + 驻车弹簧；逐轮 ABS + ASR + 多挡缓速器。
+  - 功能：车门状态机 + 联锁（停稳+手刹才能开、开门不能起步）+ PMA 动画；雨刮四档；大灯三档/转向灯/双闪/
+    刹车灯/倒车灯；`VehicleDashboardHud` 仪表。
+  - **顺带修复 4 个真实 bug**：① `LinearDamp` 与项目默认 0.1 叠加把极速锁在 ~30 km/h（`DampMode.Replace`）；
+    ② `WheelController` 转向符号反转（+Z 前向系里按 D 左转）；③ 防倾杆符号相反（加硬反而更侧倾）；
+    ④ `CityBus2Axle` MountHeight/质心/碰撞盒与车身原点不自洽（轮子悬空、箱体滑行）。
+  - **验证**：`VehicleDynamicsTest` T1–T8 **8/8 PASS**、`VehicleSystemsTest` **31/31 PASS**、MapDriveTest
+    headless 全图加载 485 chunk/6448 origin 无车辆相关 ERROR、1600×900 仪表截图确认。详见
+    [driving-simulation.md](driving-simulation.md) §9–§10。
 - **路口 4174 发黑已修复**：`WorldLoadTest` 在 `bus1` origin 4174（prefab #3 / look 3）曾出现交叉口整块近黑；mesh dump 定位到 `prefab_4174_3` 的 `line_white_cross` decal 面 16 个顶点色全黑（其它面为 0.498 中灰），`pbr_decal_over` 乘 `2×COLOR` 后整块变黑。`e944e82 fix(loaders)` 把路面标线 decal 的**未绘制顶点色改白**；同批 `5e7ce24`（材质高光/环境反射按基础贴图 alpha 遮罩）、`fcfd5a2`（`BUSDRIVER_DEBUG_MESH_AT` mesh dump 探针转正）。
-- **健康基线（新 HEAD 实测）**：`dotnet build "Bus Driver.csproj"` 0 error / 382 warning；`dotnet run --project tools/BusDriver.Smoke` headless 10/10 PASS（exit 0）；15 个 `scenes/dev/*.tscn`，其中可无头回归的是 `SignPhysicsTest` / `SignIdleAudit` / `VegetationAudit`，其余需真实渲染（截图 / 编辑器）。
-- **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）；④ 新追加的 Phase 7 建议先落 7.0 调试控制台（见 §2.6 / Phase 7）。
+- **健康基线（本轮实测）**：`dotnet build "Bus Driver.csproj"` 0 error；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（exit 0）；`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 31/31（均 `--headless --fixed-fps 60`，exit 0）；17 个 `scenes/dev/*.tscn`。
+- **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）；④ 新追加的 Phase 7 建议先落 7.0 调试控制台（见 §2.6 / Phase 7）；⑤ 车辆剩余：后视镜、手柄实物/方向盘后端、相机叠比、上下坡断言。
 
 ### 2.6 新增需求：原版工具与持久化（2026-10-20 追加）
 
@@ -337,17 +357,20 @@ public interface IVehicleInputSource {
 
 | # | 任务 | 状态 |
 |---|------|------|
-| 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ 数据类全字段解析；`VehiclePhysicsBridge` 仅部分桥接 |
-| 2.2 | 车门/灯光/雨刷 | ⏳ 灯光已实现（大灯/尾灯，近似参数）；车门/雨刷仅数据 + PMA 动画绑定，无状态机/输入 |
+| 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ 数据类全字段解析；`VehiclePhysicsBridge` 已桥接发动机/变速箱/制动/底盘/Pacejka（含单位标定），质量/轴荷仍用预设 |
+| 2.2 | 车门/灯光/雨刷 | ✅ 状态机完成：车门联锁+PMA、雨刮四档、大灯三档/转向灯/双闪/刹车灯/倒车灯；`VehicleSystemsTest` 31 项 PASS |
 | 2.3 | 后视镜 | ⏳ 未做 |
 | 2.4 | 镜头对等验证 | ⏳ `VehicleMultiViewCamera` 8 模式可用，未与原版叠比 |
-| 2.5 | `IVehicleInputSource` | ⏳ 未做（`VehicleController` 直接读 `Input`） |
-| 2.6 | `WheelInput` 预留 | ⏳ 未做 |
-| 2.7 | 操控曲线 | ⏳ 部分（速度敏感转向 + Ackermann 已有；Enhanced 开关未做） |
-| 2.8 | 仪表盘 | ⏳ 未做 |
+| 2.5 | `IVehicleInputSource` | ✅ 键盘+手柄 / 脚本 / 方向盘预留；`GodotVehicleInputSource` 为默认 |
+| 2.6 | `WheelInput` 预留 | ✅ `WheelInputSource`（角度→转向、踏板、FFB 扭矩回填、`SteerWheelRangeDegrees`） |
+| 2.7 | 操控曲线 | ✅ Simulation-first：非线性速度敏感转向 + 回正/反打 + 载荷敏感轮胎 + 松弛 + 变矩器 + 气压制动 + ABS/ASR |
+| 2.8 | 仪表盘 | ✅ `VehicleDashboardHud`（速度/转速/挡位/气压/缓速器/警示灯/车门灯光状态） |
 | — | 自定义物理 + `VehicleLoader` + 地图驾驶 | ✅ `MapDriveTest`、`VehicleLoadTest` |
+| — | **真实驾驶系统无头验收**（2026-10-20 追加） | ✅ `VehicleDynamicsTest` T1–T8 与 `VehicleSystemsTest` 31 项全 PASS；见 `driving-simulation.md` §9 |
 
 **验收**：3 款车型驾驶手感主观一致；7 种相机视角与原版位置偏差 < 5cm（或 FOV 一致）。
+**2026-10-20 偏差说明**：用户明确要求"原版手感糟糕，做成更真实/更有模拟性的驾驶系统"，因此调整验收目标为
+**Simulation-first**（物理量可测、辅助可关），M2-10 / M2-44 两项原版对等目标保持未勾选并记录偏差。
 
 ---
 
@@ -522,7 +545,9 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 建议并行策略：Phase 1 后期可启动 Phase 2 车辆调校；Phase 3 垂直切片优先于 Phase 4 全 UI；Phase 7 的 7.0 控制台随 Phase 2 收尾、7.1/7.2 并入 Phase 3/4、7.3 编辑器在 M3 后启动。
 
-> **实际进度（2026-10-20）**：Phase 0 完成；Phase 1 代码约 80%（正式验收 1/25）；Phase 2 物理层完成、功能层未开始；Phase 3 未开始（0 行玩法代码）；Phase 7 于 2026-10-20 追加（未开始）。
+> **实际进度（2026-10-20）**：Phase 0 完成；Phase 1 代码约 80%（正式验收 1/25）；Phase 2 **功能层大部分完成
+> （Simulation-first 驾驶系统 + 无头验收 8/8 + 31/31，验收 11/26）**；Phase 3 未开始（0 行玩法代码）；Phase 7 于
+> 2026-10-20 追加（未开始）。
 
 ---
 
@@ -582,6 +607,7 @@ P3（发布形态）
 | [building-generation.md](./building-generation.md) | Building 生成笔记 |
 | [sign-generation.md](./sign-generation.md) | 道路附属 sign（显式记录 / 文本板 / 路侧模型行 / 随机街具 / fall 物理）生成机制 |
 | [vehicle-physics.md](./vehicle-physics.md) | 车辆物理开发者指南 |
+| [driving-simulation.md](./driving-simulation.md) | **Simulation-first 驾驶系统**：输入抽象/轮胎/变矩器/气压制动+ABS/ASR/缓速器/车辆功能/仪表/无头验收 |
 | [../README.md](../README.md) | 项目安装与快速开始 |
 
 ---
@@ -619,3 +645,4 @@ P3（发布形态）
 | 2026-10-20 | **缺口量化**：路口接缝碰撞/高度无断言（M2 前需补）；`Mission.sun_idx/sky_idx` 无消费者；Classic 仅环境变量切换；植被已勾选但原版逐点对照未做；行驶中 chunk 流 hitch 未测；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） |
 | 2026-10-20 | **路口 4174 发黑修复**：`e944e82 fix(loaders): whiten the unpainted vertex colour on road-marking decals` 把路面标线 decal 的未绘制顶点色改白（此前 `prefab_4174_3` 的 `line_white_cross` 面 16 个顶点色全黑，`pbr_decal_over` 乘 `2×COLOR` 后整块发黑）；同批 `5e7ce24 feat(materials): mask specular and environment reflection by the base texture alpha`、`fcfd5a2 feat(dev): dump meshes near a point to debug dark decals`（`BUSDRIVER_DEBUG_MESH_AT` 探针转正） |
 | 2026-10-20 | **开发计划追加 4 项原版能力（用户需求）**：地图编辑器（加载/编辑/保存/导入）、反引号调试控制台、任务结果存档、设置等持久化；新增里程碑 **M6** 与 **Phase 7**（约 10–14 周，总工期 59–80 周）。已取证支撑：游戏数据自带 `base/ui/editor/*`（editorhud/editorhelp + 图标/指针/bcgmap/startpos 材质）、`base/system/console/console.sii`；exe `.rdata` 内嵌默认绑定（`grave` → `ui t console:system_02` privileged；编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_30`）、菜单命令（New/Move/Delete/Item/Node Properties/Import）、`Map Binary Data Files (*.mbd)` 对话框、剪贴板 `/home/~clpbrd.mbd`；持久化路径 `/home/config.cfg`、`/home/.history.sii`、`/home/save/`（`~index~`、`save_meta_data*`、`high_score_data*`、`finished_missions`）；MBD 尾部 40 B 编辑器标记（3×f32 + `editorheader` + 4×f32，10/10 地图）。详见 §2.6 与 Phase 7 |
+| 2026-10-20 | **Simulation-first 驾驶系统（用户需求：原版手感糟糕，做成更真实/更有模拟性的驾驶系统）**。新增 `src/vehicle/input/`（`IVehicleInputSource` 键盘+手柄/脚本/方向盘预留、`VehicleCommandState`）、`src/vehicle/systems/`（车门联锁+PMA、雨刮、灯光）、`src/vehicle/ui/`（`VehicleDashboardHud`）；物理层升级：`TireModelPreset` 载荷敏感 μ/松弛长度/滚动阻力、`TorqueConverterComponent` 液力变矩器+油门相关自动换挡、`BrakeSystemPreset` bar 级气压制动+载荷感知分配+驻车弹簧、`VehicleDrivingSystems` 逐轮 ABS/ASR/多挡缓速器、非线性速度敏感转向+FFB 自回正、SII 单位标定（`VehiclePresetBuilder`）。**修复 4 个真实 bug**：阻尼叠加锁极速（~30 km/h）、转向符号反转、防倾杆符号相反、代码巴士悬架几何不自洽。新增无头回归 `VehicleDynamicsTest`（T1–T8，8/8 PASS）与 `VehicleSystemsTest`（31/31 PASS）、`VehicleTelemetry`；文档新增 [driving-simulation.md](driving-simulation.md)，同步 `vehicle-physics.md`/`parity-checklist.md`（M2 勾选 11 项）。**验收目标调整**：M2-10/M2-44 两项原版对等目标按用户要求不再追求。 |

@@ -2,19 +2,24 @@
 
 > 面向人类开发者与其他 AI 智能体的快速上手文档。  
 > 技术栈：**Godot 4.x + Jolt + C#**。设计参考 **NWH Vehicle Physics 2 / WheelController3D** 的逻辑轮方案。
+> **2026-10-20 起驾驶层已升级为"真实模拟优先"**：输入抽象、载荷敏感轮胎、液力变矩器、气压制动 + ABS/ASR、
+> 多挡缓速器、车门/雨刮/灯光状态机与仪表 HUD，详见 [driving-simulation.md](driving-simulation.md)。
+> 本文档侧重物理层的坐标、悬架与轮胎实现。
 
 ---
 
 ## 1. 设计概览
 
-本系统为重型商用车（6×4 牵引车、三轴半挂等）提供**自定义刚体 + 逻辑轮**物理，而非 Godot 内置 `VehicleBody3D`。
+本系统为重型商用车（6×4 牵引车、三轴半挂、城市巴士等）提供**自定义刚体 + 逻辑轮**物理，而非 Godot 内置 `VehicleBody3D`。
 
 | 原则 | 说明 |
 |------|------|
 | 单刚体 | 整车只有一个 `RigidBody3D`（`VehicleController`），轮胎不参与独立刚体仿真 |
 | 逻辑轮 | 每轮用射线/球体扫掠检测地面，在接触点施加悬架力与 Pacejka 摩擦 |
 | 数据驱动 | 几何与调校集中在 `VehiclePreset` / `AxlePreset` / `WheelPreset` 等 Resource |
-| 可桥接 SII | `VehiclePhysicsBridge` 从原版 `driveable_vehicle_data` 覆盖部分预设字段 |
+| 可桥接 SII | `VehiclePhysicsBridge` 从原版 `driveable_vehicle_data` 覆盖字段（含单位标定，见 driving-simulation.md §5.4） |
+| 输入可换 | `IVehicleInputSource`（键盘/手柄/脚本/方向盘预留），`VehicleCommandState` 承载车门/灯光/雨刮等离散命令 |
+| 驾驶辅助 | 空气制动压力模型、逐轮 ABS、ASR、多挡缓速器、排气制动（`DrivingAidsPreset` 可逐项关闭） |
 
 **命名空间**：`BusDriver.Vehicle`（物理与控制）、`BusDriver.Core.fs.units`（SII 数据类型）。
 
@@ -35,7 +40,9 @@
 - 轮距：`AxlePreset.TrackWidth`（左右轮中心间距）
 - 质心：`VehiclePreset.CenterOfMass`（相对车身原点偏移，**非世界坐标**）
 
-**转向符号**：`SteerAngle > 0` 表示向右转。Godot 绕 +Y 正旋转与期望相反，故 `WheelController` 内部对 steer 取负。
+**转向符号**：`SteerAngle > 0` 表示向右转。车辆系是右手系（+Z 前、+X 右、+Y 上），绕 +Y 正旋转把 +Z
+转向 +X（右），因此 `WheelController` **直接使用正值**（2026-10-20 修正：旧实现对 steer 多取一次负号，
+导致按 D 键左转；该约定只适用于 Godot 默认的 -Z 前向，不适用于本项目的 +Z 前向车）。
 
 **视觉轮顺序**：先 roll（绕 X），再 steer（绕 Y），即 `steer * roll`（与 NWH 一致）。
 
@@ -46,46 +53,68 @@
 ```
 src/vehicle/
 ├── VehiclePhysicsBridge.cs          # SII → VehiclePreset 桥接
+├── VehiclePresetBuilder.cs          # 代码预设 + SII 覆盖（单位标定）
+├── input/                           # 输入抽象与离散命令
+│   ├── IVehicleInputSource.cs
+│   ├── GodotVehicleInputSource.cs   # 键盘 + 手柄（模拟转向/扳机）
+│   ├── ScriptedInputSource.cs       # 无头测试/回放/自动驾驶
+│   ├── WheelInputSource.cs          # 方向盘/FFB 预留
+│   └── VehicleCommandState.cs       # 车门/灯光/雨刮/缓速器/驻车命令
+├── systems/                         # 车辆功能状态机
+│   ├── VehicleDoorSystem.cs         # Closed/Opening/Open/Closing + 联锁 + PMA
+│   ├── WiperSystem.cs               # Off/Intermittent/Slow/Fast
+│   └── VehicleLightSystem.cs        # 大灯/转向灯/双闪/刹车灯/倒车灯
+├── ui/                              # 仪表
+│   ├── VehicleDashboardData.cs
+│   └── VehicleDashboardHud.cs
 └── physics/
-    ├── VehicleController.cs         # 根节点：RigidBody3D + 主循环
+    ├── VehicleController.cs         # 根节点：RigidBody3D + 主循环 + 遥测
     ├── VehicleAxle.cs               # 运行时轴组（左右轮 + 防倾杆）
     ├── VehicleInputState.cs         # 归一化驾驶输入
-    ├── VehiclePresetFactory.cs      # 代码内置默认预设（6×4 / 半挂）
+    ├── VehiclePresetFactory.cs      # 代码内置默认预设（6×4 / 半挂 / 城市巴士）
     ├── VehicleSpawnHelper.cs        # 静平衡生成高度
     ├── config/                      # Export Resource 预设
-    │   ├── VehiclePreset.cs
-    │   ├── AxlePreset.cs
-    │   ├── WheelPreset.cs
-    │   ├── EnginePreset.cs
-    │   ├── TransmissionPreset.cs
-    │   └── FrictionPreset.cs
+    │   ├── VehiclePreset.cs         # 整车（含 TireModel/BrakeSystem/DrivingAids 引用）
+    │   ├── AxlePreset.cs / WheelPreset.cs
+    │   ├── EnginePreset.cs / TransmissionPreset.cs / FrictionPreset.cs
+    │   ├── TireModelPreset.cs       # 载荷敏感/松弛长度/滚动阻力
+    │   ├── BrakeSystemPreset.cs     # 气压制动系统
+    │   └── DrivingAidsPreset.cs     # ABS/ASR/ESC/缓速器/排气制动开关与参数
     ├── wheel/                       # 单轮物理
-    │   ├── WheelController.cs       # 核心：检测 / 悬架 / 摩擦
+    │   ├── WheelController.cs       # 核心：检测 / 悬架 / 轮胎（载荷敏感+松弛）/ 反作用扭矩
     │   ├── AdaptiveGroundDetection.cs
     │   ├── Spring.cs / Damper.cs
     │   └── WheelHit.cs / WheelFrictionState.cs
     ├── steering/SteeringController.cs
-    ├── brakes/BrakeController.cs
-    ├── powertrain/                  # 发动机 → 离合器 → 变速箱 → 差速器 → 轮
-    │   ├── Powertrain.cs
-    │   ├── EngineComponent.cs
-    │   ├── ClutchComponent.cs
-    │   ├── TransmissionComponent.cs
-    │   ├── DifferentialComponent.cs
-    │   └── WheelComponent.cs
+    ├── brakes/BrakeController.cs    # bar 级气压模型 + 载荷感知分配 + 驻车弹簧
+    ├── powertrain/                  # 发动机 → 变矩器 → 变速箱 → 差速器 → 轮
+    │   ├── Powertrain.cs / EngineComponent.cs / TorqueConverterComponent.cs
+    │   ├── TransmissionComponent.cs / ClutchComponent.cs
+    │   ├── DifferentialComponent.cs / WheelComponent.cs
+    │   └── PowertrainComponent.cs
+    ├── aids/                        # 电子辅助
+    │   ├── VehicleDrivingSystems.cs # ABS/ASR/ESC/缓速器/停车制动
+    │   └── DriverAidState.cs
     ├── trailer/
     │   ├── TrailerModule.cs         # 挂车 kingpin 标记
     │   └── TrailerHitchModule.cs    # 第五轮 + Generic6DOFJoint3D
-    └── dev/                           # 调试场景辅助
+    └── dev/                         # 调试场景与无头回归
         ├── WheelPhysicsTestScene.cs
         ├── TractorTrailerTestScene.cs
         ├── VehicleTestWorld.cs
         ├── VehicleDebugHud.cs
+        ├── VehicleDynamicsTestScene.cs   # T1–T8 无头动力学验收
+        ├── VehicleTelemetry.cs           # 逐帧遥测/JSON/CSV
+        ├── MapDriveTestScene.cs
         └── ChaseCamera.cs
 
 scenes/dev/
 ├── WheelPhysicsTest.tscn            # 单节 6×4 测试
-└── TractorTrailerTest.tscn          # 牵引车 + 半挂
+├── TractorTrailerTest.tscn          # 牵引车 + 半挂
+├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
+├── MapDriveTest.tscn                # 全图 bus1 + SII 巴士 + 仪表 HUD
+├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T8）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（31 项）
 ```
 
 ---
@@ -98,39 +127,51 @@ flowchart TB
         VI[VehicleInputState]
     end
 
+    subgraph input [输入]
+        SRC[IVehicleInputSource.Poll]
+        VI[VehicleInputState]
+        CMD[VehicleCommandState]
+    end
+
     subgraph vc [VehicleController._PhysicsProcess]
-        R[ReadInput 可选]
+        R[轮询输入 + 车门联锁]
         S[SteeringController.Update]
         P[Powertrain.Update → MotorTorque]
         B[BrakeController.Update → BrakeTorque]
+        A[VehicleDrivingSystems.Update<br/>ABS/ASR/ESC/缓速器]
         W[WheelController.Step × N]
         AR[VehicleAxle.ApplyAntiRollBar]
-        D[ApplyAeroDrag]
+        D[ApplyAeroDrag + 重量转移]
+        SY[车门/雨刮/灯光状态机 + 遥测]
     end
 
-    VI --> R --> S --> P --> B --> W --> AR --> D
+    SRC --> VI --> R --> S --> P --> B --> A --> W --> AR --> D --> SY
+    SRC --> CMD --> A
     W --> RB[(RigidBody3D 力/力矩)]
 ```
 
 ### 4.1 `VehicleController` 主循环（`_PhysicsProcess`）
 
-1. **读输入**（`ReadPlayerInput == true` 时）：填充 `Input`（`VehicleInputState`）
-2. **转向**：`SteeringController` 写各轮 `SteerAngle`
-3. **清零** 所有轮 `MotorTorque`，再跑 **Powertrain** 分配驱动扭矩
-4. **制动**：`BrakeController` 写各轮 `BrakeTorque`
-5. **全离地时**强制 `MotorTorque = 0`（防止空中空转落地冲击）
-6. **每轮** `WheelController.Step(...)`：接地 → 悬架 → 摩擦 → 反作用扭矩
-7. **防倾杆**：各 `VehicleAxle.ApplyAntiRollBar`
-8. **空气阻力**：`ApplyAeroDrag`
-9. 汇总 `_combinedLoad`、`_groundedWheelCount`（供下一帧使用）
-10. 消费边沿输入：`ShiftUp/Down`、`TrailerAttachDetach`
+1. **读输入**（`ReadPlayerInput == true` 时）：`InputSource.Poll(Input, Commands, dt)`；无 InputSource 时回退旧 `ReadInput()`
+2. **车门联锁**：`Doors.IsOpenOrMoving` 时油门清零（开门不能起步）
+3. **转向**：`SteeringController` 写各轮 `SteerAngle`（Ackermann、速度敏感、速率限制）
+4. **清零** 所有轮 `MotorTorque`，再跑 **Powertrain**（发动机/变矩器/换挡）分配驱动扭矩
+5. **制动**：`BrakeController`（气压模型、比例阀、驻车弹簧）写各轮 `BrakeTorque`
+6. **驾驶辅助**：`VehicleDrivingSystems` 逐轮 ABS 调压、ASR 扭矩削减、缓速器/停车制动
+7. **全离地时**强制 `MotorTorque = 0`（防止空中空转落地冲击）
+8. **每轮** `WheelController.Step(...)`：接地 → 悬架 → 轮胎（载荷敏感/松弛/滚动阻力）→ 反作用扭矩
+9. **防倾杆**：各 `VehicleAxle.ApplyAntiRollBar`（压缩侧受力向上）
+10. **空气阻力**：`ApplyAeroDrag`；**纵向重量转移俯仰**：`ApplyWeightTransferPitch`
+11. 汇总 `_combinedLoad`、`_groundedWheelCount`（供下一帧使用）
+12. **车辆功能层**：车门/雨刮/灯光状态机；**遥测**：`SpeedKmh/YawRate/LatAccel/Roll/Pitch`
+13. 消费边沿输入：`ShiftUp/Down`、`Commands.ClearEdges()`
 
 ### 4.2 `WheelController.Step` 内部
 
 1. `FindHitPoint` — `AdaptiveGroundDetection.WheelCast`
 2. `UpdateSpringAndDamper` — 弹簧长度、smoothstep 力曲线、阻尼；**力施加在接触点** `_hit.Point`
 3. `UpdateHitVariables` — 接触点速度、纵向/横向方向
-4. `UpdateFriction` — Pacejka 纵向/横向、摩擦圆、anti-creep
+4. `UpdateFriction` — 载荷敏感 μ、松弛后的 Pacejka 纵向/横向、摩擦圆、anti-creep、滚动阻力
 5. `ApplyChassisTorque` — 轮角加速度反作用扭矩（接地 + 上限 2500 Nm）
 6. `UpdateVisual` — 子节点 Visual 的 roll + steer
 
@@ -140,14 +181,24 @@ flowchart TB
 
 | 类型 | 职责 |
 |------|------|
-| `VehicleController` | 根 `RigidBody3D`；持有 Preset、轴列表、Powertrain、输入 |
-| `VehiclePreset` | 整车：质量、碰撞盒、轴数组、发动机/变速箱、转向/制动参数 |
+| `VehicleController` | 根 `RigidBody3D`；持有 Preset、轴列表、Powertrain、输入源/命令/辅助状态、遥测与车辆功能 |
+| `VehiclePreset` | 整车：质量、碰撞盒、轴数组、发动机/变速箱、转向/制动参数、TireModel/BrakeSystem/DrivingAids |
 | `AxlePreset` | 单轴几何 + 是否转向/驱动/制动系数/防倾杆 |
 | `WheelPreset` | 半径、宽度、悬架行程、弹簧/阻尼、Pacejka 刚度与 grip |
+| `TireModelPreset` | 载荷敏感 μ、侧向/纵向松弛长度、滚动阻力系数 |
+| `BrakeSystemPreset` | 气压制动：储气筒/建压/释放/低压报警/比例阀/驻车弹簧 |
+| `DrivingAidsPreset` | ABS/ASR/ESC/排气制动/缓速器的开关与目标参数 |
 | `WheelController` | 单逻辑轮节点（`Node3D` 子节点，非刚体） |
 | `VehicleAxle` | 运行时：`Left` + `Right` + `Preset` |
-| `Powertrain` | 引擎 RPM 由轮速反推；扭矩经离合器、档比、差速分到驱动轴 |
+| `Powertrain` | 发动机 RPM 由轮速反推；经变矩器、档比、差速器分到驱动轴 |
+| `TorqueConverterComponent` | 液力变矩器：失速扭矩比/容量因子/锁止离合器/倒拖衰减 |
+| `VehicleDrivingSystems` | 电子辅助：ABS/ASR/ESC/缓速器/停车制动 |
+| `DriverAidState` | 辅助系统实时状态（HUD/遥测/测试读取） |
 | `VehicleInputState` | 油门/制动/离合/转向/手刹/换挡/挂接 的共享状态 |
+| `VehicleCommandState` | 车门/灯光/雨刮/转向灯/缓速器/驻车等离散命令 |
+| `IVehicleInputSource` | 输入抽象：键盘+手柄 / 脚本 / 方向盘（预留） |
+| `VehicleDoorSystem` / `WiperSystem` / `VehicleLightSystem` | 车辆功能状态机 |
+| `VehicleDashboardHud` / `VehicleDashboardData` | 仪表 HUD 与快照数据 |
 | `TrailerHitchModule` | 牵引车第五轮；`Generic6DofJoint3D` 耦合 |
 | `TrailerModule` | 挂车 kingpin 位置；挂接状态 |
 | `VehiclePhysicsBridge` | 加载 SII，合并到 `VehiclePreset`，可选生成 `VehicleController` |
@@ -217,7 +268,17 @@ VehicleSpawnHelper.PlaceAtRest(vehicle);
 
 ### 6.5 手动控制输入（AI / 回放 / 自动化）
 
-关闭 `ReadPlayerInput`，直接写 `vehicle.Input`：
+推荐用 `ScriptedInputSource` 接管输入（保留物理与辅助系统，确定性可复现）：
+
+```csharp
+var scripted = new ScriptedInputSource { Throttle = 0.8f, Steer = -0.3f };
+vehicle.InputSource = scripted;
+vehicle.ReadPlayerInput = true;
+scripted.QueueCommand(c => c.DoorToggle = true);   // 离散命令（下一物理步生效）
+scripted.QueueShift(+1);                           // 手动换挡
+```
+
+也可以关闭 `ReadPlayerInput` 后直接写 `vehicle.Input`（会绕过输入源，但仍走物理/辅助）：
 
 ```csharp
 vehicle.ReadPlayerInput = false;
@@ -237,13 +298,23 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 
 | Action | 默认键 | 用途 |
 |--------|--------|------|
-| `throttle` | W | 油门 [0..1] |
-| `brake` | S | 脚刹 [0..1] |
-| `clutch` | Ctrl | 离合 [0..1]，1=分离 |
-| `steer_left` / `steer_right` | A / D | 转向 = right − left |
-| `gear_up` / `gear_down` | = / - | 手动换挡边沿 |
-| `handbrake` | Space | 手刹 |
+| `throttle` | W（或手柄 RT 轴） | 油门 [0..1] |
+| `brake` | S（或手柄 LT 轴） | 脚刹 [0..1] |
+| `clutch` | Ctrl | 离合 [0..1]，1=分离（自动挡变矩器接管） |
+| `steer_left` / `steer_right` | A / D（或左摇杆 X 轴 ±1） | 转向 = right − left；摇杆为模拟量 |
+| `gear_up` / `gear_down` | PageUp / PageDown | 手动换挡边沿 |
+| `handbrake` | Space | 手刹/驻车 |
 | `rapid_action` | Shift | 挂车挂接/分离 |
+| `door_toggle` | T（手柄 Y） | 车门开关（联锁：停稳+手刹才能开，开门不能起步） |
+| `lights_cycle` | L | 大灯 Off → Low → High → Off |
+| `indicator_left` / `indicator_right` | [ / ] | 左/右转向灯 |
+| `hazard_lights` | H | 双闪 |
+| `wiper_cycle` | P | 雨刮 Off → 间歇 → 慢 → 快 → Off |
+| `horn` | B（手柄 X） | 喇叭 |
+| `retarder_up` / `retarder_down` | ; / ' | 缓速器挡位 ±1 |
+| `engine_brake_toggle` | E | 排气/发动机制动开关 |
+| `parking_brake_toggle` | M | 驻车制动开关 |
+| `camera_first`…`camera_start` | 1–7、0 | 多视角相机切换 |
 
 ---
 
@@ -251,14 +322,20 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 
 | 场景 | 脚本 | 内容 |
 |------|------|------|
-| `scenes/dev/WheelPhysicsTest.tscn` | `WheelPhysicsTestScene` | 单节 6×4 + 地面/坡道/路缘 + HUD + 追逐相机 |
+| `scenes/dev/WheelPhysicsTest.tscn` | `WheelPhysicsTestScene` | 单节 6×4 + 地面/坡道/路缘 + 仪表 HUD + 追逐相机 |
 | `scenes/dev/TractorTrailerTest.tscn` | `TractorTrailerTestScene` | 6×4 + 三轴半挂 + 自动挂接 |
-| `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 |
-| `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 |
+| `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
+| `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
+| `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 加速 / T3 制动 / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性，31 项断言；exit 0/1 |
+
+无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
+`BUSDRIVER_DEBUG_HUD=1` 可切回旧的逐轮调试 HUD。
 
 `VehicleTestWorld.BuildEnvironment(parent)` 创建：400×400 地面、坡道、路缘、若干凸起、定向光与天空。
 
 `VehicleDebugHud` 显示：速度、档位、RPM、接地轮数、各轮 Load/Slip 等（绑定 `Target` 为 `VehicleController`）。
+`VehicleDashboardHud` 是面向玩家的仪表（速度/转速/挡位/气压/缓速器/ABS/ASR/车门/灯光状态）。
 
 ---
 
@@ -270,6 +347,10 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 |----------|------|
 | `Tractor6x4()` | 8000 kg；前转向轴 + 2 驱动后轴；6 轮 |
 | `SemiTrailer()` | 15000 kg；3 轴无驱动；`IsTrailer = true` |
+| `CityBus2Axle()` | 13500 kg；前转向 + 后驱动 2 轴城市巴士（1600 Nm、5 挡自动、final 5.0、45° 转向、气压制动 + ABS/ASR/缓速器）；车身原点约 0.95 m 高、质心约 1.35 m |
+
+所有工厂方法都会附上 `TireModelPreset` / `BrakeSystemPreset` / `DrivingAidsPreset`（`ApplySimulationPresets`），
+也可用 `.tres` 覆盖。完整驾驶系统调参见 [driving-simulation.md §10](driving-simulation.md#10-调参指南新车型--手感)。
 
 ### 9.2 关键调校字段
 
@@ -277,16 +358,17 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 
 - `Mass`, `CenterOfMass` — 质量与质心（质心偏后/偏低更稳）
 - `BodyColliderExtents/Offset` — 自动碰撞盒；**底面应高于轮胎接地点**，避免箱体先触地
-- `MaxSteerAngle`, `SteerRate`, `HighSpeedSteerFactor` — 转向
-- `MaxBrakeTorque`, `BrakeResponseTime` — 气压制动滞后
-- `DragArea` — 简单二次阻力
+- `MaxSteerAngle`, `SteerRate`, `HighSpeedSteerFactor`, `SteerSpeedCurveExponent`, `SteerHighSpeedRate` — 转向
+- `MaxBrakeTorque`, `BrakeResponseTime` — 制动力矩（气压模型在 `BrakeSystemPreset`）
+- `DragArea` — 二次空气阻力
+- `TireModel`, `BrakeSystem`, `DrivingAids` — 真实驾驶子系统资源（可为空 = 用默认）
 
 **单轴 `AxlePreset`**
 
 - `IsSteering`, `SteerCoefficient`, `IsPowered`, `PowerBias`
 - `Differential`：`Open` / `LimitedSlip` / `Locked`
 - `BrakeCoefficient`, `HandbrakeCoefficient`
-- `AntiRollBarForce`
+- `AntiRollBarForce` — 防倾杆刚度（注意实现符号：**压缩侧受力向上**）
 
 **单轮 `WheelPreset`**
 
@@ -294,11 +376,13 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 - `SpringMaxForce` — 建议约为该轮静态载荷的 **2~2.5 倍**
 - `DamperBumpSlow/Fast`, `DamperReboundSlow/Fast` — 重型车 **BumpFast ≥ BumpSlow** 更利于吸收落地冲击
 - `ForwardStiffness/Grip`, `SidewaysStiffness/Grip`, `FrictionCircleStrength`
+- `LoadRating`，滚动阻力由 `TireModelPreset.RollingResistanceCoefficient` 控制（旧 `RollingResistanceTorque` 仅作回退）
 
 **变速箱 `TransmissionPreset`**
 
-- `Automatic = true` 时自动升降档
+- `Automatic = true` 时自动升降档；`TorqueConverterEnabled` 控制液力变矩器（自动挡默认启用）
 - `UpshiftRpm`, `DownshiftRpm`, `MinUpshiftSpeed`, `PostShiftBan` — 防止空转虚高换挡
+- `ConverterStallTorqueRatio/StallRpm/CapacityFactor/LockupMinSpeed` — 起步与巡航特性
 - 换挡 RPM 取 `min(轮端RPM, 路速RPM)`（`Powertrain.Update`）
 
 ### 9.3 生成高度
@@ -328,14 +412,21 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 主题 | 位置 | 说明 |
 |------|------|------|
 | 质心世界坐标 | `VehicleController._PhysicsProcess` | `com = Transform.Origin + Basis * CenterOfMassLocal` |
-| 转向 Basis | `WheelController.GetSteeredBasis` | steer 角取负 |
+| 转向 Basis | `WheelController.GetSteeredBasis` | **直接使用 +SteerAngle**（+Z 前向系里正转=右转）；旧版取负是 bug |
 | 悬架施力点 | `WheelController.UpdateSpringAndDamper` | 接触点 `_hit.Point`，非 mount |
 | 弹簧曲线 | `Spring.EvaluateForceFactor` | 默认 smoothstep，非线性 |
+| 轮胎载荷敏感 | `WheelController.ResolveLoadSensitivity` | `μ(Fz)` 线性衰减，峰值力 = D·μ·Fz·grip |
+| 轮胎松弛 | `WheelController.UpdateSlipRelaxation` | 侧向/纵向一阶滞后（松弛长度 m） |
+| 滚动阻力 | `WheelController.ResolveRollingResistanceTorque` | Crr·Fz·(1+0.5·v/vref)，不再用常数力矩 |
 | 摩擦圆 | `WheelController.UpdateFriction` | 大油门时不削减纵向驱动力 |
 | 反作用扭矩 | `ApplyChassisTorque` | 仅接地；上限 2500 Nm/轮 |
+| 整车阻尼 | `VehicleController.ConfigureBody` | **必须 `Linear/AngularDampMode = Replace`**；Combine 会叠加项目默认 0.1，把极速锁在 ~30 km/h |
+| 防倾杆符号 | `VehicleAxle.ApplyAntiRollBar` | 压缩侧（弹簧更短）受力**向上**；旧符号相反会放大侧倾 |
 | 空中驱动 | `VehicleController` | `_groundedWheelCount == 0` 时 MotorTorque=0 |
-| 离合器 | `ClutchComponent` | 低速/正常行驶快速接合 |
+| 离合/变矩器 | `ClutchComponent` / `TorqueConverterComponent` | 自动挡由变矩器滑差承担起步；手动挡仍用离合器 |
 | 接地检测 | `AdaptiveGroundDetection` | 单球快路径 + 多采样 fallback；默认 mask = `WorldPhysicsLayers.VehicleGroundMask`（road \| terrain） |
+| 输入源 | `VehicleController.InputSource` | 每物理步 `Poll`；null 时回退旧 `ReadInput()` |
+| 车门联锁 | `VehicleController._PhysicsProcess` | `Doors.IsOpenOrMoving` → 油门清零 |
 
 ---
 
@@ -370,25 +461,34 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 现象 | 可能原因 | 处理 |
 |------|----------|------|
 | 落地车头反复弹跳 | 生成过高、弹簧过硬、箱体先触地 | `PlaceAtRest`；降 `SpringMaxForce`；抬高 `BodyColliderOffset` |
-| 转向方向反了 | Steer 符号 | 已内置取负；检查输入 Steer 符号 |
+| 转向方向反了 | Steer 符号/转向 Basis | 2026-10-20 已修正为 +Z 前向系直接使用正值；若自定义代码再取负会反 |
+| 极速上不去（~30 km/h 封顶） | `LinearDamp` 与项目默认 0.1 叠加 | 用 `DampMode.Replace`（见 §11） |
+| 加硬防倾杆反而更倾 | `ApplyAntiRollBar` 符号 | 压缩侧受力应向上（见 §11） |
+| 开门后车不走 | 车门联锁 | 关门或检查 `Doors.IsOpenOrMoving`；这是设计行为 |
 | 满舵动力弱、档位居高不下 | 空转 RPM 虚高 | 已用路速 RPM 限制换挡；检查 `MinUpshiftSpeed` |
 | 空中轮子狂转落地弹飞 | 空中仍给 MotorTorque | 已全接地清零；检查自定义代码是否绕过 |
 | 挂接瞬间猛晃 | 空中挂接 + 速度匹配 | 静止生成；挂接时低速清零速度 |
 | 轮 cast 打到挂车/牵引车 | 未 exclusion | 挂接后 `AddExclusion` |
+| 制动距离过短/抱死 | 气压模型/比例阀/轮胎 μ | 检查 `BrakeSystemPreset` 压力与 `FrontBrakeShare`、`FrictionPreset.D`；ABS 应出现 `Aids.AbsActive` |
+| 怠速蠕行太强/太弱 | `EnginePreset.IdleCreepTorque` | 默认 34 Nm ≈ 缓慢蠕行；增大到 60–80 Nm 可更强 |
 
 ---
 
 ## 14. 相关源码入口（按阅读顺序）
 
-1. `VehicleController.cs` — 总控与生命周期  
-2. `WheelController.cs` — 单轮物理核心  
-3. `VehiclePresetFactory.cs` — 默认数值参考  
-4. `VehicleLoader.cs` — SII 整车加载（PMG + PMC + preset）  
-5. `Powertrain.cs` — 驱动链  
-6. `MapDriveTestScene.cs` — 真实地图驾驶示例  
-7. `TractorTrailerTestScene.cs` — 组合用法示例  
-8. `VehiclePhysicsBridge.cs` — SII 集成  
+1. `VehicleController.cs` — 总控、输入源、功能层与遥测
+2. `WheelController.cs` — 单轮物理核心（轮胎/悬架/载荷敏感）
+3. `VehiclePresetFactory.cs` — 默认数值参考
+4. `VehicleLoader.cs` — SII 整车加载（PMG + PMC + preset）
+5. `Powertrain.cs` / `TorqueConverterComponent.cs` — 驱动链与变矩器
+6. `BrakeController.cs` / `VehicleDrivingSystems.cs` — 气压制动与 ABS/ASR/缓速器
+7. `MapDriveTestScene.cs` — 真实地图驾驶示例
+8. `TractorTrailerTestScene.cs` — 组合用法示例
+9. `VehiclePhysicsBridge.cs` — SII 集成
+10. `src/vehicle/input/` / `src/vehicle/systems/` / `src/vehicle/ui/` — 输入、车辆功能与仪表
+11. `VehicleDynamicsTestScene.cs` / `VehicleSystemsTestScene.cs` — 无头回归
 
 ---
 
-*文档版本与代码同步至 2026-06-28；若 API 变更请优先以源码 XML 注释为准。*
+*文档版本与代码同步至 2026-10-20（Phase 2 驾驶模拟系统）；若 API 变更请优先以源码 XML 注释为准。
+驾驶系统设计/调参/验收细节见 [driving-simulation.md](driving-simulation.md)。*
