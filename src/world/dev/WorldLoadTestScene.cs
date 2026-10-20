@@ -71,6 +71,87 @@ public partial class WorldLoadTestScene : Node3D {
         if (!string.IsNullOrWhiteSpace(capturePath)) {
             _ = CaptureDebugFrame(capturePath);
         }
+
+        // Debug probe: BUSDRIVER_DEBUG_MESH_AT="x,y,z,radius" dumps every MeshInstance3D whose world
+        // AABB intersects the given sphere (material/shader, surface format, vertex colour stats).
+        // Used to diagnose dark decal/line meshes without opening the editor.
+        string? meshDump = System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_MESH_AT");
+        if (!string.IsNullOrWhiteSpace(meshDump)) {
+            _ = DumpMeshesNear(meshDump);
+        }
+    }
+
+    async System.Threading.Tasks.Task DumpMeshesNear(string spec) {
+        for (int i = 0; i < 240; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        string[] parts = spec.Split(',');
+        if (parts.Length < 3
+            || !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+            || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+            || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z)) {
+            GD.PushError($"BUSDRIVER_DEBUG_MESH_AT invalid: {spec}");
+            return;
+        }
+        float radius = parts.Length > 3
+            && float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float r)
+            ? r : 25f;
+        var center = new Vector3(x, y, z);
+        GD.Print($"MESH_DUMP center={center} radius={radius}");
+        int found = 0;
+        DumpMeshesRecursive(this, center, radius, ref found);
+        GD.Print($"MESH_DUMP done found={found}");
+    }
+
+    static void DumpMeshesRecursive(Node node, Vector3 center, float radius, ref int found) {
+        foreach (Node child in node.GetChildren()) {
+            if (child is MeshInstance3D mi && mi.Mesh != null) {
+                Aabb worldAabb = mi.GlobalTransform * mi.GetAabb();
+                if (worldAabb.Grow(radius).HasPoint(center)) {
+                    found++;
+                    string material = "null";
+                    var mat = mi.MaterialOverride ?? (mi.Mesh.GetSurfaceCount() > 0 ? mi.Mesh.SurfaceGetMaterial(0) : null);
+                    if (mat != null) {
+                        material = mat.ResourceName;
+                        if (mat is ShaderMaterial sm && sm.Shader != null) {
+                            material += $" shader={sm.Shader.ResourcePath}";
+                        } else {
+                            material = $"{mat.GetType().Name} name={material}";
+                        }
+                    }
+                    var sb = new System.Text.StringBuilder();
+                    sb.Append($"MESH_DUMP node='{mi.Name}' path='{mi.GetPath()}' aabbWorld={worldAabb} material={material}");
+                    if (mi.Mesh is ArrayMesh am) {
+                        for (int s = 0; s < am.GetSurfaceCount(); s++) {
+                            Mesh.ArrayFormat fmt = am.SurfaceGetFormat(s);
+                            bool hasColor = (fmt & Mesh.ArrayFormat.FormatColor) != 0;
+                            sb.Append($" surface[{s}] format={fmt} hasColor={hasColor}");
+                            if (hasColor) {
+                                Godot.Collections.Array arrays = am.SurfaceGetArrays(s);
+                                if (arrays[(int)Mesh.ArrayType.Color].VariantType == Variant.Type.PackedColorArray) {
+                                    Color[] colors = arrays[(int)Mesh.ArrayType.Color].AsColorArray();
+                                    float min = float.MaxValue, max = float.MinValue;
+                                    int zero = 0;
+                                    foreach (Color c in colors) {
+                                        float v = Mathf.Max(c.R, Mathf.Max(c.G, c.B));
+                                        min = Mathf.Min(min, v);
+                                        max = Mathf.Max(max, v);
+                                        if (v <= 0.001f) {
+                                            zero++;
+                                        }
+                                    }
+                                    sb.Append($" colors={colors.Length} rgbMax[min={min:F3},max={max:F3}] blackVerts={zero}");
+                                }
+                            }
+                        }
+                    }
+                    GD.Print(sb.ToString());
+                }
+            }
+            if (child is Node3D) {
+                DumpMeshesRecursive(child, center, radius, ref found);
+            }
+        }
     }
 
     public override void _Process(double delta) {
