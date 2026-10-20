@@ -2,7 +2,7 @@
 
 > 个人学习项目 · 计划 GPL 开源  
 > 技术栈：Godot 4.6 + C# + Jolt Physics  
-> 更新日期：2026-06-28
+> 更新日期：2026-10-20
 
 ---
 
@@ -25,14 +25,14 @@
 
 ### 1.2 里程碑验收标准
 
-| 里程碑 | 名称 | 验收标准 |
-|--------|------|----------|
-| **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 |
-| **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 |
-| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 |
-| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 |
-| **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 |
-| **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 |
+| 里程碑 | 名称 | 验收标准 | 当前状态（2026-10-20） |
+|--------|------|----------|------------------------|
+| **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 | **代码完成、验收 0/7**：`base/` 零配置挂载；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（≈1.3 s）；`parity-checklist` 七项待正式勾选 |
+| **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 | **进行中、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 16 族、天空三档、夜灯均已实现；剩余缺口见 §2.2 / §2.3 |
+| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **物理层就绪、功能层未开始、验收 0/26**：`MapDriveTest` 可驾驶；缺输入抽象、门状态机、仪表、后视镜；镜头未与原版叠比 |
+| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **未开始（0 行玩法代码、验收 0/21）**：`src/game/`、`src/ui/`、`src/core/game/` 均不存在；任务/评分/时刻表 recon 已够开第一条线（见 §5 Phase 3） |
+| **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | 未开始（验收 0/24，依赖 M3） |
+| **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | 未开始（验收 0/16）；其中材质/天空/夜灯增强已提前落地 |
 
 ### 1.3 非目标（现阶段）
 
@@ -51,7 +51,16 @@
 
 ## 2. 现状评估
 
-> **M0 已达成**（VFS + smoke）；**M1 大部分完成**（全图可视 + 道路碰撞 + 分块加载）；**M2 技术就绪**（`MapDriveTest` 可在真实路面驾驶 SII 车辆），对等验收尚未勾选。详见各专题文档。
+> **状态快照（2026-10-20，HEAD `fcfd5a2`）**
+>
+> - **M0 代码完成、验收 0/7**：VFS + headless smoke；`dotnet build "Bus Driver.csproj"` 0 error / 382 warning；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（≈1.6 s，含编译）。
+> - **M1 代码约 80%、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 运动与 `.pma` 真动画、sign 三类来源与出生睡眠、植被全图 14,575 实例、材质 16 族、天空三档、夜灯均已实现。主要缺口：PDD 逐车道网格（现有简化 debug 实现默认关闭）、路口接缝碰撞/高度未断言、`Mission.sun_idx/sky_idx` 未接线、Classic/ORM 近似、植被与原版逐点对照未做。
+> - **M2 物理层就绪、功能层未开始、验收 0/26**：自定义物理 + `VehicleLoader` + `MapDriveTest` 可驾驶、8 模式相机、车灯、门/雨刷 PMA 绑定；缺 `IVehicleInputSource`、门状态机、仪表盘、后视镜。
+> - **M3 未开始（0 行玩法代码）、验收 0/21**：`src/game/`、`src/ui/`、`src/core/game/` 不存在，无 `MissionController`；任务字段、时刻表、准点评分、评分事件号等 recon 结论已足够支撑 bus_lane MVP。
+> - **最近提交（2026-10-20 21:35）**：路口标线贴花发黑修复（未绘制顶点色改白）、材质高光/环境反射按基础贴图 alpha 遮罩、mesh dump 探针转正（`e944e82` / `5e7ce24` / `fcfd5a2`）。
+> - **验收口径**：`parity-checklist.md` 的 ☐ 表示"尚未对照原版正式验收"，与"是否已实现"分开记录；当前 119 项中仅 M1-16 ☑。
+>
+> 详见各专题文档与 §2.5「最近工作与验证入口」。
 
 ### 2.1 已实现
 
@@ -62,7 +71,7 @@
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 完整 |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
-| 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（12 个 Handler；`0x05 mission_point` 仅解析，见 `world-pipeline.md`） |
+| 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（13 个 Handler，含 `0x05 mission_point`；见 `world-pipeline.md`） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
 | 道路/路口植被（`vegetation.def` scheme + 25×25 模板 + billboard） | `VegetationDefLoader`、`VegetationPlanner`、`VegetationRenderer` | 可用（545 生成侧 ≈14.6k 实例；假阴影 overlay；见 `vegetation-generation.md`） |
 | 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
@@ -71,50 +80,58 @@
 | 地图 Model / Prefab 实例化 | `MbdModelSpawner`、`PrefabSpawner` | 完整 |
 | Building 沿边生成 | `BuildingSpawner`、`building.def` | 可用（见 `building-generation.md`） |
 | BusStop 触发区 | `BusStopZone`、`BusStopOriginHandler` | 可用 |
-| 材质 Modern PBR | `MatMaterialFactory`、`shaders/world_pbr.gdshader` | 可用 |
+| 材质 Modern PBR | `MatMaterialFactory`、`MaterialConverter`、`shaders/materials/*.gdshader` | 可用（16 族；`world_pbr.gdshader` 已无引用） |
+| 天空三档 `original` / `godot` / `hybrid` | `SkyboxController`、`shaders/sky/` | 可用（默认 hybrid，见 `skybox-status.md`） |
+| 夜间路灯、灯晕与灯贴花、车辆大灯 | `NightLighting`、`SignSpawner`、`VehicleLights` | 可用（近似参数，见 `night-lighting-status.md`） |
 | 自定义车辆物理 + SII 桥接 | `src/vehicle/` | 成熟（见 `vehicle-physics.md`） |
 | SII 整车加载（PMG 视觉 + PMC 碰撞） | `VehicleLoader` | 可用 |
 | 多视角相机 + SII 视角 | `src/vehicle/camera/` | 可用 |
-| PDD 数据解析 | `src/core/fs/PddFile.cs` | 仅解析，未生成几何 |
+| PDD 数据解析；简化程序化路面 | `src/core/fs/PddFile.cs`、`src/world/PrefabMeshBuilder.cs` | PDD 全量解析；几何仅有默认关闭的 7 m 条带 debug 实现 |
 
 ### 2.2 部分实现
 
 | 项 | 现状 | 阻塞 |
 |----|------|------|
-| Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD | PDD 程序化路口网格未移植 |
-| 道路附属 sign 高级行为 | 模型/文本板/灯贴花/`.pmc` 碰撞/`fall` 刚体/出生睡眠/`short` 剔除/随机街具已实现（`SignPhysicsTest` + `SignIdleAudit` 无头回归） | 物理质量与低重心为近似值；随机街具 PRNG 序列与原版不同（同分布）；灯贴花投影盒精确系数未确认；见 `sign-generation.md` §9 |
+| Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD（路口路面/标线来自模板 PMD，含碰撞） | PDD 仅 7 m 平条带 debug 实现（`BUSDRIVER_PDD_ROADS=1` 默认关）；逐车道/profile 网格与车道拓扑未移植，车道拓扑未接 AI/导航 |
+| 道路附属 sign 高级行为 | 模型/文本板/灯贴花/`.pmc` 碰撞/`fall` 刚体/出生睡眠/`short` 剔除/随机街具已实现（`SignPhysicsTest` + `SignIdleAudit` 无头回归，全图 2,898 个 fall 刚体零漂移） | 物理质量与低重心为近似值；随机街具 PRNG 序列与原版不同（同分布）；灯贴花投影盒精确系数未确认；见 `sign-generation.md` §9 |
 | Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
-| AnimatedModel | 静态 Model 回退（+ `PmaRig` 动画） | **`.pma` 格式已完全解出**（56 B 记录：局部旋转/位移/缩放；通道=PMG 骨骼索引）+ 每骨 Node3D rig 与轨道已实现；剩 PMG 顶点绑定未做，可见网格暂不随动画运动 |
-| Mover | 调试 `Path3D` 占位 | 运行时运动未实现；**语义已确认**：速度/端点延迟/切线/节点路径在 MBD Mover 记录，`mover.def` 只给模型/动画/声音 |
+| AnimatedModel | **已实现**：PMG bind 表 + CPU 线性混合蒙皮（每 mesh 一个实例、跨组三角形只画一次）+ `.pma` 逐骨轨道 | frame-0 装配误差 ≤ 3.8e-6 模型单位；修复 mesh AABB 后目视验证（旋翼/吊车/招牌/旗子可见）；详见 `world-pipeline.md` |
+| Mover | **已实现**：`MoverDefLoader` + `MoverPath` + 模型/动画装配，沿 MBD 节点路径运动 | Hermite 切线、`BounceAtEnd` 往返、`delay`、`FollowDir` 使模型 -Z 对准行进方向；静止 mover 停首节点；多区块归属+引用计数；bus1 26 个（7 往返 / 14 静止）；剩余：声音未接 |
 | City / QuestPoint / NoWeather | 写入 `WorldRegistry` | 无几何，供后续任务/UI |
-| CutPlane | 调试可视化 | **语义已确认：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定 |
-| 材质 Classic 模式 | `StandardMaterial3D` 分支已有 | 无 Options UI 切换；ORM 未完整 |
-| 昼夜 / 天空 | 固定 `OutdoorSceneLighting` | `Mission.sun_idx` / `sky_idx` 未驱动 |
-| UI | SII Unit 已解析 | Godot 渲染器未建 |
-| 任务 | `Mission` 数据已解析 | 控制器未实现 |
-| 地图性能 | 分块异步加载可用 | 无 mesh LOD / 静态合并 |
+| CutPlane | 调试可视化 | **语义已确认：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定；运行时消费者未实现 |
+| 材质 Classic 模式 | `StandardMaterial3D` 启发式分支已有 | 仅环境变量 `BUSDRIVER_GRAPHICS_PROFILE=classic` 切换；无 Options UI；ORM/透明多 pass 为近似 |
+| 昼夜 / 天空 | 天空三档、夜灯、日/夜预设均已实现 | `Mission.sun_idx` / `sky_idx` 尚无消费者（`EnvironmentLighting.Apply` API 就绪，仅 dev 场景用环境变量调用）；运行中切昼夜不刷新已生成灯/decal |
+| UI | SII Unit 已解析 | Godot 渲染器未建（`src/ui/` 不存在） |
+| 任务 | `Mission` 数据已解析 | 控制器未实现（`src/game/`、`src/core/game/` 不存在） |
+| 地图性能 | 分块异步加载可用；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） | 无 mesh LOD / 静态合并；行驶中 chunk 流 hitch 未测（见 `performance-benchmark.md`） |
 
 ### 2.3 未实现
 
 - HashFS `.scs`（需 `scs_extractor` 解压至 `base/`，见 `vfs.md`）
-- PDD 程序化 Prefab 网格（`PrefabMeshBuilder`）
-- 任务状态机（`bus_lane_mission_ctrl` / `prison_mission_ctrl`）
-- 站点/乘客/评分
+- PDD 逐车道/profile 网格与车道拓扑（现有 `PrefabMeshBuilder` 仅为 7 m 平条带 debug 实现，默认关闭；路口路面短期依赖 Prefab PMD）
+- 任务状态机（`bus_lane_mission_ctrl` / `prison_mission_ctrl`）：`src/game/`、`src/core/game/` 均为空（0 行实现）
+- 站点/乘客/评分运行时（recon 已就绪：任务字段/时刻表/准点评分/评分事件号，见 `busdriver-exe-recon.md`、`scoring-events-exe-recon.md`）
 - AI 交通
-- 音频系统
+- 音频系统（含 Mover 声音）
 - 输入设备抽象层（`IVehicleInputSource`、方向盘等）
-- 车门 / 灯光 / 雨刷 / 后视镜
-- `src/game/`、`src/ui/` 玩法与界面层
-- GPL LICENSE、`THIRD_PARTY.md`、发布打包
+- 车门状态机 / 仪表盘 / 后视镜（灯光已实现近似；车门/雨刷仅数据与 PMA 绑定）
+- `src/ui/` 界面层（不存在；`OptionsMenu` 等仅有 SII 数据类）
+- GPL LICENSE、发布打包（`THIRD_PARTY.md` 已有）
 
 ### 2.4 可移植资产（Unity 旧工程）
 
 | 来源 | 内容 | 优先级 |
 |------|------|--------|
 | Unity `Assets/Scripts/fs` | 已移植至 `src/core/fs` | — |
-| Unity PDD 逻辑 | 路口/预制体几何生成 | **P0** |
+| Unity PDD 逻辑 | 路口/预制体几何生成 | **P0**（简化条带版已移植；逐车道/profile 待补） |
 | Unity UI 逻辑 | SII UI → 控件映射参考 | **P1** |
 | Unity 任务逻辑 | 无 | 需从零设计 |
+
+### 2.5 最近工作与验证入口（2026-10-20）
+
+- **路口 4174 发黑已修复**：`WorldLoadTest` 在 `bus1` origin 4174（prefab #3 / look 3）曾出现交叉口整块近黑；mesh dump 定位到 `prefab_4174_3` 的 `line_white_cross` decal 面 16 个顶点色全黑（其它面为 0.498 中灰），`pbr_decal_over` 乘 `2×COLOR` 后整块变黑。`e944e82 fix(loaders)` 把路面标线 decal 的**未绘制顶点色改白**；同批 `5e7ce24`（材质高光/环境反射按基础贴图 alpha 遮罩）、`fcfd5a2`（`BUSDRIVER_DEBUG_MESH_AT` mesh dump 探针转正）。
+- **健康基线（新 HEAD 实测）**：`dotnet build "Bus Driver.csproj"` 0 error / 382 warning；`dotnet run --project tools/BusDriver.Smoke` headless 10/10 PASS（exit 0）；15 个 `scenes/dev/*.tscn`，其中可无头回归的是 `SignPhysicsTest` / `SignIdleAudit` / `VegetationAudit`，其余需真实渲染（截图 / 编辑器）。
+- **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）。
 
 ---
 
@@ -241,7 +258,7 @@ public interface IVehicleInputSource {
 
 ---
 
-### Phase 1：世界管线完整性（约 10–14 周）— **进行中（约 70%）**
+### Phase 1：世界管线完整性（约 10–14 周）— **进行中（代码约 80%，对等验收 1/25）**
 
 **目标**：M1——完整地图可视化 + 道路可承载车辆。
 
@@ -249,9 +266,9 @@ public interface IVehicleInputSource {
 
 | # | 任务 | 状态 |
 |---|------|------|
-| 1.1.1 | 从 Unity 工程提取 PDD 网格生成逻辑 → `PrefabMeshBuilder` | ⏳ 未开始 |
-| 1.1.2 | `PrefabOriginHandler` 接入 PMD 实例化 | ✅ `PrefabSpawner` |
-| 1.1.3 | 路口与道路条带衔接 | ⏳ 可能有视觉缝隙 |
+| 1.1.1 | 从 Unity 工程提取 PDD 网格生成逻辑 → `PrefabMeshBuilder` | ⏳ 简化版已实现（7 m 平条带 + 节点连接 + 碰撞；`BUSDRIVER_PDD_ROADS=1` 默认关闭）；逐车道/profile 网格未移植 |
+| 1.1.2 | `PrefabOriginHandler` 接入 PMD 实例化 | ✅ `PrefabSpawner`（含 PMD 自带碰撞） |
+| 1.1.3 | 路口与道路条带衔接 | ⏳ headless 856 组相邻剖面连续；视觉缝隙与碰撞穿越未验证 |
 
 #### 1.2 MBD Origin 全覆盖
 
@@ -259,12 +276,12 @@ public interface IVehicleInputSource {
 |-------------|------|------|
 | Road | 贝塞尔网格 + 标线 + 碰撞 | ✅ |
 | Model | PMD 实例化 | ✅ |
-| Prefab | `prefab.def` PMD 放置 | ✅（非 PDD 程序化） |
+| Prefab | `prefab.def` PMD 放置 | ✅（模板 PMD 自带路面/标线/碰撞；PDD 简化条带默认关） |
 | Building | `BuildingSpawner` | ✅（需 `building.def`） |
 | BusStop | 模型 + `BusStopZone` Area3D | ✅ |
 | MissionModel | 当作 Model + 元数据 | ✅ |
-| AnimatedModel | 静态 Model 回退 + `.pma` **真动画** | ✅ **体语法已解出 + 顶点骨骼绑定已实现**：56 B/记录（局部旋转四元数/位移/缩放，通道=PMG 骨骼索引），`PmaRig` 逐骨 Node3D + 真实轨道；`PmgSkinBinding` 按"bind 模型帧下最近骨骼"绑定，单组网格整块绑到多数骨骼（刚性件不撕）。判据：顶点守恒、骨骼局部往返误差 ≤ 3.8e-6、bind 组纯度 92.1%。**未做目视验证**（本会话未启动 Godot）|
-| Mover | `MoverDefLoader` + `MoverPath` + 模型/动画装配 | ✅ 按 `moverNum` 实例化（`mover.def` 24 槽 / 12 有模型 / 6 有动画），沿 MBD 节点路径运动（切线 Hermite、`BounceAtEnd`、`delay`、`FollowDir` 偏航），并播放对应 `.pma`；`ActiveDay/ActiveNight` 走可注入的 `IsDay`（项目暂无昼夜时钟 → 默认白天）；音频 TODO。验收：26/26 MBD Mover origin 解析到有模型的槽、26/26 一秒内实测位移非零 |
+| AnimatedModel | PMG bind 表 + CPU 线性混合蒙皮 + `.pma` 逐骨轨道 | ✅ **已实现并目视验证**：56 B/记录（局部旋转四元数/位移/缩放，通道=PMG 骨骼索引）；每源 mesh 一个 `MeshInstance3D`（跨组三角形只画一次），bind 权重 u8/255；frame-0 装配误差 ≤ 3.8e-6、网格 AABB 修复后截图确认可见 |
+| Mover | `MoverDefLoader` + `MoverPath` + 模型/动画装配 | ✅ 按 `moverNum` 实例化（`mover.def` 24 槽 / 12 有模型 / 6 有动画），沿 MBD 节点路径运动（切线 Hermite、`BounceAtEnd`、`delay`、`FollowDir` 使模型 -Z 对准行进方向），并播放对应 `.pma`；`ActiveDay/ActiveNight` 走可注入的 `IsDay`（项目暂无昼夜时钟 → 默认白天）；音频 TODO。验收：26/26 origin 解析到有模型的槽；移动型实测位移非零、静止型 10 s 位移 0；多区块归属 + 引用计数 |
 | CutPlane | 调试半透明 box | ⏳（语义已确认：区域 cutter，非渲染裁剪） |
 | City / QuestPoint / NoWeather | `WorldRegistry` 注册 | ✅ 无几何 |
 | MissionPoint（`0x05`） | `MissionPointOriginHandler` → `WorldRegistry.MissionPoints`（无几何） | ✅ 解析 + Handler + 回归测试 |
@@ -280,43 +297,47 @@ public interface IVehicleInputSource {
 | 车辆 `VehicleGroundMask`（road \| terrain） | ✅ |
 | 道路标线（无碰撞条带） | ✅ |
 | 道路/路口植被（billboard + 假阴影） | ✅ 实现（全图 14,575 实例，`VegetationAudit` PASS；待原版逐点对照，见 [vegetation-generation.md](vegetation-generation.md)） |
+| 路口/接缝碰撞连通性（prefab 路面 ↔ road 路面） | ⏳ 无穿越/高度断言（M2 驾驶前需补，1–3 天） |
 
 #### 1.4 材质与 PBR 管线
 
 | # | 任务 | 状态 |
 |---|------|------|
-| 1.4.1 | `MatMaterialFactory`：albedo + normal + alpha cutout | ✅ 部分 |
-| 1.4.2 | Modern shader（`shaders/world_pbr.gdshader`） | ✅ |
-| 1.4.3 | Classic 分支（`StandardMaterial3D`） | ✅ 无 UI 切换 |
-| 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 | ⏳ |
+| 1.4.1 | `MatMaterialFactory`：albedo + normal + alpha cutout | ✅ 部分（ORM 近似） |
+| 1.4.2 | Modern shader（`shaders/materials/*.gdshader`，16 族） | ✅（`world_pbr.gdshader` 已无引用） |
+| 1.4.3 | Classic 分支（`StandardMaterial3D`） | ✅ 启发式；无 UI 切换（仅 `BUSDRIVER_GRAPHICS_PROFILE`） |
+| 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 | ⏳ 未接线；天空三档 `SkyboxController` 与夜灯已实现 |
+| 1.4.5 | 色彩 / 雾标定 | ✅ AgX + 半雾 555 m 匹配；未做像素级差分 |
 
 **验收**：`bus1.mbd` 全量加载（`MapDriveTest` / `SpawnAllChunksOnReady`）；`MapDriveTest` 在地图上行驶不坠落；Prefab 路口无明显断裂 — **后两项待正式 parity 勾选**。
 
 ---
 
-### Phase 2：车辆、镜头与输入（约 6–8 周）— **物理层就绪，功能层未开始**
+### Phase 2：车辆、镜头与输入（约 6–8 周）— **物理层就绪，功能层未开始（验收 0/26）**
 
 **目标**：M2——真实巴士可驾，镜头与原版一致。
 
 | # | 任务 | 状态 |
 |---|------|------|
-| 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ `VehiclePhysicsBridge` 部分桥接 |
-| 2.2 | 车门/灯光/雨刷 | ⏳ |
-| 2.3 | 后视镜 | ⏳ |
-| 2.4 | 镜头对等验证 | ⏳ `VehicleMultiViewCamera` 可用，未叠比 |
-| 2.5 | `IVehicleInputSource` | ⏳ 仍用 `ReadPlayerInput` |
-| 2.6 | `WheelInput` 预留 | ⏳ |
-| 2.7 | 操控曲线 | ⏳ |
-| 2.8 | 仪表盘 | ⏳ |
+| 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ 数据类全字段解析；`VehiclePhysicsBridge` 仅部分桥接 |
+| 2.2 | 车门/灯光/雨刷 | ⏳ 灯光已实现（大灯/尾灯，近似参数）；车门/雨刷仅数据 + PMA 动画绑定，无状态机/输入 |
+| 2.3 | 后视镜 | ⏳ 未做 |
+| 2.4 | 镜头对等验证 | ⏳ `VehicleMultiViewCamera` 8 模式可用，未与原版叠比 |
+| 2.5 | `IVehicleInputSource` | ⏳ 未做（`VehicleController` 直接读 `Input`） |
+| 2.6 | `WheelInput` 预留 | ⏳ 未做 |
+| 2.7 | 操控曲线 | ⏳ 部分（速度敏感转向 + Ackermann 已有；Enhanced 开关未做） |
+| 2.8 | 仪表盘 | ⏳ 未做 |
 | — | 自定义物理 + `VehicleLoader` + 地图驾驶 | ✅ `MapDriveTest`、`VehicleLoadTest` |
 
 **验收**：3 款车型驾驶手感主观一致；7 种相机视角与原版位置偏差 < 5cm（或 FOV 一致）。
 
 ---
 
-### Phase 3：游戏核心循环（约 12–16 周）
+### Phase 3：游戏核心循环（约 12–16 周）— **未开始（0 行实现）**
 
 **目标**：M3——垂直切片：一条公交线 + 一条监狱线完整可玩。
+
+> **就绪度（2026-10-20）**：`src/game/`、`src/ui/`、`src/core/game/` 均不存在，无 `MissionController`；但任务字段、时刻表结构、准点评分公式、评分事件号映射、到站 6 s 停留等 recon 结论已足够支撑 bus_lane MVP。建议第一切片选 `airport1`（5 站、`bus1` 地图、限时 250+100、tier0/rank2），先做无头数据管线（`--dump-missions` / `--dump-route` + `RouteAssembler`，打通 `node_index ↔ BusStop ↔ 时刻表`），再上运行时控制器；设计见 [vehicle-route-driving-design.md](./vehicle-route-driving-design.md)。
 
 #### 3.1 任务框架
 
@@ -430,6 +451,8 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 建议并行策略：Phase 1 后期可启动 Phase 2 车辆调校；Phase 3 垂直切片优先于 Phase 4 全 UI。
 
+> **实际进度（2026-10-20）**：Phase 0 完成；Phase 1 代码约 80%（正式验收 1/25）；Phase 2 物理层完成、功能层未开始；Phase 3 未开始（0 行玩法代码）。
+
 ---
 
 ## 7. 优先级总览
@@ -463,7 +486,11 @@ P3（发布形态）
 | scs 格式文档不足 | Phase 5 阻塞 | Phase 0–4 继续用 `base/`；参考 SCS Wiki |
 | 单人 10h/周精力有限 | 整体延期 | 垂直切片；Agent 分模块并行；严格 Phase 验收 |
 | 监狱线规则文档少 | M3/M4 评分争议 | 用原版录像/存档做黄金对照 |
-| GPL 与第三方库 | 合规 | 梳理 `THIRD_PARTY.md`；注意 Godot 引擎许可与 GPL 联动 |
+| GPL 与第三方库 | 合规 | 整理 `THIRD_PARTY.md`（已有）；注意 Godot 引擎许可与 GPL 联动 |
+| 路口接缝碰撞/高度未验证 | M2 驾驶可能颠簸/卡住 | 无头断言 prefab↔road 接缝 + `MapDriveTest` 脚本化穿越，Phase 1 收尾（1–3 天） |
+| 文档与代码漂移（本轮核对 16 处） | 误导排期与后续会话 | 本轮已同步 `roadmap.md` / `parity-checklist.md`；`world-pipeline.md` 等其余文档待补 |
+| 382 条 nullable warning 无门禁 | 真回归被警告淹没 | 对 `units` / `third_party` 加 NoWarn 或分批补 `?`；后续加 CI 门禁 |
+| 行驶中 chunk 流 hitch 未测 | M2 驾驶体验 | 在 `MapDriveTest` 行驶路径上补帧时采样 |
 
 ---
 
@@ -510,3 +537,6 @@ P3（发布形态）
 | 2026-10-18 | **道路附属 sign 生成**：搞清原版两类来源并移植——MBD Road 记录里的显式 sign 数组（96 B/条：`signNum`/`offset`/`flag`/`posCoef`/`height`/`rotation` + 3 块板的 road/city/dir token）与 `RoadData.modelNum/modelOffset/modelDistance` 的路侧自动重复行（单位 cm，按段中点向两端等距布置）。放置 = 节点方向构造的三次 Bezier 曲线（`posCoef` 为参数）+ 横向 `offset` + 竖直 `height`，朝向按 `offset` 侧别对准各侧来车；文本板 overlay 按 PMG locator 名称块（`sign.city1_N`/`sign.arrow_N` 等）挂 `city/road/dir/arrow.pmd` 的 look，箭头编码来自 `flag` 位。新增 `src/core/world/{SignPlacement,SignOverlay,RoadSideSigns}.cs`、`src/world/SignSpawner.cs`、`SignDefLoader`、`WorldChunkManager.SpawnSigns` 开关与 `--sign-probe`/`--sign-tests`（含在默认 smoke），并写 `docs/sign-generation.md`。实测 bus1：890 显式 sign / 237 条道路 + 2332 路侧自动实例（路灯/桥墩）；截图验证 origin 18 门架（3 块中文城市板 + 直行箭头）与 origin 26（2 板中型牌、4 个可撞倒桶、中央灯杆）；MapDriveTest 无 sign 相关 ERROR。遗留：倒地物理、`short` 距离剔除、`random_signs` 池、限速牌自动生成、灯贴花 offset 精确语义（见 `sign-generation.md` §9） |
 | 2026-10-18 | **sign 剩余行为收尾**：① `fall=true` 条目改为 `RigidBody3D`（碰撞来自 `.pmc`，缺失时用模型 AABB 兜底；质量按碰撞体积估算、低重心、可休眠），车辆可把桶/锥/灯撞倒；新增 `scenes/dev/SignPhysicsTest.tscn` 无头回归（静置 0 漂移、灯杆倾角 0.2°、重盒撞桶位移 6.6 m，PASS）。② 实现第三类来源 `random_signs` 随机街具：条件（CityRoad、无 NoRandomSign、铺装人行道等）+ 每路 3–5 个池内随机家具 + 按道路 origin 确定性 LCG；bus1 实测 16 条路/66 个实例，截图确认长椅/电话亭落在人行道。③ `--sign-probe furniture` 探针、`SignTests` 增加随机街具回归（含在默认 smoke）。④ MapDriveTest 全图加载（含全部 sign 刚体）7.0 s、无 sign 相关 ERROR。剩余近似：物理质量/重心参数、随机街具 PRNG 样本与原版不同、灯贴花投影盒系数（见 `sign-generation.md` §9） |
 | 2026-10-19 | **修复 sign 刚体出生时自己倾倒/掉下高架**：作者报告路灯等 `fall` 物体生成后会因与路面挤压或高架边缘无支撑而倒下。实现「出生即睡眠」：`fall` 刚体进入场景树即 `Sleeping=true`，不计算重力/接触，保持数据里的作者姿态，直到被车辆/运动物体碰撞才唤醒；Godot/Jolt 会在刚体插入物理空间的头 1–2 帧重置睡眠，故新增短命 `SignSleepGuard`（前 8 个物理帧重申睡眠后自删）。`BUSDRIVER_SIGN_SLEEP=0` 可关闭做 A/B。新增 `scenes/dev/SignIdleAudit.tscn` 全图 idle 审计：**2898 个 fall 刚体全部睡眠、150 帧零漂移**；`BUSDRIVER_SIGN_AUDIT_FULL=1` 连同 prefab/model/building/mover 全量生成时同样 PASS（6448 origins）；关闭 spawn sleep 时同一审计失败（A/B 对照）。`SignPhysicsTest` 复跑确认睡眠体被重盒撞醒并翻倒（桶位移 24 m）。MapDriveTest 7.8 s、无 sign 相关 ERROR；截图确认 origin 26 桶/灯/牌与随机街具仍正常。 |
+| 2026-10-20 | **里程碑/现状同步**：新增 §1.2 当前状态列与 §2 状态快照、§2.5「最近工作与验证入口」。核对 119 项 parity：M0 0/7、M1 1/25（仅 M1-16）、M2 0/26、M3 0/21、M4 0/24、M5 0/16。修正本文档与代码的漂移：Origin handler 12→**13**（含 MissionPoint）、AnimatedModel「静态回退」→**真 LBS 蒙皮 + `.pma` 轨道已实现并目视验证**、Mover「Path3D 占位」→**运动/动画/多区块归属已实现**、Modern 材质 `world_pbr.gdshader`→`shaders/materials/*`（16 族）、PDD 网格为**默认关闭的简化实现**、`THIRD_PARTY.md` 已存在 |
+| 2026-10-20 | **缺口量化**：路口接缝碰撞/高度无断言（M2 前需补）；`Mission.sun_idx/sky_idx` 无消费者；Classic 仅环境变量切换；植被已勾选但原版逐点对照未做；行驶中 chunk 流 hitch 未测；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） |
+| 2026-10-20 | **路口 4174 发黑修复**：`e944e82 fix(loaders): whiten the unpainted vertex colour on road-marking decals` 把路面标线 decal 的未绘制顶点色改白（此前 `prefab_4174_3` 的 `line_white_cross` 面 16 个顶点色全黑，`pbr_decal_over` 乘 `2×COLOR` 后整块发黑）；同批 `5e7ce24 feat(materials): mask specular and environment reflection by the base texture alpha`、`fcfd5a2 feat(dev): dump meshes near a point to debug dark decals`（`BUSDRIVER_DEBUG_MESH_AT` 探针转正） |
