@@ -72,7 +72,7 @@
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 完整 |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
-| 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（13 个 Handler，含 `0x05 mission_point`；见 `world-pipeline.md`） |
+| 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 完整（13 个 Handler，含 `0x05 mission_point`；`MapDriveTest` 默认按范围流式加载 512/768 m，全图模式 `BUSDRIVER_MAP_LOAD_ALL=1`；见 `world-pipeline.md`） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
 | 道路/路口植被（`vegetation.def` scheme + 25×25 模板 + billboard） | `VegetationDefLoader`、`VegetationPlanner`、`VegetationRenderer` | 可用（545 生成侧 ≈14.6k 实例；假阴影 overlay；见 `vegetation-generation.md`） |
 | 道路标线（`road.def` + atlas UV） | `RoadDefLoader`、`RoadLineUvMapper` | 完整 |
@@ -152,8 +152,14 @@
     ② `WheelController` 转向符号反转（+Z 前向系里按 D 左转）；③ 防倾杆符号相反（加硬反而更侧倾）；
     ④ `CityBus2Axle` MountHeight/质心/碰撞盒与车身原点不自洽（轮子悬空、箱体滑行）。
   - **验证**：`VehicleDynamicsTest` T1–T8 **8/8 PASS**、`VehicleSystemsTest` **31/31 PASS**、MapDriveTest
-    headless 全图加载 485 chunk/6448 origin 无车辆相关 ERROR、1600×900 仪表截图确认。详见
+    headless 加载无车辆相关 ERROR、1600×900 仪表截图确认。详见
     [driving-simulation.md](driving-simulation.md) §9–§10。
+- **MapDriveTest 改为按范围流式加载（2026-10-20 追加）**：默认只加载跟随相机 512 m 内的区块、768 m 外卸载，
+  不再一次性生成全图（485 chunks / 6448 origins）→ 默认约 **9 chunks / 75 origins**；出生点区块预加载完成后
+  才生成车辆（并对地面做射线落位），全图模式保留（`BUSDRIVER_MAP_LOAD_ALL=1`，`BUSDRIVER_BENCH=1` 自动全图）。
+  新增 `WorldChunkManager.StreamingEnabled/IsPositionLoaded/HasChunkAt/TotalChunkCount/SetStreamingCamera`
+  小 API；`BUSDRIVER_MAP_STREAM_TEST=1` 无头自检（初始范围 → 传送到地图内 1.28 km 外 → 旧区块卸载、新区块加载）
+  实测 **MapStreamTest PASS**（9→12 chunks，spawn chunk unloaded=True）。
 - **路口 4174 发黑已修复**：`WorldLoadTest` 在 `bus1` origin 4174（prefab #3 / look 3）曾出现交叉口整块近黑；mesh dump 定位到 `prefab_4174_3` 的 `line_white_cross` decal 面 16 个顶点色全黑（其它面为 0.498 中灰），`pbr_decal_over` 乘 `2×COLOR` 后整块变黑。`e944e82 fix(loaders)` 把路面标线 decal 的**未绘制顶点色改白**；同批 `5e7ce24`（材质高光/环境反射按基础贴图 alpha 遮罩）、`fcfd5a2`（`BUSDRIVER_DEBUG_MESH_AT` mesh dump 探针转正）。
 - **健康基线（本轮实测）**：`dotnet build "Bus Driver.csproj"` 0 error；`dotnet run --project tools/BusDriver.Smoke` 10/10 PASS（exit 0）；`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 31/31（均 `--headless --fixed-fps 60`，exit 0）；17 个 `scenes/dev/*.tscn`。
 - **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）；④ 新追加的 Phase 7 建议先落 7.0 调试控制台（见 §2.6 / Phase 7）；⑤ 车辆剩余：后视镜、手柄实物/方向盘后端、相机叠比、上下坡断言。
@@ -347,7 +353,7 @@ public interface IVehicleInputSource {
 | 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 | ⏳ 未接线；天空三档 `SkyboxController` 与夜灯已实现 |
 | 1.4.5 | 色彩 / 雾标定 | ✅ AgX + 半雾 555 m 匹配；未做像素级差分 |
 
-**验收**：`bus1.mbd` 全量加载（`MapDriveTest` / `SpawnAllChunksOnReady`）；`MapDriveTest` 在地图上行驶不坠落；Prefab 路口无明显断裂 — **后两项待正式 parity 勾选**。
+**验收**：`bus1.mbd` 全量加载（`MapDriveTest` 全图模式 `BUSDRIVER_MAP_LOAD_ALL=1` / `SpawnAllChunksOnReady`）；`MapDriveTest` 在地图上行驶不坠落；Prefab 路口无明显断裂 — **后两项待正式 parity 勾选**。默认开发场景已改为按范围流式加载（512/768 m），启动与内存开销大幅下降。
 
 ---
 
@@ -590,7 +596,7 @@ P3（发布形态）
 | 路口接缝碰撞/高度未验证 | M2 驾驶可能颠簸/卡住 | 无头断言 prefab↔road 接缝 + `MapDriveTest` 脚本化穿越，Phase 1 收尾（1–3 天） |
 | 文档与代码漂移（本轮核对 16 处） | 误导排期与后续会话 | 本轮已同步 `roadmap.md` / `parity-checklist.md`；`world-pipeline.md` 等其余文档待补 |
 | 382 条 nullable warning 无门禁 | 真回归被警告淹没 | 对 `units` / `third_party` 加 NoWarn 或分批补 `?`；后续加 CI 门禁 |
-| 行驶中 chunk 流 hitch 未测 | M2 驾驶体验 | 在 `MapDriveTest` 行驶路径上补帧时采样 |
+| 行驶中 chunk 流 hitch 未测 | M2 驾驶体验 | `MapDriveTest` 默认已按范围流式加载（512/768 m，可用 `BUSDRIVER_MAP_STREAM_LOG=1` 观察）；仍需在行驶路径上补帧时采样 |
 | 原版编辑器写侧行为未取证（入口/命令表/保存字段序/`Services point`） | Phase 7.3 可能延期或保存不兼容 | 先做 MBD 读写保真与只读浏览器，编辑功能按取证逐项开放；保存必须过"原版可再打开"门禁 |
 | 存档/配置路径与格式未取证（`/home` 映射、`config.cfg` 语法、save 目录结构） | Phase 7.1/7.2 返工 | 先按字段语义实现自有格式并留迁移层，再对齐原版文件；用原版存档/配置做黄金样本 |
 | 编辑器保存破坏原版兼容性（缺 40 B 尾块/口令、字段顺序） | 地图无法被原版打开 | `MbdFile` 保留尾块 + 10 张地图逐字节往返测试；保存后双端加载验证 |
@@ -646,3 +652,4 @@ P3（发布形态）
 | 2026-10-20 | **路口 4174 发黑修复**：`e944e82 fix(loaders): whiten the unpainted vertex colour on road-marking decals` 把路面标线 decal 的未绘制顶点色改白（此前 `prefab_4174_3` 的 `line_white_cross` 面 16 个顶点色全黑，`pbr_decal_over` 乘 `2×COLOR` 后整块发黑）；同批 `5e7ce24 feat(materials): mask specular and environment reflection by the base texture alpha`、`fcfd5a2 feat(dev): dump meshes near a point to debug dark decals`（`BUSDRIVER_DEBUG_MESH_AT` 探针转正） |
 | 2026-10-20 | **开发计划追加 4 项原版能力（用户需求）**：地图编辑器（加载/编辑/保存/导入）、反引号调试控制台、任务结果存档、设置等持久化；新增里程碑 **M6** 与 **Phase 7**（约 10–14 周，总工期 59–80 周）。已取证支撑：游戏数据自带 `base/ui/editor/*`（editorhud/editorhelp + 图标/指针/bcgmap/startpos 材质）、`base/system/console/console.sii`；exe `.rdata` 内嵌默认绑定（`grave` → `ui t console:system_02` privileged；编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_30`）、菜单命令（New/Move/Delete/Item/Node Properties/Import）、`Map Binary Data Files (*.mbd)` 对话框、剪贴板 `/home/~clpbrd.mbd`；持久化路径 `/home/config.cfg`、`/home/.history.sii`、`/home/save/`（`~index~`、`save_meta_data*`、`high_score_data*`、`finished_missions`）；MBD 尾部 40 B 编辑器标记（3×f32 + `editorheader` + 4×f32，10/10 地图）。详见 §2.6 与 Phase 7 |
 | 2026-10-20 | **Simulation-first 驾驶系统（用户需求：原版手感糟糕，做成更真实/更有模拟性的驾驶系统）**。新增 `src/vehicle/input/`（`IVehicleInputSource` 键盘+手柄/脚本/方向盘预留、`VehicleCommandState`）、`src/vehicle/systems/`（车门联锁+PMA、雨刮、灯光）、`src/vehicle/ui/`（`VehicleDashboardHud`）；物理层升级：`TireModelPreset` 载荷敏感 μ/松弛长度/滚动阻力、`TorqueConverterComponent` 液力变矩器+油门相关自动换挡、`BrakeSystemPreset` bar 级气压制动+载荷感知分配+驻车弹簧、`VehicleDrivingSystems` 逐轮 ABS/ASR/多挡缓速器、非线性速度敏感转向+FFB 自回正、SII 单位标定（`VehiclePresetBuilder`）。**修复 4 个真实 bug**：阻尼叠加锁极速（~30 km/h）、转向符号反转、防倾杆符号相反、代码巴士悬架几何不自洽。新增无头回归 `VehicleDynamicsTest`（T1–T8，8/8 PASS）与 `VehicleSystemsTest`（31/31 PASS）、`VehicleTelemetry`；文档新增 [driving-simulation.md](driving-simulation.md)，同步 `vehicle-physics.md`/`parity-checklist.md`（M2 勾选 11 项）。**验收目标调整**：M2-10/M2-44 两项原版对等目标按用户要求不再追求。 |
+| 2026-10-20 | **MapDriveTest 地图加载改为按范围流式加载（用户需求）**。`MapDriveTestScene` 不再 `SpawnAllChunksOnReady=true`：默认只加载跟车相机 512 m 内区块、768 m 外卸载（实测出生点 **9/485 chunks、75/7615 origins**，全图模式仍保留 `BUSDRIVER_MAP_LOAD_ALL=1`/`LoadWholeMap`，`BUSDRIVER_BENCH=1` 自动全图）；出生点区块预加载完成后才生成车辆，并用 `road\|terrain` 掩码向下射线把车辆落到真实路面（`MapDriveTest: spawn ground at Y=-5.40`）。新增 `WorldChunkManager` 小 API：`StreamingEnabled`、`IsPositionLoaded`、`HasChunkAt`、`TotalChunkCount`、`SetStreamingCamera`；新增无头自检 `BUSDRIVER_MAP_STREAM_TEST=1`（初始范围 → 传送到地图内 1.28 km 外 → 断言旧区块卸载/新区块加载/数量不累计）实测 **MapStreamTest PASS**（spawn 9 chunks → far 12 chunks，spawn chunk unloaded=True，exit 0）；`BUSDRIVER_MAP_STREAM_LOG=1` 打印每秒统计。截图确认流式模式下画面/仪表正常。 |

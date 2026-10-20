@@ -129,7 +129,12 @@ Road meshes get `StaticBody3D` + `ConcavePolygonShape3D` via `RoadCollisionBuild
 | `UnloadRadius` | 768 | Unload chunks beyond this distance |
 | `OriginsPerFrame` | 8 | Yield interval while spawning a chunk |
 
-Set `SpawnAllChunksOnReady = true` to load the entire map (dev / MapDriveTest).
+Set `SpawnAllChunksOnReady = true` to load the entire map (benchmarks / full-map checks), or call
+`UpdateStreaming(position)` manually before the player camera exists. `MapDriveTest` now streams by
+range by default: it preloads the spawn chunk (so the bus has road collision on its first frame),
+then follows the player camera; `BUSDRIVER_MAP_LOAD_ALL=1` restores the whole-map mode. Long-lived
+origins (movers crossing chunk borders) are registered in every chunk along their route and
+reference-counted.
 
 ## Origin handlers
 
@@ -181,7 +186,7 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 | Scene | Purpose |
 |-------|---------|
 | `scenes/dev/WorldLoadTest.tscn` | Free camera + chunk HUD |
-| `scenes/dev/MapDriveTest.tscn` | Full map + SII bus (`VehicleLoader`) on road collision |
+| `scenes/dev/MapDriveTest.tscn` | Range-streamed bus1 + drivable SII bus (`VehicleLoader`) on road collision (`BUSDRIVER_MAP_LOAD_ALL=1` for the whole map) |
 | `scenes/dev/VehicleLoadTest.tscn` | Flat test pad + SII vehicle |
 | `scenes/dev/FsSmokeTest.tscn` | VFS + MBD load smoke (buildings off by default) |
 | `scenes/MapTest.tscn` | Legacy `MbdSceneBuilder` wrapper |

@@ -112,7 +112,7 @@ scenes/dev/
 ├── WheelPhysicsTest.tscn            # 单节 6×4 测试
 ├── TractorTrailerTest.tscn          # 牵引车 + 半挂
 ├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
-├── MapDriveTest.tscn                # 全图 bus1 + SII 巴士 + 仪表 HUD
+├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
 ├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T8）
 └── VehicleSystemsTest.tscn          # 无头车辆功能回归（31 项）
 ```

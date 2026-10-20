@@ -45,6 +45,8 @@ $env:BUS_DRIVER_DEBUG_CAMERA_TARGET="2400,30,-1600"
 
 ### 2.1 全地图（`MapDriveTest`：bus1 全 485 chunks / 6448 origins / 11,600 shader 材质）
 
+> **2026-10-20 起**：`MapDriveTest` 默认改为**按范围流式加载**（512 m 加载 / 768 m 卸载，跟车相机；默认只保留约 9–12 chunks / 75–130 origins，出生点区块预加载后才生成车辆）。性能基准 `BUSDRIVER_BENCH=1` 会**自动切回全图模式**（等价 `BUSDRIVER_MAP_LOAD_ALL=1`），因此下表的全图数字仍可直接对比；日常驾驶/截图用流式模式，加载更快、节点数低一个量级。
+
 `MapDriveTestScene` 也接入了同一套 `BUSDRIVER_BENCH`，并新增：
 - `BUSDRIVER_LIGHTING=1` + `BUSDRIVER_SUN/SKY`：用数据 sun/sky 预设（夜景才有路灯/光晕/decal 与 hybrid 天空）；
 - **流式等待**：全图 origin 按 8 个/帧加载（`OriginsPerFrame=8`），基准要等 chunk 数稳定（≈989 帧）才开始统计，否则读到的是加载期帧时间；`BUSDRIVER_BENCH_STREAMING=0` 可关闭等待；
