@@ -1,3 +1,5 @@
+using System;
+using System.Threading.Tasks;
 using Godot;
 using BusDriver.Vehicle;
 using BusDriver.World;
@@ -5,11 +7,22 @@ using BusDriver.World;
 namespace BusDriver;
 
 /// <summary>
-/// Dev scene: full bus1 map streaming + drivable vehicle on road collision.
+/// Dev scene: drivable SII bus on the streamed <c>bus1</c> map.
+///
+/// <para><b>按范围流式加载（默认）</b>：只加载车辆/相机周围 <see cref="LoadRadius"/> 内的区块，
+/// 离开 <see cref="UnloadRadius"/> 的区块自动卸载，不再像旧版那样一次性生成整张地图（485 区块 /
+/// 6448 origin）。出生点所在区块会在生成车辆之前预加载完成，避免车辆在无碰撞地面上自由落体。
+/// 全图模式（旧行为）用 <c>BUSDRIVER_MAP_LOAD_ALL=1</c> 或 Inspector 的 <see cref="LoadWholeMap"/>
+/// 打开；性能基准 <c>BUSDRIVER_BENCH=1</c> 会自动使用全图模式。</para>
+///
+/// <para><b>无头自检</b>：<c>BUSDRIVER_MAP_STREAM_TEST=1</c> 时等待初始范围稳定 → 记录 chunk/origin
+/// 数 → 把车辆传送到一个"地图内且足够远"的位置 → 等待流式加载重新稳定 → 断言旧区块已卸载、新区块
+/// 已加载、区块数不累计 → 输出 <c>MapStreamTest PASS/FAIL</c> 并以 0/1 退出。
+/// <c>BUSDRIVER_MAP_STREAM_LOG=1</c> 每秒打印一次加载统计。</para>
 ///
 /// <para><b>P1.7 性能基准</b>：<c>BUSDRIVER_BENCH=1</c> + 可选 <c>BUSDRIVER_LIGHTING=1</c>
 /// （数据驱动 sun/sky 预设，用于白昼/夜景 + 路灯/hybrid 天空的完整地图开销）。
-/// <c>BUSDRIVER_MAP_CAPTURE=&lt;png&gt;</c> 可在第 240 帧截图并退出（非 headless）。</para>
+/// <c>BUSDRIVER_MAP_CAPTURE=&lt;png&gt;</c> 可在第 N 帧截图并退出（非 headless）。</para>
 /// </summary>
 public partial class MapDriveTestScene : Node3D {
     [Export] public string MapPath = "/map/bus1.mbd";
@@ -18,9 +31,41 @@ public partial class MapDriveTestScene : Node3D {
     [Export] public Vector3 CockpitLocalPosition = new(0.7f, 1.5f, 2.0f);
     [Export] public Vector3 CockpitLocalRotationDegrees = Vector3.Zero;
 
-    WorldChunkManager? _manager;
+    [ExportGroup("Range streaming")]
+    /// <summary>Radius (metres) kept loaded around the streaming camera.</summary>
+    [Export] public float LoadRadius = 512f;
 
-    public override void _Ready() {
+    /// <summary>Radius (metres) beyond which loaded chunks are released; clamped to &gt; LoadRadius.</summary>
+    [Export] public float UnloadRadius = 768f;
+
+    /// <summary>Origins spawned per frame while a chunk streams in (smaller = smoother, slower).</summary>
+    [Export] public int OriginsPerFrame = 8;
+
+    /// <summary>Load the whole map instead of streaming (old behaviour; the benchmark forces it).</summary>
+    [Export] public bool LoadWholeMap;
+
+    WorldChunkManager? _manager;
+    VehicleController? _vehicle;
+    VehicleMultiViewCamera? _camera;
+    bool _streaming;
+    int _streamLogFrame;
+
+    public override async void _Ready() {
+        try {
+            await ReadyAsync();
+        } catch (Exception e) {
+            GD.PushError($"MapDriveTest: setup failed: {e}");
+            GetTree().Quit(2);
+        }
+    }
+
+    private async Task ReadyAsync() {
+        bool bench = System.Environment.GetEnvironmentVariable("BUSDRIVER_BENCH") == "1";
+        bool loadWholeMap = LoadWholeMap
+            || bench
+            || System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_LOAD_ALL") == "1";
+        _streaming = !loadWholeMap;
+
         var mapRoot = new Node3D { Name = "MapRoot" };
         AddChild(mapRoot);
 
@@ -38,33 +83,53 @@ public partial class MapDriveTestScene : Node3D {
             Name = "WorldChunkManager",
             MapPath = MapPath,
             MapRootPath = new NodePath("../MapRoot"),
-            SpawnAllChunksOnReady = true,
+            SpawnAllChunksOnReady = loadWholeMap,
+            // The camera-driven streaming pass stays paused until the player camera exists; the
+            // spawn area is preloaded manually below.
+            StreamingEnabled = false,
+            LoadRadius = Mathf.Max(LoadRadius, 64f),
+            UnloadRadius = Mathf.Max(UnloadRadius, Mathf.Max(LoadRadius, 64f) + 1f),
+            OriginsPerFrame = Mathf.Max(OriginsPerFrame, 1),
             SpawnPrefabs = true,
             SpawnModels = true,
             SpawnBuildings = true,
         };
         AddChild(_manager);
 
-        VehicleController vehicle = VehicleLoader.LoadFromSii(
+        if (_streaming) {
+            _manager.UpdateStreaming(SpawnPosition);
+        }
+        await WaitForSpawnAreaAsync();
+
+        // Place the bus on the actual road/terrain surface instead of an arbitrary Y: the spawn
+        // chunk is loaded now, so a downward raycast against the vehicle ground mask is reliable.
+        float spawnGroundY = ResolveSpawnGroundY();
+        _vehicle = VehicleLoader.LoadFromSii(
             SiiPath,
             this,
-            groundY: SpawnPosition.Y,
+            groundY: spawnGroundY,
             readPlayerInput: true);
-        vehicle.Position = new Vector3(SpawnPosition.X, vehicle.Position.Y, SpawnPosition.Z);
+        _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
 
-        var cam = new VehicleMultiViewCamera {
+        _camera = new VehicleMultiViewCamera {
             Name = "MultiViewCamera",
-            Target = vehicle,
-            Profile = vehicle.CameraProfile,
+            Target = _vehicle,
+            Profile = _vehicle.CameraProfile,
             CockpitLocalPosition = CockpitLocalPosition,
             CockpitLocalRotationDegrees = CockpitLocalRotationDegrees,
             Current = true,
         };
-        AddChild(cam);
+        AddChild(_camera);
+
+        if (_streaming) {
+            // From now on stream around the real player camera (it follows the bus while driving).
+            _manager.SetStreamingCamera(_camera);
+            _manager.StreamingEnabled = true;
+        }
 
         var dash = new VehicleDashboardHud {
             Name = "Dashboard",
-            Target = vehicle,
+            Target = _vehicle,
         };
         AddChild(dash);
 
@@ -72,26 +137,245 @@ public partial class MapDriveTestScene : Node3D {
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD") == "1") {
             var hud = new VehicleDebugHud {
                 Name = "Hud",
-                Target = vehicle,
-                Camera = cam,
+                Target = _vehicle,
+                Camera = _camera,
             };
             AddChild(hud);
         }
+
+        GD.Print($"MapDriveTest: streaming={_streaming} loadRadius={_manager.LoadRadius} " +
+                 $"unloadRadius={_manager.UnloadRadius} chunks={_manager.LoadedChunkCount}/{_manager.TotalChunkCount} " +
+                 $"origins={_manager.LoadedOriginCount}/{_manager.TotalOriginCount}");
 
         InitBenchmark();
         string? capturePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_CAPTURE");
         if (!string.IsNullOrWhiteSpace(capturePath)) {
             _ = CaptureDebugFrame(capturePath);
         }
+
+        if (_streaming && System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_STREAM_TEST") == "1") {
+            _ = RunStreamTestAsync();
+        }
+    }
+
+    /// <summary>
+    /// Waits until the chunk under <see cref="SpawnPosition"/> (and therefore the road/terrain
+    /// collision below it) has finished loading. In streaming mode this also starts the load of the
+    /// surrounding chunks; in whole-map mode it waits for the asynchronous full-map loader to reach
+    /// the spawn chunk.
+    /// </summary>
+    private async Task WaitForSpawnAreaAsync() {
+        if (_manager == null) {
+            return;
+        }
+
+        int timeoutFrames = ParseEnvInt("BUSDRIVER_MAP_PRELOAD_TIMEOUT", 1800);
+        int frame = 0;
+        while (frame < timeoutFrames && !_manager.IsPositionLoaded(SpawnPosition)) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frame++;
+        }
+
+        if (!_manager.IsPositionLoaded(SpawnPosition)) {
+            GD.PushError($"MapDriveTest: spawn chunk at {SpawnPosition} still not loaded after {timeoutFrames} frames; " +
+                         "the vehicle may fall. Raise BUSDRIVER_MAP_PRELOAD_TIMEOUT or use BUSDRIVER_MAP_LOAD_ALL=1.");
+        } else {
+            GD.Print($"MapDriveTest: spawn chunk loaded in {frame} frames " +
+                     $"(chunks={_manager.LoadedChunkCount} origins={_manager.LoadedOriginCount})");
+        }
+
+        // A couple more frames so the origin queue has started filling the immediate surroundings
+        // and the physics server has inserted the new collision bodies.
+        for (int i = 0; i < 2; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    /// <summary>
+    /// Finds the drivable surface height at <see cref="SpawnPosition"/> with a downward raycast
+    /// (road | terrain layers only, so building roofs cannot win). Falls back to the configured
+    /// spawn Y when nothing is hit.
+    /// </summary>
+    private float ResolveSpawnGroundY() {
+        var space = GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            return SpawnPosition.Y;
+        }
+
+        const float probeHeight = 500f;
+        var query = PhysicsRayQueryParameters3D.Create(
+            SpawnPosition + new Vector3(0f, probeHeight, 0f),
+            SpawnPosition + new Vector3(0f, -probeHeight, 0f),
+            WorldPhysicsLayers.VehicleGroundMask);
+        query.CollideWithAreas = false;
+
+        Godot.Collections.Dictionary hit = space.IntersectRay(query);
+        if (hit.Count > 0 && hit.TryGetValue("position", out Variant hitPosition)) {
+            float groundY = hitPosition.AsVector3().Y;
+            GD.Print($"MapDriveTest: spawn ground at Y={groundY:F2} (configured SpawnPosition.Y={SpawnPosition.Y:F2})");
+            return groundY;
+        }
+
+        GD.PushWarning($"MapDriveTest: no road/terrain under spawn {SpawnPosition}; using configured Y={SpawnPosition.Y:F2}");
+        return SpawnPosition.Y;
     }
 
     public override void _Process(double delta) {
         UpdateBenchmark(delta);
+        UpdateStreamLog();
+    }
+
+    private void UpdateStreamLog() {
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_STREAM_LOG") != "1") {
+            return;
+        }
+
+        _streamLogFrame++;
+        if (_streamLogFrame % 60 != 0 || _manager == null) {
+            return;
+        }
+
+        Vector3 cameraPos = _camera != null && IsInstanceValid(_camera) ? _camera.GlobalPosition : Vector3.Zero;
+        Vector3 vehiclePos = _vehicle != null && IsInstanceValid(_vehicle) ? _vehicle.GlobalPosition : Vector3.Zero;
+        GD.Print($"MAP_STREAM chunks={_manager.LoadedChunkCount}/{_manager.TotalChunkCount} " +
+                 $"origins={_manager.LoadedOriginCount}/{_manager.TotalOriginCount} " +
+                 $"vehicle=({vehiclePos.X:F0},{vehiclePos.Y:F1},{vehiclePos.Z:F0}) " +
+                 $"camera=({cameraPos.X:F0},{cameraPos.Y:F1},{cameraPos.Z:F0})");
+    }
+
+    /// <summary>
+    /// Headless range-streaming self-test: verifies the loader keeps only a bounded set of chunks,
+    /// unloads the old area after a long teleport and loads the new area.
+    /// </summary>
+    private async Task RunStreamTestAsync() {
+        if (_manager == null || _vehicle == null) {
+            return;
+        }
+
+        bool pass = true;
+        await AwaitChunksStableAsync(180, 600);
+
+        int spawnChunks = _manager.LoadedChunkCount;
+        int spawnOrigins = _manager.LoadedOriginCount;
+        int totalChunks = _manager.TotalChunkCount;
+        int totalOrigins = _manager.TotalOriginCount;
+        GD.Print($"MAP_STREAM_TEST spawn: chunks={spawnChunks}/{totalChunks} origins={spawnOrigins}/{totalOrigins} " +
+                 $"loadRadius={_manager.LoadRadius} unloadRadius={_manager.UnloadRadius}");
+        pass &= spawnChunks > 0 && spawnChunks < totalChunks;
+        pass &= spawnOrigins > 0 && spawnOrigins < totalOrigins;
+
+        if (!TryFindFarMapPosition(SpawnPosition, _manager.UnloadRadius + 512f, out Vector3 far)) {
+            GD.PrintErr("MAP_STREAM_TEST: no map chunk found far enough from the spawn to test unloading");
+            await FinishStreamTestAsync(false);
+            return;
+        }
+
+        GD.Print($"MAP_STREAM_TEST teleport: {SpawnPosition} -> {far}");
+        _vehicle.GlobalPosition = new Vector3(far.X, _vehicle.GlobalPosition.Y + 5f, far.Z);
+        _vehicle.LinearVelocity = Vector3.Zero;
+        _vehicle.AngularVelocity = Vector3.Zero;
+
+        await AwaitChunksStableAsync(360, 1200);
+
+        int farChunks = _manager.LoadedChunkCount;
+        int farOrigins = _manager.LoadedOriginCount;
+        GD.Print($"MAP_STREAM_TEST far: chunks={farChunks}/{totalChunks} origins={farOrigins}/{totalOrigins}");
+
+        bool spawnAreaUnloaded = !_manager.IsPositionLoaded(SpawnPosition);
+        GD.Print($"MAP_STREAM_TEST spawn chunk unloaded={spawnAreaUnloaded}");
+
+        pass &= farChunks > 0 && farChunks < totalChunks;
+        pass &= farOrigins > 0;
+        // The same load radius must not accumulate the old chunks: allow a small settling margin.
+        pass &= farChunks <= spawnChunks + 4;
+        pass &= spawnAreaUnloaded;
+
+        await FinishStreamTestAsync(pass);
+    }
+
+    private async Task FinishStreamTestAsync(bool pass) {
+        GD.Print(pass ? "MapStreamTest PASS" : "MapStreamTest FAIL");
+        // Avoid the Godot C# Godot.Collections.Array finalizer crash at shutdown.
+        System.GC.Collect();
+        System.GC.WaitForPendingFinalizers();
+        GetTree().Quit(pass ? 0 : 1);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
+    /// <summary>Waits until both the loaded chunk count and the loaded origin count stop changing.</summary>
+    private async Task AwaitChunksStableAsync(int stableFrames, int timeoutFrames) {
+        if (_manager == null) {
+            return;
+        }
+
+        int lastChunks = -1;
+        int lastOrigins = -1;
+        int stable = 0;
+        for (int frame = 0; frame < timeoutFrames; frame++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            int chunks = _manager.LoadedChunkCount;
+            int origins = _manager.LoadedOriginCount;
+            if (chunks == lastChunks && origins == lastOrigins) {
+                stable++;
+                if (stable >= stableFrames) {
+                    return;
+                }
+            } else {
+                stable = 0;
+                lastChunks = chunks;
+                lastOrigins = origins;
+            }
+        }
+
+        GD.PushWarning($"MapDriveTest: chunk streaming did not stabilise within {timeoutFrames} frames");
+    }
+
+    /// <summary>Finds a map chunk centre that is at least <paramref name="minDistance"/> from
+    /// <paramref name="origin"/> (rings outwards, X/Z axis aligned first).</summary>
+    private bool TryFindFarMapPosition(Vector3 origin, float minDistance, out Vector3 position) {
+        // Generous ring search: bus1 spans several km in X and Z, but it is not rectangular.
+        int chunk = _manager?.ChunkSize ?? 256;
+        for (int ring = 1; ring <= 24; ring++) {
+            float distance = ring * chunk;
+            foreach (Vector3 dir in new[] {
+                         Vector3.Right, Vector3.Left, Vector3.Back, Vector3.Forward,
+                     }) {
+                if (distance < minDistance) {
+                    continue;
+                }
+                Vector3 candidate = origin + dir * distance;
+                if (_manager != null && _manager.HasChunkAt(candidate)) {
+                    position = candidate;
+                    return true;
+                }
+            }
+
+            // Diagonal rings (city blocks are not axis-aligned).
+            for (int i = 0; i < 4; i++) {
+                float diagonal = distance * 0.7071f;
+                Vector3 dir = i switch {
+                    0 => new Vector3(1f, 0f, 1f),
+                    1 => new Vector3(-1f, 0f, 1f),
+                    2 => new Vector3(1f, 0f, -1f),
+                    _ => new Vector3(-1f, 0f, -1f),
+                };
+                Vector3 candidate = origin + dir * diagonal;
+                if (distance >= minDistance && _manager != null && _manager.HasChunkAt(candidate)) {
+                    position = candidate;
+                    return true;
+                }
+            }
+        }
+
+        position = origin;
+        return false;
     }
 
     // ------------------------------------------------------------------------------------------
     // Optional frame-time benchmark (matches WorldLoadTestScene: BUSDRIVER_BENCH=1,
     // BUSDRIVER_BENCH_WARMUP=240, BUSDRIVER_BENCH_FRAMES=180, BUSDRIVER_BENCH_QUIT=0).
+    // The benchmark forces the whole map (see ReadyAsync) so numbers stay comparable with the
+    // pre-streaming baseline.
     // ------------------------------------------------------------------------------------------
     bool _benchEnabled;
     bool _benchQuit;
@@ -146,8 +430,8 @@ public partial class MapDriveTestScene : Node3D {
         _benchFrame++;
 
         if (!_benchStarted) {
-            // SpawnAllChunksOnReady loads the map through the normal per-frame origin queue
-            // (OriginsPerFrame = 8), so "streaming finished" == loaded-chunk count stopped growing.
+            // Full-map mode loads origins through the per-frame queue (OriginsPerFrame), so
+            // "streaming finished" == loaded-chunk count stopped growing.
             int chunks = _manager?.LoadedChunkCount ?? 0;
             if (_benchWaitStreaming && _manager != null) {
                 if (chunks == _benchLastChunkCount) {
@@ -156,7 +440,8 @@ public partial class MapDriveTestScene : Node3D {
                     _benchChunkStableFrames = 0;
                     _benchLastChunkCount = chunks;
                 }
-                // 485 chunks in bus1; 120 stable frames (≈2 s) is enough for origin queue drain.
+                // 485 chunks in bus1 (full-map benchmark mode); 120 stable frames (≈2 s) is enough
+                // for the origin queue to drain.
                 if (_benchChunkStableFrames >= 120 && chunks >= 400) {
                     _benchStreamingSettleFrames++;
                     if (_benchStreamingSettleFrames >= 60) {
@@ -220,8 +505,8 @@ public partial class MapDriveTestScene : Node3D {
     }
 
     async System.Threading.Tasks.Task CaptureDebugFrame(string capturePath) {
-        // The full map streams origins at 8/frame (~800 frames for 6.4k origins); wait long
-        // enough that the screenshot shows the loaded map instead of the first chunk only.
+        // Streaming loads only the area around the camera; wait long enough for that to settle and
+        // for the dashboard/HUD to appear (full-map mode still needs its origin queue to drain).
         int captureFrames = ParseEnvInt("BUSDRIVER_MAP_CAPTURE_FRAMES", 1200);
         for (int i = 0; i < captureFrames; i++) {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

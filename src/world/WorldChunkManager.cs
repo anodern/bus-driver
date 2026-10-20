@@ -25,6 +25,13 @@ public partial class WorldChunkManager : Node {
     [Export] public bool SpawnAllChunksOnReady;
     [Export] public bool PreloadMetadataOnReady = true;
 
+    /// <summary>
+    /// When false the per-frame camera-driven streaming pass is paused; a scene can still preload a
+    /// specific area with <see cref="UpdateStreaming"/> (used to load the player's spawn chunk before
+    /// spawning the vehicle). Defaults to true.
+    /// </summary>
+    public bool StreamingEnabled { get; set; } = true;
+
     MbdFile? _mbd;
     WorldChunkIndex _index = new();
     readonly Dictionary<(int cx, int cz), WorldChunk> _chunks = new();
@@ -43,6 +50,8 @@ public partial class WorldChunkManager : Node {
     public int LoadedChunkCount { get; private set; }
     public int LoadedOriginCount { get; private set; }
     public int TotalOriginCount => _mbd != null ? (int)_mbd.originCount : 0;
+    /// <summary>Number of chunks described by the map metadata (loaded or not).</summary>
+    public int TotalChunkCount => _chunks.Count;
 
     public override void _Ready() {
         if (PreloadMetadataOnReady && _mbd == null) {
@@ -66,7 +75,35 @@ public partial class WorldChunkManager : Node {
         UpdateStreaming(GetCameraPosition());
     }
 
+    /// <summary>
+    /// Points the streaming pass at another camera (typical use: the scene creates the player camera
+    /// after the manager, because the spawn chunk must be loaded before the vehicle is spawned).
+    /// </summary>
+    public void SetStreamingCamera(Camera3D camera) {
+        _camera = camera;
+    }
+
+    /// <summary>True when the chunk that contains <paramref name="worldPosition"/> is fully loaded.</summary>
+    public bool IsPositionLoaded(Vector3 worldPosition) {
+        if (_mbd == null) {
+            return false;
+        }
+        var coord = _index.WorldToChunk(worldPosition);
+        return _chunks.TryGetValue(coord, out var chunk) && chunk.IsLoaded;
+    }
+
+    /// <summary>True when the map metadata has a chunk for this world position (loaded or not).</summary>
+    public bool HasChunkAt(Vector3 worldPosition) {
+        if (_mbd == null) {
+            return false;
+        }
+        return _chunks.ContainsKey(_index.WorldToChunk(worldPosition));
+    }
+
     public override void _Process(double delta) {
+        if (!StreamingEnabled) {
+            return;
+        }
         if (_mbd == null || SpawnAllChunksOnReady) {
             return;
         }
