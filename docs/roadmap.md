@@ -33,10 +33,11 @@
 | **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **未开始（0 行玩法代码、验收 0/21）**：`src/game/`、`src/ui/`、`src/core/game/` 均不存在；任务/评分/时刻表 recon 已够开第一条线（见 §5 Phase 3） |
 | **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | 未开始（验收 0/24，依赖 M3） |
 | **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | 未开始（验收 0/16）；其中材质/天空/夜灯增强已提前落地 |
+| **M6** | 原版工具与持久化 | 反引号调试控制台可用；地图可加载/编辑/保存/导入（MBD 往返保真、原版可再打开）；任务结果/高分/进度存档跨重启保留；设置与按键绑定持久化 | **未开始（验收 0/16，见 Phase 7）**；原版资产与关键行为已取证：`base/ui/editor/*`、`base/system/console/console.sii`、exe `.rdata` 编辑器/控制台字符串与默认绑定、`/home/config.cfg`、`/home/save/` |
 
 ### 1.3 非目标（现阶段）
 
-- 地图/车辆编辑器
+- 车辆编辑器（**地图编辑器已于 2026-10-20 移出非目标，排入 Phase 7.3**）
 - 联网多人
 - OMSI 移植内容
 - 像素级复刻原版 UI 贴图（用现代化布局替代）
@@ -58,7 +59,7 @@
 > - **M2 物理层就绪、功能层未开始、验收 0/26**：自定义物理 + `VehicleLoader` + `MapDriveTest` 可驾驶、8 模式相机、车灯、门/雨刷 PMA 绑定；缺 `IVehicleInputSource`、门状态机、仪表盘、后视镜。
 > - **M3 未开始（0 行玩法代码）、验收 0/21**：`src/game/`、`src/ui/`、`src/core/game/` 不存在，无 `MissionController`；任务字段、时刻表、准点评分、评分事件号等 recon 结论已足够支撑 bus_lane MVP。
 > - **最近提交（2026-10-20 21:35）**：路口标线贴花发黑修复（未绘制顶点色改白）、材质高光/环境反射按基础贴图 alpha 遮罩、mesh dump 探针转正（`e944e82` / `5e7ce24` / `fcfd5a2`）。
-> - **验收口径**：`parity-checklist.md` 的 ☐ 表示"尚未对照原版正式验收"，与"是否已实现"分开记录；当前 119 项中仅 M1-16 ☑。
+> - **验收口径**：`parity-checklist.md` 的 ☐ 表示"尚未对照原版正式验收"，与"是否已实现"分开记录；当前 135 项中仅 M1-16 ☑（新增 M6 16 项见 §2.6）。
 >
 > 详见各专题文档与 §2.5「最近工作与验证入口」。
 
@@ -117,6 +118,10 @@
 - 车门状态机 / 仪表盘 / 后视镜（灯光已实现近似；车门/雨刷仅数据与 PMA 绑定）
 - `src/ui/` 界面层（不存在；`OptionsMenu` 等仅有 SII 数据类）
 - GPL LICENSE、发布打包（`THIRD_PARTY.md` 已有）
+- **原版地图编辑器**（2026-10-20 追加，Phase 7.3；原版 UI/资源/快捷键/文件格式已取证，见 §2.6）
+- **反引号调试控制台**（Phase 7.0；原版 `grave` → `ui t console:system_02`，见 §2.6）
+- **任务结果/高分/进度存档**（Phase 7.1；`save_meta_data` / `high_score_data` / `finished_missions`，见 §2.6）
+- **设置与按键绑定持久化**（Phase 7.2；`/home/config.cfg` 与 `bind_*`，见 §2.6）
 
 ### 2.4 可移植资产（Unity 旧工程）
 
@@ -131,7 +136,18 @@
 
 - **路口 4174 发黑已修复**：`WorldLoadTest` 在 `bus1` origin 4174（prefab #3 / look 3）曾出现交叉口整块近黑；mesh dump 定位到 `prefab_4174_3` 的 `line_white_cross` decal 面 16 个顶点色全黑（其它面为 0.498 中灰），`pbr_decal_over` 乘 `2×COLOR` 后整块变黑。`e944e82 fix(loaders)` 把路面标线 decal 的**未绘制顶点色改白**；同批 `5e7ce24`（材质高光/环境反射按基础贴图 alpha 遮罩）、`fcfd5a2`（`BUSDRIVER_DEBUG_MESH_AT` mesh dump 探针转正）。
 - **健康基线（新 HEAD 实测）**：`dotnet build "Bus Driver.csproj"` 0 error / 382 warning；`dotnet run --project tools/BusDriver.Smoke` headless 10/10 PASS（exit 0）；15 个 `scenes/dev/*.tscn`，其中可无头回归的是 `SignPhysicsTest` / `SignIdleAudit` / `VegetationAudit`，其余需真实渲染（截图 / 编辑器）。
-- **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）。
+- **待办（本轮评估）**：① 同步 `world-pipeline.md` 等仍过时的状态描述（AnimatedModel/Mover/12→13 handler/`world_pbr`）；② M1 清障：路口接缝碰撞专项、固定机位原版对照证据包、`sun_idx/sky_idx` 接线；③ 之后转 Phase 3 垂直切片（`airport1`，先做无头数据管线）；④ 新追加的 Phase 7 建议先落 7.0 调试控制台（见 §2.6 / Phase 7）。
+
+### 2.6 新增需求：原版工具与持久化（2026-10-20 追加）
+
+> 用户要求补齐 4 项原版外围能力，排期见 §5 Phase 7，验收项见 `parity-checklist.md` M6。
+
+| # | 需求 | 原版证据（本轮取证） | 现状 | 计划 |
+|---|------|----------------------|------|------|
+| 1 | **地图编辑器**：地图加载 / 编辑 / 保存 / 导入 | 游戏数据自带编辑器 UI 与图标：`base/ui/editor/editorhud.sii`、`editorhelp.sii`、`base/material/editor/*`（指针/节点图标/bcgmap/startpos）；exe `.rdata` 内嵌默认绑定（编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_30`）与菜单命令（`New Item`/`Move Item`/`Delete`/`Item Properties`/`Node Properties`/`Import`）；`Map Binary Data Files (*.mbd)` 文件对话框；剪贴板 `/home/~clpbrd.mbd`；10/10 地图尾部 40 B 编辑器标记（3×f32 + `editorheader` + 4×f32） | 未实现 | **Phase 7.3**（6–10 周） |
+| 2 | **调试控制台**（反引号） | 默认绑定 `def grave { command:"ui t console:system_02" privileged:1 }`；UI `base/system/console/console.sii`（logview/historyline/version）；历史 `/home/.history.sii`；命令系统含 `map`/`exec`/`bind_cmd`/`bind_imp`/`ui`/`mm_dump` 与 cvar 族（`g_*`/`r_*`/`s_*`/`i_*`/`m_*`） | 未实现 | **Phase 7.0**（3–5 天，建议随 Phase 2 收尾） |
+| 3 | **任务结果存档** | `/home/save/` + `/home/save/~index~`；SII unit `save_meta_data(_table)`（`file_name`/`save_name`）、`high_score_data(_table)`、`finished_missions`；`%s/!desc.sii`；repo 已解析 `HighScoreData(Table)`，缺 `SaveMetaData` | 未实现 | **Phase 7.1**（1–2 周，随 Phase 3/4） |
+| 4 | **设置等持久化** | `/home/config.cfg`、`/autoexec.cfg`、`/home/.history.sii`；cvar 清单（图形 `r_mode/r_fullscreen/r_msaa/r_vsync/r_texture_detail/r_anisotropy_factor/r_gamma`、音频 `s_*_volume/s_*_enabled`、输入 `i_joystick*/i_deadzone/i_force_gain/g_joy_*`、玩法 `g_lang/g_quality/g_reflection/g_clock_24/g_show_map/g_flyspeed`）；`[inp] Cannot save/read game bindings` | 未实现 | **Phase 7.2**（3–5 天，随 Phase 4 Options UI） |
 
 ---
 
@@ -176,10 +192,12 @@ src/
 ├── roads/
 ├── vehicle/
 ├── world/               # BuildingSpawner, PrefabBuilder, BusStopZone
+├── editor/              # 地图编辑器（Phase 7.3：MBD 读写/选择/属性/导入导出）
+├── tools/               # 调试控制台（Phase 7.0：命令注册、cvar、历史）
 ├── ui/                  # MainMenu, GameHud, MissionSelect
 │   ├── audio/           # SoundGroupPlayer, EngineAudio
 │   ├── input/           # InputDeviceProfile, WheelInput
-│   └── game/            # MissionController 节点侧
+│   └── game/            # MissionController 节点侧、存档/设置（Phase 7.1/7.2）
 ├── tests/
 docs/
 ├── roadmap.md           # 本文档
@@ -434,6 +452,58 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 ---
 
+### Phase 7：原版工具与持久化（约 10–14 周）— **未开始（2026-10-20 追加）**
+
+**目标**：M6——补齐原版工具链与数据持久化：反引号调试控制台、地图编辑器、任务结果存档、设置持久化。
+
+> **排期建议**：7.0 控制台是编辑器与后续调试的基础设施，建议随 Phase 2 收尾就做；7.1/7.2 分别与 Phase 3（评分/结算）和 Phase 4（Options UI）合并；7.3 编辑器在 M3 垂直切片跑通后启动（可早于 Phase 5/6，或与 Phase 5 并行）。
+
+#### 7.0 调试控制台（反引号键，3–5 天）
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 7.0.1 | 控制台 UI + 开关 | 反引号（原版 `grave`）切换；移植 `console.sii` 的 logview/historyline/version 布局；`g_console`/`g_minicon` 语义 |
+| 7.0.2 | 命令与 cvar 系统 | 命令注册/别名/`exec`/`map`/`ui t`；cvar 读写（`r_*`/`g_*`/`s_*`/`i_*`/`m_*`）；未知命令提示 `[cmd] '%s' - unknown command` |
+| 7.0.3 | 历史与补全 | `/home/.history.sii` 持久化；Tab 补全（原版行为待取证，可先做自有） |
+| 7.0.4 | 开发扩展命令 | 传送/生成/切太阳天空（对齐已有 `BUSDRIVER_*` 调试开关）/任务跳转/性能统计；`privileged` 命令分级 |
+| 7.0.5 | 测试 | 无头命令解析测试；按键开关与历史持久化回归 |
+
+#### 7.1 任务结果存档（约 1–2 周，随 Phase 3/4）
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 7.1.1 | 存档格式 recon | `/home/save/` 目录结构、`~index~`、`!desc.sii`、unit 字段（`save_meta_data`/`high_score_data`/`finished_missions`）与写回规则 |
+| 7.1.2 | 存档服务 | 引擎无关 `SaveGame`（槽位/元数据/任务结果/高分/已完成任务/解锁）；文本 SII 读写（补齐 `SaveMetaData(Table)` 数据类） |
+| 7.1.3 | 任务结果落盘 | 任务结束写入分数/评级/时间/乘客/违规记录；高分榜与 tier/rank 解锁联动 |
+| 7.1.4 | UI 接驳 | MissionSelection 已完成标记、结算页写分、高分榜读取 |
+| 7.1.5 | 验收 | 与原版存档字段语义对照；连续 3 任务 + 重启后状态保留 |
+
+#### 7.2 设置与绑定持久化（3–5 天，随 Phase 4 Options UI）
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 7.2.1 | 配置 recon | `/home/config.cfg` 语法与 cvar 默认值；`/autoexec.cfg` 的用途与加载顺序 |
+| 7.2.2 | ConfigService | 启动读取 → 应用 → 退出/修改时写回；缺省值、未知键保留、损坏回退 |
+| 7.2.3 | 按键绑定 | game/user bindings 读写（`bind_cmd`/`bind_imp`/`unbind_*` 语义）；键盘/手柄 profile |
+| 7.2.4 | Options UI 接驳 | 图形 profile（Modern/Classic）/显示/音频/操控/语言页与 cvar 双向绑定 |
+| 7.2.5 | 验收 | 重启后配置与绑定保持；删除/损坏配置文件可回退默认；与原版 config.cfg 字段对齐 |
+
+#### 7.3 原版地图编辑器（约 6–10 周，最大块）
+
+| # | 任务 | 说明 |
+|---|------|------|
+| 7.3.1 | 编辑器 recon（P0） | 入口/启动方式、完整快捷键表、菜单命令、保存写侧字段顺序、`Services point` 私有类型；证据面：exe `.rdata` 内嵌配置、`base/ui/editor/*`、`.mbd` 尾块与口令 |
+| 7.3.2 | MBD 读写保真（P0） | 扩展 `MbdFile`：读取并原样保留/写回**尾部 40 B 编辑器块**（`editorheader` + floats）；`SaveToFile` 后逐字节往返测试（bus1 全量 + 10 张地图）；未知/编辑器私有类型透传策略 |
+| 7.3.3 | 编辑数据模型（core） | item/节点 CRUD、属性编辑（`Item/Node Properties`）、移动/吸附/复制粘贴（`~clpbrd.mbd`）、Undo/Redo（可后置）；引擎无关，可无头测试 |
+| 7.3.4 | 编辑器 UI（Godot） | 自由相机/选择/框选/节点连接；移植 `editorhud.sii` + `editorhelp.sii` 布局与图标；文件对话框（打开/保存 `*.mbd`/导入） |
+| 7.3.5 | 保存 / 导入 | 保存回 `base/map/*.mbd`（或用户目录）；导入外部/旧地图（`Import` 语义待取证）；Prefab 兼容检查（原版 `The new prefab is not compatible…`） |
+| 7.3.6 | 验证 | ① 打开全部 10 张地图不崩；② 编辑后保存 → 正常加载；③ 原版游戏可再次打开保存结果（尾块/口令正确）；④ 无头往返与 UI 冒烟 |
+| 7.3.7 | 与玩法联动 | 任务/路线数据（MBD `node_index`、BusStop、Mover）可在编辑器中查看；保存后 `--mbd-tests`/`MapDriveTest` 回归 |
+
+**验收**：M6 全项（见 `parity-checklist.md`）；编辑器保存的地图可被移植版正常加载、可被原版再次打开编辑。
+
+---
+
 ## 6. 总体时间线（参考）
 
 以 10h/周估算，含 Agent 协作开销：
@@ -447,11 +517,12 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 | 4 UI 音频 | 8–10 | 3 个月 |
 | 5 scs/模组/平台 | 6–8 | 2 个月 |
 | 6 增强/发布 | 4–6 | 1.5 个月 |
-| **合计** | **49–66 周** | **约 12–16 个月** |
+| 7 工具/持久化 | 10–14 | 2.5–3.5 个月 |
+| **合计** | **59–80 周** | **约 14.5–20 个月** |
 
-建议并行策略：Phase 1 后期可启动 Phase 2 车辆调校；Phase 3 垂直切片优先于 Phase 4 全 UI。
+建议并行策略：Phase 1 后期可启动 Phase 2 车辆调校；Phase 3 垂直切片优先于 Phase 4 全 UI；Phase 7 的 7.0 控制台随 Phase 2 收尾、7.1/7.2 并入 Phase 3/4、7.3 编辑器在 M3 后启动。
 
-> **实际进度（2026-10-20）**：Phase 0 完成；Phase 1 代码约 80%（正式验收 1/25）；Phase 2 物理层完成、功能层未开始；Phase 3 未开始（0 行玩法代码）。
+> **实际进度（2026-10-20）**：Phase 0 完成；Phase 1 代码约 80%（正式验收 1/25）；Phase 2 物理层完成、功能层未开始；Phase 3 未开始（0 行玩法代码）；Phase 7 于 2026-10-20 追加（未开始）。
 
 ---
 
@@ -464,11 +535,15 @@ P0（阻塞一切）
 
 P1（可驾驶可玩）
   Phase 2 车辆/镜头/输入
+  Phase 7.0 调试控制台（开发基础设施，随 Phase 2 收尾）
   Phase 3 任务垂直切片（1 公交 + 1 监狱）
 
 P2（完整游戏）
   Phase 3 全任务
   Phase 4 UI/音频
+  Phase 7.1 任务结果存档（并入 Phase 3/4）
+  Phase 7.2 设置/绑定持久化（并入 Phase 4）
+  Phase 7.3 原版地图编辑器（M3 后启动，可先做只读浏览）
 
 P3（发布形态）
   Phase 5 scs/模组/多平台
@@ -491,6 +566,9 @@ P3（发布形态）
 | 文档与代码漂移（本轮核对 16 处） | 误导排期与后续会话 | 本轮已同步 `roadmap.md` / `parity-checklist.md`；`world-pipeline.md` 等其余文档待补 |
 | 382 条 nullable warning 无门禁 | 真回归被警告淹没 | 对 `units` / `third_party` 加 NoWarn 或分批补 `?`；后续加 CI 门禁 |
 | 行驶中 chunk 流 hitch 未测 | M2 驾驶体验 | 在 `MapDriveTest` 行驶路径上补帧时采样 |
+| 原版编辑器写侧行为未取证（入口/命令表/保存字段序/`Services point`） | Phase 7.3 可能延期或保存不兼容 | 先做 MBD 读写保真与只读浏览器，编辑功能按取证逐项开放；保存必须过"原版可再打开"门禁 |
+| 存档/配置路径与格式未取证（`/home` 映射、`config.cfg` 语法、save 目录结构） | Phase 7.1/7.2 返工 | 先按字段语义实现自有格式并留迁移层，再对齐原版文件；用原版存档/配置做黄金样本 |
+| 编辑器保存破坏原版兼容性（缺 40 B 尾块/口令、字段顺序） | 地图无法被原版打开 | `MbdFile` 保留尾块 + 10 张地图逐字节往返测试；保存后双端加载验证 |
 
 ---
 
@@ -540,3 +618,4 @@ P3（发布形态）
 | 2026-10-20 | **里程碑/现状同步**：新增 §1.2 当前状态列与 §2 状态快照、§2.5「最近工作与验证入口」。核对 119 项 parity：M0 0/7、M1 1/25（仅 M1-16）、M2 0/26、M3 0/21、M4 0/24、M5 0/16。修正本文档与代码的漂移：Origin handler 12→**13**（含 MissionPoint）、AnimatedModel「静态回退」→**真 LBS 蒙皮 + `.pma` 轨道已实现并目视验证**、Mover「Path3D 占位」→**运动/动画/多区块归属已实现**、Modern 材质 `world_pbr.gdshader`→`shaders/materials/*`（16 族）、PDD 网格为**默认关闭的简化实现**、`THIRD_PARTY.md` 已存在 |
 | 2026-10-20 | **缺口量化**：路口接缝碰撞/高度无断言（M2 前需补）；`Mission.sun_idx/sky_idx` 无消费者；Classic 仅环境变量切换；植被已勾选但原版逐点对照未做；行驶中 chunk 流 hitch 未测；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） |
 | 2026-10-20 | **路口 4174 发黑修复**：`e944e82 fix(loaders): whiten the unpainted vertex colour on road-marking decals` 把路面标线 decal 的未绘制顶点色改白（此前 `prefab_4174_3` 的 `line_white_cross` 面 16 个顶点色全黑，`pbr_decal_over` 乘 `2×COLOR` 后整块发黑）；同批 `5e7ce24 feat(materials): mask specular and environment reflection by the base texture alpha`、`fcfd5a2 feat(dev): dump meshes near a point to debug dark decals`（`BUSDRIVER_DEBUG_MESH_AT` 探针转正） |
+| 2026-10-20 | **开发计划追加 4 项原版能力（用户需求）**：地图编辑器（加载/编辑/保存/导入）、反引号调试控制台、任务结果存档、设置等持久化；新增里程碑 **M6** 与 **Phase 7**（约 10–14 周，总工期 59–80 周）。已取证支撑：游戏数据自带 `base/ui/editor/*`（editorhud/editorhelp + 图标/指针/bcgmap/startpos 材质）、`base/system/console/console.sii`；exe `.rdata` 内嵌默认绑定（`grave` → `ui t console:system_02` privileged；编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_30`）、菜单命令（New/Move/Delete/Item/Node Properties/Import）、`Map Binary Data Files (*.mbd)` 对话框、剪贴板 `/home/~clpbrd.mbd`；持久化路径 `/home/config.cfg`、`/home/.history.sii`、`/home/save/`（`~index~`、`save_meta_data*`、`high_score_data*`、`finished_missions`）；MBD 尾部 40 B 编辑器标记（3×f32 + `editorheader` + 4×f32，10/10 地图）。详见 §2.6 与 Phase 7 |
