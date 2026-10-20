@@ -139,6 +139,23 @@ shaders/materials/pbr_surface_env_alphablend.gdshader  # P1f：透明受光 env�
 - 验证：构建 0 错误、Smoke PASS；MaterialProbe 30 items / 0 fallback / 无 SHADER ERROR（新族专项临时 32 items 截图确认）；WorldLoadTest 白昼/夜景改前改后像素差分 max 2/255（白昼）、9/255（夜景，>2 级仅 0.023%），无玻璃/建筑变黑或漏光。
 - 风险：tintadd 的 `dst=const_color` 语义用"albedo×tint"近似（66+9 当前 0 引用/底图缺失）；有 cube 时 legacy 立方 + Godot PBR 反射可能双重环境；fresnel 沿用 P1e 的 pow4 近似。
 
+### 3.8 数据 Quirk：交叉路口标线 decal 的黑色顶点色（pbr_decal_over）
+
+- **现象**：部分路口（如 origin 4174，`/prefab/cross/city4x9oneway.pmd`）的斑马线/宽标线呈黑灰色，手动关掉 `use_vertex_color` 才变白。
+- **根因**（`BUSDRIVER_DEBUG_MESH_AT="1490,-3,-1043,18"` 实测）：prefab 内 `vis 3` 网格的 material = `/material/road/line_white_cross.mat`（效果 `bus.dif.a.decal.over` → `pbr_decal_over`），其 **COLOR0 = 0xFF000000（RGB 黑、alpha=255）**，而普通 prefab 网格是 `0xFF7F7F7F`（×2≈1 中性）。`pbr_decal_over` 按契约计算 `ALBEDO = tex·tint·clamp(COLOR0·2)`，黑色顶点色把白色标线纹理乘成黑色。
+- **范围**：全库 567 个 PMG / 2450 网格中，**77 个网格**顶点色统一为 0xFF000000；其中 **32 个**是 prefab crossing 的 `line_white_cross`/`line_white_wide` decal 网格（材质均为 decal-over），其余（招牌、车辆饰条、树影等）是刻意黑色部件，**不能全局改白**。
+- **修复**（`src/loaders/PmgMeshBuilder.cs`）：仅当 **材质效果名含 `decal.over`** 且网格所有顶点色为「RGB=0、alpha≥128」时，视为"未着色标记"，把该网格顶点色替换为白色再建网格；其余黑色部件不受影响。新增 `BuildReport.DecalVertexColorFixups` 计数。
+- **验证**：同一机位修复前后截图 `artifacts/material-p1f/intersection4174-before.png` / `-after.png`（斑马线恢复为白色）；构建 0 错误、Smoke PASS、MaterialProbe 30/0、无 SHADER ERROR。
+- **注意**：原版 shader 也乘 COLOR0，这个黑值是出货数据的"未着色"约定；若以后 mod 用 decal-over 材质做真正的黑色贴花，会被这条规则改白，需按材质名/参数再加白名单。
+
+### 3.9 P1g：建筑/道具的高光与环境反射改用 tex.a 遮罩（对齐原版）
+
+- **问题**：原版 `bus.dif_spec` / `bus.dif_spec.add.env` 的高光与环境反射都乘 base 贴图 alpha（`tex.a·S`、`env·tex.a·cube`；三纹理 `dif_mask.add.spec.add.env` 用 texture[1].a）。因此建筑的玻璃/金属区按 alpha 遮罩单独反光。此前 `pbr_surface`/`pbr_surface_env` 只用材质的标量 specular/roughness，纹理 alpha 完全忽略，整栋建筑立面反射一致。
+- **数据证据**：抽样建筑贴图 `newyork2_base1.dds` 512²：alpha 唯一值 245、32.2% 为 0、67.8% 为部分值（max 244）；`newyork2_top2d.dds` 256×128：48.3% 为 0。说明 alpha 是反射/玻璃遮罩而非透明度。
+- **实现**：`GraphicsSettings.AlphaSpecularMask`（默认 true，`BUSDRIVER_ALPHA_SPEC_MASK=0` 关闭 A/B）；Converter 对 `Surface`/`SurfaceEnv` 设 `use_specular_mask`，三纹理 SurfaceEnv 额外 `use_gloss_specular_mask`；`pbr_surface` 改为 `SPECULAR = specular_amount·tex.a`；`pbr_surface_env` 用 `spec_mask` 同时驱动 `SPECULAR`、遮罩区 `ROUGHNESS→min(roughness,0.08)` 与 legacy 立方反射。
+- **A/B 验证**：同一机位（1200,9,-1300→900,2,-1800，sun0/sky00 hybrid）开/关 mask 的像素差分：**236,323 像素 >8 级**（约 11.4%），max 33，变化集中在建筑立面/窗户（`artifacts/alpha-spec-mask/building-diff-x8.png`），路面基本不变；两端渲染均 724 shader / 0 fallback。
+- **未覆盖**：`pbr_surface_cutout`（`dif_spec.a`）暂未加遮罩；`SurfaceEnvAlpha`/透明族不适用；若某些材质 alpha 并非反射遮罩（如 paint 的漆面遮罩被复用为高光遮罩），可用 `BUSDRIVER_ALPHA_SPEC_MASK=0` 回退。
+
 ---
 
 ## 4. 验证证据（`artifacts/material-p1/`）

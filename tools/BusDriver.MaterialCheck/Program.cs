@@ -20,6 +20,7 @@ internal static class Program {
         string? locatorsPath = null;
         string? pmgInfoPath = null;
         string? ddsRawArg = null;
+        bool scanBlackColors = false;
         foreach (string arg in args) {
             if (arg.StartsWith("--report=", StringComparison.Ordinal)) {
                 reportPath = arg["--report=".Length..];
@@ -32,6 +33,8 @@ internal static class Program {
                 _dumpVerts = true;
             } else if (arg.StartsWith("--dds-raw=", StringComparison.Ordinal)) {
                 ddsRawArg = arg["--dds-raw=".Length..];
+            } else if (arg == "--scan-black-colors") {
+                scanBlackColors = true;
             } else if (!arg.StartsWith("--", StringComparison.Ordinal)) {
                 baseOverride = arg;
             }
@@ -65,6 +68,9 @@ internal static class Program {
             string inPath = sep > 0 ? ddsRawArg[..sep] : ddsRawArg;
             string outPath = sep > 0 ? ddsRawArg[(sep + 1)..] : Path.ChangeExtension(inPath, ".rgba");
             return DumpDdsRaw(inPath, outPath);
+        }
+        if (scanBlackColors) {
+            return ScanUniformBlackVertexColors();
         }
         CoreLog.InfoHandler = _ => { };
         CoreLog.WarnHandler = _ => warnings++;
@@ -266,6 +272,46 @@ internal static class Program {
         return failures.Count == 0 ? 0 : 1;
     }
 
+    /// <summary>Scans every .pmg for meshes whose vertex colour is uniformly 0xFF000000 (opaque black).</summary>
+    static int ScanUniformBlackVertexColors() {
+        int pmgCount = 0, blackMeshes = 0, totalMeshes = 0;
+        var samples = new List<string>();
+        foreach (string pmgPath in GamePaths.Vfs.EnumerateFiles("", "*.pmg")) {
+            pmgCount++;
+            PmgFile pmg;
+            try {
+                pmg = new PmgFile(pmgPath);
+            } catch {
+                continue;
+            }
+            for (int m = 0; m < pmg.meshes.Length; m++) {
+                var mesh = pmg.meshes[m];
+                totalMeshes++;
+                if (mesh.color.Length == 0) {
+                    continue;
+                }
+                bool allBlack = true;
+                foreach (uint c in mesh.color) {
+                    if (c != 0xFF000000u) {
+                        allBlack = false;
+                        break;
+                    }
+                }
+                if (allBlack) {
+                    blackMeshes++;
+                    if (samples.Count < 80) {
+                        samples.Add($"{pmgPath} mesh={m} verts={mesh.vertsCount} material={mesh.material}");
+                    }
+                }
+            }
+        }
+        Console.WriteLine($"SCAN pmg={pmgCount} meshes={totalMeshes} uniformBlack={blackMeshes}");
+        foreach (string s in samples) {
+            Console.WriteLine("  " + s);
+        }
+        return 0;
+    }
+
     /// <summary>Dumps an uncompressed DDS as raw RGBA rows (+ a .json sidecar with width/height) for analysis.</summary>
     static int DumpDdsRaw(string gamePath, string outPath) {
         try {
@@ -346,7 +392,9 @@ internal static class Program {
                 string colorSummary = string.Join(", ", colors.OrderByDescending(kv => kv.Value).Take(8)
                     .Select(kv => $"0x{kv.Key:X8}x{kv.Value}"));
                 Console.WriteLine($"  mesh[{m}] verts={mesh.vertsCount} tris={mesh.triangleCount} material={mesh.material} " +
-                                  $"uv=[{u0:F3},{u1:F3}]x[{v0:F3},{v1:F3}] colors={colors.Count} ({colorSummary})");
+                                  $"uv=[{u0:F3},{u1:F3}]x[{v0:F3},{v1:F3}] colors={colors.Count} ({colorSummary}) " +
+                                  $"offsets[pos={mesh.vertPositionOffset} normal={mesh.vertNormalOffset} uv={mesh.vertUVOffset} " +
+                                  $"color={mesh.vertColorOffset} color2={mesh.vertColor2Offset} tri={mesh.triangleOffset} bind={mesh.bindOffset}]");
                 if (_dumpVerts) {
                     int limit = Math.Min((int)Math.Min(mesh.vertsCount, 200), 200);
                     for (int v = 0; v < limit; v++) {

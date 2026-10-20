@@ -34,6 +34,10 @@ uniform samplerCube legacy_reflection : source_color, filter_linear_mipmap;     
 uniform vec3 environment_tint = vec3(1.0);                        // sun_data.environment/255 * env_factor
 uniform float fresnel_scale = 0.5;
 uniform float fresnel_bias = 0.05;
+// 原版 dif_spec.add.env：高光/环境反射都乘 tex.a（建筑的玻璃/金属遮罩）；
+// 三纹理变体（dif_mask.add.spec.add.env）改用 texture[1].a 作 spec 遮罩。
+uniform bool use_specular_mask = false;
+uniform bool use_gloss_specular_mask = false;
 // 本族不使用 use_alpha_cutout / alpha_scissor / use_depth_bias / depth_bias / emission_energy（契约要求全部声明）。
 
 varying vec3 world_pos;
@@ -53,9 +57,17 @@ void fragment() {
 	// 原版 paint：painted = base·paint_color，按 base.a 作漆面遮罩混合（非 paint 材质 paint_color=1，结果不变）
 	vec3 paint_mixed = mix(tex.rgb, tex.rgb * paint_color, use_paint ? tex.a : 0.0);
 	ALBEDO = paint_mixed * albedo_tint.rgb * vcol;
+
+	// 原版高光/环境反射遮罩：tex.a（双纹理）或 texture[1].a（三纹理 spec mask）。
+	// 只在遮罩区把 roughness 拉到镜面档并保留 specular，未遮罩区保持原 roughness 且 specular=0，
+	// 这样建筑的玻璃窗才会单独反光（Godot 的 Sky/SSR/SDFGI 反射走 PBR specular）。
+	float spec_mask = 1.0;
+	if (use_specular_mask) {
+		spec_mask = use_gloss_specular_mask ? texture(gloss_texture, uv).a : tex.a;
+	}
 	// 车漆由 Converter 给低 roughness（0.1~0.2）；Godot 反射（Sky/Probe/SSR）在这里生效
-	ROUGHNESS = roughness;
-	SPECULAR = specular_amount;
+	ROUGHNESS = use_specular_mask ? mix(roughness, min(roughness, 0.08), spec_mask) : roughness;
+	SPECULAR = specular_amount * spec_mask;
 	METALLIC = metallic;
 
 	// 原版环境反射项：f·gloss.a·environment·cube(R)。默认 use_legacy_env=false → 不采样立方图。
@@ -68,9 +80,9 @@ void fragment() {
 		// 原版 f = sat((1-N·R)·fresnel.w + fresnel.z)；镜面反射下 N·R = N·V
 		float ndv = clamp(dot(N, V), 0.0, 1.0);
 		float fresnel = clamp((1.0 - ndv) * fresnel_scale + fresnel_bias, 0.0, 1.0);
-		float gloss = texture(gloss_texture, uv).a;   // gloss 图只用 α
+		// 原版双纹理族用 base.a 作反射遮罩，三纹理族用 texture[1].a（已由 spec_mask 统一）。
 		vec3 cube = texture(legacy_reflection, normalize(R_world)).rgb;
-		legacy_env = fresnel * gloss * environment_tint * cube;
+		legacy_env = fresnel * spec_mask * environment_tint * cube;
 	}
 	EMISSION = legacy_env;
 }

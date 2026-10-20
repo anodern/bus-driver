@@ -24,6 +24,8 @@ uniform float metallic = 0.0;
 uniform float emission_energy = 0.0;
 // 本族不使用 use_alpha_cutout / alpha_scissor / use_depth_bias / depth_bias / emission_energy：
 // .a（alpha test）变体由 pbr_surface_cutout.gdshader 承担；这些 uniform 仍按契约声明。
+// 原版 dif_spec 的高光项是 tex.a·S：base 贴图 alpha 用作玻璃/金属高光遮罩（建筑窗户常见）。
+uniform bool use_specular_mask = false;
 
 varying vec3 world_pos;         // 世界坐标（tg0 平面 UV 用）
 varying vec3 vertex_color_rgb;  // COLOR.rgb 插值（顶点色，等价契约里的 COLOR.rgb）
@@ -46,6 +48,7 @@ void fragment() {
 	// Converter：roughness = clamp(sqrt(2/(shininess+2)), 0.15, 0.95)
 	ROUGHNESS = roughness;
 	// Converter：specular_amount = clamp(luminance(mat.specular), 0, 1)，<0.02 取 0
-	SPECULAR = specular_amount;
+	// use_specular_mask：复刻原版 tex.a·S（建筑的玻璃/金属区才有高光）
+	SPECULAR = specular_amount * (use_specular_mask ? tex.a : 1.0);
 	METALLIC = metallic;
 }

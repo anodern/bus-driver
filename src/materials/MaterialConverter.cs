@@ -169,6 +169,17 @@ public static class MaterialConverter {
         material.SetShaderParameter("use_depth_bias", spec.Decal);
         material.SetShaderParameter("depth_bias", 0.002f);
 
+        // 原版 dif_spec / dif_spec.add.env：specular 与 env 反射都乘 tex.a
+        // （bus.dif_spec arb2.fp：R0.w = tex.a·S；dif_spec_add_env：env·tex.a·cube + tex.a·S）。
+        // 建筑的 base 贴图 alpha 正是玻璃/金属区遮罩；只在 Surface / SurfaceEnv 上启用，其余族保持原语义。
+        bool useSpecMask = GraphicsSettings.AlphaSpecularMask
+            && spec.Family is MaterialFamily.Surface or MaterialFamily.SurfaceEnv;
+        material.SetShaderParameter("use_specular_mask", useSpecMask);
+        // SurfaceEnv 的三纹理变体（dif_mask.add.spec.add.env）用 texture[1].a 作 spec/env 遮罩；
+        // 双纹理变体（building.add.env.day / dif_spec.add.env）没有独立 mask，用 base.a。
+        material.SetShaderParameter("use_gloss_specular_mask",
+            useSpecMask && spec.Family == MaterialFamily.SurfaceEnv && spec.GlossTobj != null);
+
         // 平面 UV 的 base 层：普通 tg0/tg1 效果保持 P0 行为；weight2 族的 tg1 只作用于 over 层
         // （原版 arb2_tg1.vp 只重写 texcoord[1]），因此 weight2 的 base 仅在有 tg0 时才启用平面投影。
         bool basePlanar = spec.TwoTexture ? spec.Tg0 : spec.PlanarUv;

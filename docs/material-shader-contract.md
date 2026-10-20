@@ -123,6 +123,30 @@ uniform float tint_opacity = 0.55;
 - `render_mode blend_mix, depth_draw_never, cull_back;`（后续 P1 再做屏幕折射）。
 - P1e 起本族挂 `env_reflection_add.gdshader` 作 `NextPass`：pass1 的 `specular_amount` 设 0（反射全部来自 pass2 的立方环境 + Fresnel），opac 族同此约定。
 
+### 3.6 tex.a 高光/环境反射遮罩（P1g）
+
+原版 `bus.dif_spec` / `bus.dif_spec.add.env` 的高光与环境反射都乘 base 贴图 alpha：
+`R0.w = tex.a · v.specular`、`env·tex.a·cube + tex.a·S`；`bus.dif_mask.add.spec.add.env` 的三纹理变体用 `texture[1].a` 作 spec/env 遮罩。
+
+```glsl
+// pbr_surface.gdshader
+uniform bool use_specular_mask = false;
+SPECULAR = specular_amount * (use_specular_mask ? tex.a : 1.0);
+
+// pbr_surface_env.gdshader
+uniform bool use_specular_mask = false;
+uniform bool use_gloss_specular_mask = false;   // 三纹理族：用 gloss_texture.a；否则 base.a
+float spec_mask = use_specular_mask
+    ? (use_gloss_specular_mask ? texture(gloss_texture, uv).a : tex.a) : 1.0;
+SPECULAR = specular_amount * spec_mask;
+ROUGHNESS = use_specular_mask ? mix(roughness, min(roughness, 0.08), spec_mask) : roughness;
+// legacy_env 的反射遮罩同样改用 spec_mask
+```
+
+- Converter：仅 `Surface`/`SurfaceEnv` 且 `GraphicsSettings.AlphaSpecularMask` 为真时启用（默认 true，`BUSDRIVER_ALPHA_SPEC_MASK=0` 关闭 A/B）。
+- 背景：建筑 base 贴图 alpha 是玻璃/金属遮罩（实测 `newyork2_base1` 512²：alpha 唯一值 245、32.2% 为 0、67.8% 部分值；`newyork2_top2d` 48.3% 为 0），不乘 alpha 会让整个立面得到统一高光/反射。
+- 未覆盖：`pbr_surface_cutout`（`dif_spec.a`）暂未加遮罩；`SurfaceEnvAlpha`/透明族不适用。
+
 ## 4. P1 扩展（第二批）
 
 > 目标：补齐 P0 未覆盖的 **多纹理 weight/over/mask**、**decal 加/乘混合**、**asmooth 两 pass**、**light cone 乘色** 与 **通用 alpha 混合**。公共 uniform 仍为第 2 节 14 个，下列文件全部声明。
