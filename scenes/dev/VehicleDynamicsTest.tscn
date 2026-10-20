@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cvdynamics001"]
+
+[ext_resource type="Script" uid="uid://d1grlow800nh5" path="res://src/vehicle/physics/dev/VehicleDynamicsTestScene.cs" id="1_scene"]
+
+[node name="VehicleDynamicsTest" type="Node3D"]
+script = ExtResource("1_scene")
