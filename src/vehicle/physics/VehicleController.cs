@@ -11,7 +11,7 @@ namespace BusDriver.Vehicle;
 /// Forces are applied to this one rigid body; the wheels are logical (cast-based) and never simulate
 /// as separate bodies, which keeps a multi-axle articulated rig stable.
 ///
-/// Local frame convention: +Z forward, +X right, +Y up.
+/// Local frame convention: +Z forward, -X right (right-handed: forward × up), +Y up.
 /// </summary>
 [GlobalClass]
 public partial class VehicleController : RigidBody3D {
@@ -28,6 +28,13 @@ public partial class VehicleController : RigidBody3D {
 
     /// <summary>Optional packed scene used as the visual mesh for each wheel.</summary>
     [Export] public PackedScene WheelVisualScene;
+
+    /// <summary>
+    /// Debug mode: disables the service-door interlock — doors may be opened while moving and
+    /// without the parking brake, and open doors no longer cut the throttle (the bus can drive away
+    /// with the doors open). Can also be switched on with <c>BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1</c>.
+    /// </summary>
+    [Export] public bool DebugNoDoorInterlock;
 
     public readonly VehicleInputState Input = new();
 
@@ -129,6 +136,18 @@ public partial class VehicleController : RigidBody3D {
         Wipers = new WiperSystem(this);
         Lights = new VehicleLightSystem(this);
         DrivingSystems = new VehicleDrivingSystems(this, Preset, Aids);
+
+        // Debug/interlock-off mode (handy while testing doors or garage manoeuvres): open doors must
+        // not block the throttle and the doors may be opened regardless of speed/parking brake.
+        if (!DebugNoDoorInterlock
+            && (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK") is { } env
+                && (env == "1" || string.Equals(env, "true", System.StringComparison.OrdinalIgnoreCase)))) {
+            DebugNoDoorInterlock = true;
+        }
+        Doors.InterlockDisabled = DebugNoDoorInterlock;
+        if (DebugNoDoorInterlock) {
+            GD.Print($"{Name}: DEBUG door interlock disabled (open doors do not block driving).");
+        }
 
         if (ReadPlayerInput && InputSource == null) {
             InputSource = new GodotVehicleInputSource();
@@ -265,8 +284,9 @@ public partial class VehicleController : RigidBody3D {
         }
 
         // Door interlock: the vehicle must not be driven away with the service doors open (or
-        // moving). Gameplay/route logic can read Doors.CanDriveAway for the violation event.
-        if (Doors is { IsOpenOrMoving: true }) {
+        // moving). Gameplay/route logic can read Doors.CanDriveAway for the violation event. The
+        // debug mode (Doors.InterlockDisabled) deliberately skips this cut.
+        if (Doors is { IsOpenOrMoving: true, InterlockDisabled: false }) {
             Input.Throttle = 0f;
         }
 

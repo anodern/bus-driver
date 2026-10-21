@@ -92,10 +92,11 @@ public sealed class SteeringController {
         bool left = steerLeft;
         bool right = steerRight;
 
+        // +1 = right turn (D), -1 = left turn (A), consistent with the direct/analog paths.
         if (left && !right) {
-            SteerTowardHoldTarget(+1f, speed, dt);
-        } else if (right && !left) {
             SteerTowardHoldTarget(-1f, speed, dt);
+        } else if (right && !left) {
+            SteerTowardHoldTarget(+1f, speed, dt);
         } else if (!left && !right) {
             ApplyAutoCenter(speed, dt);
         }

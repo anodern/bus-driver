@@ -55,7 +55,13 @@ public static class VehicleModelGeometry {
             VehicleLoadLog.Section("PMG animated_model (doors etc.)");
             try {
                 // Same PMG space as model; parent VisualBody already has Y π correction.
-                Node3D animated = LoadVisual(animatedPmdPath, out animatedReport, applyYawCorrection: false);
+                // The animated model MUST be built bone-aware: a .pma animation drives PmaRig bone
+                // nodes, so the door meshes have to hang from those bones (PmgMeshBuilder splits the
+                // mesh per bone) or the animation moves an empty rig and nothing visibly opens.
+                PmgBoneTable bones = TryLoadBones(animatedPmdPath);
+                VehicleLoadLog.Info(
+                    $"animated_model bones: {(bones != null ? bones.Count : 0)} (PmaRig rig required for .pma)");
+                Node3D animated = LoadVisual(animatedPmdPath, out animatedReport, applyYawCorrection: false, bones);
                 LogBuildReport("animated_model", animatedReport);
                 animated.Name = "AnimatedParts";
                 body.AddChild(animated);
@@ -82,9 +88,12 @@ public static class VehicleModelGeometry {
 
     public static Node3D LoadVisual(string pmdPath) => LoadVisual(pmdPath, out _);
 
-    public static Node3D LoadVisual(string pmdPath, out PmgMeshBuilder.BuildReport report, bool applyYawCorrection = true) {
+    public static Node3D LoadVisual(string pmdPath, out PmgMeshBuilder.BuildReport report, bool applyYawCorrection = true, PmgBoneTable bones = null) {
         // Match legacy VehicleLoader.gd: raw PMG coords + Y π on the visual root (no vertex flipZ).
-        var root = PmgMeshBuilder.BuildWithReport(pmdPath, flipZ: false, out report);
+        // With a bone table the mesh is split per bone under a PmaRig so a .pma animation drives it.
+        var root = bones != null && bones.Count > 0
+            ? PmgMeshBuilder.BuildWithReport(pmdPath, flipZ: false, bones, out report)
+            : PmgMeshBuilder.BuildWithReport(pmdPath, flipZ: false, out report);
         if (applyYawCorrection) {
             VehicleCoordinateFix.ApplyModelYawCorrection(root);
             VehicleLoadLog.Info($"Applied Y π correction on '{root.Name}'.");
@@ -94,13 +103,32 @@ public static class VehicleModelGeometry {
         return root;
     }
 
+    /// <summary>PMG bone table for a PMD path, or null when the sibling .pmg is absent/unreadable.</summary>
+    static PmgBoneTable TryLoadBones(string pmdPath) {
+        string pmgPath = pmdPath.EndsWith(".pmd", StringComparison.OrdinalIgnoreCase)
+            ? pmdPath[..^4] + ".pmg"
+            : pmdPath + ".pmg";
+        try {
+            PmgBoneTable bones = PmgBoneTable.Load(pmgPath);
+            if (bones.Count <= 0) {
+                VehicleLoadLog.Warn($"animated_model bone table '{pmgPath}' has no bones.");
+                return null;
+            }
+            return bones;
+        } catch (Exception e) {
+            VehicleLoadLog.Warn($"animated_model bone table '{pmgPath}' failed: {e.Message}");
+            return null;
+        }
+    }
+
     static void LogBuildReport(string label, PmgMeshBuilder.BuildReport r) {
         if (r == null) {
             return;
         }
         VehicleLoadLog.Info(
             $"{label}: pmg groups={r.PmgGroupCount} pmgMeshes={r.PmgMeshCount} " +
-            $"visual={r.VisualMeshInstances} coll={r.ColliderMeshes} locators={r.LocatorNodes}");
+            $"visual={r.VisualMeshInstances} coll={r.ColliderMeshes} locators={r.LocatorNodes} " +
+            $"bones={r.PmgBoneCount} skinned={r.SkinnedMeshes} rigInstances={r.SkinnedRigidEquivalentInstances}");
         VehicleLoadLog.Info(
             $"{label}: mat applied={r.MaterialsApplied} missing={r.MaterialsMissing} " +
             $"errors={r.MaterialErrors} meshErrors={r.MeshBuildErrors}");

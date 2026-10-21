@@ -33,6 +33,10 @@ public enum DoorState {
 /// <para><see cref="VehicleController"/> creates one instance per vehicle and calls
 /// <see cref="Update"/> every physics step; <see cref="TryOpen"/>/<see cref="TryClose"/> are the
 /// direct entry points for gameplay, scripts and tests.</para>
+///
+/// <para><b>Debug mode.</b> <see cref="InterlockDisabled"/> removes both operational rules (used by
+/// <see cref="VehicleController.DebugNoDoorInterlock"/> / <c>BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1</c>):
+/// the doors may be opened while moving and open doors no longer block the throttle.</para>
 /// </summary>
 public sealed class VehicleDoorSystem {
     /// <summary>Seconds the doors take to open/close when the vehicle declares no PMA animation.</summary>
@@ -69,14 +73,25 @@ public sealed class VehicleDoorSystem {
     public float DurationSeconds => _duration;
 
     /// <summary>
+    /// Debug mode: when true the operational interlocks are bypassed — the doors can be opened while
+    /// moving and without the parking brake, and <see cref="CanDriveAway"/> / <see cref="ClampThrottle"/>
+    /// stop blocking driving with the doors open.
+    /// </summary>
+    public bool InterlockDisabled { get; set; }
+
+    /// <summary>
     /// True when the vehicle is slow enough and the parking brake is applied to allow opening:
     /// |forward speed| &lt; <see cref="StoppedSpeedMs"/> and (handbrake held or spring parking
-    /// brake engaged).
+    /// brake engaged). Always true in debug mode (<see cref="InterlockDisabled"/>).
     /// </summary>
     public bool CanOpen {
         get {
             if (!IsVehicleAlive()) {
                 return false;
+            }
+
+            if (InterlockDisabled) {
+                return true;
             }
 
             bool stopped = Mathf.Abs(_vehicle.ForwardSpeed) < StoppedSpeedMs
@@ -95,8 +110,9 @@ public sealed class VehicleDoorSystem {
     /// </summary>
     public bool IsOpenOrMoving => State != DoorState.Closed;
 
-    /// <summary>True only when the doors are fully closed, i.e. the vehicle may start moving.</summary>
-    public bool CanDriveAway => State == DoorState.Closed;
+    /// <summary>True only when the doors are fully closed (or the interlock is disabled in debug mode),
+    /// i.e. the vehicle may start moving.</summary>
+    public bool CanDriveAway => State == DoorState.Closed || InterlockDisabled;
 
     /// <summary>Why the last <see cref="TryOpen"/> was rejected (empty when it succeeded).</summary>
     public string LastDeniedReason { get; private set; } = "";
@@ -111,12 +127,12 @@ public sealed class VehicleDoorSystem {
     public bool IsAnimationDriven => _animationDriven;
 
     /// <summary>Human-readable status for the debug HUD.</summary>
-    public string StatusLine => State switch {
+    public string StatusLine => (State switch {
         DoorState.Closed => "Closed",
         DoorState.Opening => $"Opening {OpenFraction * 100f:0}%",
         DoorState.Open => "Open",
         _ => $"Closing {OpenFraction * 100f:0}%",
-    };
+    }) + (InterlockDisabled ? " [debug: no interlock]" : "");
 
     /// <summary>
     /// Requests opening. Returns false (and sets <see cref="LastDeniedReason"/>) when the interlock
@@ -166,11 +182,9 @@ public sealed class VehicleDoorSystem {
 
     /// <summary>Instantly snaps the doors fully open or fully closed (spawn/teleport/reset), no animation.</summary>
     public void Snap(bool fullyOpen) {
-        StopActiveAnimation();
         State = fullyOpen ? DoorState.Open : DoorState.Closed;
         OpenFraction = fullyOpen ? 1f : 0f;
-        _activeAnimationKey = null;
-        _animationDriven = false;
+        StopActiveAnimation(fullyOpen);
         _duration = FallbackDurationSeconds;
         LastDeniedReason = "";
     }
@@ -182,7 +196,7 @@ public sealed class VehicleDoorSystem {
     /// Gameplay helper for the "no driving with the doors open" interlock: pass the throttle the
     /// driver commanded and get the throttle the vehicle should actually receive.
     /// </summary>
-    public float ClampThrottle(float throttle) => IsOpenOrMoving ? 0f : throttle;
+    public float ClampThrottle(float throttle) => IsOpenOrMoving && !InterlockDisabled ? 0f : throttle;
 
     /// <summary>Advances the door state machine for one physics step.</summary>
     public void Update(VehicleInputState input, VehicleCommandState commands, float dt) {
@@ -216,14 +230,14 @@ public sealed class VehicleDoorSystem {
             if (OpenFraction >= 1f - 1e-5f) {
                 OpenFraction = 1f;
                 State = DoorState.Open;
-                StopActiveAnimation();
+                StopActiveAnimation(targetOpen: true);
             }
         } else {
             OpenFraction = Mathf.Max(0f, OpenFraction - step);
             if (OpenFraction <= 1e-5f) {
                 OpenFraction = 0f;
                 State = DoorState.Closed;
-                StopActiveAnimation();
+                StopActiveAnimation(targetOpen: false);
             }
         }
     }
@@ -288,19 +302,47 @@ public sealed class VehicleDoorSystem {
         return true;
     }
 
-    /// <summary>Stops the active clip (leaves the final pose in place) and clears the visual binding.</summary>
-    private void StopActiveAnimation() {
+    /// <summary>
+    /// Stops the active clip at the pose that matches the door state and clears the visual binding.
+    /// <para>Godot's <c>AnimationPlayer.Stop()</c> defaults to <c>keep_state: false</c>, which rewinds
+    /// every animated property to its pre-animation value — that is what made the doors snap back shut
+    /// the instant the ramp completed (the clip finished, nothing was left holding the pose). We apply
+    /// the exact end frame through the PMA rig and then stop with <c>keep_state: true</c>.</para>
+    /// </summary>
+    private void StopActiveAnimation(bool targetOpen) {
         if (!_animationDriven) {
             _activeAnimationKey = null;
             return;
         }
 
         if (IsVehicleAlive()) {
-            VehicleAnimationSet.Stop(_vehicle.Animations, _activeAnimationKey ?? "");
+            PmaAnimationPlayer? player = _vehicle.Animations?.Get(_activeAnimationKey ?? "");
+            if (player != null && GodotObject.IsInstanceValid(player.Player)) {
+                player.ApplyFrame(ResolveEndFrame(player, targetOpen));
+                player.Player.Stop(true);
+                _animationDriven = false;
+                _activeAnimationKey = null;
+                return;
+            }
+
+            VehicleAnimationSet.Stop(_vehicle.Animations, _activeAnimationKey ?? "", keepState: true);
         }
 
         _animationDriven = false;
         _activeAnimationKey = null;
+    }
+
+    /// <summary>Frame of the active clip that shows the requested door state (open / closed).</summary>
+    private int ResolveEndFrame(PmaAnimationPlayer player, bool open) {
+        int lastFrame = Math.Max(0, (int)player.Pma.Frames - 1);
+        bool openingClip = _activeAnimationKey == VehicleAnimationSet.DoorOpenKey;
+        if (openingClip) {
+            // door_open runs closed -> open.
+            return open ? lastFrame : 0;
+        }
+
+        // door_close runs open -> closed.
+        return open ? 0 : lastFrame;
     }
 
     /// <summary>

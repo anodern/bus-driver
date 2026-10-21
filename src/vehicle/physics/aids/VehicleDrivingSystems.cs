@@ -295,7 +295,8 @@ public sealed class VehicleDrivingSystems {
 
         float steer = _vehicle?.Steering?.CurrentSteer ?? 0f;
         // 期望横摆率 = 方向盘位置 × 车速 / 轴距（自行车模型），高速时按不足转向趋势折减。
-        float desiredYaw = steer * speedAbs / _wheelbase;
+        // 注意 Godot +Y 正旋转 = 左转，而 steer > 0 = 右转，所以期望横摆率取负号。
+        float desiredYaw = -steer * speedAbs / _wheelbase;
         float highSpeed = Mathf.Clamp(speedAbs / 25f, 0f, 1f);
         desiredYaw *= Mathf.Lerp(1f, 0.55f, highSpeed);
 
@@ -305,7 +306,7 @@ public sealed class VehicleDrivingSystems {
             return;
         }
 
-        // 过度转向修正：正横摆误差（右转过多）→ 制动左侧车轮（局部 -X）产生反向横摆力矩。
+        // 过度转向修正：正横摆误差 = 实际横摆偏左（左转过多）→ 制动右侧前轮（局部 -X 侧）产生右转（-Y）力矩。
         float correction = Mathf.Clamp(Mathf.Abs(yawError) * _aidsPreset.StabilityGain, 0f, 1f)
                            * maxBrakeTorque
                            * Mathf.Clamp(_aidsPreset.StabilityMaxBrakeFraction, 0f, 1f);

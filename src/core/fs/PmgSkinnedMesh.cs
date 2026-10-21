@@ -89,6 +89,26 @@ public sealed class PmgSkinnedMesh {
     /// <summary>Largest influence count actually used by any vertex.</summary>
     public int MaxInfluencesUsed { get; }
 
+    /// <summary>
+    /// Vertex count per (dominant) bone index — diagnostics for "which bones does this mesh actually
+    /// follow". The first non-negative influence slot of each vertex is counted.
+    /// </summary>
+    public Dictionary<int, int> VertexCountsPerBone() {
+        var counts = new Dictionary<int, int>();
+        for (int v = 0; v < VertexCount; v++) {
+            for (int k = 0; k < MaxInfluences; k++) {
+                int bone = _influenceBone[(v * MaxInfluences) + k];
+                if (bone < 0) {
+                    continue;
+                }
+                counts.TryGetValue(bone, out int n);
+                counts[bone] = n + 1;
+                break;
+            }
+        }
+        return counts;
+    }
+
     /// <summary>Output of <see cref="ApplyPose"/>: skinned model-space positions.</summary>
     public Vec3[] PosedVertices { get; }
 

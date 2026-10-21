@@ -97,12 +97,19 @@ public sealed class PmaAnimationPlayer {
     /// Optional sibling <c>.pmg</c> used to build the bone rig. When omitted the stem of
     /// <paramref name="pmaPath"/> with the trailing <c>_a</c>/<c>_anim</c> removed is probed.
     /// </param>
+    /// <param name="autoPlay">
+    /// True: start playback immediately and apply frame 0 (world movers / animated models). False:
+    /// prepare the tracks only and leave the rig in the mesh builder's bind pose (vehicle clips are
+    /// event-driven: the door/wiper systems call <see cref="VehicleAnimationSet.Play"/> when needed,
+    /// and most vehicle clips end in the opposite pose from their frame 0).
+    /// </param>
     public static PmaAnimationPlayer? TryAttach(
         Node3D target,
         string pmaPath,
         bool loop,
         string logScope = "PmaAnimation",
-        string? pmgPath = null) {
+        string? pmgPath = null,
+        bool autoPlay = true) {
         if (target == null || string.IsNullOrWhiteSpace(pmaPath)) {
             return null;
         }
@@ -160,8 +167,15 @@ public sealed class PmaAnimationPlayer {
             var library = new AnimationLibrary();
             library.AddAnimation(AnimationName, result.BuildTransformAnimation());
             player.AddAnimationLibrary("", library);
-            player.Play(AnimationName);
-            result.ApplyFrame(0);
+            if (autoPlay) {
+                player.Play(AnimationName);
+                result.ApplyFrame(0);
+            }
+
+            // When autoPlay is false the rig is left in the mesh builder's bind pose: for vehicle door
+            // clips that is the authored "shut" pose. Applying frame 0 here would be wrong for a
+            // door_close clip (its frame 0 is the open pose), which used to leave the bus spawned with
+            // its doors open.
 
             GD.Print(
                 $"{logScope}: attached '{normalized}' (frames={pma.Frames}, bones={pma.Bones}, " +

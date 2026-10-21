@@ -61,6 +61,12 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
     /// <summary>Largest distance any vertex has moved from its bind-pose position (diagnostics).</summary>
     public float MaxDisplacementFromBind { get; private set; }
 
+    /// <summary>
+    /// Largest vertex displacement of the <b>current</b> pose from the bind pose (diagnostics; unlike
+    /// <see cref="MaxDisplacementFromBind"/> this shrinks again when the pose returns to the bind pose).
+    /// </summary>
+    public float CurrentPoseMaxDisplacement { get; private set; }
+
     /// <summary>The engine-free LBS evaluator this instance renders.</summary>
     public PmgSkinnedMesh Skin => _skin;
 
@@ -298,6 +304,7 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
     /// <summary>Copies the skinned result into the <see cref="ArrayMesh"/> (Godot space).</summary>
     void WritePose() {
         float flip = _flipZ ? -1f : 1f;
+        float frameMax = 0f;
         for (int v = 0; v < _skin.VertexCount; v++) {
             Vec3 p = _skin.PosedVertices[v];
             _vertices[v] = new Vector3(p.x, p.y, p.z * flip);
@@ -308,10 +315,14 @@ public sealed partial class PmgSkinnedMeshInstance : MeshInstance3D {
             Vec3 b = _skin.Vertices[v];
             float dx = p.x - b.x, dy = p.y - b.y, dz = p.z - b.z;
             float moved = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (moved > frameMax) {
+                frameMax = moved;
+            }
             if (moved > MaxDisplacementFromBind) {
                 MaxDisplacementFromBind = moved;
             }
         }
+        CurrentPoseMaxDisplacement = frameMax;
 
         if (_arrayMesh.GetSurfaceCount() > 0) {
             _arrayMesh.ClearSurfaces();

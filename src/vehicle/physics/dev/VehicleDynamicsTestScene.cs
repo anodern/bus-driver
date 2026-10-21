@@ -85,7 +85,7 @@ public partial class VehicleDynamicsTestScene : Node3D {
     private const float T4Seconds = 6f;
     private const float T4MaxRollDegrees = 10f;
     private const float T4MaxYawRate = 3f;              // rad/s; anything larger is a spin
-    private const float T4MinYawAvg = 0.03f;            // rad/s over the last second; must be positive
+    private const float T4MinYawAvg = 0.03f;            // rad/s over the last second (negative = right turn); magnitude must exceed this
 
     private const float T5TargetKmh = 40f;
     private const float T5TimeoutSeconds = 60f;
@@ -603,11 +603,12 @@ public partial class VehicleDynamicsTestScene : Node3D {
         if (!finite) {
             result.Fail("non-finite telemetry value during steady steering");
         }
-        // Vehicle frame: +Z forward, +X right, +Y up. A positive rotation around +Y turns +Z toward
-        // +X, i.e. steer > 0 is a right turn and the steady-state yaw rate must be POSITIVE.
-        if (yawAvgLast < T4MinYawAvg) {
+        // Vehicle frame: +Z forward, +Y up. In this right-handed frame the vehicle's right side is -X:
+        // a positive rotation about +Y turns +Z toward +X (the vehicle's LEFT), so a right-hand turn is
+        // a NEGATIVE yaw rate. steer > 0 must therefore produce negative (clockwise from above) yaw.
+        if (yawAvgLast > -T4MinYawAvg) {
             result.Fail($"steady yaw {yawAvgLast:F3} rad/s has the wrong sign/magnitude for steer "
-                        + $"{T4Steer:F2}: steer > 0 is a right turn (expected positive yaw, "
+                        + $"{T4Steer:F2}: steer > 0 is a right turn (expected negative yaw, "
                         + $"lateral_dx {lateralDx:F2} m)");
         }
         if (maxYaw > T4MaxYawRate) {

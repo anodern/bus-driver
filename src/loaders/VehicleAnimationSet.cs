@@ -90,8 +90,15 @@ public static class VehicleAnimationSet {
             return;
         }
 
+        // Vehicle clips are event-driven (the door/wiper systems call Play when needed); attaching must
+        // not auto-play them, otherwise the doors open once at spawn and the looped wipers run forever.
         PmaAnimationPlayer? player = PmaAnimationPlayer.TryAttach(
-            animatedParts, path, loop: !oneShot, logScope: $"VehicleAnim {key}", pmgPath: animatedPmdPath);
+            animatedParts,
+            path,
+            loop: !oneShot,
+            logScope: $"VehicleAnim {key}",
+            pmgPath: animatedPmdPath,
+            autoPlay: false);
 
         if (player == null) {
             VehicleLoadLog.Warn($"{key}: '{path}' could not be attached.");
@@ -147,14 +154,17 @@ public static class VehicleAnimationSet {
         return true;
     }
 
-    /// <summary>Stops a bound animation, leaving the last pose in place.</summary>
-    public static bool Stop(Result? result, string key) {
+    /// <summary>
+    /// Stops a bound animation. <paramref name="keepState"/> false rewinds the animated properties to
+    /// their pre-animation values (Godot's default); true holds the current pose.
+    /// </summary>
+    public static bool Stop(Result? result, string key, bool keepState = false) {
         PmaAnimationPlayer? player = result?.Get(key);
         if (player == null || !GodotObject.IsInstanceValid(player.Player)) {
             return false;
         }
 
-        player.Player.Stop();
+        player.Player.Stop(keepState);
         return true;
     }
 

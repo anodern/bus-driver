@@ -84,7 +84,7 @@ public static class VehicleLoader {
     }
 
     public static DriveableVehicleData ParseDriveableVehicle(string siiPath) {
-        var doc = new SiiNunit(siiPath);
+        var doc = new SiiNunit(siiPath, GameUnitFactory.Instance);
         foreach (Unit unit in doc.unitMap.Values) {
             if (unit is DriveableVehicleData dvd) {
                 return dvd;

@@ -34,6 +34,11 @@ namespace BusDriver.Vehicle;
 /// <item><b>S4</b> brake lamps: on with the pedal, off when released.</item>
 /// <item><b>S5</b> dashboard: <see cref="VehicleDashboardHud"/> builds and its
 ///   <see cref="VehicleDashboardHud.Data"/> snapshot matches live vehicle state.</item>
+/// <item><b>S6</b> door animation rigging on an SII vehicle (opt-in: set
+///   <c>BUSDRIVER_DOOR_ANIM_SII=vehicle/driveable/remark1.sii</c>); asserts the animated_model is
+///   built bone-aware (PmaRig), the door clip drives it and the visible geometry actually moves.</item>
+/// <item><b>S7</b> debug door-interlock-off mode: opening while moving, no throttle cut, driving away
+///   with open doors, the <c>BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1</c> wiring, and restoring the interlock.</item>
 /// </list>
 /// </summary>
 public partial class VehicleSystemsTestScene : Node3D {
@@ -97,6 +102,8 @@ public partial class VehicleSystemsTestScene : Node3D {
         await RunS3LightsAsync();
         await RunS4BrakeLightsAsync();
         await RunS5DashboardAsync();
+        await RunS6DoorAnimationAsync();
+        await RunS7DebugInterlockAsync();
     }
 
     // ---- world / vehicle ---------------------------------------------------------------------
@@ -323,6 +330,538 @@ public partial class VehicleSystemsTestScene : Node3D {
         Check("S5", "HUD drivetrain telemetry sane", saneTelemetry,
             $"name=\"{data.VehicleName}\" gear={data.GearLabel} rpm={data.EngineRpm:F0} "
             + $"maxRpm={data.EngineMaxRpm:F0} engineBrake={data.EngineBrakeActive}");
+    }
+
+    // ---- S6: door animation rigging on an SII vehicle (needs base/ game data) -------------
+
+    /// <summary>Optional SII driveable path; S6 is skipped when the variable is unset.</summary>
+    public const string DoorAnimSiiEnv = "BUSDRIVER_DOOR_ANIM_SII";
+
+    private async Task RunS6DoorAnimationAsync() {
+        string sii = System.Environment.GetEnvironmentVariable(DoorAnimSiiEnv);
+        if (string.IsNullOrWhiteSpace(sii)) {
+            GD.Print($"---- S6: door animation rigging (skipped; set {DoorAnimSiiEnv} to run) ----");
+            return;
+        }
+
+        GD.Print("---- S6: door animation rigging on SII vehicle ----");
+        VehicleController bus;
+        try {
+            bus = VehicleLoader.LoadFromSii(sii, this, groundY: 0f, readPlayerInput: false);
+        } catch (Exception e) {
+            RecordFailure("S6", "load SII vehicle", $"{sii}: {e.Message}");
+            return;
+        }
+
+        // Park it well away from the code-built bus (and from the S7 probe at -140 m).
+        bus.Position = new Vector3(0f, bus.Position.Y, 140f);
+        VehicleSpawnHelper.PlaceAtRest(bus, 0f);
+        var input = new ScriptedInputSource { Handbrake = 1f };
+        bus.ReadPlayerInput = true;
+        bus.InputSource = input;
+        await Frames(MaxFrames(1f));
+
+        Node3D? animated = bus.GetNodeOrNull<Node3D>("VisualBody/AnimatedParts");
+        Check("S6", "SII vehicle declares door_open/door_close clips",
+            bus.Doors.HasOpenAnimation && bus.Doors.HasCloseAnimation,
+            $"open={bus.Doors.HasOpenAnimation} close={bus.Doors.HasCloseAnimation} "
+            + $"animations={bus.Animations?.BoundCount ?? 0}");
+        Check("S6", "animated_model built a PmaRig bone hierarchy",
+            animated != null && animated.FindChild("PmaRig", true, false) != null && animated.GetChildCount() > 1,
+            animated == null
+                ? "no AnimatedParts node"
+                : $"children={animated.GetChildCount()} rig={animated.FindChild("PmaRig", true, false)?.Name}");
+        PmaAnimationPlayer? player = bus.Animations?.Get(VehicleAnimationSet.DoorOpenKey);
+        Check("S6", "door clip adopted the animated_model rig",
+            player != null && player.Bones.Count > 0,
+            player == null ? "no door_open player" : $"bones={player.Bones.Count}");
+        Check("S6", "vehicle clips stay idle until requested",
+            player != null && !player.Player.IsPlaying()
+            && !(bus.Animations?.Get(VehicleAnimationSet.WipersKey)?.Player.IsPlaying() ?? false),
+            player == null ? "no door_open player"
+                : $"door_playing={player.Player.IsPlaying()} "
+                  + $"wipers_playing={bus.Animations?.Get(VehicleAnimationSet.WipersKey)?.Player.IsPlaying()}");
+
+        bool debugAnim = System.Environment.GetEnvironmentVariable("BUSDRIVER_DOOR_ANIM_DEBUG") == "1";
+        Dictionary<string, Transform3D> rigPoseBefore = new();
+        if (debugAnim) {
+            DumpDoorAnimationDiagnostics(player, animated);
+            rigPoseBefore = RigPose(player?.Rig);
+        }
+
+        string? captureBase = System.Environment.GetEnvironmentVariable("BUSDRIVER_DOOR_ANIM_CAPTURE");
+        Camera3D? captureCamera = null;
+        if (!string.IsNullOrWhiteSpace(captureBase)) {
+            if (DisplayServer.GetName() == "headless") {
+                GD.Print("[S6] door capture skipped: headless rendering is unavailable "
+                         + "(run without --headless to capture)");
+            } else {
+                captureCamera = new Camera3D { Name = "S6DoorCaptureCamera", Fov = 50f, Current = true };
+                AddChild(captureCamera);
+                AddChild(new DirectionalLight3D {
+                    LightEnergy = 1.3f,
+                    RotationDegrees = new Vector3(-55f, 35f, 0f),
+                    ShadowEnabled = false,
+                });
+                AddChild(new WorldEnvironment {
+                    Environment = new Godot.Environment {
+                        BackgroundMode = Godot.Environment.BGMode.Color,
+                        BackgroundColor = new Color(0.55f, 0.65f, 0.78f),
+                        AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                        AmbientLightColor = new Color(0.45f, 0.45f, 0.45f),
+                    },
+                });
+                GD.Print($"[S6] capture camera enabled -> {captureBase}.<phase>-<view>.png");
+                await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "closed", animated);
+                if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DOOR_ANIM_HIDE") == "1"
+                    && animated != null) {
+                    animated.Visible = false;
+                    await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "hidden", animated);
+                    animated.Visible = true;
+                }
+            }
+        }
+
+        float bindDisplacement = MaxSkinnedDisplacement(animated);
+        long bindUpdates = SkinnedPoseUpdates(animated);
+        Dictionary<string, Vector3> bindOrigins = MeshOrigins(animated);
+        if (debugAnim) {
+            DumpDoorRigValues(player, "closed-bind");
+        }
+
+        bool opened = bus.Doors.TryOpen();
+        Check("S6", "door request accepted at rest with parking brake", opened,
+            $"state={bus.Doors.State} canOpen={bus.Doors.CanOpen} reason=\"{bus.Doors.LastDeniedReason}\"");
+        if (debugAnim) {
+            for (int i = 0; i < 7; i++) {
+                await Frames(MaxFrames(0.1f));
+                PmaAnimationPlayer? rampPlayer = bus.Animations?.Get(VehicleAnimationSet.DoorOpenKey);
+                Node3D? bone1 = rampPlayer?.Rig != null ? FindRigBone(rampPlayer.Rig, 1) : null;
+                Node3D? bone11 = rampPlayer?.Rig != null ? FindRigBone(rampPlayer.Rig, 11) : null;
+                GD.Print($"[S6dbg] ramp{i}: state={bus.Doors.State} frac={bus.Doors.OpenFraction:F2} "
+                         + $"playing={rampPlayer?.Player.IsPlaying()} "
+                         + $"anim='{rampPlayer?.Player.CurrentAnimation}' "
+                         + $"pos={rampPlayer?.Player.CurrentAnimationPosition:F2} "
+                         + $"bone1Q={bone1?.Quaternion} bone1P={bone1?.Position} "
+                         + $"bone11Q={bone11?.Quaternion}");
+            }
+        }
+        await Frames(MaxFrames(0.15f));
+        Check("S6", "door ramp is driven by the PMA clip", bus.Doors.IsAnimationDriven,
+            $"state={bus.Doors.State} animation={bus.Doors.IsAnimationDriven} "
+            + $"duration={bus.Doors.DurationSeconds:F2}s");
+
+        await Frames(MaxFrames(0.45f));
+        float openDisplacement = MaxSkinnedDisplacement(animated);
+        long openUpdates = SkinnedPoseUpdates(animated);
+        float rigidDelta = MaxOriginDelta(bindOrigins, MeshOrigins(animated));
+        bool geometryMoved = openDisplacement - bindDisplacement > 0.001f
+                             || openUpdates > bindUpdates
+                             || rigidDelta > 0.001f;
+        Check("S6", "door animation moves the visible door geometry", geometryMoved,
+            $"skinned_displacement={openDisplacement:F3}m pose_updates={openUpdates - bindUpdates} "
+            + $"rigid_delta={rigidDelta:F3}m fraction={bus.Doors.OpenFraction:F2}");
+
+        if (captureCamera != null && !string.IsNullOrWhiteSpace(captureBase)) {
+            await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "opening", animated);
+        }
+
+        bool fullyOpen = await WaitUntil(() => bus.Doors.State == DoorState.Open, MaxFrames(2f));
+        Check("S6", "door reaches the fully-open state", fullyOpen,
+            $"state={bus.Doors.State} fraction={bus.Doors.OpenFraction:F2}");
+        float openBoneAngle = RigBoneAngle(player, 1);
+        Check("S6", "open pose stays on the rig after the ramp completes", openBoneAngle > 45f,
+            $"hinge_bone1_angle={openBoneAngle:F1}° (expected ~90°)");
+        if (debugAnim) {
+            DumpRigPoseChanges(player?.Rig, rigPoseBefore, animated, "doors open");
+            DumpDoorRigValues(player, "doors-open");
+        }
+        if (captureCamera != null && !string.IsNullOrWhiteSpace(captureBase)) {
+            await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "open", animated);
+        }
+
+        bool closeAccepted = bus.Doors.TryClose();
+        Check("S6", "close request accepted after the open ramp", closeAccepted,
+            $"state={bus.Doors.State} canClose={bus.Doors.CanClose}");
+        await Frames(MaxFrames(0.15f));
+        Check("S6", "closing ramp is driven by the PMA clip",
+            bus.Doors.State == DoorState.Closing && bus.Doors.IsAnimationDriven,
+            $"state={bus.Doors.State} animation={bus.Doors.IsAnimationDriven}");
+        if (captureCamera != null && !string.IsNullOrWhiteSpace(captureBase)) {
+            await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "closing", animated);
+        }
+
+        bool closed = await WaitUntil(() => bus.Doors.State == DoorState.Closed, MaxFrames(3f));
+        Check("S6", "doors complete the animation-driven ramp and close", closed,
+            $"state={bus.Doors.State} fraction={bus.Doors.OpenFraction:F2} "
+            + $"animation={bus.Doors.IsAnimationDriven}");
+        float closedBoneAngle = RigBoneAngle(player, 1);
+        Check("S6", "closed pose is restored after the close ramp", closedBoneAngle < 8f,
+            $"hinge_bone1_angle={closedBoneAngle:F1}° (expected ~0°)");
+        if (captureCamera != null && !string.IsNullOrWhiteSpace(captureBase)) {
+            await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "closed-again", animated);
+            captureCamera.QueueFree();
+        }
+
+        bus.QueueFree();
+        await Frames(2);
+    }
+
+    /// <summary>Captures the door-animation phases from a door-side view and a three-quarter front view.</summary>
+    private async Task CaptureDoorPhaseAsync(Camera3D camera, VehicleController bus, string basePath,
+        string phase, Node3D? animated) {
+        Vector3 center = bus.GlobalPosition + new Vector3(0f, 1.2f, 2.0f);
+        Vector3 doorCenter = bus.GlobalPosition + new Vector3(0f, 1.3f, 4.2f);
+        (string Label, Vector3 Position, Vector3 Target)[] views = {
+            ("side", bus.GlobalPosition + new Vector3(-10.5f, 2.3f, 2.0f), center),
+            ("front", bus.GlobalPosition + new Vector3(-7.0f, 3.4f, 11.0f), center),
+            ("close", bus.GlobalPosition + new Vector3(-6.5f, 1.9f, 4.6f), doorCenter),
+            ("threequarter", bus.GlobalPosition + new Vector3(-9.0f, 2.4f, 8.5f), doorCenter),
+        };
+        foreach ((string label, Vector3 position, Vector3 target) in views) {
+            camera.GlobalPosition = position;
+            camera.LookAt(target, Vector3.Up);
+            await Frames(MaxFrames(0.1f));
+            string path = $"{basePath}.{phase}-{label}.png";
+            Image image = GetViewport().GetTexture().GetImage();
+            Error error = image.SavePng(path);
+            GD.Print($"[S6] capture {phase}/{label}: {error} {path} "
+                     + $"fraction={bus.Doors.OpenFraction:F2} "
+                     + $"displacement={MaxSkinnedDisplacement(animated):F3}");
+        }
+    }
+
+    /// <summary>Prints clip/rig/skin wiring for the door animation (env <c>BUSDRIVER_DOOR_ANIM_DEBUG=1</c>).</summary>
+    private void DumpDoorAnimationDiagnostics(PmaAnimationPlayer? player, Node3D? animated) {
+        if (player == null) {
+            GD.Print("[S6dbg] no door_open player");
+            return;
+        }
+        Animation? clip = player.Player.GetAnimation(PmaAnimationPlayer.AnimationName);
+        GD.Print($"[S6dbg] pma={player.SourcePath} frames={player.Pma.Frames} channels={player.Pma.Bones} "
+                 + $"duration={player.Pma.Duration:F3}s loop={player.Loop} rigBones={player.RigBoneCount} "
+                 + $"rig={player.Rig?.Name.ToString() ?? "none"} tracks={clip?.GetTrackCount() ?? -1} "
+                 + $"bones={player.Bones.Count}");
+        if (clip != null) {
+            int missing = 0;
+            for (int t = 0; t < clip.GetTrackCount(); t++) {
+                NodePath path = clip.TrackGetPath(t);
+                Node3D? resolved = animated?.GetNodeOrNull<Node3D>(path);
+                if (t % 3 == 0) {
+                    GD.Print($"[S6dbg] track{t} {clip.TrackGetType(t)} path='{path}' "
+                             + $"resolved={(resolved != null ? resolved.Name.ToString() : "MISSING")}");
+                }
+                if (resolved == null) {
+                    missing++;
+                }
+            }
+            GD.Print($"[S6dbg] missing track targets: {missing}/{clip.GetTrackCount()}");
+        }
+        for (int c = 0; c < player.Pma.ChannelBoneIndices.Length; c++) {
+            int bone = player.Pma.ChannelBoneIndices[c];
+            string name = bone >= 0 && bone < player.Bones.Names.Length ? player.Bones.Names[bone] : "?";
+            GD.Print($"[S6dbg] channel{c} -> bone{bone} '{name}'");
+        }
+        // Raw clip range: how much does the animation itself move each channel?
+        int lastFrame = Math.Max(0, (int)player.Pma.Frames - 1);
+        for (int c = 0; c < player.Pma.Bones; c++) {
+            var first = player.Pma.SampleAt(0, c);
+            var last = player.Pma.SampleAt(lastFrame, c);
+            float dot = (first.Rotation.W * last.Rotation.W) + (first.Rotation.X * last.Rotation.X)
+                        + (first.Rotation.Y * last.Rotation.Y) + (first.Rotation.Z * last.Rotation.Z);
+            float degrees = Mathf.RadToDeg(2f * Mathf.Acos(Mathf.Clamp(Mathf.Abs(dot), 0f, 1f)));
+            float dx = last.Position.x - first.Position.x;
+            float dy = last.Position.y - first.Position.y;
+            float dz = last.Position.z - first.Position.z;
+            float positionDelta = Mathf.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+            GD.Print($"[S6dbg] sample c{c}: rot0=({first.Rotation.W:F3},{first.Rotation.X:F3},"
+                     + $"{first.Rotation.Y:F3},{first.Rotation.Z:F3}) rotN=({last.Rotation.W:F3},"
+                     + $"{last.Rotation.X:F3},{last.Rotation.Y:F3},{last.Rotation.Z:F3}) "
+                     + $"angle0N={degrees:F2}deg posDelta0N={positionDelta:F4}");
+        }
+        if (animated != null) {
+            CollectMeshes(animated);
+        }
+
+        void CollectMeshes(Node node) {
+            if (node is PmgSkinnedMeshInstance skinned) {
+                var skin = skinned.Skin;
+                GD.Print($"[S6dbg] skinned '{skinned.Name}' boneCount={skin.BoneCount} verts={skin.VertexCount} "
+                         + $"usedBindTable={skin.UsedBindTable} skinned={skin.SkinnedVertexCount} "
+                         + $"weighted={skin.WeightedVertexCount} unskinned={skin.UnskinnedVertexCount} "
+                         + $"maxInfluences={skin.MaxInfluencesUsed} "
+                         + $"currentPoseMax={skinned.CurrentPoseMaxDisplacement:F4}");
+                var counts = skin.VertexCountsPerBone();
+                var parts = new List<string>();
+                foreach (KeyValuePair<int, int> pair in counts) {
+                    string boneName = pair.Key >= 0 && pair.Key < player.Bones.Names.Length
+                        ? player.Bones.Names[pair.Key]
+                        : "?";
+                    parts.Add($"b{pair.Key}:{boneName}={pair.Value}v");
+                }
+                GD.Print($"[S6dbg] skinned '{skinned.Name}' bound={string.Join(", ", parts)}");
+            }
+            foreach (Node child in node.GetChildren()) {
+                CollectMeshes(child);
+            }
+        }
+    }
+
+    /// <summary>Snapshots every rig node transform keyed by absolute node path.</summary>
+    private static Dictionary<string, Transform3D> RigPose(Node3D? rig) {
+        var pose = new Dictionary<string, Transform3D>();
+        if (rig == null) {
+            return pose;
+        }
+        Collect(rig);
+        return pose;
+
+        void Collect(Node node) {
+            if (node is Node3D node3D) {
+                pose[node3D.GetPath()] = node3D.Transform;
+            }
+            foreach (Node child in node.GetChildren()) {
+                Collect(child);
+            }
+        }
+    }
+
+    /// <summary>Prints rig bones whose transform changed since <paramref name="before"/> and the pose displacement.</summary>
+    private void DumpRigPoseChanges(Node3D? rig, Dictionary<string, Transform3D> before, Node3D? animated,
+        string phase) {
+        if (rig == null) {
+            GD.Print($"[S6dbg] {phase}: no rig");
+            return;
+        }
+        int changed = 0;
+        foreach ((string path, Transform3D old) in before) {
+            Node3D? node = rig.GetNodeOrNull<Node3D>(path);
+            if (node == null) {
+                continue;
+            }
+            Transform3D now = node.Transform;
+            Quaternion delta = (now.Basis.Orthonormalized() * old.Basis.Orthonormalized().Transposed())
+                .GetRotationQuaternion();
+            float degrees = Mathf.RadToDeg(delta.GetAngle());
+            float metres = (now.Origin - old.Origin).Length();
+            if (degrees > 0.5f || metres > 0.001f) {
+                changed++;
+                GD.Print($"[S6dbg] {phase}: bone '{node.Name}' dRot={degrees:F1}deg dPos={metres:F3}");
+            }
+        }
+        GD.Print($"[S6dbg] {phase}: {changed} rig bones changed");
+        if (animated != null) {
+            Collect(animated);
+        }
+
+        void Collect(Node node) {
+            if (node is PmgSkinnedMeshInstance skinned) {
+                GD.Print($"[S6dbg] {phase}: skinned '{skinned.Name}' "
+                         + $"currentPoseMax={skinned.CurrentPoseMaxDisplacement:F4} "
+                         + $"updates={skinned.PoseUpdateCount} skips={skinned.PoseSkipCount}");
+            }
+            foreach (Node child in node.GetChildren()) {
+                Collect(child);
+            }
+        }
+    }
+
+    /// <summary>Prints each animated rig bone's actual node pose next to the clip's last-frame sample.</summary>
+    private void DumpDoorRigValues(PmaAnimationPlayer? player, string phase) {
+        if (player?.Rig == null) {
+            GD.Print($"[S6dbg] {phase}: no rig");
+            return;
+        }
+        GD.Print($"[S6dbg] {phase}: playing={player.Player.IsPlaying()} "
+                 + $"anim='{player.Player.CurrentAnimation}' pos={player.Player.CurrentAnimationPosition:F2} "
+                 + $"root='{player.Player.RootNode}'");
+        int lastFrame = Math.Max(0, (int)player.Pma.Frames - 1);
+        for (int c = 0; c < player.Pma.Bones; c++) {
+            int bone = player.Pma.ChannelBoneIndices[c];
+            Node3D? node = FindRigBone(player.Rig, bone);
+            if (node == null) {
+                continue;
+            }
+            var sample = player.Pma.SampleAt(lastFrame, c);
+            Quaternion q = node.Quaternion;
+            GD.Print($"[S6dbg] {phase}: c{c} bone{bone} nodeQ=({q.X:F2},{q.Y:F2},{q.Z:F2},{q.W:F2}) "
+                     + $"nodeP=({node.Position.X:F2},{node.Position.Y:F2},{node.Position.Z:F2}) "
+                     + $"sampleLastQ=({sample.Rotation.X:F2},{sample.Rotation.Y:F2},"
+                     + $"{sample.Rotation.Z:F2},{sample.Rotation.W:F2}) "
+                     + $"sampleLastP=({sample.Position.x:F2},{sample.Position.y:F2},{sample.Position.z:F2})");
+        }
+    }
+
+    private static Node3D? FindRigBone(Node root, int bone) {
+        foreach (Node child in root.GetChildren()) {
+            if (child is Node3D node3D && node3D.Name == $"Bone{bone}") {
+                return node3D;
+            }
+            Node3D? nested = FindRigBone(child, bone);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Angle (degrees) between the rig node of <paramref name="bone"/> and its bind rotation.</summary>
+    private static float RigBoneAngle(PmaAnimationPlayer? player, int bone) {
+        Node3D? node = player?.Rig != null ? FindRigBone(player.Rig, bone) : null;
+        if (node == null) {
+            return -1f;
+        }
+
+        Quaternion q = node.Quaternion.Normalized();
+        return Mathf.RadToDeg(2f * Mathf.Acos(Mathf.Clamp(Mathf.Abs(q.W), 0f, 1f)));
+    }
+
+    private static float MaxSkinnedDisplacement(Node3D? animated) {
+        float max = 0f;
+        if (animated == null) {
+            return max;
+        }
+        Collect(animated);
+        return max;
+
+        void Collect(Node node) {
+            if (node is PmgSkinnedMeshInstance skinned) {
+                max = Mathf.Max(max, skinned.MaxDisplacementFromBind);
+            }
+            foreach (Node child in node.GetChildren()) {
+                Collect(child);
+            }
+        }
+    }
+
+    private static long SkinnedPoseUpdates(Node3D? animated) {
+        long updates = 0;
+        if (animated == null) {
+            return updates;
+        }
+        Collect(animated);
+        return updates;
+
+        void Collect(Node node) {
+            if (node is PmgSkinnedMeshInstance skinned) {
+                updates += skinned.PoseUpdateCount;
+            }
+            foreach (Node child in node.GetChildren()) {
+                Collect(child);
+            }
+        }
+    }
+
+    private static Dictionary<string, Vector3> MeshOrigins(Node3D? animated) {
+        var origins = new Dictionary<string, Vector3>();
+        if (animated == null) {
+            return origins;
+        }
+        Collect(animated);
+        return origins;
+
+        void Collect(Node node) {
+            if (node is MeshInstance3D mesh && node is not PmgSkinnedMeshInstance) {
+                origins[mesh.GetPath()] = mesh.GlobalTransform.Origin;
+            }
+            foreach (Node child in node.GetChildren()) {
+                Collect(child);
+            }
+        }
+    }
+
+    private static float MaxOriginDelta(Dictionary<string, Vector3> before, Dictionary<string, Vector3> after) {
+        float max = 0f;
+        foreach (var pair in before) {
+            if (after.TryGetValue(pair.Key, out Vector3 now)) {
+                max = Mathf.Max(max, (now - pair.Value).Length());
+            }
+        }
+        return max;
+    }
+
+    // ---- S7: debug door interlock mode ----------------------------------------------------
+
+    private async Task RunS7DebugInterlockAsync() {
+        GD.Print("---- S7: debug door interlock mode ----");
+
+        VehicleDoorSystem doors = _vehicle.Doors;
+        Check("S7", "debug flag wiring (export/env → door system)", doors.InterlockDisabled == _vehicle.DebugNoDoorInterlock,
+            $"doors.InterlockDisabled={doors.InterlockDisabled} controller.DebugNoDoorInterlock={_vehicle.DebugNoDoorInterlock}");
+
+        if (!doors.InterlockDisabled) {
+            doors.InterlockDisabled = true;
+            _vehicle.DebugNoDoorInterlock = true;
+        }
+
+        Check("S7", "debug mode: CanOpen while driving without parking brake",
+            doors.CanOpen && doors.InterlockDisabled,
+            $"canOpen={doors.CanOpen} disabled={doors.InterlockDisabled}");
+
+        // (a) Open the doors while the bus is rolling, then keep driving with them open.
+        _input.Handbrake = 0f;
+        _input.Brake = 0f;
+        _input.Throttle = 1f;
+        bool rolled = await WaitUntil(() => _vehicle.SpeedKmh > 5f, MaxFrames(8f));
+        bool openedWhileMoving = doors.CanOpen && doors.TryOpen();
+        Check("S7", "debug mode allows opening the doors while moving", rolled && openedWhileMoving,
+            $"speed={_vehicle.SpeedKmh:F1}km/h opened={openedWhileMoving} canOpen={doors.CanOpen}");
+        await WaitUntil(() => doors.State == DoorState.Open, MaxFrames(2f));
+
+        Check("S7", "debug mode: CanDriveAway with doors open",
+            doors.CanDriveAway && doors.State == DoorState.Open,
+            $"canDriveAway={doors.CanDriveAway} state={doors.State} fraction={doors.OpenFraction:F2}");
+        Check("S7", "debug mode: ClampThrottle passes through",
+            Mathf.IsEqualApprox(doors.ClampThrottle(0.7f), 0.7f),
+            $"clamped={doors.ClampThrottle(0.7f):F2} requested=0.70");
+
+        _input.Throttle = 1f;
+        await Frames(10);
+        Check("S7", "debug mode: throttle is not cut with doors open", _vehicle.Input.Throttle > 0.5f,
+            $"Input.Throttle={_vehicle.Input.Throttle:F2} (scripted=1.00) doors={doors.State}");
+        float startSpeed = _vehicle.SpeedKmh;
+        await Frames(MaxFrames(1f));
+        Check("S7", "debug mode: bus actually pulls away with doors open",
+            _vehicle.SpeedKmh > startSpeed + 2f,
+            $"speed {startSpeed:F2}->{_vehicle.SpeedKmh:F2}km/h");
+
+        // (b) Restore the interlock: the throttle cut and the drive-away block must come back.
+        doors.InterlockDisabled = false;
+        _vehicle.DebugNoDoorInterlock = false;
+        _input.Throttle = 1f;
+        await Frames(10);
+        Check("S7", "interlock restored: throttle is cut again with doors open",
+            _vehicle.Input.Throttle <= 0.01f && !doors.CanDriveAway,
+            $"Input.Throttle={_vehicle.Input.Throttle:F2} canDriveAway={doors.CanDriveAway} state={doors.State}");
+
+        // (c) The env-var path: a fresh controller must pick up BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1.
+        System.Environment.SetEnvironmentVariable("BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK", "1");
+        var probe = new VehicleController {
+            Name = "DebugEnvProbe",
+            Preset = VehiclePresetFactory.CityBus2Axle(),
+            ReadPlayerInput = false,
+            AutoBuild = true,
+        };
+        probe.Position = new Vector3(0f, 0f, -140f);
+        AddChild(probe);
+        await Frames(MaxFrames(0.2f));
+        bool envApplied = probe.DebugNoDoorInterlock && probe.Doors.InterlockDisabled && probe.Doors.CanDriveAway;
+        string envDetail = $"controller={probe.DebugNoDoorInterlock} doors={probe.Doors.InterlockDisabled} "
+                           + $"canDriveAway={probe.Doors.CanDriveAway}";
+        probe.QueueFree();
+        System.Environment.SetEnvironmentVariable("BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK", null);
+        await Frames(2);
+        Check("S7", "BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1 enables the debug mode", envApplied, envDetail);
+
+        // Leave the vehicle stopped, doors closed.
+        _input.Throttle = 0f;
+        _input.Brake = 1f;
+        await WaitUntil(() => _vehicle.SpeedKmh < 0.2f, MaxFrames(15f));
+        _input.Brake = 0f;
+        _input.Handbrake = 1f;
+        doors.TryClose();
+        await WaitUntil(() => doors.State == DoorState.Closed, MaxFrames(3f));
+        _input.Handbrake = 0f;
     }
 
     // ---- frame helpers --------------------------------------------------------------------

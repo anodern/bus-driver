@@ -280,10 +280,11 @@ public partial class WheelController : Node3D {
 
     /// <summary>Wheel basis after steer (about local Y), excluding spin.</summary>
     private Basis GetSteeredBasis(Transform3D xf) {
-        // Local frame is +Z forward / +X right / +Y up (right-handed), so a positive rotation about
-        // +Y turns +Z toward +X, i.e. a right turn. SteerAngle > 0 = right, matching the preset and
-        // the steering controller's Ackermann inner/outer assignment.
-        return xf.Basis.Rotated(xf.Basis.Y.Normalized(), Mathf.DegToRad(SteerAngle));
+        // Local frame is +Z forward / +Y up (right-handed); the vehicle's right side is -X
+        // (forward × up = +Z × +Y = -X). A positive rotation about +Y turns +Z toward +X, i.e. toward
+        // the vehicle's LEFT, so the steer angle must be negated here. SteerAngle > 0 = right turn,
+        // matching the presets, the Ackermann inner/outer assignment and the input mapping (D = right).
+        return xf.Basis.Rotated(xf.Basis.Y.Normalized(), -Mathf.DegToRad(SteerAngle));
     }
 
     private Transform3D GetSteeredTransform(Transform3D xf, Vector3 pos) {
@@ -570,8 +571,9 @@ public partial class WheelController : Node3D {
         }
         _axleAngle = Mathf.Wrap(_axleAngle + AngularVelocity * dt, -Mathf.Tau, Mathf.Tau);
         // NWH order: roll about the axle first, then steer the assembly (steer * roll).
+        // See GetSteeredBasis: +Y rotation is a LEFT turn in this right-handed frame, so negate.
         var roll = new Basis(Vector3.Right, _axleAngle);
-        var steer = new Basis(Vector3.Up, Mathf.DegToRad(SteerAngle));
+        var steer = new Basis(Vector3.Up, -Mathf.DegToRad(SteerAngle));
         Basis b = steer * roll;
         _visual.Transform = new Transform3D(b, new Vector3(0f, -_spring.Length, 0f));
     }
