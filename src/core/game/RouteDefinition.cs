@@ -1,0 +1,101 @@
+using BusDriver.Core.fs;
+
+namespace BusDriver.Core.Game;
+
+/// <summary>
+/// Fully assembled, engine-independent bus route. Built by <see cref="RouteAssembler"/> from the
+/// route SII, its timetable SII, the map's BusStop origins/nodes, the vehicle SII, the sun/sky defs
+/// and bus_stop.def. This is the data interface the later RouteDriveTest / RouteSession consumes.
+/// </summary>
+public sealed class RouteDefinition {
+    // Mission identity.
+    public string MissionId = "";
+    public string MissionUnitName = "";
+    public string RoutePath = "";
+    public string ControllerType = "";
+    public MissionControllerKind ControllerKind;
+    public string ShortDesc = "";
+    public string LongDesc = "";
+    public string BusNumber = "";
+    public int Tier;
+    public int Rank;
+    public int TimeLimit;
+    public int BonusTimeLimit;
+
+    // Map.
+    public string MapName = "";
+    public string MapPath = "";
+
+    // Vehicle.
+    public string VehicleUnitName = "";
+    /// <summary>Unit name as spelled in the vehicle SII (may differ in case from vehicle_data).</summary>
+    public string VehicleDataUnitName = "";
+    public string VehicleSiiPath = "";
+    public bool VehicleUnitNameMatchedCaseInsensitively;
+    public string VehicleModelPath = "";
+    public string VehicleCollisionPath = "";
+    /// <summary>Vehicle capacity from the driveable_vehicle_data unit (capacity_sitting / capacity_standing).</summary>
+    public int VehicleCapacitySitting;
+    public int VehicleCapacityStanding;
+    public int VehicleCapacity => VehicleCapacitySitting + VehicleCapacityStanding;
+
+    // Timetable.
+    public string TimeTablePath = "";
+    /// <summary>
+    /// True when the route provides per-stop driving/dwell time arrays and a schedule can be built.
+    /// Some shipped bus-lane routes (e.g. city3r) declare <c>driving_times: 0</c> and
+    /// <c>bus_stop_times: 0</c>; the original game then runs the route without a segment countdown.
+    /// Such routes are still fully playable, but no planned arrival/departure or late penalties exist.
+    /// </summary>
+    public bool TimetableAvailable;
+    /// <summary>Human-readable reason when <see cref="TimetableAvailable"/> is false.</summary>
+    public string TimetableUnavailableReason = "";
+    /// <summary>Number of ordered stops derived from bus_line_data_table.data_table (never hard-coded).</summary>
+    public int StopCount => Stops.Length;
+    /// <summary>
+    /// Original bus-lane routes carry four mission-level icons (min_05/w_clear/e_airport/t_lane) that
+    /// the route list page draws. The original client omits routes without icons from that list;
+    /// city3r is the only shipped bus-lane route with <c>icons: 0</c>.
+    /// </summary>
+    public bool ListedInRouteMenu => Icons.Length > 0;
+
+    // Environment (route SII gives indices; resolved against sun_data.def / sky_data.def).
+    public int[] SunIndices = [];
+    public int[] SkyIndices = [];
+    public SunDef[] Suns = [];
+    public SkyDef[] Skies = [];
+
+    // Mission-level arrays (not per stop).
+    public string[] Icons = [];
+    public string[] PassengerModels = [];
+
+    public RouteStopDefinition[] Stops = [];
+    public RouteSpawnPose Spawn = new();
+
+    /// <summary>Planned total seconds, or -1 when the route has no timetable (no countdown).</summary>
+    public int TotalPlannedSeconds => !TimetableAvailable || Stops.Length == 0 ? -1 : Stops[^1].PlannedDepartureSeconds;
+    public int TotalDrivingSeconds {
+        get {
+            if (!TimetableAvailable) {
+                return -1;
+            }
+            int total = 0;
+            for (int i = 0; i < Stops.Length; i++) {
+                total += Stops[i].PlannedDriveSeconds;
+            }
+            return total;
+        }
+    }
+    public int TotalDwellSeconds {
+        get {
+            if (!TimetableAvailable) {
+                return -1;
+            }
+            int total = 0;
+            for (int i = 0; i < Stops.Length; i++) {
+                total += Stops[i].PlannedDwellSeconds;
+            }
+            return total;
+        }
+    }
+}
