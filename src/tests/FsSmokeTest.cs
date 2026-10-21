@@ -1,6 +1,7 @@
 using System;
 using BusDriver.Core;
 using BusDriver.Core.fs;
+using BusDriver.Core.fs.units;
 using Godot;
 
 namespace BusDriver;
@@ -35,7 +36,7 @@ public partial class FsSmokeTest : Node3D {
 
         if (!string.IsNullOrWhiteSpace(SiiPath)) {
             try {
-                var sii = new SiiNunit(SiiPath);
+                var sii = new SiiNunit(SiiPath, GameUnitFactory.Instance);
                 GD.Print($"SiiNunit OK: units={sii.unitMap.Count} roots={sii.root.Count}");
             } catch (Exception e) {
                 GD.PushError($"SiiNunit failed: {e.Message}");

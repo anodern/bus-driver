@@ -1,19 +1,14 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace BusDriver.Core.fs.units {
     public class BusLineDataTable: Unit {
         public override string ClassName => "bus_line_data_table";
 
-        [UnitValue("data_table")]
-        public string[] dataTable;
+        /// <summary>按站序排列的 bus_line_data 单元名（SII 中 `data_table[i]` 指针）。</summary>
+        public string[] dataTable = [];
 
         public override void Init(Dictionary<string, Unit> unit) {
-
+            dataTable = GetStringArray("data_table");
         }
-
     }
 }

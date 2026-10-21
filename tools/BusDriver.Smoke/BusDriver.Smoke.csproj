@@ -11,11 +11,26 @@
     <Compile Include="..\..\src\core\**\*.cs" LinkBase="core" />
     <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSON.cs" Link="third_party\SimpleJSON\SimpleJSON.cs" />
     <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSONBinary.cs" Link="third_party\SimpleJSON\SimpleJSONBinary.cs" />
-    <Compile Remove="..\..\src\core\fs\SiiNunit.cs" />
+    <!-- AsStringList / AsStringArray helpers used by Unit.GetStringList live in the .NET types
+         extension file (engine-free), not in SimpleJSON.cs. -->
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSONDotNetTypes.cs" Link="third_party\SimpleJSON\SimpleJSONDotNetTypes.cs" />
     <Compile Remove="..\..\src\core\fs\SiiPlacementParser.cs" />
     <Compile Remove="..\..\src\core\fs\SiiVehicleCoordinates.cs" />
     <Compile Remove="..\..\src\core\fs\SiiCameraUnitResolver.cs" />
     <Compile Remove="..\..\src\core\fs\units\**\*.cs" />
+    <!-- Headless projection of the SII unit pipeline: SiiNunit itself now takes an IUnitFactory and
+         the Godot-coupled unit classes (ActorBehindCamera, DriveableVehicleData, UI, ...) are no
+         longer referenced from the parser. Include only the engine-independent mission/route units
+         plus the minimal factory; everything else falls back to UnknownClassUnit. -->
+    <Compile Include="..\..\src\core\fs\units\IUnit.cs" Link="core\fs\units\IUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\Unit.cs" Link="core\fs\units\Unit.cs" />
+    <Compile Include="..\..\src\core\fs\units\IUnitFactory.cs" Link="core\fs\units\IUnitFactory.cs" />
+    <Compile Include="..\..\src\core\fs\units\CoreUnitFactory.cs" Link="core\fs\units\CoreUnitFactory.cs" />
+    <Compile Include="..\..\src\core\fs\units\UnknownClassUnit.cs" Link="core\fs\units\UnknownClassUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\CommonUnit.cs" Link="core\fs\units\CommonUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\Mission.cs" Link="core\fs\units\Mission.cs" />
+    <Compile Include="..\..\src\core\fs\units\BusLineData.cs" Link="core\fs\units\BusLineData.cs" />
+    <Compile Include="..\..\src\core\fs\units\BusLineDataTable.cs" Link="core\fs\units\BusLineDataTable.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />

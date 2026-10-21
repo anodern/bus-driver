@@ -1,11 +1,12 @@
 using BusDriver.Core;
 using BusDriver.Core.fs.units;
+using BusDriver.Core.Vfs;
 using SimpleJSON;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
-using UI = BusDriver.Core.fs.units.UI;
 
 namespace BusDriver.Core.fs {
     public class SiiNunit {
@@ -13,10 +14,29 @@ namespace BusDriver.Core.fs {
         public Dictionary<string, Unit> root;
         public Unit baseUnit;
 
-        public SiiNunit(string path) {
+        /// <summary>
+        /// Unit class → instance mapping used while parsing. The one-argument constructor uses
+        /// <see cref="CoreUnitFactory"/> so this parser stays usable in the engine-independent
+        /// (headless) layer; runtime callers that need the Godot-coupled units pass
+        /// <c>GameUnitFactory.Instance</c> explicitly.
+        /// </summary>
+        public readonly IUnitFactory UnitFactory;
+
+        public SiiNunit(string path) : this(path, CoreUnitFactory.Instance) {
+        }
+
+        public SiiNunit(string path, IUnitFactory unitFactory) : this(path, unitFactory, null) {
+        }
+
+        /// <summary>
+        /// Parses a SII document through <paramref name="vfs"/> (defaults to <see cref="GamePaths.Vfs"/>).
+        /// The explicit VFS overload exists for headless tests that do not mount game data.
+        /// </summary>
+        public SiiNunit(string path, IUnitFactory unitFactory, IVirtualFileSystem vfs) {
+            UnitFactory = unitFactory ?? CoreUnitFactory.Instance;
             unitMap = new Dictionary<string, Unit>();
             var normalized = GamePaths.NormalizeRelativePath(path);
-            StreamReader sr = new(FsIO.OpenRead(normalized));
+            StreamReader sr = new((vfs ?? GamePaths.Vfs).OpenRead(normalized));
             string temp = sr.ReadLine();
             if (temp.Contains("SiiNunit")) {
                 if (!temp.Contains("{")) {
@@ -68,7 +88,7 @@ namespace BusDriver.Core.fs {
                 int ind = cName.LastIndexOf(':');
                 string className = cName[..ind].Trim();
 
-                Unit a = GetEmptyUnit(className);
+                Unit a = UnitFactory.Create(className);
                 a.UnitName = cName.Substring(ind + 1, cName.Length - ind - 1).Trim().Trim('"');
                 a.rawData = GetKeyValues(detail);
                 unitMap.Add(a.UnitName, a);
@@ -81,72 +101,6 @@ namespace BusDriver.Core.fs {
                 System.Diagnostics.Debug.WriteLine(e.Message);
                 throw; 
             }
-        }
-
-        private Unit GetEmptyUnit(string className) {
-            Unit a;
-            switch (className) {
-                case "ui::window": a = new UI.Window(); break;
-                case "ui::group": a = new UI.Group(); break;
-                case "ui::text_common": a = new UI.TextCommon(); break;
-                case "ui::text": a = new UI.Text(); break;
-                case "ui::frame_common": a = new UI.FrameCommon(); break;
-                case "ui::button": a = new UI.Button(); break;
-                case "ui::button_common": a = new UI.ButtonCommon(); break;
-                case "ui_blinking_button": a = new UiBlinkingButton(); break;
-                case "main_menu": a = new MainMenu(); break;
-                case "loading": a = new Loading(); break;
-                case "intro_menu": a = new IntroMenu(); break;
-                case "bug_report_hdl": a = new BugReport(); break;
-                case "options_menu": a = new OptionsMenu(); break;
-                case "shared_menu": a = new SharedMenu(); break;
-                case "mission_selection": a = new MissionSelection(); break;
-                case "mission": a = new Mission(); break;
-                case "high_score_data_table": a = new HighScoreDataTable(); break;
-                case "high_score_data": a = new HighScoreData(); break;
-                case "actor_behind_camera": a = new ActorBehindCamera(); break;
-                case "actor_driver_camera": a = new ActorDriverCamera(); break;
-                case "city_data": a = new CityData(); break;
-                case "menu_scene_data": a = new MenuSceneData(); break;
-                case "driver_recorder": a = new DriverRecorder(); break;
-                case "driver_recorder_entry": a = new DriverRecorderEntry(); break;
-                case "bus_line_data_table": a = new BusLineDataTable(); break;
-                case "bus_line_data": a = new BusLineData(); break;
-                case "brakes_data": a = new BrakesData(); break;
-                case "chasis_data": a = new ChasisData(); break;
-                case "engine_data": a = new EngineData(); break;
-                case "transmission_data": a = new TransmissionData(); break;
-                case "sound_group_data": a = new SoundGroupData(); break;
-                case "sound_data": a = new SoundData(); break;
-                case "sound_engine_data": a = new SoundEngineData(); break;
-                case "wheel_data": a = new WheelData(); break;
-                case "pacejka_data": a = new PacejkaData(); break;
-                case "advert_msg": a = new AdvertMsg(); break;
-                case "ui::consolehdl": a = new UI.Consolehdl(); break;
-                case "ui::logview": a = new UI.Logview(); break;
-                case "ui::historyline": a = new UI.Historyline(); break;
-                case "ui::tooltip": a = new UI.Tooltip(); break;
-                case "ui::inputline_common": a = new UI.InputlineCommon(); break;
-                case "game_hud": a = new GameHud(); break;
-                case "ui::portal": a = new UI.Portal(); break;
-                case "ui_kbd_button": a = new UiKbdButton(); break;
-                case "ui_gauge": a = new UiGauge(); break;
-                case "ui_map": a = new UiMap(); break;
-                case "ui_map_overlay": a = new UiMapOverlay(); break;
-                case "ui_pip": a = new UiPip(); break;
-                case "editor_help_hdl": a = new EditorHelpHdl(); break;
-                case "ui::droplist_common": a = new UI.DroplistCommon(); break;
-                case "ui::list_common": a = new UI.ListCommon(); break;
-                case "editor_hud_hdl": a = new EditorHudHdl(); break;
-                case "ui_no_focus_button": a = new UiNoFocusButton(); break;
-                case "maudiohdl": a = new Maudiohdl(); break;
-                case "driveable_vehicle_data": a = new DriveableVehicleData(); break;
-                default:
-                    System.Diagnostics.Debug.WriteLine("未知类：" + className);
-                    a = new CommonUnit();
-                    break;
-            };
-            return a;
         }
 
         private void LinkNodes() {
@@ -196,25 +150,58 @@ namespace BusDriver.Core.fs {
                     int index = temp.IndexOf(':');
                     string keyName = temp[..index].Trim();
                     string value = temp.Substring(index + 1, temp.Length - index - 1).Trim();
+                    if (keyName.Length == 0) {
+                        continue;
+                    }
 
-                    // Aggregate indexed array entries (e.g. "a[0]: 1.0") into a JSON array under "a".
+                    // "name: N" is the explicit element count for a following "name[i]" / "name[]"
+                    // block. Preserve it under name+DeclaredCountSuffix instead of letting the array
+                    // overwrite it (or the count overwrite a previously built array).
                     int bracket = keyName.IndexOf('[');
                     if (bracket > 0 && keyName.EndsWith("]")) {
-                        string arrName = keyName[..bracket];
-                        string idxStr = keyName.Substring(bracket + 1, keyName.Length - bracket - 2);
-                        if (int.TryParse(idxStr, out int arrIdx) && arrIdx >= 0) {
-                            if (keys[arrName] is not JSONArray) {
-                                keys[arrName] = new JSONArray();
-                            }
+                        string arrName = keyName[..bracket].Trim();
+                        string idxStr = keyName.Substring(bracket + 1, keyName.Length - bracket - 2).Trim();
+                        PromoteDeclaredCount(keys, arrName);
+                        if (keys[arrName] is not JSONArray) {
+                            keys[arrName] = new JSONArray();
+                        }
+                        if (idxStr.Length == 0) {
+                            // "name[]:" entries are sequential (order is the declaration order).
+                            keys[arrName].Add(value);
+                            continue;
+                        }
+                        if (int.TryParse(idxStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int arrIdx) && arrIdx >= 0) {
                             keys[arrName][arrIdx] = value;
                             continue;
                         }
+                        // Unrecognised index syntax: keep the raw key so nothing is silently dropped.
+                        keys[keyName] = value;
+                        continue;
+                    }
+
+                    if (keys[keyName] is JSONArray) {
+                        PromoteDeclaredCount(keys, keyName);
+                        keys[keyName + Unit.DeclaredCountSuffix] = value;
+                        continue;
                     }
 
                     keys[keyName] = value;
                 }
             }
             return keys;
+        }
+
+        /// <summary>
+        /// Moves a scalar <c>name: N</c> already stored under <paramref name="key"/> to
+        /// <c>name+DeclaredCountSuffix</c> before the array form of the same key replaces it.
+        /// </summary>
+        static void PromoteDeclaredCount(JSONObject keys, string key) {
+            if (keys[key] is JSONArray || !keys.HasKey(key)) {
+                return;
+            }
+            if (!keys.HasKey(key + Unit.DeclaredCountSuffix)) {
+                keys[key + Unit.DeclaredCountSuffix] = keys[key];
+            }
         }
     }
 

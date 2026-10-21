@@ -43,7 +43,7 @@ public static class SiiCameraUnitResolver {
 
         foreach (string file in files) {
             try {
-                var doc = new SiiNunit(file);
+                var doc = new SiiNunit(file, GameUnitFactory.Instance);
                 foreach (KeyValuePair<string, Unit> entry in doc.unitMap) {
                     _unitsByName[entry.Key] = entry.Value;
                 }
