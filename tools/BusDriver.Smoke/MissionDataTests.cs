@@ -1,0 +1,627 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using BusDriver.Core;
+using BusDriver.Core.Game;
+using BusDriver.Core.fs;
+using BusDriver.Core.Vfs;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// Headless mission-data tests:
+///  - real data: catalog shape (42 routes, 39 bus_lane / 3 prison) and full airport1 assembly
+///    (5 stops, stopID→BusStop→MBD node chain, timetable math, spawn, environment, vehicle);
+///  - synthetic data: one complete in-memory route (proves the loader is not tied to airport1);
+///  - negative cases: missing resources, broken references, node out of range, array mismatches,
+///    unsupported controller, bad camera placement, invalid sun index. Every negative case must
+///    raise MissionDataException with the expected field, never fall back silently.
+/// </summary>
+internal static class MissionDataTests {
+    static int _checks;
+    static int _failures;
+
+    public static int RunStandalone() {
+        GamePaths.MountGameData();
+        if (!GamePaths.ValidateBase(out string reason)) {
+            Console.Error.WriteLine($"MissionDataTests SKIP: 游戏数据未挂载或无效: {reason}");
+            return 1;
+        }
+        return Run();
+    }
+
+    public static int Run() {
+        _checks = 0;
+        _failures = 0;
+        Console.WriteLine("=== MissionDataTests ===");
+        Checked("catalog (real data)", RealCatalog);
+        Checked("route menu filtering (real data)", MenuFiltering);
+        Checked("airport1 assembly (real data)", RealAirport1);
+        Checked("synthetic positive route", SyntheticPositive);
+        Checked("synthetic: missing timetable = no countdown", SyntheticNoTimetable);
+        Checked("synthetic: data_table count mismatch", NegativeDataTableCountMismatch);
+        Checked("synthetic: unresolved timetable pointer", NegativeUnresolvedPointer);
+        Checked("synthetic: missing node_index", NegativeMissingNodeIndex);
+        Checked("synthetic: stopID not found in MBD", NegativeStopIdNotFound);
+        Checked("synthetic: BusStop nodeIndex out of range", NegativeNodeIndexOutOfRange);
+        Checked("synthetic: partial timetable", NegativePartialTimetable);
+        Checked("synthetic: declared timetable without entries", NegativeDeclaredTimetableWithoutEntries);
+        Checked("synthetic: unsupported controller", NegativeUnsupportedController);
+        Checked("synthetic: missing timetable resource", NegativeMissingTimetable);
+        Checked("synthetic: missing vehicle unit", NegativeMissingVehicle);
+        Checked("synthetic: vehicle model resource missing", NegativeMissingVehicleModel);
+        Checked("synthetic: bad camera placement", NegativeBadCameraPlacement);
+        Checked("synthetic: invalid sun index", NegativeInvalidSunIndex);
+        Checked("catalog: missing map resource is an error", CatalogMissingMap);
+
+        Console.WriteLine($"checks={_checks}, failures={_failures}");
+        if (_failures == 0) {
+            Console.WriteLine("MissionDataTests PASS");
+            return 0;
+        }
+        Console.Error.WriteLine($"MissionDataTests FAIL ({_failures})");
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- real data
+
+    static void RealCatalog() {
+        MissionCatalog catalog = MissionCatalogLoader.LoadCatalog();
+        Check("catalog errors", catalog.Errors.Count == 0, DescribeErrors(catalog));
+        Check("catalog entries=42", catalog.Entries.Count == 42, $"actual {catalog.Entries.Count}");
+        Check("bus_lane=39",
+            catalog.Entries.Count(e => e.ControllerKind == MissionControllerKind.BusLane) == 39);
+        Check("prison=3",
+            catalog.Entries.Count(e => e.ControllerKind == MissionControllerKind.Prison) == 3);
+
+        MissionCatalogEntry entry = MissionCatalogLoader.LoadEntry("airport1");
+        Check("airport1 id", entry.MissionId == "airport1", entry.MissionId);
+        Check("airport1 unit", entry.UnitName == "mission.airport1", entry.UnitName);
+        Check("airport1 route", entry.RoutePath == "def/route/airport1.sii", entry.RoutePath);
+        Check("airport1 controller", entry.ControllerType == MissionControllerTypes.BusLane, entry.ControllerType);
+        Check("airport1 map", entry.MapName == "bus1" && entry.MapPath == "/map/bus1.mbd", entry.MapPath);
+        Check("airport1 map exists", entry.MapExists);
+        Check("airport1 vehicle", entry.VehicleUnitName == "vehicle.xmq61271", entry.VehicleUnitName);
+        Check("airport1 timetable", entry.TimeTablePath == "def/mission/airport1.sii", entry.TimeTablePath);
+        Check("airport1 time limit", entry.TimeLimit == 250, $"{entry.TimeLimit}");
+
+        // id resolution is tolerant but must stay deterministic
+        Check("LoadEntry(mission.airport1)",
+            MissionCatalogLoader.LoadEntry("mission.airport1").MissionId == "airport1");
+        Check("LoadEntry(AIRPORT1)",
+            MissionCatalogLoader.LoadEntry("AIRPORT1").MissionId == "airport1");
+        ExpectField("LoadEntry(no-such-mission)", "mission_id",
+            () => MissionCatalogLoader.LoadEntry("no-such-mission"));
+    }
+
+    static void MenuFiltering() {
+        // Original route list page: a route without its icons (shipped data: city3r) is not listed.
+        MissionCatalog catalog = MissionCatalogLoader.LoadCatalog();
+        Check("menu listed=41", catalog.MenuEntries.Count == 41, $"actual {catalog.MenuEntries.Count}");
+        Check("menu hidden=1", catalog.Entries.Count - catalog.MenuEntries.Count == 1,
+            $"actual {catalog.Entries.Count - catalog.MenuEntries.Count}");
+        Check("menu entries all have icons", catalog.MenuEntries.All(e => e.HasIcons));
+
+        MissionCatalogEntry airport1 = MissionCatalogLoader.LoadEntry("airport1");
+        Check("airport1 listed in menu", airport1.IsListedInRouteMenu);
+        Check("airport1 icons=4", airport1.Icons.Length == 4, $"actual {airport1.Icons.Length}");
+
+        MissionCatalogEntry city3 = catalog.Entries.First(e =>
+            e.RoutePath.EndsWith("city3r.sii", StringComparison.OrdinalIgnoreCase));
+        Check("city3 icons=0", city3.Icons.Length == 0, $"actual {city3.Icons.Length}");
+        Check("city3 not listed in menu", !city3.IsListedInRouteMenu);
+        Check("city3 kept in catalog", catalog.Entries.Count(e => e.MissionId == city3.MissionId) == 1);
+    }
+
+    static void RealAirport1() {
+        RouteDefinition route = RouteAssembler.LoadRoute("airport1");
+
+        Check("controller", route.ControllerKind == MissionControllerKind.BusLane);
+        Check("map path", route.MapPath == "/map/bus1.mbd", route.MapPath);
+        Check("stop count (data_table)", route.Stops.Length == 5, $"actual {route.Stops.Length}");
+        Check("time limit", route.TimeLimit == 250, $"{route.TimeLimit}");
+        Check("bonus time limit", route.BonusTimeLimit == 100, $"{route.BonusTimeLimit}");
+
+        uint[] stopIds = route.Stops.Select(s => s.StopId).ToArray();
+        uint[] nodeIndices = route.Stops.Select(s => s.MbdNodeIndex).ToArray();
+        ushort[] stopNums = route.Stops.Select(s => s.StopNum).ToArray();
+        CheckSequence("stopID chain", [490u, 199u, 189u, 202u, 406u], stopIds);
+        CheckSequence("MBD node indices", [15340u, 12548u, 11823u, 12896u, 13169u], nodeIndices);
+        CheckSequence("stopNum", new ushort[] { 22, 3, 19, 19, 7 }, stopNums);
+
+        CheckVec("stop0 pos", route.Stops[0].Position, 1052.72f, -0.5f, 557.8f);
+        CheckVec("stop1 pos", route.Stops[1].Position, 1058.521f, -0.5f, 532.674f);
+        CheckVec("stop2 pos", route.Stops[2].Position, 1363.285f, 5.4f, 1321.745f);
+        CheckVec("stop3 pos", route.Stops[3].Position, 2230.281f, -0.1f, 1300.36f);
+        CheckVec("stop4 pos", route.Stops[4].Position, 2266.527f, 12.3f, 2360.582f);
+
+        CheckNear("stop0 heading", -102.0f, route.Stops[0].HeadingDegrees, 0.6f);
+        CheckNear("stop2 heading", 92.0f, route.Stops[2].HeadingDegrees, 0.6f);
+        CheckNear("stop3 heading", 159.0f, route.Stops[3].HeadingDegrees, 0.6f);
+        CheckNear("stop4 heading", 89.0f, route.Stops[4].HeadingDegrees, 0.6f);
+
+        // spawn = first resolved node; never inferred from the next stop / nearest stop
+        Check("spawn node", route.Spawn.MbdNodeIndex == 15340, $"{route.Spawn.MbdNodeIndex}");
+        CheckVec("spawn position", route.Spawn.Position, 1052.72f, -0.5f, 557.8f);
+        CheckNear("spawn heading", route.Stops[0].HeadingDegrees, route.Spawn.HeadingDegrees, 0.001f);
+        CheckContains("spawn evidence no-spawn-key", route.Spawn.Evidence, "无 spawn/start");
+        CheckContains("spawn evidence camera", route.Spawn.Evidence, "bus_stop_cameras[0]");
+        CheckContains("spawn evidence no-guess", route.Spawn.Evidence, "未按最近站点或下一站方向推断");
+
+        // Arrays: driving_times[i] = leg i→i+1, bus_stop_times[i] = dwell at stop i.
+        CheckSequence("driving_times", [6, 65, 66, 77, 0], route.Stops.Select(s => s.PlannedDriveSeconds).ToArray());
+        CheckSequence("bus_stop_times", [0, 7, 6, 9, 12], route.Stops.Select(s => s.PlannedDwellSeconds).ToArray());
+        CheckSequence("entering_passengers", [0, 9, 7, 11, 0], route.Stops.Select(s => s.EnteringPassengers).ToArray());
+        CheckSequence("max_leaving_passengers", [0, 0, 1, 2, 99], route.Stops.Select(s => s.MaxLeavingPassengers).ToArray());
+        CheckSequence("arrival", [0, 6, 78, 150, 236], route.Stops.Select(s => s.PlannedArrivalSeconds).ToArray());
+        CheckSequence("departure", [0, 13, 84, 159, 248], route.Stops.Select(s => s.PlannedDepartureSeconds).ToArray());
+        Check("total planned 248", route.TotalPlannedSeconds == 248, $"{route.TotalPlannedSeconds}");
+        Check("total driving 214", route.TotalDrivingSeconds == 214, $"{route.TotalDrivingSeconds}");
+        Check("total dwell 34", route.TotalDwellSeconds == 34, $"{route.TotalDwellSeconds}");
+        Check("planned <= time_limit", route.TotalPlannedSeconds <= route.TimeLimit,
+            $"{route.TotalPlannedSeconds} > {route.TimeLimit}");
+
+        CheckSequence("timetable pointers",
+            ["_nameless.1072.FFB8", "_nameless.106C.57C8", "_nameless.106C.57E0", "_nameless.106C.57B0", "_nameless.107C.CFF0"],
+            route.Stops.Select(s => s.TimetablePointer).ToArray());
+        CheckSequence("BusStop origin indices", [6826u, 5432u, 5073u, 5583u, 5716u],
+            route.Stops.Select(s => s.BusStopOriginIndex).ToArray());
+
+        CheckSequence("passengers[0] empty", new[] { "" }, new[] { route.Stops[0].PassengerModelPath });
+        Check("passengers[1..3] crowd", route.Stops.Skip(1).Take(3)
+            .All(s => s.PassengerModelPath == "model/misc/people/crowd.pmd"));
+        Check("passengers[4] empty", route.Stops[4].PassengerModelPath.Length == 0);
+
+        // vehicle: VFS lookup must be case-insensitive (route says vehicle.xmq61271)
+        Check("vehicle sii", route.VehicleSiiPath == "vehicle/driveable/XMQ61271.sii", route.VehicleSiiPath);
+        Check("vehicle unit", route.VehicleDataUnitName == "vehicle.XMQ61271", route.VehicleDataUnitName);
+        Check("vehicle case-insensitive", route.VehicleUnitNameMatchedCaseInsensitively);
+        Check("vehicle model path", route.VehicleModelPath == "vehicle/driveable/XMQ6127/XMQ6127.pmd", route.VehicleModelPath);
+        Check("vehicle collision path", route.VehicleCollisionPath == "vehicle/driveable/XMQ6127/XMQ6127.pmc", route.VehicleCollisionPath);
+        Check("vehicle model exists", GamePaths.Vfs.Exists(route.VehicleModelPath));
+        Check("vehicle collision exists", GamePaths.Vfs.Exists(route.VehicleCollisionPath));
+
+        // environment
+        CheckSequence("sun_idx", [13], route.SunIndices);
+        CheckSequence("sky_idx", [0], route.SkyIndices);
+        Check("sun name", route.Suns.Length == 1 && route.Suns[0].Name == "airport1",
+            route.Suns.Length == 1 ? route.Suns[0].Name : $"count {route.Suns.Length}");
+        Check("sun model", route.Suns[0].SunModel == "/model/flare/sun.pmd", route.Suns[0].SunModel);
+        Check("sky name", route.Skies.Length == 1 && route.Skies[0].Name == "clear",
+            route.Skies.Length == 1 ? route.Skies[0].Name : $"count {route.Skies.Length}");
+        Check("icons=4", route.Icons.Length == 4, $"actual {route.Icons.Length}");
+        Check("icons contains e_airport", route.Icons.Contains("e_airport"));
+
+        // cameras: decoded placements are cinematic views, used only as evidence
+        CheckNear("camera0 distance", 18.012f, route.Stops[0].CameraDistanceToStop, 0.01f);
+        CheckNear("camera4 distance", 10.229f, route.Stops[4].CameraDistanceToStop, 0.01f);
+        Check("camera0 placement", route.Stops[0].HasCameraPlacement);
+        CheckVec("camera0 position", route.Stops[0].CameraPlacement.Position, 1062.329f, 0.477f, 542.597f);
+    }
+
+    // ---------------------------------------------------------------- synthetic positive
+
+    static void SyntheticPositive() {
+        var vfs = new InMemoryVfs();
+        vfs.AddText("def/route/synthetic1.sii", BuildMissionSii());
+        vfs.AddText("def/mission/synthetic1.sii", BuildTimetableSii(["_nameless.line0"], 1));
+        vfs.AddText("vehicle/test.sii", BuildVehicleSii());
+        vfs.AddText("model/test.pmd", "pmd");
+        vfs.AddText("model/test.pmc", "pmc");
+
+        MissionCatalogEntry entry = SyntheticEntry();
+        RouteDefinition route = RouteAssembler.Assemble(entry, vfs, BuildMap());
+
+        Check("synthetic stop count", route.Stops.Length == 1, $"{route.Stops.Length}");
+        Check("synthetic stopID", route.Stops[0].StopId == 490, $"{route.Stops[0].StopId}");
+        Check("synthetic node index", route.Stops[0].MbdNodeIndex == 1, $"{route.Stops[0].MbdNodeIndex}");
+        Check("synthetic stopNum", route.Stops[0].StopNum == 22, $"{route.Stops[0].StopNum}");
+        CheckVec("synthetic position", route.Stops[0].Position, 10f, 0f, 0f);
+        CheckNear("synthetic heading", 0f, route.Stops[0].HeadingDegrees, 0.001f);
+        Check("synthetic arrive", route.Stops[0].PlannedArrivalSeconds == 0);
+        Check("synthetic depart", route.Stops[0].PlannedDepartureSeconds == 5, $"{route.Stops[0].PlannedDepartureSeconds}");
+        Check("synthetic drive", route.Stops[0].PlannedDriveSeconds == 10, $"{route.Stops[0].PlannedDriveSeconds}");
+        Check("synthetic camera distance", Math.Abs(route.Stops[0].CameraDistanceToStop - MathF.Sqrt(94f)) < 0.001f,
+            $"{route.Stops[0].CameraDistanceToStop}");
+        Check("synthetic vehicle sii", route.VehicleSiiPath == "vehicle/test.sii", route.VehicleSiiPath);
+        Check("synthetic vehicle model", route.VehicleModelPath == "model/test.pmd", route.VehicleModelPath);
+        Check("synthetic icons", route.Icons.Length == 4, $"{route.Icons.Length}");
+        Check("synthetic sun", route.SunIndices.Length == 1 && route.SunIndices[0] == 0);
+        CheckContains("synthetic spawn evidence", route.Spawn.Evidence, "node[1]");
+    }
+
+    static void SyntheticNoTimetable() {
+        // The shipped city3r route stores driving_times: 0 / bus_stop_times: 0. The original runs such
+        // routes without a segment countdown, so assembly must succeed with "no schedule" markers.
+        var vfs = ValidVfs(arrays: ArrayBlock(stopCount: 1, omitDrivingTimes: true, omitBusStopTimes: true));
+        RouteDefinition route = AssembleSynthetic(vfs);
+
+        Check("no-countdown flag", !route.TimetableAvailable);
+        CheckContains("no-countdown reason", route.TimetableUnavailableReason, "不进行分段倒计时");
+        Check("no-countdown stop count", route.Stops.Length == 1, $"{route.Stops.Length}");
+        Check("no-countdown drive=-1", route.Stops[0].PlannedDriveSeconds == -1, $"{route.Stops[0].PlannedDriveSeconds}");
+        Check("no-countdown dwell=-1", route.Stops[0].PlannedDwellSeconds == -1, $"{route.Stops[0].PlannedDwellSeconds}");
+        Check("no-countdown arrival=-1", route.Stops[0].PlannedArrivalSeconds == -1);
+        Check("no-countdown departure=-1", route.Stops[0].PlannedDepartureSeconds == -1);
+        Check("no-countdown totals=-1",
+            route.TotalPlannedSeconds == -1 && route.TotalDrivingSeconds == -1 && route.TotalDwellSeconds == -1);
+        Check("no-countdown spawn still resolved", route.Spawn.MbdNodeIndex == 1, $"{route.Spawn.MbdNodeIndex}");
+        Check("no-countdown still listed in menu", route.ListedInRouteMenu);
+        Check("no-countdown icons", route.Icons.Length == 4, $"{route.Icons.Length}");
+    }
+
+    // ---------------------------------------------------------------- synthetic negatives
+
+    static void NegativePartialTimetable() {
+        var vfs = ValidVfs(arrays: ArrayBlock(stopCount: 1, omitBusStopTimes: true));
+        ExpectField("partial timetable", "bus_stop_times", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeDeclaredTimetableWithoutEntries() {
+        string arrays = ArrayBlock(stopCount: 1, omitDrivingTimes: true, omitBusStopTimes: true) +
+            "driving_times: 2\nbus_stop_times: 0\n";
+        var vfs = ValidVfs(arrays: arrays);
+        ExpectField("declared timetable without entries", "driving_times", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeDataTableCountMismatch() {
+        var vfs = ValidVfs();
+        vfs.AddText("def/mission/synthetic1.sii",
+            BuildTimetableSii(["_nameless.line0", "_nameless.line1", "_nameless.line2"], declared: 5));
+        ExpectField("data_table count", "data_table", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeUnresolvedPointer() {
+        var vfs = ValidVfs();
+        vfs.AddText("def/mission/synthetic1.sii",
+            BuildTimetableSii(["_nameless.line0", "_nameless.does.not.exist"], declared: 2, unitsToDefine: 1));
+        ExpectField("data_table[1] pointer", "data_table[1]", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeMissingNodeIndex() {
+        var vfs = ValidVfs();
+        vfs.AddText("def/mission/synthetic1.sii",
+            BuildTimetableSii(["_nameless.line0"], declared: 1, includeNodeIndex: false));
+        ExpectField("node_index missing", "data_table[0].node_index", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeStopIdNotFound() {
+        var vfs = ValidVfs(stopId: 999);
+        ExpectField("stopID not found", "data_table[0].node_index", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeNodeIndexOutOfRange() {
+        var vfs = ValidVfs();
+        ExpectField("BusStop node out of range", "BusStop[", () => AssembleSynthetic(vfs, BuildMap(nodeIndex: 5)));
+    }
+
+    static void NegativeDrivingTimesMismatch() {
+        var vfs = ValidVfs(arrays: ArrayBlock(stopCount: 1, drivingCount: 2));
+        ExpectField("driving_times mismatch", "driving_times", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeUnsupportedController() {
+        var vfs = new InMemoryVfs();
+        vfs.AddText("def/route/synthetic1.sii",
+            BuildMissionSii(controller: MissionControllerTypes.Prison));
+        vfs.AddText("def/mission/synthetic1.sii", BuildTimetableSii(["_nameless.line0"], 1));
+        MissionCatalogEntry entry = SyntheticEntry();
+        entry.ControllerType = MissionControllerTypes.Prison;
+        entry.ControllerKind = MissionControllerKind.Prison;
+        ExpectField("prison controller", "controller_type",
+            () => RouteAssembler.Assemble(entry, vfs, BuildMap()));
+    }
+
+    static void NegativeMissingTimetable() {
+        var vfs = ValidVfs();
+        vfs.AddText("def/route/synthetic1.sii",
+            BuildMissionSii(timeTable: "/def/mission/missing.sii"));
+        ExpectField("missing timetable", "time_table_name", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeMissingVehicle() {
+        var vfs = ValidVfs(includeVehicle: false);
+        ExpectField("missing vehicle unit", "vehicle_data", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeMissingVehicleModel() {
+        var vfs = ValidVfs(vehicleSii: BuildVehicleSii(model: "/model/missing.pmd"));
+        ExpectField("missing vehicle model", "vehicle_data.model", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeBadCameraPlacement() {
+        var vfs = ValidVfs(arrays: ArrayBlock(stopCount: 1, drivingCount: 1, cameraRaw: "(not a placement)"));
+        ExpectField("bad camera", "bus_stop_cameras[0]", () => AssembleSynthetic(vfs));
+    }
+
+    static void NegativeInvalidSunIndex() {
+        var vfs = ValidVfs(sunIdx: 999);
+        ExpectField("invalid sun index", "sun_idx[0]", () => AssembleSynthetic(vfs));
+    }
+
+    static void CatalogMissingMap() {
+        var vfs = new InMemoryVfs();
+        vfs.AddText("def/route/synthetic1.sii", BuildMissionSii());
+        vfs.AddText("def/mission/synthetic1.sii", BuildTimetableSii(["_nameless.line0"], 1));
+        MissionCatalog catalog = MissionCatalogLoader.LoadCatalog(vfs);
+        Check("catalog missing map: no entries", catalog.Entries.Count == 0, $"{catalog.Entries.Count}");
+        Check("catalog missing map: one error", catalog.Errors.Count == 1, $"{catalog.Errors.Count}");
+        CheckContains("catalog missing map message",
+            catalog.Errors.Count > 0 ? catalog.Errors[0].Message : "", "地图资源缺失");
+        ExpectField("LoadEntry through error catalog", "mission_id",
+            () => MissionCatalogLoader.LoadEntry("synthetic1", vfs));
+    }
+
+    // ---------------------------------------------------------------- synthetic data builders
+
+    static RouteDefinition AssembleSynthetic(InMemoryVfs vfs, MbdFile map = null) {
+        return RouteAssembler.Assemble(SyntheticEntry(), vfs, map ?? BuildMap());
+    }
+
+    static MissionCatalogEntry SyntheticEntry() {
+        return new MissionCatalogEntry {
+            MissionId = "synthetic1",
+            UnitName = "mission.synthetic1",
+            RoutePath = "def/route/synthetic1.sii",
+            ControllerType = MissionControllerTypes.BusLane,
+            ControllerKind = MissionControllerKind.BusLane,
+            MapName = "testmap",
+            MapPath = "/map/testmap.mbd",
+            MapExists = true,
+            VehicleUnitName = "vehicle.test",
+            TimeTablePath = "def/mission/synthetic1.sii",
+            TimeLimit = 100,
+            BonusTimeLimit = 10,
+        };
+    }
+
+    static MbdFile BuildMap(uint stopId = 490, ushort stopNum = 22, uint nodeIndex = 1, int nodeCount = 2) {
+        var map = new MbdFile {
+            nodeCount = (uint)nodeCount,
+            originCount = 1,
+            nodes = new MbdNode[nodeCount],
+            origins = [new MbdFile.BusStop(0) { stopID = stopId, stopNum = stopNum, nodeIndex = nodeIndex }],
+        };
+        for (int i = 0; i < nodeCount; i++) {
+            map.nodes[i] = new MbdNode((uint)i) {
+                position = new Vec3(i * 10f, 0f, 0f),
+                direction = new Vec3(0f, 0f, 1f),
+            };
+        }
+        return map;
+    }
+
+    static InMemoryVfs ValidVfs(int stopCount = 1, uint stopId = 490, int sunIdx = 0,
+        bool includeVehicle = true, string vehicleSii = null, string arrays = null) {
+        var vfs = new InMemoryVfs();
+        vfs.AddText("def/route/synthetic1.sii",
+            BuildMissionSii(arrays: arrays ?? ArrayBlock(stopCount, sunIdx: sunIdx)));
+        var pointers = Enumerable.Range(0, stopCount).Select(i => $"_nameless.line{i}").ToArray();
+        vfs.AddText("def/mission/synthetic1.sii", BuildTimetableSii(pointers, stopCount, stopId: stopId));
+        if (includeVehicle) {
+            vfs.AddText("vehicle/test.sii", vehicleSii ?? BuildVehicleSii());
+        }
+        vfs.AddText("model/test.pmd", "pmd");
+        vfs.AddText("model/test.pmc", "pmc");
+        return vfs;
+    }
+
+    static string BuildMissionSii(string controller = MissionControllerTypes.BusLane,
+        string timeTable = "/def/mission/synthetic1.sii",
+        string vehicle = "vehicle.test",
+        string arrays = null,
+        int sunIdx = 0,
+        int skyIdx = 0) {
+        arrays ??= ArrayBlock(1, sunIdx: sunIdx, skyIdx: skyIdx);
+        return
+            "SiiNunit {\n" +
+            "mission : mission.synthetic1 {\n" +
+            $"controller_type: {controller}\n" +
+            "short_desc: \"synthetic\"\n" +
+            "long_desc: \"synthetic route\"\n" +
+            "map_name: testmap\n" +
+            "time_limit: 100\n" +
+            "bonus_time_limit: 10\n" +
+            $"vehicle_data: {vehicle}\n" +
+            $"time_table_name: \"{timeTable}\"\n" +
+            "tier: 0\nrank: 0\noverlay_offset_x: 0\noverlay_offset_y: 0\nbus_number: 1\n" +
+            arrays +
+            "}\n}\n";
+    }
+
+    static string ArrayBlock(int stopCount, int drivingCount = -1, string cameraRaw = "(1, 2, 3) (1; 0, 0, 0)",
+        int sunIdx = 0, int skyIdx = 0, bool omitDrivingTimes = false, bool omitBusStopTimes = false) {
+        drivingCount = drivingCount < 0 ? stopCount : drivingCount;
+        var sb = new StringBuilder();
+        void IntArray(string name, int count, Func<int, int> value) {
+            sb.Append(name).Append(": ").Append(count).Append('\n');
+            for (int i = 0; i < count; i++) {
+                sb.Append(name).Append('[').Append(i).Append("]: ").Append(value(i)).Append('\n');
+            }
+        }
+        if (!omitDrivingTimes) {
+            IntArray("driving_times", drivingCount, i => 10 + i);
+        }
+        if (!omitBusStopTimes) {
+            IntArray("bus_stop_times", stopCount, _ => 5);
+        }
+        IntArray("entering_passengers", stopCount, _ => 0);
+        IntArray("max_leaving_passengers", stopCount, _ => 0);
+        sb.Append("bus_stop_cameras: ").Append(stopCount).Append('\n');
+        for (int i = 0; i < stopCount; i++) {
+            sb.Append("bus_stop_cameras[").Append(i).Append("]: \"").Append(cameraRaw).Append("\"\n");
+        }
+        sb.Append("passengers: ").Append(stopCount).Append('\n');
+        for (int i = 0; i < stopCount; i++) {
+            sb.Append("passengers[").Append(i).Append("]: \"\"\n");
+        }
+        sb.Append("sun_idx: 1\nsun_idx[0]: ").Append(sunIdx).Append('\n');
+        sb.Append("sky_idx: 1\nsky_idx[0]: ").Append(skyIdx).Append('\n');
+        sb.Append("icons: 4\n");
+        for (int i = 0; i < 4; i++) {
+            sb.Append("icons[]: \"icon").Append(i).Append("\"\n");
+        }
+        return sb.ToString();
+    }
+
+    static string BuildTimetableSii(string[] pointers, int declared, bool includeNodeIndex = true, uint stopId = 490,
+        int unitsToDefine = -1) {
+        int unitCount = unitsToDefine < 0 ? pointers.Length : unitsToDefine;
+        var sb = new StringBuilder("SiiNunit {\n");
+        sb.Append("bus_line_data_table : _nameless.table {\n");
+        sb.Append("data_table: ").Append(declared).Append('\n');
+        for (int i = 0; i < pointers.Length; i++) {
+            sb.Append("data_table[").Append(i).Append("]: ").Append(pointers[i]).Append('\n');
+        }
+        sb.Append("}\n");
+        if (includeNodeIndex) {
+            for (int i = 0; i < unitCount; i++) {
+                sb.Append("bus_line_data : ").Append(pointers[i]).Append(" {\n");
+                sb.Append("node_index: ").Append(stopId).Append('\n');
+                sb.Append("}\n");
+            }
+        } else {
+            sb.Append("bus_line_data : ").Append(pointers[0]).Append(" {\n");
+            sb.Append("placeholder: 1\n");
+            sb.Append("}\n");
+        }
+        sb.Append("}\n");
+        return sb.ToString();
+    }
+
+    static string BuildVehicleSii(string unitName = "vehicle.test", string className = "driveable_vehicle_data",
+        string model = "/model/test.pmd", string collision = "/model/test.pmc") {
+        return
+            "SiiNunit {\n" +
+            $"{className} : {unitName} {{\n" +
+            $"model: \"{model}\"\n" +
+            $"collision: \"{collision}\"\n" +
+            "}\n}\n";
+    }
+
+    // ---------------------------------------------------------------- assertions
+
+    static void Checked(string name, Action test) {
+        try {
+            test();
+        } catch (Exception ex) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL [{name}] unexpected {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    static void Check(string label, bool condition, string detail = null) {
+        _checks++;
+        if (!condition) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}{(detail == null ? "" : $": {detail}")}");
+        }
+    }
+
+    static void CheckSequence<T>(string label, T[] expected, T[] actual) {
+        _checks++;
+        if (expected.Length != actual.Length || !expected.SequenceEqual(actual)) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected [{string.Join(", ", expected)}], actual [{string.Join(", ", actual)}]");
+        }
+    }
+
+    static void CheckVec(string label, Vec3 actual, float x, float y, float z) {
+        _checks++;
+        if (Math.Abs(actual.x - x) > 0.01f || Math.Abs(actual.y - y) > 0.01f || Math.Abs(actual.z - z) > 0.01f) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected ({x}, {y}, {z}), actual ({actual.x}, {actual.y}, {actual.z})");
+        }
+    }
+
+    static void CheckNear(string label, float expected, float actual, float tolerance) {
+        _checks++;
+        if (Math.Abs(expected - actual) > tolerance) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected {expected}, actual {actual} (tolerance {tolerance})");
+        }
+    }
+
+    static void CheckContains(string label, string haystack, string needle) {
+        _checks++;
+        if (haystack == null || !haystack.Contains(needle, StringComparison.Ordinal)) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: '{needle}' not found in '{haystack}'");
+        }
+    }
+
+    static void ExpectField(string label, string expectedField, Action action) {
+        _checks++;
+        try {
+            action();
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected MissionDataException(field='{expectedField}') but no exception was thrown");
+        } catch (MissionDataException ex) {
+            bool match = expectedField.EndsWith("[", StringComparison.Ordinal)
+                ? ex.Field.StartsWith(expectedField, StringComparison.Ordinal)
+                : string.Equals(ex.Field, expectedField, StringComparison.Ordinal);
+            if (!match) {
+                _failures++;
+                Console.Error.WriteLine($"  FAIL {label}: expected field '{expectedField}', got '{ex.Field}': {ex.Message}");
+            } else if (string.IsNullOrEmpty(ex.MissionId) || string.IsNullOrEmpty(ex.Detail)) {
+                _failures++;
+                Console.Error.WriteLine($"  FAIL {label}: exception is missing mission id/detail: {ex.Message}");
+            }
+        } catch (Exception ex) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected MissionDataException, got {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    static string DescribeErrors(MissionCatalog catalog) {
+        return string.Join(" | ", catalog.Errors.Select(e => $"{e.RoutePath}: {e.Message}"));
+    }
+
+    // ---------------------------------------------------------------- test VFS
+
+    sealed class InMemoryVfs : IVirtualFileSystem {
+        readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
+
+        public void AddText(string path, string text) {
+            _files[GamePaths.NormalizeRelativePath(path)] = Encoding.UTF8.GetBytes(text);
+        }
+
+        public bool Exists(string gameRelativePath) {
+            return _files.ContainsKey(GamePaths.NormalizeRelativePath(gameRelativePath));
+        }
+
+        public Stream OpenRead(string gameRelativePath) {
+            string key = GamePaths.NormalizeRelativePath(gameRelativePath);
+            if (!_files.TryGetValue(key, out byte[] bytes)) {
+                throw new FileNotFoundException($"InMemoryVfs 中不存在文件: '{key}'");
+            }
+            return new MemoryStream(bytes, writable: false);
+        }
+
+        public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") {
+            string normalizedPrefix = GamePaths.NormalizeRelativePath(prefix);
+            foreach (KeyValuePair<string, byte[]> pair in _files) {
+                if (normalizedPrefix.Length > 0
+                    && !pair.Key.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                string name = pair.Key[(pair.Key.LastIndexOf('/') + 1)..];
+                if (Matches(name, searchPattern)) {
+                    yield return pair.Key;
+                }
+            }
+        }
+
+        static bool Matches(string fileName, string searchPattern) {
+            if (string.IsNullOrEmpty(searchPattern) || searchPattern == "*") {
+                return true;
+            }
+            if (searchPattern.StartsWith("*.", StringComparison.Ordinal)) {
+                return fileName.EndsWith(searchPattern[1..], StringComparison.OrdinalIgnoreCase);
+            }
+            return string.Equals(fileName, searchPattern, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

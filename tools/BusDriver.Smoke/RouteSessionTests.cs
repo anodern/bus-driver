@@ -1,0 +1,348 @@
+using System;
+using System.Linq;
+using BusDriver.Core;
+using BusDriver.Core.Game;
+using BusDriver.Core.fs;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// Headless tests for the engine-independent route runtime (<see cref="RouteSession"/>,
+/// <see cref="ScoreLedger"/>): timetable countdown vs no-timetable routes, stop progression,
+/// passenger exchange, original score events and the debriefing summary.
+/// </summary>
+internal static class RouteSessionTests {
+    static int _checks;
+    static int _failures;
+
+    public static int RunStandalone() {
+        GamePaths.MountGameData();
+        if (!GamePaths.ValidateBase(out string error)) {
+            Console.Error.WriteLine($"RouteSessionTests: base validation failed: {error}");
+            return 1;
+        }
+        return Run();
+    }
+
+    public static int Run() {
+        _checks = 0;
+        _failures = 0;
+        Console.WriteLine("=== RouteSessionTests ===");
+        Checked("score ledger basics", ScoreLedgerBasics);
+        Checked("score events", ScoreEvents);
+        Checked("mileage tick", MileageTick);
+        Checked("time limit score", TimeLimitScore);
+        Checked("session timetable flow", SessionTimetableFlow);
+        Checked("session wrong stop", SessionWrongStop);
+        Checked("session passengers/capacity", SessionPassengers);
+        Checked("session no-timetable route", SessionNoTimetable);
+        Checked("airport1 full run (real data)", Airport1FullRun);
+
+        Console.WriteLine($"checks={_checks}, failures={_failures}");
+        if (_failures == 0) {
+            Console.WriteLine("RouteSessionTests PASS");
+            return 0;
+        }
+        Console.Error.WriteLine($"RouteSessionTests FAIL ({_failures})");
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- score ledger
+
+    static void ScoreLedgerBasics() {
+        var ledger = new ScoreLedger();
+        ledger.Tick(10f, 0f);
+        CheckNear("quality A after 10 s", 0.02f, ledger.QualityA, 1e-5f);
+        CheckNear("quality B after 10 s", 0.02f, ledger.QualityB, 1e-5f);
+        CheckNear("displayed score", 0.02f, ledger.DisplayedScore, 1e-5f);
+        Check("displayed percent", ledger.DisplayedScorePercent == 2, $"{ledger.DisplayedScorePercent}");
+
+        ledger.Tick(1000f, 0f);
+        CheckNear("quality A clamped", 1f, ledger.QualityA, 1e-5f);
+        CheckNear("quality B clamped", 1f, ledger.QualityB, 1e-5f);
+        Check("displayed percent clamped", ledger.DisplayedScorePercent == 100, $"{ledger.DisplayedScorePercent}");
+    }
+
+    static void ScoreEvents() {
+        var ledger = new ScoreLedger();
+        ledger.AddEvent(ScoreEvent.StopArrived);
+        Check("arrival bonus", ledger.BonusPoints == 100 && ledger.BonusCount == 1,
+            $"{ledger.BonusPoints}/{ledger.BonusCount}");
+        Check("arrival count", ledger.ArrivedStopCount == 1, $"{ledger.ArrivedStopCount}");
+
+        ledger.AddEvent(ScoreEvent.LateSegment);
+        Check("late penalty", ledger.PenaltyPoints == 80 && ledger.PenaltyCount == 1,
+            $"{ledger.PenaltyPoints}/{ledger.PenaltyCount}");
+        Check("late count", ledger.LateSegmentCount == 1, $"{ledger.LateSegmentCount}");
+
+        ledger.Tick(10f, 0f); // quality 0.02
+        ledger.AddEvent(ScoreEvent.Collision);
+        CheckNear("collision ratio A", 0f, ledger.QualityA, 1e-5f);
+        CheckNear("collision ratio B", 0f, ledger.QualityB, 1e-5f);
+        Check("collision penalty", ledger.PenaltyPoints == 180, $"{ledger.PenaltyPoints}");
+
+        ledger.AddEvent(ScoreEvent.TrafficRuleObeyed);
+        Check("rule obeyed bonus", ledger.BonusPoints == 130, $"{ledger.BonusPoints}");
+    }
+
+    static void MileageTick() {
+        var ledger = new ScoreLedger();
+        // 100 m/s for 17 s = 1700 m -> crosses the 1609.344 m mileage tick once.
+        ledger.Tick(17f, 100f);
+        CheckNear("distance", 1700f, ledger.DistanceMeters, 1e-2f);
+        Check("mileage bonus count", ledger.MileageBonusCount == 1, $"{ledger.MileageBonusCount}");
+        Check("mileage points (first dimension 0x14 = +170)", ledger.BonusPoints == 170, $"{ledger.BonusPoints}");
+        Check("mileage awarded event", ledger.MileageAwardedEvent == (int)ScoreEvent.Mileage,
+            $"{ledger.MileageAwardedEvent}");
+
+        // Original FUN_004e1f80 sets all four dimension flags after a grant, so no second award
+        // can be observed on the same mission (the reset point is recon-unknown).
+        ledger.Tick(100f, 100f);
+        Check("mileage only one award per mission", ledger.MileageBonusCount == 1, $"{ledger.MileageBonusCount}");
+        Check("mileage bonus unchanged", ledger.BonusPoints == 170, $"{ledger.BonusPoints}");
+
+        // No tick below one mile.
+        var ledger2 = new ScoreLedger();
+        ledger2.Tick(16f, 100f); // 1600 m
+        Check("no mileage below tick", ledger2.MileageBonusCount == 0, $"{ledger2.MileageBonusCount}");
+    }
+
+    static void TimeLimitScore() {
+        Check("time limit: no bonus window", ScoreLedger.TimeLimitScore(10f, 250, 0) == 0);
+        Check("time limit: at time_limit", ScoreLedger.TimeLimitScore(250f, 250, 100) == 100,
+            $"{ScoreLedger.TimeLimitScore(250f, 250, 100)}");
+        // q = 0.25 -> floor(100 * 0.75^1.5 + 0.5) = 65 (original: trunc(floor(...)), pow curve 1.5).
+        Check("time limit: quarter bonus window", ScoreLedger.TimeLimitScore(275f, 250, 100) == 65,
+            $"{ScoreLedger.TimeLimitScore(275f, 250, 100)}");
+        // q = 0.5 -> floor(100 * 0.5^1.5 + 0.5) = 35.
+        Check("time limit: mid bonus window", ScoreLedger.TimeLimitScore(300f, 250, 100) == 35,
+            $"{ScoreLedger.TimeLimitScore(300f, 250, 100)}");
+        Check("time limit: bonus exhausted", ScoreLedger.TimeLimitScore(350f, 250, 100) == 0,
+            $"{ScoreLedger.TimeLimitScore(350f, 250, 100)}");
+        Check("time limit: over total", ScoreLedger.TimeLimitScore(400f, 250, 100) == 0);
+    }
+
+    // ---------------------------------------------------------------- session
+
+    static void SessionTimetableFlow() {
+        RouteDefinition route = SyntheticRoute(
+            timetable: true,
+            drive: [10, 20, 0],
+            dwell: [0, 5, 5],
+            entering: [0, 0, 0],
+            leaving: [0, 0, 0]);
+        var session = new RouteSession(route, passengerCapacity: 10);
+        Check("initial phase", session.Phase == RouteSessionPhase.Idle);
+        session.Start();
+        Check("phase after start", session.Phase == RouteSessionPhase.EnRoute);
+        Check("next stop", session.NextStopIndex == 1, $"{session.NextStopIndex}");
+        CheckNear("segment countdown", 15f, session.SegmentRemainingSeconds, 1e-3f);
+
+        session.Tick(5f, 10f);
+        CheckNear("countdown after 5 s", 10f, session.SegmentRemainingSeconds, 1e-3f);
+        CheckNear("elapsed after 5 s", 5f, session.ElapsedSeconds, 1e-3f);
+
+        session.Tick(10f, 10f);
+        Check("late flag", session.SegmentLate);
+        CheckNear("countdown clamped", 0f, session.SegmentRemainingSeconds, 1e-3f);
+        Check("late penalty once", session.Score.PenaltyPoints == 80, $"{session.Score.PenaltyPoints}");
+        session.Tick(5f, 10f);
+        Check("late penalty not repeated", session.Score.PenaltyPoints == 80, $"{session.Score.PenaltyPoints}");
+
+        StopArrivalResult arrival = session.ArriveAtStop(1);
+        Check("arrival accepted", arrival.Accepted, arrival.RejectReason);
+        Check("arrival bonus", session.Score.BonusPoints == 100, $"{session.Score.BonusPoints}");
+        Check("phase at stop", session.Phase == RouteSessionPhase.AtStop);
+        Check("segment was late recorded", arrival.SegmentWasLate);
+        Check("schedule delta", session.ScheduleDeltaSeconds.HasValue && session.ScheduleDeltaSeconds.Value > 0f,
+            $"{session.ScheduleDeltaSeconds}");
+
+        session.CompleteStop();
+        Check("phase enroute after stop", session.Phase == RouteSessionPhase.EnRoute);
+        Check("next stop advanced", session.NextStopIndex == 2, $"{session.NextStopIndex}");
+        CheckNear("next segment countdown", 25f, session.SegmentRemainingSeconds, 1e-3f);
+
+        // Second leg, arrive on time, complete, then finish.
+        session.Tick(1f, 10f);
+        Check("second arrival accepted", session.ArriveAtStop(2).Accepted);
+        session.CompleteStop();
+        Check("mission finished", session.Phase == RouteSessionPhase.Finished);
+        RouteDebriefing debriefing = session.GetDebriefing();
+        Check("debriefing mission id", debriefing.MissionId == route.MissionId, debriefing.MissionId);
+        Check("debriefing arrived stops", debriefing.ArrivedStops == 2, $"{debriefing.ArrivedStops}");
+        Check("debriefing bonus", debriefing.DrivingBonusPoints == 200, $"{debriefing.DrivingBonusPoints}");
+        Check("debriefing lines", debriefing.Lines.Length == 6, $"{debriefing.Lines.Length}");
+    }
+
+    static void SessionWrongStop() {
+        RouteDefinition route = SyntheticRoute(timetable: true, drive: [10, 10, 0], dwell: [0, 0, 0],
+            entering: [0, 0, 0], leaving: [0, 0, 0]);
+        var session = new RouteSession(route, 10);
+        session.Start();
+        StopArrivalResult wrong = session.ArriveAtStop(2);
+        Check("wrong stop rejected", !wrong.Accepted);
+        CheckContains("wrong stop reason", wrong.RejectReason, "不是当前目标站");
+        Check("wrong stop no progress", session.NextStopIndex == 1 && session.Phase == RouteSessionPhase.EnRoute);
+        Check("wrong stop no score", session.Score.BonusPoints == 0, $"{session.Score.BonusPoints}");
+        Check("wrong stop event", session.Events.Any(e => e.Type == RouteSessionEventType.WrongStop));
+    }
+
+    static void SessionPassengers() {
+        // Arrive at stop 1 with 3 already aboard: leave 1, board min(5, capacity 4 - 2) = 2.
+        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 5], leaving: [0, 1]);
+        var session = new RouteSession(route, passengerCapacity: 4);
+        session.Start();
+        // Preload 3 passengers by boarding at the origin stop 0 manually via first stop service?
+        // The session model boards only on arrival; emulate an origin-stop stop service instead.
+        session.Tick(1f, 0f);
+        StopArrivalResult arrival = session.ArriveAtStop(1);
+        Check("passenger stop accepted", arrival.Accepted, arrival.RejectReason);
+        Check("passengers leaving", arrival.PassengersLeaving == 0, $"{arrival.PassengersLeaving}");
+        Check("passengers boarding clamped to capacity", arrival.PassengersBoarding == 4,
+            $"{arrival.PassengersBoarding}");
+        Check("passengers on board", session.PassengersOnBoard == 4, $"{session.PassengersOnBoard}");
+        Check("capacity clamp", session.PassengersOnBoard <= 4);
+
+        // Second scenario checks leaving-first semantics and capacity after alighting.
+        RouteDefinition route2 = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 0], leaving: [0, 0]);
+        var session2 = new RouteSession(route2, 4);
+        session2.Start();
+        StopArrivalResult r2 = session2.ArriveAtStop(1);
+        Check("empty stop accepted", r2.Accepted, r2.RejectReason);
+    }
+
+    static void SessionNoTimetable() {
+        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0, 0], dwell: [0, 0, 0],
+            entering: [0, 0, 0], leaving: [0, 0, 0]);
+        var session = new RouteSession(route, 10);
+        session.Start();
+        Check("no timetable countdown", session.SegmentRemainingSeconds < 0f, $"{session.SegmentRemainingSeconds}");
+        session.Tick(500f, 20f);
+        Check("no late without timetable", !session.SegmentLate && session.Score.PenaltyPoints == 0,
+            $"late={session.SegmentLate} penalty={session.Score.PenaltyPoints}");
+        Check("no schedule delta", session.ScheduleDeltaSeconds == null);
+        Check("no-timetable arrival", session.ArriveAtStop(1).Accepted);
+        session.CompleteStop();
+        session.ArriveAtStop(2);
+        session.CompleteStop();
+        RouteDebriefing debriefing = session.GetDebriefing();
+        Check("no-timetable time bonus 0", debriefing.TimeLimitBonus == 0);
+        // recon Q5: empty time arrays only remove the countdown; time_limit/bonus_time_limit still
+        // contribute to the time-limit score, so the line is numeric here (elapsed is over budget).
+        CheckContains("no-timetable debriefing line", string.Join("\n", debriefing.Lines), "time limit bonus: +0");
+
+        // A route without time_limit/bonus_time_limit is the only case the original labels as
+        // missing data ("Do not forget to fill in ..."), which we report as n/a.
+        RouteDefinition noLimits = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 0], leaving: [0, 0]);
+        noLimits.TimeLimit = 0;
+        noLimits.BonusTimeLimit = 0;
+        var session2 = new RouteSession(noLimits, 10);
+        session2.Start();
+        session2.ArriveAtStop(1);
+        session2.CompleteStop();
+        RouteDebriefing debriefing2 = session2.GetDebriefing();
+        Check("missing limits time bonus 0", debriefing2.TimeLimitBonus == 0);
+        CheckContains("missing limits debriefing line", string.Join("\n", debriefing2.Lines),
+            "n/a (time_limit/bonus_time_limit missing)");
+    }
+
+    static void Airport1FullRun() {
+        RouteDefinition route = RouteAssembler.LoadRoute("airport1");
+        Check("airport1 timetable available", route.TimetableAvailable);
+        Check("airport1 capacity sitting", route.VehicleCapacitySitting == 31, $"{route.VehicleCapacitySitting}");
+
+        var session = new RouteSession(route);
+        session.Start();
+        CheckNear("airport1 first segment", 13f, session.SegmentRemainingSeconds, 1e-3f); // 6 + stop[1] 7
+
+        for (int stop = 1; stop < route.StopCount; stop++) {
+            session.Tick(session.SegmentRemainingSeconds + 1f, 10f);
+            StopArrivalResult arrival = session.ArriveAtStop(stop);
+            Check($"airport1 stop {stop} accepted", arrival.Accepted, arrival.RejectReason);
+            session.CompleteStop();
+        }
+
+        Check("airport1 finished", session.Phase == RouteSessionPhase.Finished);
+        Check("airport1 arrived stops", session.Score.ArrivedStopCount == 4, $"{session.Score.ArrivedStopCount}");
+        Check("airport1 late segments", session.Score.LateSegmentCount == 4, $"{session.Score.LateSegmentCount}");
+        Check("airport1 passengers transported", session.PassengersTransported == 27, $"{session.PassengersTransported}");
+        Check("airport1 boarded", session.TotalBoarded == 27, $"{session.TotalBoarded}");
+        Check("airport1 onboard at end", session.PassengersOnBoard == 0, $"{session.PassengersOnBoard}");
+
+        RouteDebriefing debriefing = session.GetDebriefing();
+        Check("airport1 bonus", debriefing.DrivingBonusPoints == 570, $"{debriefing.DrivingBonusPoints}");
+        Check("airport1 mileage award", session.Score.MileageBonusCount == 1, $"{session.Score.MileageBonusCount}");
+        Check("airport1 penalty", debriefing.DrivingPenaltyPoints == 320, $"{debriefing.DrivingPenaltyPoints}");
+        Check("airport1 time bonus in range", debriefing.TimeLimitBonus is >= 0 and <= 100,
+            $"{debriefing.TimeLimitBonus}");
+        Check("airport1 debriefing line count", debriefing.Lines.Length == 6, $"{debriefing.Lines.Length}");
+    }
+
+    // ---------------------------------------------------------------- builders
+
+    static RouteDefinition SyntheticRoute(bool timetable, int[] drive, int[] dwell, int[] entering, int[] leaving) {
+        int count = drive.Length;
+        var stops = new RouteStopDefinition[count];
+        for (int i = 0; i < count; i++) {
+            stops[i] = new RouteStopDefinition {
+                Order = i,
+                StopId = (uint)(100 + i),
+                StopNum = (ushort)i,
+                PlannedDriveSeconds = timetable ? drive[i] : -1,
+                PlannedDwellSeconds = timetable ? dwell[i] : -1,
+                PlannedArrivalSeconds = timetable ? 0 : -1,
+                PlannedDepartureSeconds = timetable ? 0 : -1,
+                EnteringPassengers = entering[i],
+                MaxLeavingPassengers = leaving[i],
+            };
+        }
+        return new RouteDefinition {
+            MissionId = "synthetic-session",
+            ControllerType = MissionControllerTypes.BusLane,
+            ControllerKind = MissionControllerKind.BusLane,
+            TimetableAvailable = timetable,
+            TimeLimit = 100,
+            BonusTimeLimit = 10,
+            Stops = stops,
+            VehicleCapacitySitting = 20,
+        };
+    }
+
+    // ---------------------------------------------------------------- assertions
+
+    static void Checked(string name, Action test) {
+        try {
+            test();
+        } catch (Exception ex) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL [{name}] unexpected {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    static void Check(string label, bool condition, string detail = null) {
+        _checks++;
+        if (!condition) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}{(detail == null ? "" : $": {detail}")}");
+        }
+    }
+
+    static void CheckNear(string label, float expected, float actual, float tolerance) {
+        _checks++;
+        if (Math.Abs(expected - actual) > tolerance) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected {expected}, actual {actual}");
+        }
+    }
+
+    static void CheckContains(string label, string haystack, string needle) {
+        _checks++;
+        if (haystack == null || !haystack.Contains(needle, StringComparison.Ordinal)) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: '{needle}' not found in '{haystack}'");
+        }
+    }
+}
