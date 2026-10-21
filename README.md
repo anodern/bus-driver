@@ -2,11 +2,11 @@
 
 Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layout.
 
-**Current milestone:** M0 complete (VFS + smoke); M1 ~70% (full map + road collision + chunk streaming); M2 physics-ready (`MapDriveTest`). See [docs/roadmap.md](docs/roadmap.md).
+**Current status (2026-10-21):** The map is drivable with range streaming, simulation-first vehicle physics, doors/lights/wipers, and a dashboard. M0 implementation is complete; M1 world validation and M2 driving validation remain open (M2: 13/26 checklist items checked). M3 route gameplay has not started. Next: assemble the `airport1` mission data, then build a stop-by-stop route with passengers and results. See [docs/roadmap.md](docs/roadmap.md#27-下一步执行顺序2026-10-21) and [route gameplay design](docs/vehicle-route-driving-design.md).
 
 ## Setup
 
-1. Install Godot 4.2+ with .NET support.
+1. Install Godot 4.6.3 with .NET support and the .NET 8 SDK (matching `Godot.NET.Sdk/4.6.3` in the project).
 2. Place game data in a `base/` folder (same layout as the original Bus Driver):
    - **Zero config:** copy `base/` next to the Godot project root or exported executable.
    - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (directory or ZIP `.scs`).
@@ -24,10 +24,12 @@ See [docs/vfs.md](docs/vfs.md) for mount order, mod overlays, and `.scs` limitat
 | Scene | Purpose |
 |-------|---------|
 | `scenes/dev/WorldLoadTest.tscn` | Free camera + chunk streaming HUD |
-| `scenes/dev/MapDriveTest.tscn` | Full `bus1.mbd` + drivable SII bus on road collision |
+| `scenes/dev/MapDriveTest.tscn` | Drivable SII bus + dashboard; range streaming by default (512/768 m), full-map mode via `BUSDRIVER_MAP_LOAD_ALL=1` |
 | `scenes/dev/VehicleLoadTest.tscn` | Flat pad + SII vehicle |
 | `scenes/dev/WheelPhysicsTest.tscn` | 6×4 physics sandbox |
 | `scenes/dev/TractorTrailerTest.tscn` | Tractor + semi-trailer hitch test |
+| `scenes/dev/VehicleDynamicsTest.tscn` | Headless dynamics regression, 8 tests (`--headless --fixed-fps 60`) |
+| `scenes/dev/VehicleSystemsTest.tscn` | Headless doors/lights/wipers/dashboard regression, 40 checks (plus 13 door-animation checks when base assets are mounted) (`--headless --fixed-fps 60`) |
 
 See [docs/world-pipeline.md](docs/world-pipeline.md) for map loading architecture and [docs/vehicle-physics.md](docs/vehicle-physics.md) for vehicle physics.
 

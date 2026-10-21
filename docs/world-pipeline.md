@@ -1,6 +1,6 @@
 # World Pipeline (Phase 1)
 
-Phase 1 delivers full `bus1.mbd` visualization with road collision, line markings, and spatial chunk loading. **Current status: ~70% complete** — see `roadmap.md` §2 for gaps (PDD prefabs, animation, LOD).
+Phase 1 delivers `bus1.mbd` visualization with road collision, line markings, and spatial chunk loading. **Status (2026-10-21):** world loading, animated models, movers, signs and vegetation are implemented; `MapDriveTest` supports range-streamed driving. Junction traversal, visual parity, streaming frame times and resource cleanup still need validation. See `roadmap.md` §2 for the current verification record and next route gameplay milestone.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ MbdFile
               └── IOriginHandler → Node3D / registry entry
 ```
 
-Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistry` (12 MBD origin types).
+Handlers live in `src/world/handlers/`. Registration is in `OriginHandlerRegistry` (13 MBD origin types, including MissionPoint `0x05`).
 
 ## Road mesh and markings
 
@@ -146,10 +146,11 @@ reference-counted.
 | Building | `BuildingOriginHandler` | MBD building edge generation; see `docs/building-generation.md` |
 | BusStop | `BusStopOriginHandler` | `BusStopZone` trigger |
 | MissionModel | `MissionModelOriginHandler` | Model + mission metadata |
-| AnimatedModel | `AnimatedModelOriginHandler` | Static model fallback |
+| AnimatedModel | `AnimatedModelOriginHandler` | PMG skin binding + CPU linear blend skinning + `.pma` bone tracks |
 | City / QuestPoint / NoWeather | marker handlers | `WorldRegistry` only |
-| CutPlane / Mover | debug handlers | Optional debug visuals |
-| Mover | path placeholder | `Path3D` when `ShowDebugMarkers` |
+| MissionPoint (`0x05`) | `MissionPointOriginHandler` | `WorldRegistry.MissionPoints`, no geometry |
+| CutPlane | `CutPlaneOriginHandler` | Optional debug visuals; runtime region-cutter consumers remain unimplemented |
+| Mover | `MoverOriginHandler` | Model + `.pma` animation + node-path movement, multi-chunk ownership and reference counting |
 
 ### Models
 
@@ -178,8 +179,8 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 
 `MatMaterialFactory` uses `GraphicsSettings.Profile`:
 
-- **Modern** (default): `shaders/world_pbr.gdshader` with albedo + optional normal
-- **Classic**: `StandardMaterial3D` (reserved for Phase 6)
+- **Modern** (default): effect-family shaders in `shaders/materials/` (16 families); `world_pbr.gdshader` has no active references
+- **Classic**: heuristic `StandardMaterial3D` branch, selected with `BUSDRIVER_GRAPHICS_PROFILE=classic`; no Options UI yet
 
 ## Dev scenes
 
@@ -203,9 +204,10 @@ Prints MBD origin type distribution, `prefab.def` entry count, `road.def` look v
 
 - **Buildings off by default in smoke**: no geometry when `building.def` is missing (avoids bad `model.def` indices)
 - Building: single Bezier segment `index0→index1`, max 16 instances per segment; see `building-generation.md`
-- AnimatedModel / Mover: no animation playback (static model or debug `Path3D`)
-- Prefab: PMD placement from `prefab.def` only — **no PDD procedural junction mesh**
-- Prefab–road junctions may have small visual gaps
+- AnimatedModel / Mover animation playback is implemented; mover audio is not connected
+- Prefab road surface/collision uses the authored PMD; an optional 7 m PDD debug strip exists (`BUSDRIVER_PDD_ROADS=1`, off by default), while full lane/profile geometry and AI/navigation topology remain incomplete
+- Prefab–road junctions may have small visual gaps; shared terrain profile checks do not replace vehicle collision traversal tests
 - Signs: `fall` objects are dynamic rigid bodies that spawn asleep (collision wakes them); `short` culling and the `random_signs` street-furniture pool are implemented; lamp ground decals are approximate. See `sign-generation.md` §9
 - No mesh LOD or static merging
-- Lighting: fixed `OutdoorSceneLighting` (not `Mission.sun_idx` / `sky_idx`)
+- Lighting: sky modes and day/night presets exist, but `Mission.sun_idx` / `sky_idx` are not consumed by a gameplay controller
+- The 2026-10-21 headless MapStreamTest passed load/unload assertions (9→12 chunks, original spawn chunk unloaded, exit 0), but reported PagedAllocator / RID / ObjectDB resource use at exit; lifecycle validation remains open
