@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://crtdrive001"]
+
+[ext_resource type="Script" path="res://src/game/RouteDriveTestScene.cs" id="1_scene"]
+
+[node name="RouteDriveTest" type="Node3D"]
+script = ExtResource("1_scene")
