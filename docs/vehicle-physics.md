@@ -40,9 +40,15 @@
 - 轮距：`AxlePreset.TrackWidth`（左右轮中心间距）
 - 质心：`VehiclePreset.CenterOfMass`（相对车身原点偏移，**非世界坐标**）
 
-**转向符号**：`SteerAngle > 0` 表示向右转。车辆系是右手系（+Z 前、+X 右、+Y 上），绕 +Y 正旋转把 +Z
-转向 +X（右），因此 `WheelController` **直接使用正值**（2026-10-20 修正：旧实现对 steer 多取一次负号，
-导致按 D 键左转；该约定只适用于 Godot 默认的 -Z 前向，不适用于本项目的 +Z 前向车）。
+**转向符号**：语义层 `SteerAngle > 0` 表示向右转（Ackermann/ESC/遥测都按这个语义书写）。实现上
+`WheelController.GetSteeredBasis` 与轮视觉 `UpdateVisual` 用 **`-SteerAngle`** 绕 +Y 构造旋转：Godot
+右手系里 +Y 正旋转把车头 +Z 转向 +X（视觉左侧），所以正 `SteerAngle` 必须取负角才是右转。2026-10-20
+曾按“+Z 前向系正转=右转”改为直接使用正值，实测键盘按 A 却右转；2026-10-21 改回取负，动力学 T4
+（steer=0.4）复跑 yaw −0.355 rad/s 确认右转。
+
+> **坐标命名注意**：代码里 `+X` 沿用历史命名称“右”（`_L` 轮在 -X、`_R` 轮在 +X），但在 Godot 右手系中
+> 车头朝 +Z、上为 +Y 时，视觉上的物理右侧是 **-X**（前 × 上 = -X；模型 `animated_model` 的车门也在 -X 侧）。
+> 因此不要用“+X=右”去推导旋转方向，转向实现以本节为准。
 
 **视觉轮顺序**：先 roll（绕 X），再 steer（绕 Y），即 `steer * roll`（与 NWH 一致）。
 
@@ -114,7 +120,7 @@ scenes/dev/
 ├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
 ├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
 ├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T8）
-└── VehicleSystemsTest.tscn          # 无头车辆功能回归（31 项）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（40 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 13 项门动画）
 ```
 
 ---
@@ -305,7 +311,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `gear_up` / `gear_down` | PageUp / PageDown | 手动换挡边沿 |
 | `handbrake` | Space | 手刹/驻车 |
 | `rapid_action` | Shift | 挂车挂接/分离 |
-| `door_toggle` | T（手柄 Y） | 车门开关（联锁：停稳+手刹才能开，开门不能起步） |
+| `door_toggle` | T（手柄 Y） | 车门开关（联锁：停稳+手刹才能开，开门不能起步；调试模式 `BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1` 可关闭） |
 | `lights_cycle` | L | 大灯 Off → Low → High → Off |
 | `indicator_left` / `indicator_right` | [ / ] | 左/右转向灯 |
 | `hazard_lights` | H | 双闪 |
@@ -327,7 +333,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
 | `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
 | `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 加速 / T3 制动 / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹；exit 0/1 |
-| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性，31 项断言；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性 / 调试无联锁 S7，默认 40 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 13 项（共 53）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
 
 无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
 `BUSDRIVER_DEBUG_HUD=1` 可切回旧的逐轮调试 HUD。
@@ -412,7 +418,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 主题 | 位置 | 说明 |
 |------|------|------|
 | 质心世界坐标 | `VehicleController._PhysicsProcess` | `com = Transform.Origin + Basis * CenterOfMassLocal` |
-| 转向 Basis | `WheelController.GetSteeredBasis` | **直接使用 +SteerAngle**（+Z 前向系里正转=右转）；旧版取负是 bug |
+| 转向 Basis | `WheelController.GetSteeredBasis` | **`-SteerAngle` 绕 +Y**（右手系 +Y 正旋转=左转，取负后 `SteerAngle>0`=右转）；轮视觉 `UpdateVisual` 同样取负 |
 | 悬架施力点 | `WheelController.UpdateSpringAndDamper` | 接触点 `_hit.Point`，非 mount |
 | 弹簧曲线 | `Spring.EvaluateForceFactor` | 默认 smoothstep，非线性 |
 | 轮胎载荷敏感 | `WheelController.ResolveLoadSensitivity` | `μ(Fz)` 线性衰减，峰值力 = D·μ·Fz·grip |
@@ -426,7 +432,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 离合/变矩器 | `ClutchComponent` / `TorqueConverterComponent` | 自动挡由变矩器滑差承担起步；手动挡仍用离合器 |
 | 接地检测 | `AdaptiveGroundDetection` | 单球快路径 + 多采样 fallback；默认 mask = `WorldPhysicsLayers.VehicleGroundMask`（road \| terrain） |
 | 输入源 | `VehicleController.InputSource` | 每物理步 `Poll`；null 时回退旧 `ReadInput()` |
-| 车门联锁 | `VehicleController._PhysicsProcess` | `Doors.IsOpenOrMoving` → 油门清零 |
+| 车门联锁 | `VehicleController._PhysicsProcess` | `Doors.IsOpenOrMoving` 且 `!Doors.InterlockDisabled` → 油门清零；调试模式见 `DebugNoDoorInterlock` / `BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1` |
 
 ---
 
@@ -461,7 +467,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 现象 | 可能原因 | 处理 |
 |------|----------|------|
 | 落地车头反复弹跳 | 生成过高、弹簧过硬、箱体先触地 | `PlaceAtRest`；降 `SpringMaxForce`；抬高 `BodyColliderOffset` |
-| 转向方向反了 | Steer 符号/转向 Basis | 2026-10-20 已修正为 +Z 前向系直接使用正值；若自定义代码再取负会反 |
+| 转向方向反了 | Steer 符号/转向 Basis | `SteerAngle>0` 语义=右转，但实现必须 `-SteerAngle`（Godot +Y 正旋转是左转）；2026-10-21 按键盘 A/D 实测修正，若再反常先复跑动力学 T4 |
 | 极速上不去（~30 km/h 封顶） | `LinearDamp` 与项目默认 0.1 叠加 | 用 `DampMode.Replace`（见 §11） |
 | 加硬防倾杆反而更倾 | `ApplyAntiRollBar` 符号 | 压缩侧受力应向上（见 §11） |
 | 开门后车不走 | 车门联锁 | 关门或检查 `Doors.IsOpenOrMoving`；这是设计行为 |

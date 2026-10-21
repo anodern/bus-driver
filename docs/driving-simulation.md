@@ -209,8 +209,19 @@ public interface IVehicleInputSource {
 
 - **联锁**：`CanOpen` = 车速 <0.5 m/s 且（手刹 >0.5 或 `Aids.ParkingBrakeEngaged`）；
   车门未关（`IsOpenOrMoving`）时 `VehicleController` 把油门清零——**开门不能起步**。
+- **调试模式（无联锁）**：`VehicleController.DebugNoDoorInterlock`（Inspector）或环境变量
+  `BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1`。开启后 `CanOpen`/`CanDriveAway` 恒真、`ClampThrottle` 直通、
+  `VehicleController` 不再清油门——**开门也能起步**（调线路/做镜头时用，勿用于正式玩法）。
 - 动画：优先用车辆 SII 的 `door_open`/`door_close` PMA（时长取 `Pma.Duration`，可中途反向续播），
   缺失时用固定 1.0 s 计时；动画与逻辑解耦，纯代码车辆也能工作。
+  - **骨骼要求**：`animated_model` 必须带 PMG 骨骼表构建（`VehicleModelGeometry` 会把 `PmgBoneTable` 传给
+    `PmgMeshBuilder.BuildWithReport`），`PmaAnimationPlayer` 才能复用 `PmaRig` 并驱动真实车门网格；
+    否则动画只转一个空 rig。
+  - **不自动播放**：`VehicleAnimationSet` 绑定 PMA 时传 `autoPlay:false`，rig 保持网格绑定的"关门"姿态
+    （`door_close` 的第 0 帧是开门姿态，若在绑定时应用第 0 帧，车一生成门就是开的）。
+  - **保持末帧**：Godot `AnimationPlayer.Stop()` 默认 `keep_state:false` 会把被动画属性回卷到播放前的值
+    （门会在 ramp 结束瞬间弹回关闭）。`VehicleDoorSystem.StopActiveAnimation` 先 `ApplyFrame(末帧)` 再
+    `Stop(true)`，开门/关门结束后姿态保持。
 - 查询：`CanOpen`、`CanClose`、`CanDriveAway`、`LastDeniedReason`、`ClampThrottle()`，供后续线路玩法使用。
 
 ### 7.2 雨刮（`WiperSystem`）
@@ -260,7 +271,7 @@ D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_con
 | T1 | 空挡静止 5 s | 位移 0.059 m、倾角 0.49° | 位移 ≤0.2 m、倾角 ≤1° |
 | T2 | 全油门 0→50 km/h | 10.83 s / 98.3 m / 2 次升挡 / RPM 726–2174 | 8–20 s、≤8 次、无抖动 |
 | T3 | 50→0 km/h 全力制动 | 16.53 m、ABS 触发、滑移峰值 0.344 | 14–25 m、横向 ≤2 m、ABS 证据 |
-| T4 | 30 km/h 稳态转向 0.4 | yaw +0.354 rad/s（右转）、半径≈23.5 m、roll 2.62°、四轮接地 | yaw 符号正确、roll ≤10° |
+| T4 | 30 km/h 稳态转向 0.4 | yaw −0.355 rad/s（右转 = 负 yaw）、横向位移 −35.2 m、半径≈23.5 m、roll 2.66°、四轮接地 | yaw 符号正确（右转 < 0）、roll ≤10° |
 | T5 | 40 km/h 阶跃转向 0.8 | 转向到达 0.517 s、roll 4.76°、yaw 0.747 | 到达 ≤0.75 s、roll ≤11.5° |
 | T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.708 vs 0.428 m/s² | 0.4–1.5 且快 ≥0.2 m/s² |
 | T7 | D 挡怠速蠕行 3 s | 0.247 m/s、0 次换挡 | ≤3 m/s、≤2 次换挡 |
@@ -274,8 +285,24 @@ D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_con
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-31 项断言：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
-雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致。结果 `31/31 PASS`。
+默认 **40 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致；
+调试无联锁模式 S7（`CanOpen`/`CanDriveAway`/油门直通/车实际起步/恢复联锁后油门再次清零）。
+
+**S6 车门动画回归**（需要 base 数据，默认跳过）：
+
+```powershell
+$env:BUSDRIVER_DOOR_ANIM_SII='/vehicle/driveable/remark1.sii'
+...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
+```
+
+S6 额外 13 项断言（含 S6 时总计 **53 项**）：SII 车辆声明 `door_open`/`door_close`；`animated_model`
+构出 `PmaRig` 骨骼层级并被动画复用（17 bones）；绑定后动画保持 idle（不再自播放）；停稳+驻车开门被接受；
+ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open` 后姿态保持（铰链骨 ~90° 不弹回）；
+关门后恢复约 0°。可选：`BUSDRIVER_DOOR_ANIM_DEBUG=1` 打印轨道/骨骼/蒙皮诊断；
+`BUSDRIVER_DOOR_ANIM_CAPTURE=<png 前缀>`（去掉 `--headless`）按 phase 截图
+（`closed/opening/open/closing/closed-again` × `side/front/close/threequarter`）；
+`BUSDRIVER_DOOR_ANIM_HIDE=1` 额外截一张隐藏 AnimatedParts 的对照图。
 
 其它既有回归：`dotnet run --project tools/BusDriver.Smoke`（核心层）、`SignPhysicsTest`、`SignIdleAudit`、
 `VegetationAudit`（世界层）。
@@ -296,15 +323,17 @@ D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_con
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（31 项）防止回归。
+7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（40 项，S6 门动画需 base 时再加 13 项）
+   防止回归。
 
 ### 10.1 已修正的历史坑（重要）
 
 | 问题 | 根因 | 现象 |
 |------|------|------|
 | 极速上不去 | `LinearDamp=0.05` 与项目默认 0.1 **叠加**成 0.15，阻尼力随速度吃掉驱动力 | 约 30 km/h 后加速停止；同时 yaw 被阻尼。修复：`DampMode.Replace` + 0.01/0.05 |
-| 按 D 却左转 | `WheelController` 对 steer 多取了一次负号（误用 Godot 默认 -Z 前向的旋转约定） | 转向反向。修复：+Z 前向系里正转 = 右转，直接使用正值 |
+| 按 A 却右转 | `WheelController` 转向 basis 与轮视觉使用了 `+SteerAngle`（Godot 右手系里绕 +Y 正旋转是**左**转） | 2026-10-20 曾按“+Z 前向系正转=右转”改成正值，结果键盘 A 右转；2026-10-21 修正为 `-SteerAngle`（语义仍是 `SteerAngle>0`=右转），动力学 T4 复跑 yaw −0.355 rad/s 确认 |
 | 加硬防倾杆反而更倾 | `VehicleAxle.ApplyAntiRollBar` 符号反了（压缩侧被向下压） | 侧倾放大、极限抓地下降。修复：压缩侧向上、伸展侧向下 |
+| 开门/关门看不到动画 | ① `animated_model` 未带骨骼表构建，PMA 只转空 rig；② 绑定时自动播放 + 应用第 0 帧（`door_close` 第 0 帧是开门姿态）；③ ramp 结束时 `AnimationPlayer.Stop()` 把门弹回关闭 | 车门静止/生成即半开/开门后瞬间闭合。修复：骨骼表构建 + `autoPlay:false` + 结束 `ApplyFrame(末帧)` & `Stop(true)` |
 | 代码巴士悬空/箱体先着地 | `CityBus2Axle.MountHeight=0.75` 与车体原点高度不自洽 | 轮子悬空、靠箱体滑行。修复：MountHeight 负值 + CoM/碰撞盒重标 |
 
 ---
