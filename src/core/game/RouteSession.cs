@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace BusDriver.Core.Game;
+
+public enum RouteSessionPhase {
+    Idle,
+    /// <summary>Driving towards <see cref="RouteSession.NextStopIndex"/>.</summary>
+    EnRoute,
+    /// <summary>Stopped at the next stop; boarding/alighting service in progress.</summary>
+    AtStop,
+    Finished,
+}
+
+public enum RouteSessionEventType {
+    MissionStarted,
+    StopArrived,
+    StopCompleted,
+    SegmentLate,
+    WrongStop,
+    MissionFinished,
+}
+
+public sealed class RouteSessionEvent {
+    public RouteSessionEventType Type;
+    public int StopIndex = -1;
+    public float ElapsedSeconds;
+    public string Message = "";
+}
+
+public sealed class StopArrivalResult {
+    public bool Accepted;
+    public int StopIndex;
+    public int PassengersLeaving;
+    public int PassengersBoarding;
+    public int PassengersOnBoard;
+    public int PassengersTransported;
+    public bool SegmentWasLate;
+    public string RejectReason = "";
+}
+
+/// <summary>
+/// Engine-independent bus-lane route runtime: ordered stop progression, segment countdown
+/// (+0xe8 in the original), passenger exchange and score events. The Godot RouteDriveController
+/// feeds it the vehicle position/speed and the stop-detection results; all rules live here so they
+/// are covered by headless tests.
+///
+/// <para><b>Timetable semantics</b> (see docs/vehicle-route-driving-design.md §7.1 and the original
+/// exe evidence): <c>driving_times[i]</c> is the travel time from stop i to stop i+1 and
+/// <c>bus_stop_times[i]</c> is the dwell at stop i. For a route with a complete timetable the
+/// segment countdown for leg i → i+1 starts at <c>driving_times[i] + bus_stop_times[i+1]</c> and
+/// reaching 0 raises the original late event (0x02, -80). Routes whose data has
+/// <c>driving_times: 0</c> / <c>bus_stop_times: 0</c> (city3r) run without any countdown, exactly
+/// like the original.</para>
+/// </summary>
+public sealed class RouteSession {
+    readonly List<RouteSessionEvent> _events = [];
+
+    public RouteDefinition Route { get; }
+    public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
+    public float ElapsedSeconds { get; private set; }
+    /// <summary>Index of the stop the bus is currently driving towards / serving.</summary>
+    public int NextStopIndex { get; private set; }
+    public int OriginStopIndex => 0;
+    /// <summary>Seconds left in the current segment deadline; -1 when the route has no timetable.</summary>
+    public float SegmentRemainingSeconds { get; private set; } = -1f;
+    public bool TimetableActive => Route.TimetableAvailable;
+    public bool SegmentLate { get; private set; }
+    public int PassengersOnBoard { get; private set; }
+    public int PassengersTransported { get; private set; }
+    public int TotalBoarded { get; private set; }
+    public int PassengerCapacity { get; }
+    public ScoreLedger Score { get; } = new();
+    public IReadOnlyList<RouteSessionEvent> Events => _events;
+
+    public bool IsFinished => Phase == RouteSessionPhase.Finished;
+    public RouteStopDefinition? CurrentTargetStop =>
+        NextStopIndex >= 0 && NextStopIndex < Route.Stops.Length ? Route.Stops[NextStopIndex] : null;
+
+    /// <summary>Positive = behind the planned arrival time, negative = ahead. Null without timetable.</summary>
+    public float? ScheduleDeltaSeconds {
+        get {
+            RouteStopDefinition? target = CurrentTargetStop;
+            if (target == null || !TimetableActive || target.PlannedArrivalSeconds < 0) {
+                return null;
+            }
+            return ElapsedSeconds - target.PlannedArrivalSeconds;
+        }
+    }
+
+    public RouteSession(RouteDefinition route, int? passengerCapacity = null) {
+        Route = route ?? throw new ArgumentNullException(nameof(route));
+        if (route.Stops.Length == 0) {
+            throw new MissionDataException(route.MissionId, "data_table", "线路没有站点，无法开始任务");
+        }
+        PassengerCapacity = passengerCapacity is > 0 ? passengerCapacity.Value : Math.Max(route.VehicleCapacity, 0);
+        NextStopIndex = route.Stops.Length > 1 ? 1 : 0;
+    }
+
+    /// <summary>Begins the mission at the origin stop (stop 0).</summary>
+    public void Start() {
+        if (Phase != RouteSessionPhase.Idle) {
+            throw new InvalidOperationException($"任务已开始（phase={Phase}）");
+        }
+        if (Route.Stops.Length <= 1) {
+            FinishMission();
+            return;
+        }
+        Phase = RouteSessionPhase.EnRoute;
+        ResetSegmentCountdown(legFromStop: 0);
+        Raise(RouteSessionEventType.MissionStarted, 0, "任务开始");
+    }
+
+    /// <summary>Advances clocks, countdown and score. <paramref name="speedMetersPerSecond"/> feeds the mileage score tick.</summary>
+    public void Tick(float deltaSeconds, float speedMetersPerSecond) {
+        if (deltaSeconds <= 0f || Phase == RouteSessionPhase.Finished) {
+            return;
+        }
+        ElapsedSeconds += deltaSeconds;
+        Score.Tick(deltaSeconds, speedMetersPerSecond);
+
+        if (Phase != RouteSessionPhase.EnRoute || !TimetableActive || SegmentRemainingSeconds <= 0f) {
+            return;
+        }
+
+        SegmentRemainingSeconds -= deltaSeconds;
+        if (SegmentRemainingSeconds > 0f) {
+            return;
+        }
+
+        SegmentRemainingSeconds = 0f;
+        if (SegmentLate) {
+            return;
+        }
+        SegmentLate = true;
+        Score.AddEvent(ScoreEvent.LateSegment);
+        Raise(RouteSessionEventType.SegmentLate, NextStopIndex, "分段倒计时归零（晚点）");
+    }
+
+    /// <summary>
+    /// Reports that the vehicle has arrived at <paramref name="stopIndex"/>. Only the expected next
+    /// stop advances the session; a wrong stop is reported without score or progress (the original
+    /// also only advances on the current target stop).
+    /// </summary>
+    public StopArrivalResult ArriveAtStop(int stopIndex) {
+        var result = new StopArrivalResult {
+            StopIndex = stopIndex,
+            PassengersOnBoard = PassengersOnBoard,
+            PassengersTransported = PassengersTransported,
+        };
+
+        if (Phase == RouteSessionPhase.Finished) {
+            result.RejectReason = "任务已结束";
+            return result;
+        }
+        if (Phase != RouteSessionPhase.EnRoute) {
+            result.RejectReason = $"当前阶段 {Phase} 不接受到站";
+            return result;
+        }
+        if (stopIndex != NextStopIndex) {
+            result.RejectReason = $"不是当前目标站（目标 {NextStopIndex}）";
+            Raise(RouteSessionEventType.WrongStop, stopIndex, result.RejectReason);
+            return result;
+        }
+
+        RouteStopDefinition stop = Route.Stops[stopIndex];
+        result.SegmentWasLate = SegmentLate;
+
+        // Original passenger model: alight first (up to max_leaving_passengers) then board
+        // entering_passengers, limited by the vehicle capacity (capacity_sitting + standing).
+        int leaving = Math.Min(PassengersOnBoard, Math.Max(stop.MaxLeavingPassengers, 0));
+        int remaining = PassengersOnBoard - leaving;
+        int capacity = PassengerCapacity > 0 ? PassengerCapacity : int.MaxValue;
+        int boarding = Math.Clamp(stop.EnteringPassengers, 0, Math.Max(capacity - remaining, 0));
+        PassengersOnBoard = remaining + boarding;
+        PassengersTransported += leaving;
+        TotalBoarded += boarding;
+
+        result.Accepted = true;
+        result.PassengersLeaving = leaving;
+        result.PassengersBoarding = boarding;
+        result.PassengersOnBoard = PassengersOnBoard;
+        result.PassengersTransported = PassengersTransported;
+
+        Phase = RouteSessionPhase.AtStop;
+        Score.AddEvent(ScoreEvent.StopArrived);
+        Raise(RouteSessionEventType.StopArrived, stopIndex,
+            $"到达第 {stopIndex + 1}/{Route.StopCount} 站（{stop.StopId}）");
+        return result;
+    }
+
+    /// <summary>Completes the stop service; called by the controller when boarding/alighting is done
+    /// (e.g. after the planned dwell finished). Advances to the next leg or finishes the mission.</summary>
+    public void CompleteStop() {
+        if (Phase != RouteSessionPhase.AtStop) {
+            throw new InvalidOperationException($"当前阶段 {Phase} 没有可完成的停站服务");
+        }
+
+        int served = NextStopIndex;
+        Raise(RouteSessionEventType.StopCompleted, served, $"第 {served + 1} 站服务完成");
+
+        if (served + 1 >= Route.Stops.Length) {
+            FinishMission();
+            return;
+        }
+
+        NextStopIndex = served + 1;
+        Phase = RouteSessionPhase.EnRoute;
+        ResetSegmentCountdown(legFromStop: served);
+    }
+
+    RouteDebriefing CreateDebriefing() {
+        // recon/runtime-recon.md Q5: an empty driving_times/bus_stop_times array only removes the
+        // per-segment countdown; the time-limit score still uses time_limit/bonus_time_limit.
+        int timeBonus = ScoreLedger.TimeLimitScore(ElapsedSeconds, Route.TimeLimit, Route.BonusTimeLimit);
+        bool timeLimitsAvailable = Route.TimeLimit > 0 && Route.BonusTimeLimit > 0;
+        var debriefing = new RouteDebriefing {
+            MissionId = Route.MissionId,
+            TimetableAvailable = TimetableActive,
+            PassengersTransported = PassengersTransported,
+            MissionTimeSeconds = ElapsedSeconds,
+            DrivingBonusPoints = Score.BonusPoints,
+            DrivingPenaltyPoints = Score.PenaltyPoints,
+            TimeLimitBonus = timeBonus,
+            DisplayedScore = Score.DisplayedScore,
+            DisplayedScorePercent = Score.DisplayedScorePercent,
+            ArrivedStops = Score.ArrivedStopCount,
+            LateSegments = Score.LateSegmentCount,
+            MileageBonusCount = Score.MileageBonusCount,
+        };
+        var lines = new List<string> {
+            $"passengers transported: {debriefing.PassengersTransported}",
+            $"mission time: {debriefing.MissionTimeSeconds:F0}s (planned: {(TimetableActive ? Route.TotalPlannedSeconds.ToString() : "n/a")})",
+            $"driving bonus: +{debriefing.DrivingBonusPoints} ({debriefing.ArrivedStops} stops, {debriefing.MileageBonusCount} mileage)",
+            $"driving penalty: -{debriefing.DrivingPenaltyPoints} ({debriefing.LateSegments} late segments)",
+            timeLimitsAvailable
+                ? $"time limit bonus: +{debriefing.TimeLimitBonus}"
+                : "time limit bonus: n/a (time_limit/bonus_time_limit missing)",
+            $"score: {debriefing.DisplayedScorePercent}%",
+        };
+        debriefing.Lines = lines.ToArray();
+        return debriefing;
+    }
+
+    /// <summary>Summary for the debriefing screen (also callable after the mission finished).</summary>
+    public RouteDebriefing GetDebriefing() => CreateDebriefing();
+
+    void FinishMission() {
+        Phase = RouteSessionPhase.Finished;
+        Raise(RouteSessionEventType.MissionFinished, Route.StopCount - 1, "任务完成");
+    }
+
+    void ResetSegmentCountdown(int legFromStop) {
+        if (!TimetableActive || legFromStop < 0 || legFromStop + 1 >= Route.Stops.Length) {
+            SegmentRemainingSeconds = -1f;
+            SegmentLate = false;
+            return;
+        }
+        int drive = Math.Max(Route.Stops[legFromStop].PlannedDriveSeconds, 0);
+        int nextDwell = Math.Max(Route.Stops[legFromStop + 1].PlannedDwellSeconds, 0);
+        SegmentRemainingSeconds = drive + nextDwell;
+        SegmentLate = false;
+    }
+
+    void Raise(RouteSessionEventType type, int stopIndex, string message) {
+        _events.Add(new RouteSessionEvent {
+            Type = type,
+            StopIndex = stopIndex,
+            ElapsedSeconds = ElapsedSeconds,
+            Message = message,
+        });
+    }
+}
