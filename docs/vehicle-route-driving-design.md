@@ -32,8 +32,8 @@
 
 ### 2.2 主要缺口
 
-- `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（123 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
-- Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、停靠检测、自动开关门/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/时刻表/乘客/车门/评分/结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。
+- `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（135 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
+- Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。
 - 仍未实现：选关/线路列表菜单 UI（`MissionCatalog.MenuEntries` 已就绪）、正式结算/任务选择 UI、音频、AI 交通、监狱线数据管线与玩法；`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
 - 监狱线 `prison_mission_ctrl` 数据管线未实现，`RouteAssembler` 对此显式报“控制器类型未实现”。
 - `WorldRegistry` 依赖区块实际生成后才收集 QuestPoint，不能作为线路权威数据源（数据层已验证不需要它）。
@@ -47,7 +47,7 @@
 ```text
 MissionCatalogEntry（任务目录行）
 └── RouteDefinition（RouteAssembler 产物）
-    ├── RouteSpawnPose（首站节点 position + direction，含来源说明）
+    ├── RouteSpawnPose（首站节点 position + 首段行车方向，含来源说明）
     ├── VehicleSiiPath / VehicleModelPath / VehicleCollisionPath
     ├── Suns / Skies（sun_idx / sky_idx 经 SunSkyDatabase 解析）
     └── RouteStopDefinition[]
@@ -85,7 +85,7 @@ MissionCatalogEntry（任务目录行）
 | `RouteDriveTestScene` | 开发场景：`RouteDefinition` 解析、环境/流加载/车辆生成/站点呈现与 `BUSDRIVER_ROUTE_SELFTEST` 无头自检（已实现） |
 | `RouteHud` | 显示阶段、下一站、距离、计划/实际、乘客、车门和评分/结算面板（已实现；首版代码构建 UI） |
 | `StopDetectorAdapter` / `StopServiceController` | 首版由 `RouteDriveController` 内联实现（半径+朝向+静止判定、自动开关门与停站计时）；服务点与联锁拆分待 P3 |
-| `RouteStopPresentation` | 首版由 `RouteDriveTestScene` 的站牌 + 自建 beacon 完成；站牌激活状态待补 |
+| `RouteStopPresentation` | 已实现（2026-10-22）：地图区块流生成站点 plate/shelter/zone，`BusStopSpawner.SetPlateActive/IsPlateActive` 切换 active/inactive 站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮目标站的橙色停车区域（见 §5.3） |
 
 线路状态机：
 
@@ -130,10 +130,10 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 - `bus_line_data.node_index` 的业务语义是 **`BusStop.stopID`**，不是 MBD 节点索引；误按节点索引或 origin 索引解释在 `airport1` 上 5/5 失败。
 - 站序完全由 `data_table` 指针顺序决定；`airport1` 由数据得到 **5 站**（不是硬编码，也不是按距离凑数）。
-- 起点/朝向：route 与 mission SII 均无 spawn/start/position 字段；取**首站解析出的 MBD 节点** `position` 与归一化 `direction` 作为出生位姿。`bus_stop_cameras[0]` 是距首站节点 18.012 m 的站台电影机位，不是车辆位姿；首站 `node.direction` 与到下一站直线方向相差 90.999°，不按“下一站方向”或“最近站点”推断。
+- 起点/朝向：route 与 mission SII 均无 spawn/start/position 字段；出生**位置**取首站解析出的 MBD 节点 `position`，出生**朝向**取首段（站 0→站 1）行车方向。依据：`airport1` 首站 `node.direction` 归一化朝向为 −102°，与首段方向 167.001° 相差 90.999°；对全部 35 条可解析公交线统计，首站 `node.direction` 与首段方向夹角中位数 92.4°（35 条中 34 条 > 45°），说明站点 `direction` 指向站台/路侧而非行车方向，直接用作车辆朝向会让车横在车道上。`bus_stop_cameras[0]` 是距首站节点 18.012 m 的站台电影机位，不是车辆位姿；不按“下一站方向”或“最近站点”推断（首段方向来自时刻表站序，不是最近点）。
 - 数组校验（全部显式报错，不做补齐/回退）：`driving_times` / `bus_stop_times` / `entering_passengers` / `max_leaving_passengers` / `bus_stop_cameras` 的声明计数与条目数、条目数与站数必须一致；`passengers` 允许条目数≠站数（缺项记为空，非空模型路径必须经 VFS 存在）；`icons` 是任务级数组（`airport1` 4 条），不参与站数校验。
 - 资源校验：地图 `/map/<map_name>.mbd`、时刻表、任务车辆（枚举 `vehicle/**/*.sii` 后按 unit 名忽略大小写唯一匹配）、车辆 `model` / `collision`、`sun_idx` / `sky_idx` 均必须存在；缺失时抛出 `MissionDataException(任务, 字段, 原因)`，CLI 以 exit 1 结束。
-- 仍未实现：区块预加载、任务车辆生成与运行时推进（P2 起）。
+- 运行时首版已实现（2026-10-21，`RouteDriveTest` 自检 PASS，见 §8/§11.2）；剩余为停靠服务点/驻车联锁、冲站记录、评级阈值映射与真实驾驶验收（见 §10）。
 
 正式线路必须使用原始任务中的 ID、Token 和节点顺序，禁止用“距离最近的站点”推断站序。最近点方法只能作为调试回退，并必须输出警告。
 
@@ -141,13 +141,28 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 ### 5.1 停靠判定
 
-首版实现（`RouteDriveController`）：水平距离 ≤ `ArrivalRadius`（12 m）、车身 +Z 与站点 `Forward` 水平夹角 ≤ `HeadingToleranceDegrees`（20°）、`|ForwardSpeed| ≤ StoppedSpeedMs`（0.5 m/s）持续 `StoppedSeconds`（0.5 s）后服务该站；到达即用 `VehicleDoorSystem.Snap(true)` 开门，停站计时结束 `Snap(false)` 关门并推进。该实现用于无头自检和首条线闭环，**尚未**接入 `DoorServicePoint`、驻车制动联锁与“服务点位于检查半径内”条件（P3 待办）；参数均为 `[Export]`，可与原版录像对照调整，不是已验证的原版规则。
+首版实现（`RouteDriveController`）：**对齐基准是进站段行车方向 `RouteStopDefinition.ApproachForward`**（上一站→本站；首站取首段方向），不是 MBD 站点 `node.direction`——后者指向站台/路侧，35 条可解析公交线中首站方向与首段方向夹角中位数 92.4°，直接拿来对齐会让车辆横在车道上（`airport1` 为 −102° vs 167.001°）。判定条件：水平距离 ≤ `ArrivalRadius`（12 m）、车身 +Z 与 `ApproachForward` 水平夹角 ≤ `HeadingToleranceDegrees`（20°）、`|ForwardSpeed| ≤ StoppedSpeedMs`（0.5 m/s）持续 `StoppedSeconds`（0.5 s）。
+
+满足后控制器置 `DockingReady=true` 并提示开门；**不再自动开门**，由玩家按开门键（`door_toggle`，受 `VehicleDoorSystem` 既有联锁约束：停稳 + 手刹/驻车制动）确认。开门后调用 `RouteSession.ArriveAtStop`，按计划（缺时刻表用 `FallbackDwellSeconds`）停站计时，计时结束自动关门并 `CompleteStop` 推进。HUD 实时显示距离/夹角/速度/保持时间四组判断值与 READY 状态（见 §9）。
+
+该实现用于无头自检和首条线闭环，**尚未**接入 `DoorServicePoint` 与“服务点位于检查半径内”条件（P3 待办）；参数均为 `[Export]`，可与原版录像对照调整。“开门确认”按用户反馈实现；原版是否要求开门才推进尚未直接取证。
 
 错误站已实现：进入目标站之后的任一未服务站点半径时向 `RouteSession` 报错站（拒绝、不推进、不计分），并有 5 s 冷却；冲站（离开目标站区域但未完成停靠）尚未记录。
 
 ### 5.2 车门服务点
 
-首版停靠判定使用车辆原点，`DoorServicePoint` **尚未实现**（P3）：需要从车辆模型定位器推导服务点，定位器缺失时使用车型可配置的默认前门坐标。当前自动停站服务不依赖该点。
+首版停靠判定使用车辆原点，`DoorServicePoint` **尚未实现**（P3）：需要从车辆模型定位器推导服务点，定位器缺失时使用车型可配置的默认前门坐标。当前停靠判定不依赖该点（服务由玩家开门确认）。
+
+### 5.3 目标站橙色停车区域（active plate，2026-10-22 实现）
+
+原版数据里每个站点有 active/inactive 两套地面站牌（`bus_stop.def` 的 active plate / inactive plate 列，`BusStopDefEntry.ActivePlatePmdPath` / `InactivePlatePmdPath`）。地图区块流生成站点时只构建 inactive 变体，因此激活线路的下一站看不到原版的橙色停车区域。
+
+实现：
+- `BusStopSpawner.AttachTo` 在 stop root 上记录 `bus_stop_num`，新增 `SetPlateActive(Node3D stopRoot, bool active)` / `IsPlateActive(Node3D stopRoot)`：按 stopNum 重新查 def，取 `ResolvePlatePmdPath(active)`，替换 `plate_pivot` 下的站牌网格实例（缓存模板，deactivate 换回 inactive）。
+- `RouteDriveTestScene._Process` 跟踪 `RouteSession.NextStopIndex`：目标站变化时熄灭上一站、点亮新目标站；任务完成时全部熄灭；区块卸载导致节点释放时跳过，重新流入后自动重亮。
+- 地面高度：站点 MBD 节点的 Y 低于路面（`airport1` 站 0/1 节点 y=-0.5，实测路面约 -0.21），active plate 平面若按节点高度放置会被路面深度遮挡。原版材质是 decal（`bus.dif.decal.add.fx`），推测由引擎贴花/深度偏移贴到路面；首版未改材质管线，改为对地面做 `VehicleGroundMask` 射线并抬高 `plate_pivot`（命中点 +0.02 m；无命中回退局部 +0.35 m）。
+- 站牌模型构成（`ground_sign_road_active.pmd`，`--stop-plate-probe` 临时探针实测后已删除）：3 个网格 / 2 个材质——4 顶点平面 quad（`bus.dif.decal.add.fx`，`signs_02a.dds` 橙色停车区域 5×15.2 m，法线朝上）+ 两侧竖向发光面（`bus.dif_lum.add.fx`，`signs_01a.dds` 黄色箭头）；inactive 只有 1 个 `bus.dif.a.decal.over.fx` 平面（`ground_title_01`）。材质分类：平面 quad 走 `pbr_decal_add`；竖向发光面 `bus.dif_lum.add.fx` 在原版是 `depth{write:false} + blend(src_alpha, one)`（`x_xxxxx_add.rs`），2026-10-22 起改走新增的 `pbr_emissive_add`——此前落到不透明 `pbr_emissive`，会把贴图 α=0 的黑底画成不透明黑面，导致激活停车区域整块发黑（见 `docs/material-p1-status.md` §3.10）。
+- 未做：错站/冲站时的站牌状态、`sun_idx/sky_idx` 到站切换时的站牌联动、原版 `bus_stop_item` transform 消费点（`FUN_0052eee0` 只解析字段）仍未定位；本轮不改地图站点视觉朝向。
 
 ## 6. 车辆运营功能
 
@@ -243,6 +258,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 计划到站时间、实际时间和早晚点。
 - 车上乘客数和总容量。
 - 车门、驻车制动和停靠判定状态。
+- 停车准确性判断值（2026-10-22 新增）：距离 / 12 m、车身与进站段方向夹角 / 20°（带 left/right 符号）、速度 / 0.5 m/s、保持时间 / 0.5 s，均带 `[ok]`/`[--]`；满足后显示 `READY - open doors (door key)`（绿色），进入停车区但未满足时为黄色。
 
 当前目标站使用激活站牌和世界标记高亮。在道路连通图尚未完成前，只提供目标方向与距离，不实现可能误导玩家的自动路径折线。
 
@@ -251,7 +267,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 | 批次 | 内容 | 2026-10-21 状态 / 验收门槛 |
 |---|---|---|
 | P0 数据调查 | 增加任务和线路转储，确认 Mission、BusLine、BusStop 的关联规则（QuestPoint 经数据验证不参与线路组装） | **已完成（2026-10-21）**：`--dump-missions` 42 条路线 0 错误；`airport1` 5 站关联链 5/5 验证（`node_index` = `BusStop.stopID`）；起点与朝向、数组/资源校验规则已固化，见 §4.2 |
-| P1 核心数据 | 引擎无关 SII 文档、Mission loader、RouteAssembler、数组校验和无头测试 | **已完成（2026-10-21）**：`src/core/game/` 无 Godot 引用；`MissionDataTests` 123 项 PASS（真实 airport1 + 合成路线 + 12 类负例 + 缺时间/缺图标规则）；`--dump-missions` / `--dump-route` exit 0，错误路径 exit 1 |
+| P1 核心数据 | 引擎无关 SII 文档、Mission loader、RouteAssembler、数组校验和无头测试 | **已完成（2026-10-21）**：`src/core/game/` 无 Godot 引用；`MissionDataTests` 135 项 PASS（真实 airport1 + 合成路线 + 12 类负例 + 缺时间/缺图标规则 + 进站段方向）；`--dump-missions` / `--dump-route` exit 0，错误路径 exit 1 |
 | P2 任务启动 | `RouteDriveController`、起点区块加载、任务车辆生成和线路状态机 | **首版已完成（2026-10-21）**：`RouteDriveTestScene` 按 `RouteDefinition` 预加载起点区块、任务环境/车辆、spawn 位姿与流加载；无头自检 `RouteDriveTest PASS`；交互式驾驶验收待补 |
 | P3 车辆运营 | 输入源抽象、车门状态、服务点和驻车制动联锁 | 输入/车门/PMA/联锁已完成；首版停靠用车辆原点 + `Doors.Snap` 自动开关门，`DoorServicePoint` 与驻车制动联锁仍待实现 |
 | P4 站点闭环 | 目标站检测、停靠、上下客、时刻表和下一站 HUD | **首版已完成（2026-10-21）**：12 m/20°/0.5 m/s/0.5 s 停靠条件、先下后上、容量上限、停站计时、错误站拒绝、HUD/结算；冲站与重复触发专项测试待补 |
@@ -283,9 +299,27 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 2026-10-21 实测 exit 0、`RouteDriveTest PASS`：5 站顺序推进、结算 6 行（乘客 27、用时 42 s/计划 248 s、奖励 +400、罚分 −0、准点 +100、显示分 8%）。自检以传送方式逐站触发（无真实驾驶），因此里程奖励未触发。
 
-已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算。
+2026-10-22 修正后复测 exit 0、`RouteDriveTest PASS`，并新增自检断言：出生朝向必须等于 `RouteSpawnPose.HeadingDegrees`（`airport1` 为 167.001°，不再是站点 `node.direction` 的 −102°）；`RouteStops` 下不得出现 `plate_*` / `shelter_*` 网格（地图区块流已通过 `BusStopOriginHandler` 生成站点视觉，场景只加路线 beacon），实测 5 个路线标记节点、5 个 beacon、0 个重复站点网格。
 
-尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、当前目标站牌高亮（已有 beacon，仅人工可见，未进入自检断言）。
+2026-10-22 目标站橙色停车区域（active plate）实现后复测 exit 0、`RouteDriveTest PASS`，自检新增断言：出生后目标站（站 1）为 active、起点站为 inactive；逐站推进时新目标站 active、已服务站 inactive（站点已随区块卸载时跳过并打印）；任务完成清除高亮。实测输出 `self-test plate: stop 1 (bus_stop_5432_199) active=True [initial target]`、`stop 0 ... active=False [start stop]`、`stop 2 ... active=True` 等。截图复核 `recon/route-active-plate-ortho2.png`（正交俯视）与 `recon/route-active-plate-close.png`：目标站出现橙色发光停车区域（`signs_02a`）与两侧箭头面（`signs_01a`），站亭/地面标线正常。
+
+2026-10-22 停车确认修复后复测 exit 0、`RouteDriveTest PASS`：自检改为按 `RouteStopDefinition.ApproachHeadingDegrees` 停车（不再用 `node.direction`），等待 `DockingReady` 后断言“未开门 10 帧内不推进”，再 `Doors.Snap(true)` 模拟玩家开门并等待到达/停站/推进；逐站输出 `Boarding at stop #…` 与 plate 切换断言。实测结算：乘客 27、用时 51 s/计划 248 s、奖励 +400、罚分 −0、准点 +100、显示分 10%。`--dump-route airport1` 的站点表新增 `approach` 列（5 站为 167.001° / 167.001° / 21.118° / 91.413° / 1.958°）。截图 `recon/route-dock-hud.png`（`BUSDRIVER_ROUTE_DEBUG_DOCK=1`）显示左上 `Parking: dist 0.0 / 12.0 m [ok] angle 0.0° / 20° [ok]` 与 `speed 0.0 / 0.5 m/s [ok] hold 4.4 / 0.5 s [ok] READY - open doors (door key)`，底部提示需驻车制动后开门（车辆门联锁既有规则）。
+
+**站点呈现归属**：站牌（plate）、站亭（model）与 `BusStopZone` 由 `WorldChunkManager` → `BusStopOriginHandler` → `BusStopSpawner` 在区块流加载时生成；`RouteDriveTestScene` 只叠加路线级 beacon（悬于车顶以上，避免穿过车辆），不得再次调用 `BusStopSpawner.AttachTo`，否则同一 origin 会出现两套站点网格（2026-10-22 已修复）。
+
+调试相机（仅开发场景，用于截图取证；不影响正式运行）：
+
+| 环境变量 | 作用 |
+|---|---|
+| `BUSDRIVER_ROUTE_STOP_MARKERS=0` | 不生成场景内路线标记/beacon（A/B 对比地图自带站点） |
+| `BUSDRIVER_ROUTE_CAMERA_POS=x,y,z` + `BUSDRIVER_ROUTE_CAMERA_TARGET=x,y,z` | 用固定调试相机替代车载相机 |
+| `BUSDRIVER_ROUTE_CAMERA_ORTHO=1`（可选 `_ORTHO_SIZE`，默认 80） | 正交俯视相机（`RotationDegrees=(-90,0,0)`；画面 up=−Z、right=+X） |
+| `BUSDRIVER_ROUTE_CAPTURE=<png>` + `BUSDRIVER_ROUTE_CAPTURE_FRAMES` | 第 N 帧保存截图后退出；`BUSDRIVER_ROUTE_CAPTURE_KEEP=1` 保留窗口 |
+| `BUSDRIVER_ROUTE_DEBUG_DOCK=<stopIndex>` | 把车保持在该站进站位姿（用于验证停车准确性 HUD / 截图；不影响正常驾驶） |
+
+已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`。
+
+尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、门联锁与“开门确认”的原版一致性（开门确认按用户反馈实现，原版规则未直接取证）。
 
 ## 12. 完成定义
 
