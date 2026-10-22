@@ -16,6 +16,9 @@
     <Compile Remove="..\..\src\core\fs\SiiVehicleCoordinates.cs" />
     <Compile Remove="..\..\src\core\fs\SiiCameraUnitResolver.cs" />
     <Compile Remove="..\..\src\core\fs\units\**\*.cs" />
+    <!-- The material checker only needs the formats; the mission/route layer pulls in the SII unit
+         pipeline and is covered by the smoke project instead. -->
+    <Compile Remove="..\..\src\core\game\**\*.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
