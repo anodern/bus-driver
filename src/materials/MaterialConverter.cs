@@ -131,7 +131,10 @@ public static class MaterialConverter {
             case MaterialFamily.UnlitLight:
                 return "unlit_light";
             case MaterialFamily.Emissive:
-                return "pbr_emissive";
+                // 原版 dif_lum 有 none/add/over 等混合变体：.add 用 depth{write:false}+
+                // blend(src_alpha, one)（x_xxxxx_add.rs），不能落到不透明的 pbr_emissive，
+                // 否则贴图 α=0 的黑底会被画成不透明黑块（车站地面牌的激活橙色区域）。
+                return spec.Blend == MaterialBlend.Add ? "pbr_emissive_add" : "pbr_emissive";
             case MaterialFamily.DecalOver:
                 return "pbr_decal_over";
             case MaterialFamily.SurfaceEnv:
@@ -243,7 +246,8 @@ public static class MaterialConverter {
                 material.SetShaderParameter("tint_color", tintColor);
                 material.SetShaderParameter("tint_opacity", spec.TintOpacity);
                 // 单 pass 兜底保留 P0.5 的强高光（glass_tint 现在读 specular_amount）；
-                // 一旦挂上 pass2，AttachEnvReflectionPass 会把它清零，反射只来自环境加法项。
+                // 挂 pass2 后这个值仍然保留：原版 pass2 的 v.specular 是受光镜面高光（LIT(N·H)·sun.specular），
+                // 移植侧由 pass1 的 PBR SPECULAR 承担，pass2 只加环境反射（见 AttachEnvReflectionPass）。
                 material.SetShaderParameter("specular_amount", 1f);
                 AttachEnvReflectionPass(material, spec);
                 break;
@@ -334,6 +338,8 @@ public static class MaterialConverter {
     /// <summary>
     /// P1e：给两族半透明材质挂 pass2（<c>env_reflection_add</c>，加法环境反射）。
     /// 原版 pass2：color = v.specular + cube(R)·environment·fresnel。
+    /// 其中 v.specular 是顶点着色器算出的**受光镜面高光**（LIT(N·H, shininess)·sun.specular），不是材质
+    /// 常量，因此这里不传 .mat specular；受光高光由 pass1 的 PBR SPECULAR 承担（pass1 不再清零）。
     /// 反射立方取 <see cref="MaterialSpec.ReflectionTobj"/>（材质 texture_reflection 槽）；
     /// 缺失或立方创建失败时保持单 pass（pass1 的 PBR 高光兜底）并只告警一次。
     /// </summary>
@@ -367,24 +373,12 @@ public static class MaterialConverter {
         pass2.SetShaderParameter("legacy_reflection", cube);
         // 原版 environment 项 = sun_data.environment × 材质 env_factor（见 MaterialGlobals）。
         pass2.SetShaderParameter("env_tint", MaterialGlobals.EnvironmentTint(spec.EnvFactor));
-        pass2.SetShaderParameter("specular_color", SpecularColor(spec));
         // 原版 pass2 没有逐材质 fresnel 字段：取统一斜率 0.85 + 电介质 F0 0.04。
         pass2.SetShaderParameter("fresnel_amount", 0.85f);
         pass2.SetShaderParameter("fresnel_bias", 0.04f);
         pass2.SetShaderParameter("env_energy", 1f);
         pass1.NextPass = pass2;
-        // pass1 关闭 Godot 的 PBR 高光/环境反射，避免与 pass2 的环境项叠加（原版反射只在 pass2）。
-        pass1.SetShaderParameter("specular_amount", 0f);
-    }
-
-    /// <summary>材质 specular 颜色：.mat 中为 0–1 线性值，直接作为 pass2 的常量高光色。</summary>
-    static Vector3 SpecularColor(MaterialSpec spec) {
-        return spec.Specular is { Length: >= 3 }
-            ? new Vector3(
-                Math.Clamp(spec.Specular[0], 0f, 1f),
-                Math.Clamp(spec.Specular[1], 0f, 1f),
-                Math.Clamp(spec.Specular[2], 0f, 1f))
-            : Vector3.Zero;
+        // pass1 保留 PBR 受光高光（承担原版 pass2 的 v.specular 项）；本 pass 只加环境反射。
     }
 
     /// <summary>

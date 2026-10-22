@@ -12,6 +12,7 @@
 | `shaders/materials/pbr_decal_over.gdshader` | `bus.dif.a.decal.over` / `.decal.over` | 半透明 over、不写深度、深度偏移 |
 | `shaders/materials/pbr_surface_env.gdshader` | `bus.dif_spec.add.env` / `building.add.env.day` / `paint.*` | 不透明，PBR + 可选 legacy 立方反射 |
 | `shaders/materials/pbr_emissive.gdshader` | `bus.dif_lum` / `building.*night` / 车轮 | 不透明，ALBEDO/EMISSION 拆分 |
+| `shaders/materials/pbr_emissive_add.gdshader` | `bus.dif_lum` 的 `.add` 变体（夜间灯箱/地面牌发光面，6 个材质） | 受光 PBR + `blend_add`、不写深度（P1f 修正） |
 | `shaders/materials/unlit_vcol_tex.gdshader` | `bus.sign`/`dry.sign` | unshaded + alpha scissor |
 | `shaders/materials/unlit_add.gdshader` | `bus.flare`/`dry.*.add` | unshaded + blend_add |
 | `shaders/materials/unlit_shadow_sub.gdshader` | `dry.*.decal.sub` | unshaded + blend_mix 黑 albedo |
@@ -86,6 +87,7 @@ uniform float night_blend = 1.0;     // 0=全受光，1=全自发光（昼夜过
 - `ALBEDO = tex.rgb * albedo_tint.rgb * vcol * (1.0 - lum)`
 - `EMISSION = tex.rgb * albedo_tint.rgb * vcol * lum * emission_gain`
 - 若 `use_alpha_cutout`：`ALPHA = tex.a * va`，`ALPHA_SCISSOR_THRESHOLD = alpha_scissor`。
+- `.add` 变体（`bus.dif_lum.add`）走 `pbr_emissive_add.gdshader`：`render_mode blend_add, depth_draw_never`；`lum`/`ALBEDO`/`EMISSION` 计算同本节，`ALPHA = tex.a * albedo_tint.a * va`。原版 `dif_lum.add` 是 `depth{write:false}` + `blend(src_alpha, one)`（`x_xxxxx_add.rs`）；若落到不透明 `pbr_emissive`，贴图 α=0 的黑底会被画成不透明黑块（2026-10-22：激活车站地面牌橙色停车区域发黑，见 `docs/material-p1-status.md` §3.10）。`.a` 变体的 alpha test 用 `if (use_alpha_cutout && ALPHA < alpha_scissor) discard;`，不能用 `ALPHA_SCISSOR_THRESHOLD`（会强制不透明管线、破坏 `blend_add`）。
 
 ### 3.3 `unlit_*.gdshader`
 - `ALBEDO = tex.rgb * albedo_tint.rgb * vcol`，`ALPHA = tex.a * albedo_tint.a * va`。
@@ -121,7 +123,7 @@ uniform float tint_opacity = 0.55;
 - `ALBEDO = tint_color.rgb * vcol; ALPHA = tint_opacity * albedo_tint.a; ROUGHNESS = 0.06; SPECULAR = specular_amount;`
 - `tint_color` 是**线性乘子/颜色**（原版 tint 直接参与线性着色运算），不要加 `source_color` 提示（标定见 §5）。
 - `render_mode blend_mix, depth_draw_never, cull_back;`（后续 P1 再做屏幕折射）。
-- P1e 起本族挂 `env_reflection_add.gdshader` 作 `NextPass`：pass1 的 `specular_amount` 设 0（反射全部来自 pass2 的立方环境 + Fresnel），opac 族同此约定。
+- P1e 起本族挂 `env_reflection_add.gdshader` 作 `NextPass`：pass1 保留 PBR 受光高光（承担原版 pass2 的 `v.specular` 项），pass2 只加立方环境反射（Fresnel 加权）；opac 族同此约定。
 
 ### 3.6 tex.a 高光/环境反射遮罩（P1g）
 
@@ -193,16 +195,17 @@ uniform float hdr_gain = 2.0;   // 原版 light.mult = 2·src·dst
 - `AlphaSmooth` → 两 pass：pass1 = `pbr_surface_cutout`（`alpha_scissor=0.9`，写深度），`NextPass` = `pbr_surface_alphablend`（`alpha_scissor=0.05`，`use_alpha_cutout=true`），两 pass 共享纹理/参数。
 - 其余 P0 规则不变。
 
-### 4.6 nv_reflection_add.gdshader（P1e，pass2 加法环境反射）
-``glsl
+### 4.6 env_reflection_add.gdshader（P1e，pass2 加法环境反射）
+```glsl
 uniform samplerCube legacy_reflection : source_color, filter_linear_mipmap;
 uniform vec3 env_tint = vec3(1.0);        // sun.environment/255 × mat.env_factor
-uniform vec3 specular_color = vec3(1.0); // .mat specular（0–1 线性）
 uniform float fresnel_amount = 0.85;
 uniform float fresnel_bias = 0.04;
 uniform float env_energy = 1.0;
-``n- ender_mode blend_add, depth_draw_never, unshaded, cull_back, fog_disabled;；**不声明**第 2 节公共 uniform（精简 pass）。
-- R_world = INV_VIEW_MATRIX * reflect(-normalize(VIEW), normalize(NORMAL))；resnel = clamp(pow(1-N·V,4)*fresnel_amount + fresnel_bias, 0, 1)；ALBEDO = specular_color + cube(R_world)·env_tint·fresnel·env_energy; ALPHA = 1.0。
+```
+- `render_mode blend_add, depth_draw_never, unshaded, cull_back, fog_disabled;`；**不声明**第 2 节公共 uniform（精简 pass）。
+- R_world = INV_VIEW_MATRIX * reflect(-normalize(VIEW), normalize(NORMAL))；fresnel = clamp(pow(1-N·V,4)*fresnel_amount + fresnel_bias, 0, 1)；ALBEDO = cube(R_world)·env_tint·fresnel·env_energy; ALPHA = 1.0。
+- 原版 pass2 的 `v.specular` 是顶点着色器算出的**受光镜面高光**（`LIT(N·H, shininess)·sun.specular`），不是材质常量（2026-10-22 修正：此前误把 `.mat specular` 当常量叠加，车窗整片 +≈1 白光而发白）。受光高光由 pass1 的 PBR `SPECULAR` 承担，pass2 只加环境项。
 - Converter 在 dif_opac.add.env（pass1=pbr_surface_alphablend）和 Glass（pass1=glass_tint）上按 ReflectionTobj 存在性挂载；缺 cube/无 shader 时保持单 pass 并 WarnOnce。
 
 ### 4.7 `pbr_surface_env_alphablend.gdshader`（P1f，透明受光 env 单 pass）

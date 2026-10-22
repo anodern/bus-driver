@@ -3,6 +3,8 @@
 //   bus.dif_opac.add.env      pass1 = over(2·D·base·tint.rgb, α=base.a·tint.a)
 //   bus.none_spec.add.env.tintadd  pass1 = over(2·D·tint.rgb, α=tint.a)
 //   两者 pass2: color = v.specular + cube(R)·environment·fresnel, f = sat((1−N·V)⁴·amount + bias)
+// 注意原版 v.specular 是**受光镜面高光**（vp 里 LIT(N·H, shininess)·sun.specular），不是材质常量；
+// 移植侧由 pass1 的 PBR SPECULAR 承担，本 pass 只输出环境加法项（曾把 .mat specular 当常量叠加 → 玻璃发白）。
 // 本 shader 只负责 pass2：unshaded + blend_add，不写深度，反射强度只由菲涅耳决定。
 // Converter 用 Material.NextPass 挂到 pass1（pbr_surface_alphablend / glass_tint）之后。
 //
@@ -11,7 +13,7 @@
 //   入射方向 = -VIEW，故 R_view = reflect(-VIEW, NORMAL)；再经 INV_VIEW_MATRIX 转世界空间采样立方图。
 // render_mode:
 //   blend_add      原版加法 pass
-//   unshaded       pass1 已做受光，pass2 只输出常量高光 + 环境色
+//   unshaded       pass1 已做受光（含受光高光），pass2 只输出加法环境色
 //   depth_draw_never 透明 pass 不写深度（与 pass1 一致，靠深度测试被不透明物遮挡）
 //   fog_disabled   加法混合若吃雾会把雾色当成光加上去（Godot 也建议 blend_add 关雾）
 shader_type spatial;
@@ -22,8 +24,6 @@ render_mode blend_add, depth_draw_never, unshaded, cull_back, fog_disabled;
 uniform samplerCube legacy_reflection : source_color, filter_linear_mipmap;
 // sun_data.environment/255 × 材质 env_factor（0–255 过曝也允许），在 Converter 侧算好传入。
 uniform vec3 env_tint = vec3(1.0);
-// 材质 specular 颜色（.mat 里是 0–1 线性值），原版 pass2 的常量高光项 S。
-uniform vec3 specular_color = vec3(0.0);
 // 菲涅耳斜率（原版 fresnel 常量族；默认 0.85）。
 uniform float fresnel_amount = 0.85;
 // 菲涅耳常数项，正入射时的最低反射率；0.04 约等于常见电介质 F0。
@@ -42,8 +42,9 @@ void fragment() {
 	float fresnel = clamp(pow(1.0 - ndv, 4.0) * fresnel_amount + fresnel_bias, 0.0, 1.0);
 
 	vec3 cube = texture(legacy_reflection, normalize(R_world)).rgb;
-	// 原版 pass2：color = S + f·environment·cube
-	ALBEDO = specular_color + cube * env_tint * fresnel * env_energy;
+	// 原版 pass2：color = v.specular + f·environment·cube。
+	// v.specular 是受光镜面高光，不是材质常量：这里只保留环境项（高光由 pass1 的 PBR SPECULAR 提供）。
+	ALBEDO = cube * env_tint * fresnel * env_energy;
 	// 加法混合下 alpha 只作混合因子，固定 1 保留完整加法项。
 	ALPHA = 1.0;
 }

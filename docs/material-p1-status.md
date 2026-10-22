@@ -113,9 +113,10 @@ shaders/materials/pbr_surface_env_alphablend.gdshader  # P1f：透明受光 env�
 | 效果 | 材质数 | pass1 | pass2 |
 |---|---:|---|---|
 | `bus.dif_opac.add.env` | 9 | `pbr_surface_alphablend`（`albedo_tint = Diffuse×Tint`，`.a=TintOpacity`，over 混合） | `env_reflection_add`（加法立方反射） |
-| `bus.none_spec.add.env.tintadd`（Glass，含 wos） | 103 | `glass_tint`（tint+alpha；挂 pass2 时 `specular_amount=0`，反射全交给 pass2） | `env_reflection_add`（加法立方反射） |
+| `bus.none_spec.add.env.tintadd`（Glass，含 wos） | 103 | `glass_tint`（tint+alpha；pass1 保留材质 PBR 受光高光，反射交给 pass2） | `env_reflection_add`（加法立方反射） |
 
-- `env_reflection_add`：`blend_add, depth_draw_never, unshaded, cull_back, fog_disabled`；`R=reflect(-V,N)` 转 world，`fresnel=pow(1-N·V,4)*0.85+0.04`，`ALBEDO=specular_color + cube·env_tint·fresnel`。立方来自 `MaterialSpec.ReflectionTobj`（`CubemapLibrary.Get`），`env_tint` 来自 `sun.environment/255 × mat.env_factor`。
+- `env_reflection_add`：`blend_add, depth_draw_never, unshaded, cull_back, fog_disabled`；`R=reflect(-V,N)` 转 world，`fresnel=pow(1-N·V,4)*0.85+0.04`，`ALBEDO=cube·env_tint·fresnel`。立方来自 `MaterialSpec.ReflectionTobj`（`CubemapLibrary.Get`），`env_tint` 来自 `sun.environment/255 × mat.env_factor`。
+- **2026-10-22 修正（车窗发白）**：原版 pass2 的 `S = v.specular` 是顶点着色器算出的**受光镜面高光**（`arb2_2.vp`：`LIT` 得 `pow(N·H, shininess)` 再乘 `sun.specular`），**不是材质常量**。此前把 `.mat specular`（车窗常见 `{1,1,1}`）当常量加进 pass2，等于整片玻璃每像素 +≈1.0 线性白光，tonemap 后发灰白、pass1 的 tint 被冲掉（remark 侧窗 A/B：平均 RGB `(152,153,153)` → `(55,60,59)`）。现 pass2 只保留环境项，受光高光由 pass1 的 PBR `SPECULAR` 承担（pass1 不再清零 `specular_amount`）。
 - 无 `ReflectionTobj`/非 cube/立方创建失败时保持单 pass + `WarnOnce`；目标 112 个材质全部有 cube（`vehicle_reflection.tobj`/`generic_reflection.tobj`）。
 - 验证：MaterialProbe 30 items / **0 fallback**，日志出现 `Glass -> glass_tint + env_reflection_add`、`Opac -> pbr_surface_alphablend + env_reflection_add`，无 `SHADER ERROR`；证据 `artifacts/material-p1e/`。
 - 未覆盖：`tintadd` 的 `dst=const_color` 精确混合语义、pass2 的 `ALPHA/雾`（当前 `ALPHA=1`、`fog_disabled`）、legacy 立方六面朝向/Fresnel 标定仍属近似；`dif_spec.add.env.tintadd`(66)/`wos`(9)/`building.add.env.night` 等其它变体仍走单 pass 映射。
@@ -155,6 +156,14 @@ shaders/materials/pbr_surface_env_alphablend.gdshader  # P1f：透明受光 env�
 - **实现**：`GraphicsSettings.AlphaSpecularMask`（默认 true，`BUSDRIVER_ALPHA_SPEC_MASK=0` 关闭 A/B）；Converter 对 `Surface`/`SurfaceEnv` 设 `use_specular_mask`，三纹理 SurfaceEnv 额外 `use_gloss_specular_mask`；`pbr_surface` 改为 `SPECULAR = specular_amount·tex.a`；`pbr_surface_env` 用 `spec_mask` 同时驱动 `SPECULAR`、遮罩区 `ROUGHNESS→min(roughness,0.08)` 与 legacy 立方反射。
 - **A/B 验证**：同一机位（1200,9,-1300→900,2,-1800，sun0/sky00 hybrid）开/关 mask 的像素差分：**236,323 像素 >8 级**（约 11.4%），max 33，变化集中在建筑立面/窗户（`artifacts/alpha-spec-mask/building-diff-x8.png`），路面基本不变；两端渲染均 724 shader / 0 fallback。
 - **未覆盖**：`pbr_surface_cutout`（`dif_spec.a`）暂未加遮罩；`SurfaceEnvAlpha`/透明族不适用；若某些材质 alpha 并非反射遮罩（如 paint 的漆面遮罩被复用为高光遮罩），可用 `BUSDRIVER_ALPHA_SPEC_MASK=0` 回退。
+
+### 3.10 `dif_lum.add` 加色自发光（2026-10-22，激活车站地面牌发黑）
+
+- **现象**：RouteDriveTest 里即将到达车站的"激活停车区域"（橙色半透明发光面，`ground_sign_road_active.pmd` 两侧竖向网格）显示为整块黑色，见修复前截图 `artifacts/material-p1f/stop-plate-before.png`。
+- **根因**：该网格材质 `/automat/45/9793ba.mat` 是 `bus.dif_lum.add.fx`（贴图 `signs_01a`）。原版混合状态为 `x_xxxxx_add.rs` 的 `depth{write:false}` + `blend(src_alpha, one)`：贴图 α=0 的黑色底不贡献颜色。移植把 `dif_lum` 一律映射到不透明 `pbr_emissive`（`depth_draw_opaque`），于是 α=0 的黑底被画成**不透明黑面**，遮住后面路面/停车区（`signs_01a` 平均 α≈34/255，仅 8.3% 像素 α>128，黑底占绝大部分）。
+- **修复**：新增 `shaders/materials/pbr_emissive_add.gdshader`（受光 PBR + `blend_add, depth_draw_never`；`lum`/`ALBEDO`/`EMISSION` 与 §3.2 一致，`ALPHA = tex.a * albedo_tint.a * va`），`MaterialConverter.SelectShader` 的 `Emissive` 分支按 `Blend == Add` 选 `pbr_emissive_add`，其余（无混合/over）仍用 `pbr_emissive`。
+- **A/B 验证**（RouteDriveTest 后视同机位 POS `1050,3,532` → TARGET `1052,1,558`，前后各 240 帧）：此前 90,146 px 纯黑（该视图黑像素占 4.49%、最大连通块 bbox `(0,704)-(512,1036)`）在修复后黑像素占比 0.16%、黑块消失；这些像素平均 RGB 由纯黑变为 **`(132.7, 102.4, 93.3)` 暖橙**，裁剪对照 `artifacts/material-p1f/stop-plate-before.png` / `stop-plate-after.png`，拼接对照 `artifacts/material-p1f/stop-plate-before-after.png`。构建 0 错误、无 `SHADER ERROR`（加载 shader 数 14→15）。
+- **影响面**：全库 `bus.dif_lum.add` 材质 5 个 + `bus.dif_lum.a.add` 1 个（`43/d493c6`、`45/9793ba`、`6c/68e516`、`9d/eff986`、`b2/31115c`、`13/d1d7e1`），此前都可能在自身尺寸范围内画出黑底遮挡（灯箱/地面牌等）。
 
 ---
 

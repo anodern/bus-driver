@@ -104,7 +104,9 @@ vec3 sun_contribution(vec3 dir) {
     float angle = acos(cos_angle);
     float radius = radians(sun_radius_deg);
     float disk = 1.0 - smoothstep(radius * 0.82, radius, angle);
-    float halo = pow(cos_angle, 256.0) * sun_glow;
+    // 背向太阳的半球 cos_angle<0，而 pow(负底数, ...) 在 GLSL 里未定义（实测驱动返回 NaN，
+    // 会把整片背光天空渲染成纯黑）；先把底数 clamp 到 0，太阳盘/光晕的可见结果不变。
+    float halo = pow(max(cos_angle, 0.0), 256.0) * sun_glow;
     return sun_color * (disk * 6.0 + halo) * sun_energy;
 }
 
