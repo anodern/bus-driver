@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using BusDriver.Core;
 using BusDriver.Core.Game;
@@ -46,6 +47,9 @@ public partial class RouteDriveTestScene : Node3D {
     WorldChunkManager _manager = null!;
     RouteDriveController _controller = null!;
     readonly List<MeshInstance3D> _beacons = new();
+    Node3D? _highlightedStopRoot;
+    int _highlightedStopIndex = -1;
+    int _debugDockStop = -1;
 
     public override async void _Ready() {
         try {
@@ -98,17 +102,51 @@ public partial class RouteDriveTestScene : Node3D {
         _vehicle.Position = new Vector3(spawnPosition.X, _vehicle.Position.Y, spawnPosition.Z);
         _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(_route.Spawn.HeadingDegrees), 0f);
 
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_STOP_MARKERS") == "0") {
+            SpawnStopMarkers = false;
+        }
+
         SpawnRouteStops();
 
-        var camera = new VehicleMultiViewCamera {
-            Name = "MultiViewCamera",
-            Target = _vehicle,
-            Profile = _vehicle.CameraProfile,
-            CockpitLocalPosition = CockpitLocalPosition,
-            CockpitLocalRotationDegrees = CockpitLocalRotationDegrees,
-            Current = true,
-        };
-        AddChild(camera);
+        // Dev aid: a free camera for screenshots/inspection (e.g. top-down views of the bus stops).
+        // BUSDRIVER_ROUTE_CAMERA_POS=x,y,z and optional BUSDRIVER_ROUTE_CAMERA_TARGET=x,y,z.
+        Camera3D camera;
+        Vector3? debugCameraPosition = ParseEnvVector("BUSDRIVER_ROUTE_CAMERA_POS");
+        if (debugCameraPosition.HasValue) {
+            bool orthogonalTopDown = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_CAMERA_ORTHO") == "1";
+            var debugCamera = new Camera3D {
+                Name = "DebugCamera",
+                Position = debugCameraPosition.Value,
+                Current = true,
+            };
+            if (orthogonalTopDown) {
+                debugCamera.Projection = Camera3D.ProjectionType.Orthogonal;
+                debugCamera.Size = Mathf.Max(ParseEnvInt("BUSDRIVER_ROUTE_CAMERA_ORTHO_SIZE", 80), 4);
+                debugCamera.RotationDegrees = new Vector3(-90f, 0f, 0f);
+            }
+
+            AddChild(debugCamera);
+            Vector3 target = ParseEnvVector("BUSDRIVER_ROUTE_CAMERA_TARGET") ?? spawnPosition;
+            if (!orthogonalTopDown && debugCameraPosition.Value.DistanceTo(target) > 0.01f) {
+                debugCamera.LookAt(target, Vector3.Up);
+            }
+
+            camera = debugCamera;
+            GD.Print($"RouteDriveTest: debug camera pos={debugCameraPosition.Value} target={target} " +
+                     $"ortho={orthogonalTopDown}");
+        } else {
+            var vehicleCamera = new VehicleMultiViewCamera {
+                Name = "MultiViewCamera",
+                Target = _vehicle,
+                Profile = _vehicle.CameraProfile,
+                CockpitLocalPosition = CockpitLocalPosition,
+                CockpitLocalRotationDegrees = CockpitLocalRotationDegrees,
+                Current = true,
+            };
+            AddChild(vehicleCamera);
+            camera = vehicleCamera;
+        }
+
         _manager.SetStreamingCamera(camera);
         _manager.StreamingEnabled = true;
 
@@ -120,6 +158,19 @@ public partial class RouteDriveTestScene : Node3D {
 
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
+
+        string? debugDock = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_DOCK");
+        if (int.TryParse(debugDock, out int dockStop) && dockStop > 0 && dockStop < _route.StopCount) {
+            _debugDockStop = dockStop;
+            GD.Print($"RouteDriveTest: debug dock mode at stop #{dockStop} " +
+                     $"({StopNodeName(_route.Stops[dockStop])}, approach " +
+                     $"{_route.Stops[dockStop].ApproachHeadingDegrees:0.##}°)");
+        }
+
+        string? capturePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_CAPTURE");
+        if (!string.IsNullOrWhiteSpace(capturePath)) {
+            _ = CaptureAsync(capturePath!.Trim());
+        }
 
         GD.Print($"RouteDriveTest: spawn pos={_route.Spawn.Position} heading={_route.Spawn.HeadingDegrees:0.##}° " +
                  $"forward={_route.Spawn.Forward} (evidence: {_route.Spawn.Evidence})");
@@ -147,6 +198,9 @@ public partial class RouteDriveTestScene : Node3D {
             return;
         }
 
+        // The map chunk stream already spawns every BusStop origin through BusStopOriginHandler
+        // (plate + shelter + trigger zone). This scene only adds route-level beacons on top of the
+        // existing stops; re-running BusStopSpawner.AttachTo here duplicated the visual stop meshes.
         var root = new Node3D { Name = "RouteStops" };
         AddChild(root);
         foreach (RouteStopDefinition stop in _route.Stops) {
@@ -156,19 +210,20 @@ public partial class RouteDriveTestScene : Node3D {
                 Rotation = MbdModelSpawner.RotationFromNodeDirection(stop.Direction),
             };
             root.AddChild(stopRoot);
-            BusStopSpawner.AttachTo(stopRoot, stop.StopNum, stop.BusStopOriginIndex);
             _beacons.Add(CreateBeacon(stopRoot, stop.Order));
         }
     }
 
     static MeshInstance3D CreateBeacon(Node3D parent, int order) {
+        // Floating marker above the roof line: the stop node is where the bus parks, so a full-height
+        // column would pass through the vehicle.
         var mesh = new MeshInstance3D {
             Name = "beacon",
-            Position = new Vector3(0f, 3f, 0f),
+            Position = new Vector3(0f, 5.5f, 0f),
             Mesh = new CylinderMesh {
                 TopRadius = 0.35f,
                 BottomRadius = 0.35f,
-                Height = 6f,
+                Height = 2f,
                 RadialSegments = 8,
             },
             MaterialOverride = new StandardMaterial3D {
@@ -186,7 +241,60 @@ public partial class RouteDriveTestScene : Node3D {
 
     public override void _Process(double delta) {
         UpdateBeacons();
+        UpdateTargetStopPlate();
+
+        // Debug dock: hold the bus at the configured stop so a windowed capture shows the parking
+        // accuracy readout (distance/angle/speed/hold) without driving the route by hand.
+        if (_debugDockStop > 0 && _controller != null && !_controller.Finished &&
+            _controller.Session.NextStopIndex == _debugDockStop) {
+            HoldBusAt(_route.Stops[_debugDockStop]);
+        }
     }
+
+    /// <summary>
+    /// Highlights the upcoming stop with the original's active ground plate (the orange stop area).
+    /// The map chunk stream always builds the inactive plate; the route scene swaps the plate of the
+    /// current target stop and restores it when the session advances or finishes.
+    /// </summary>
+    void UpdateTargetStopPlate() {
+        if (_controller?.Session == null) {
+            return;
+        }
+
+        int next = _controller.Finished ? -1 : _controller.Session.NextStopIndex;
+        if (_highlightedStopRoot != null && !GodotObject.IsInstanceValid(_highlightedStopRoot)) {
+            // The chunk that owned the stop was unloaded; re-apply once it streams back in.
+            _highlightedStopRoot = null;
+        }
+
+        if (next != _highlightedStopIndex) {
+            if (_highlightedStopRoot != null) {
+                BusStopSpawner.SetPlateActive(_highlightedStopRoot, false);
+                _highlightedStopRoot = null;
+            }
+
+            _highlightedStopIndex = next;
+        }
+
+        if (next < 0 || next >= _route.Stops.Length) {
+            return;
+        }
+
+        if (_highlightedStopRoot == null) {
+            Node3D? node = FindMapStop(_route.Stops[next]);
+            if (node != null && BusStopSpawner.SetPlateActive(node, true)) {
+                _highlightedStopRoot = node;
+            }
+        }
+    }
+
+    Node3D? FindMapStop(RouteStopDefinition stop) {
+        string nodeName = StopNodeName(stop);
+        return GetTree().Root.FindChild(nodeName, recursive: true, owned: false) as Node3D;
+    }
+
+    static string StopNodeName(RouteStopDefinition stop) =>
+        $"bus_stop_{stop.BusStopOriginIndex}_{stop.StopId}";
 
     void UpdateBeacons() {
         if (_controller?.Session == null) {
@@ -248,6 +356,124 @@ public partial class RouteDriveTestScene : Node3D {
         return spawnPosition.Y;
     }
 
+    int CheckSpawnPose() {
+        if (_vehicle == null) {
+            GD.PushError("RouteDriveTest self-test: no vehicle to verify spawn pose");
+            return 1;
+        }
+
+        float yawError = Mathf.RadToDeg(Mathf.AngleDifference(_vehicle.Rotation.Y, Mathf.DegToRad(_route.Spawn.HeadingDegrees)));
+        if (Mathf.Abs(yawError) > 1f) {
+            GD.PushError($"RouteDriveTest self-test: vehicle yaw {Mathf.RadToDeg(_vehicle.Rotation.Y):0.###}° " +
+                         $"!= spawn heading {_route.Spawn.HeadingDegrees:0.###}° (error {yawError:0.###}°)");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test spawn: pos={_vehicle.GlobalPosition}, " +
+                 $"yaw={Mathf.RadToDeg(_vehicle.Rotation.Y):0.###}° (first-leg heading), stops[0].node.dir={_route.Stops[0].HeadingDegrees:0.###}°");
+        return 0;
+    }
+
+    int CheckNoDuplicateStopVisuals() {
+        Node? routeStops = GetNodeOrNull("RouteStops");
+        if (routeStops == null) {
+            GD.PushError("RouteDriveTest self-test: RouteStops root missing");
+            return 1;
+        }
+
+        int stopNodes = 0;
+        int visualMeshes = 0;
+        int beacons = 0;
+        foreach (Node child in routeStops.GetChildren()) {
+            if (!child.Name.ToString().StartsWith("Stop_", StringComparison.Ordinal)) {
+                continue;
+            }
+
+            stopNodes++;
+            foreach (Node grandChild in child.GetChildren()) {
+                string name = grandChild.Name.ToString();
+                if (name.StartsWith("plate_", StringComparison.Ordinal) || name.StartsWith("shelter_", StringComparison.Ordinal)) {
+                    visualMeshes++;
+                } else if (name == "beacon") {
+                    beacons++;
+                }
+            }
+        }
+
+        if (stopNodes != _route.StopCount) {
+            GD.PushError($"RouteDriveTest self-test: RouteStops nodes {stopNodes} != stops {_route.StopCount}");
+            return 1;
+        }
+
+        if (visualMeshes != 0) {
+            GD.PushError($"RouteDriveTest self-test: {visualMeshes} duplicate stop visual mesh(es) under RouteStops; " +
+                         "the map chunk stream already spawns every BusStop origin");
+            return 1;
+        }
+
+        if (beacons != _route.StopCount) {
+            GD.PushError($"RouteDriveTest self-test: beacons {beacons} != stops {_route.StopCount}");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test stops: {stopNodes} route marker node(s), {beacons} beacon(s), " +
+                 "0 duplicate plate/shelter meshes (map chunk spawn owns stop visuals)");
+        return 0;
+    }
+
+    int CheckStopPlate(RouteStopDefinition stop, bool expectedActive, string label, bool allowMissing = false) {
+        Node3D? node = FindMapStop(stop);
+        if (node == null) {
+            if (allowMissing) {
+                GD.Print($"RouteDriveTest self-test plate: stop {stop.Order} node {StopNodeName(stop)} " +
+                         $"not loaded, skipped ({label})");
+                return 0;
+            }
+
+            GD.PushError($"RouteDriveTest self-test plate: stop {stop.Order} node {StopNodeName(stop)} not loaded ({label})");
+            return 1;
+        }
+
+        bool active = BusStopSpawner.IsPlateActive(node);
+        if (active != expectedActive) {
+            GD.PushError($"RouteDriveTest self-test plate: stop {stop.Order} ({StopNodeName(stop)}) " +
+                         $"active={active} expected={expectedActive} ({label})");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test plate: stop {stop.Order} ({StopNodeName(stop)}) active={active} [{label}]");
+        return 0;
+    }
+
+    async Task<Node3D?> WaitForMapStopAsync(RouteStopDefinition stop, int maxFrames) {
+        for (int i = 0; i < maxFrames; i++) {
+            Node3D? node = FindMapStop(stop);
+            if (node != null) {
+                return node;
+            }
+
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        return FindMapStop(stop);
+    }
+
+    async Task<Node3D?> WaitForMapStopHeldAsync(RouteStopDefinition stop, int maxFrames) {
+        // The chunk stream follows the camera, so the bus must be moved to the next stop first;
+        // otherwise a stop hundreds of metres away is never loaded and its plate can't be checked.
+        for (int i = 0; i < maxFrames; i++) {
+            HoldBusAt(stop);
+            Node3D? node = FindMapStop(stop);
+            if (node != null) {
+                return node;
+            }
+
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        return FindMapStop(stop);
+    }
+
     async Task RunSelfTestAsync(int timeScale) {
         _controller.DebugTimeScale = timeScale;
         GD.Print($"RouteDriveTest self-test: scale={timeScale}x, expected stops={_route.StopCount}");
@@ -256,6 +482,18 @@ public partial class RouteDriveTestScene : Node3D {
         }
 
         int failures = 0;
+        failures += CheckSpawnPose();
+        failures += CheckNoDuplicateStopVisuals();
+
+        Node3D? initialTarget = await WaitForMapStopAsync(_route.Stops[1], 300);
+        if (initialTarget == null) {
+            GD.PushError($"RouteDriveTest self-test: initial target stop node {StopNodeName(_route.Stops[1])} not loaded");
+            failures++;
+        } else {
+            failures += CheckStopPlate(_route.Stops[1], true, "initial target");
+            failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
+        }
+
         for (int stop = 1; stop < _route.StopCount; stop++) {
             if (_controller.Session.NextStopIndex != stop) {
                 GD.PushError($"RouteDriveTest self-test: expected next stop {stop}, got {_controller.Session.NextStopIndex}");
@@ -264,27 +502,64 @@ public partial class RouteDriveTestScene : Node3D {
             }
 
             RouteStopDefinition definition = _route.Stops[stop];
-            bool arrived = false;
-            int frames = 0;
-            while (frames < 900) {
-                // Hold the bus inside the stop radius, facing the stop node direction.
-                _vehicle.GlobalPosition = ToGodot(definition.Position);
-                _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(definition.HeadingDegrees), 0f);
-                _vehicle.LinearVelocity = Vector3.Zero;
-                _vehicle.AngularVelocity = Vector3.Zero;
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                frames++;
-                // The last served stop ends the mission without advancing NextStopIndex, so the
-                // self-test must also treat a finished session as "arrived".
-                if (_controller.Session.NextStopIndex > stop || _controller.Finished) {
-                    arrived = true;
-                    break;
-                }
+            Node3D? targetNode = await WaitForMapStopHeldAsync(definition, 300);
+            if (targetNode == null) {
+                GD.PushError($"RouteDriveTest self-test: target stop {stop} node " +
+                             $"{StopNodeName(definition)} not loaded");
+                failures++;
+                break;
             }
 
+            failures += CheckStopPlate(definition, true, $"target stop {stop}");
+            failures += CheckStopPlate(_route.Stops[stop - 1], false, $"served stop {stop - 1}", allowMissing: true);
+
+            int frames = 0;
+
+            // Park exactly at the stop facing the approach direction. The controller must report
+            // docking-ready from distance/angle/standstill alone; it must NOT serve the stop yet.
+            while (frames < 300 && !_controller.DockingReady) {
+                HoldBusAt(definition);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                frames++;
+            }
+
+            if (!_controller.DockingReady) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} never became docking-ready " +
+                             $"(dist={_controller.DistanceToNextStop:0.0}, angle={_controller.StopAngleDegrees:0.0}°, " +
+                             $"speed={Mathf.Abs(_vehicle.ForwardSpeed):0.00}, hold={_controller.StopHoldSeconds:0.0}, " +
+                             $"phase={_controller.Session.Phase})");
+                failures++;
+                break;
+            }
+
+            // Doors are still closed: the session must stay on the same stop (opening the doors is
+            // the player action that confirms the stop in the original).
+            for (int i = 0; i < 10; i++) {
+                HoldBusAt(definition);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+
+            if (_controller.Session.NextStopIndex != stop) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} advanced without opening the doors");
+                failures++;
+                break;
+            }
+
+            _vehicle.Doors.Snap(true);
+            frames = 0;
+            while (frames < 300 && _controller.Session.NextStopIndex == stop && !_controller.Finished) {
+                HoldBusAt(definition);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                frames++;
+            }
+
+            // The last served stop ends the mission without advancing NextStopIndex, so the
+            // self-test must also treat a finished session as "arrived".
+            bool arrived = _controller.Session.NextStopIndex > stop || _controller.Finished;
             if (!arrived) {
-                GD.PushError($"RouteDriveTest self-test: stop {stop} was not served within {frames} frames " +
-                             $"(phase={_controller.Session.Phase}, distance={_controller.DistanceToNextStop:0.0})");
+                GD.PushError($"RouteDriveTest self-test: stop {stop} was not served within {frames} frames after " +
+                             $"opening the doors (phase={_controller.Session.Phase}, " +
+                             $"distance={_controller.DistanceToNextStop:0.0}, dockingReady={_controller.DockingReady})");
                 failures++;
                 break;
             }
@@ -300,6 +575,12 @@ public partial class RouteDriveTestScene : Node3D {
         for (int i = 0; i < 60 && _controller.Debriefing == null; i++) {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
+
+        for (int i = 0; i < 5; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        failures += CheckStopPlate(_route.Stops[^1], false, "mission finished clears highlight");
 
         RouteDebriefing? debriefing = _controller.Debriefing;
         if (debriefing == null) {
@@ -327,7 +608,50 @@ public partial class RouteDriveTestScene : Node3D {
         }
     }
 
+    async Task CaptureAsync(string path) {
+        int frames = Mathf.Max(ParseEnvInt("BUSDRIVER_ROUTE_CAPTURE_FRAMES", 120), 1);
+        for (int i = 0; i < frames; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(path);
+        GD.Print($"RouteDriveTest capture: path={path} error={error} " +
+                 $"size={image.GetWidth()}x{image.GetHeight()} camera={GetViewport().GetCamera3D()?.Name}");
+        if (_vehicle != null) {
+            GD.Print($"RouteDriveTest capture: vehicle pos={_vehicle.GlobalPosition} " +
+                     $"yaw={Mathf.RadToDeg(_vehicle.Rotation.Y):0.###}° forwardSpeed={_vehicle.ForwardSpeed:0.###}");
+        }
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_CAPTURE_KEEP") != "1") {
+            GetTree().Quit();
+        }
+    }
+
+    void HoldBusAt(RouteStopDefinition stop) {
+        _vehicle.GlobalPosition = ToGodot(stop.Position);
+        _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(stop.ApproachHeadingDegrees), 0f);
+        _vehicle.LinearVelocity = Vector3.Zero;
+        _vehicle.AngularVelocity = Vector3.Zero;
+    }
+
     static Vector3 ToGodot(Vec3 value) => new(value.x, value.y, value.z);
+
+    static Vector3? ParseEnvVector(string name) {
+        string? text = System.Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrWhiteSpace(text)) {
+            return null;
+        }
+
+        string[] parts = text.Split(',');
+        if (parts.Length != 3
+            || !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+            || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+            || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z)) {
+            return null;
+        }
+
+        return new Vector3(x, y, z);
+    }
 
     static int ParseEnvInt(string name, int fallback) {
         string? text = System.Environment.GetEnvironmentVariable(name);

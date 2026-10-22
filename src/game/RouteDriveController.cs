@@ -64,6 +64,27 @@ public partial class RouteDriveController : Node {
     /// <summary>Horizontal distance to the next route stop (metres), or -1 when finished.</summary>
     public float DistanceToNextStop { get; private set; } = -1f;
 
+    /// <summary>Live absolute heading error (degrees) between the bus +Z and the stop approach direction.</summary>
+    public float StopAngleDegrees { get; private set; }
+
+    /// <summary>Signed heading error (degrees): positive = the approach direction is to the bus's right.</summary>
+    public float StopAngleSignedDegrees { get; private set; }
+
+    /// <summary>True while the heading error is within <see cref="HeadingToleranceDegrees"/>.</summary>
+    public bool StopAligned { get; private set; }
+
+    /// <summary>True while the bus speed is within <see cref="StoppedSpeedMs"/>.</summary>
+    public bool StopStopped { get; private set; }
+
+    /// <summary>Seconds the bus has held the docking conditions (inside radius, aligned, stopped).</summary>
+    public float StopHoldSeconds => _stoppedTimer;
+
+    /// <summary>True when every docking condition holds; the player then opens the doors to serve the stop.</summary>
+    public bool DockingReady { get; private set; }
+
+    /// <summary>True while a service door is open or moving.</summary>
+    public bool ServiceDoorsOpen => Vehicle != null && Vehicle.Doors.IsOpenOrMoving;
+
     /// <summary>Last user-facing hint/message (wrong stop, boarding, departure ...).</summary>
     public string LastMessage { get; private set; } = "";
 
@@ -125,6 +146,7 @@ public partial class RouteDriveController : Node {
         Vector3 targetPosition = ToGodot(stop.Position);
         Vector3 position = Vehicle.GlobalPosition;
         DistanceToNextStop = new Vector2(position.X - targetPosition.X, position.Z - targetPosition.Z).Length();
+        UpdateDockingMetrics(stop);
 
         // A not-yet-served stop other than the target is a wrong stop: report it (the session refuses
         // it and raises WrongStop) but never advance the mission or award points.
@@ -146,62 +168,90 @@ public partial class RouteDriveController : Node {
 
         if (DistanceToNextStop > ArrivalRadius) {
             _stoppedTimer = 0f;
+            DockingReady = false;
             return;
         }
 
-        if (speed > StoppedSpeedMs) {
+        StopStopped = speed <= StoppedSpeedMs;
+        if (!StopStopped) {
             _stoppedTimer = 0f;
+            DockingReady = false;
             LastMessage = "Stop inside the stop zone to open the doors";
             return;
         }
 
-        if (!AlignedWithStop(stop)) {
+        if (!StopAligned) {
             _stoppedTimer = 0f;
-            LastMessage = $"Align the bus with the stop (max {HeadingToleranceDegrees:0}°)";
+            DockingReady = false;
+            string side = StopAngleSignedDegrees >= 0f ? "right" : "left";
+            LastMessage = $"Align the bus with the road: {StopAngleDegrees:0.0}° {side} (max {HeadingToleranceDegrees:0}°)";
             return;
         }
 
         _stoppedTimer += dt;
         if (_stoppedTimer < StoppedSeconds) {
+            DockingReady = false;
+            return;
+        }
+
+        // Docking conditions are met. The original game opens the doors as part of the stop service;
+        // here the player confirms the stop by opening the doors (door_toggle), then boarding/dwell runs.
+        DockingReady = true;
+        if (!Vehicle.Doors.IsOpenOrMoving) {
+            LastMessage = Vehicle.Doors.CanOpen
+                ? $"Parked at stop #{stop.Order} ({StopLabel(target)}) - open doors to serve"
+                : $"Parked at stop #{stop.Order} ({StopLabel(target)}) - engage parking brake, then open doors";
             return;
         }
 
         StopArrivalResult arrival = Session.ArriveAtStop(target);
         if (!arrival.Accepted) {
             _stoppedTimer = 0f;
+            DockingReady = false;
             LastMessage = arrival.RejectReason;
             return;
         }
 
-        // Service the stop: open the doors immediately (the interlock would require the parking
-        // brake, so the automatic stop service uses the explicit snap used by spawn/reset too),
-        // then wait the planned dwell time.
-        Vehicle.Doors.Snap(fullyOpen: true);
+        // The doors are already open (player action). Wait the planned dwell time, then the controller
+        // closes the doors and advances the route.
         _dwellRemaining = stop.PlannedDwellSeconds > 0 ? stop.PlannedDwellSeconds : FallbackDwellSeconds;
         if (!Route.TimetableAvailable) {
             _dwellRemaining = FallbackDwellSeconds;
         }
 
+        _stoppedTimer = 0f;
+        DockingReady = false;
         LastMessage = $"Boarding at stop #{stop.Order} ({StopLabel(target)}): " +
                       $"{arrival.PassengersLeaving} leaving, {arrival.PassengersBoarding} boarding, " +
                       $"{arrival.PassengersOnBoard}/{Session.PassengerCapacity} on board";
         GD.Print($"RouteDriveController: {LastMessage}");
     }
 
-    bool AlignedWithStop(RouteStopDefinition stop) {
+    /// <summary>
+    /// Live docking metrics. The reference heading is the leg direction into the stop
+    /// (<see cref="RouteStopDefinition.ApproachForward"/>), never the MBD node direction (that one
+    /// points at the platform/roadside, so aligning to it parks the bus across the road).
+    /// </summary>
+    void UpdateDockingMetrics(RouteStopDefinition stop) {
         Vector3 forward = Vehicle.GlobalTransform.Basis.Z;
         forward.Y = 0f;
-        Vector3 stopForward = ToGodot(stop.Forward);
-        stopForward.Y = 0f;
-        if (forward.LengthSquared() < 0.0001f || stopForward.LengthSquared() < 0.0001f) {
-            return true;
+        Vector3 approach = ToGodot(stop.ApproachForward);
+        approach.Y = 0f;
+        if (forward.LengthSquared() < 0.0001f || approach.LengthSquared() < 0.0001f) {
+            StopAngleDegrees = 0f;
+            StopAngleSignedDegrees = 0f;
+            StopAligned = true;
+            return;
         }
 
         forward = forward.Normalized();
-        stopForward = stopForward.Normalized();
-        float dot = Mathf.Clamp(forward.Dot(stopForward), -1f, 1f);
-        float errorDegrees = Mathf.RadToDeg(Mathf.Acos(dot));
-        return errorDegrees <= HeadingToleranceDegrees;
+        approach = approach.Normalized();
+        float dot = Mathf.Clamp(forward.Dot(approach), -1f, 1f);
+        float angle = Mathf.RadToDeg(Mathf.Acos(dot));
+        float crossY = forward.Z * approach.X - forward.X * approach.Z;
+        StopAngleDegrees = angle;
+        StopAngleSignedDegrees = crossY >= 0f ? angle : -angle;
+        StopAligned = angle <= HeadingToleranceDegrees;
     }
 
     void UpdateStopDwell(float dt) {
