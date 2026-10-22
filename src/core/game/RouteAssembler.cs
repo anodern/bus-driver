@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using BusDriver.Core.fs;
 using BusDriver.Core.fs.units;
@@ -517,34 +518,61 @@ public static class RouteAssembler {
                 arrival = departure + drivingTimes[i];
             }
         }
+
+        // Docking heading: leg direction into the stop (previous → this), not the MBD node
+        // direction. The node direction points at the platform/roadside (checked on the 35 parseable
+        // bus lines: median difference to the leg direction is ~92°), so a bus aligned with it would
+        // park across the road. The first stop uses the first leg so spawn and docking agree.
+        for (int i = 0; i < stops.Length; i++) {
+            Vec3 direction;
+            if (i > 0) {
+                direction = Subtract(stops[i].Position, stops[i - 1].Position);
+            } else if (stops.Length > 1) {
+                direction = Subtract(stops[1].Position, stops[0].Position);
+            } else {
+                direction = stops[i].Forward;
+            }
+
+            float length = MathF.Sqrt(direction.x * direction.x + direction.z * direction.z);
+            Vec3 approach = length > 1e-4f && float.IsFinite(length)
+                ? NormalizeDirection(direction)
+                : stops[i].Forward;
+            stops[i].ApproachForward = approach;
+            stops[i].ApproachHeadingDegrees = HeadingDegrees(approach);
+        }
+
         return stops;
     }
 
     static RouteSpawnPose BuildSpawn(RouteStopDefinition[] stops) {
         RouteStopDefinition first = stops[0];
+        Vec3 forward = first.ApproachForward;
+        string headingSource;
+        if (stops.Length > 1) {
+            float segmentHeading = first.ApproachHeadingDegrees;
+            float difference = AngleDelta(first.HeadingDegrees, segmentHeading);
+            headingSource =
+                "朝向取首段（站0→站1）行车方向 " + segmentHeading.ToString("0.###", CultureInfo.InvariantCulture) +
+                "°；首站 MBD node.direction 归一化朝向为 " + first.HeadingDegrees.ToString("0.###", CultureInfo.InvariantCulture) +
+                "°，两者相差 " + difference.ToString("0.###", CultureInfo.InvariantCulture) +
+                "°（站点 direction 指向站台/路侧，不是行车方向）";
+        } else {
+            headingSource = "只有 1 站，无首段方向，使用首站 MBD node.direction 归一化方向";
+        }
+
         var spawn = new RouteSpawnPose {
             Position = first.Position,
-            Forward = first.Forward,
-            HeadingDegrees = first.HeadingDegrees,
+            Forward = forward,
+            HeadingDegrees = HeadingDegrees(forward),
             MbdNodeIndex = first.MbdNodeIndex,
         };
 
         string cameraText = first.HasCameraPlacement ? $"{first.CameraDistanceToStop:0.###} m" : "无";
-        string segmentText;
-        if (stops.Length > 1) {
-            Vec3 delta = Subtract(stops[1].Position, first.Position);
-            float segmentHeading = HeadingDegrees(NormalizeDirection(delta));
-            float difference = AngleDelta(first.HeadingDegrees, segmentHeading);
-            segmentText = $"与到下一站直线方向（{segmentHeading:0.###}°）相差 {difference:0.###}°";
-        } else {
-            segmentText = "无后续站，无法比较下一站方向";
-        }
-
         spawn.Evidence =
-            "route/timetable SII 无 spawn/start/position 字段；起点取首站链 bus_line_data→BusStop.stopID=" +
-            first.StopId + "→MBD node[" + first.MbdNodeIndex + "] 的 position 与归一化 direction；" +
+            "route/timetable SII 无 spawn/start/position 字段；起点位置取首站链 bus_line_data→BusStop.stopID=" +
+            first.StopId + "→MBD node[" + first.MbdNodeIndex + "] 的 position；" + headingSource + "；" +
             "bus_stop_cameras[0] 解码位置距该节点 " + cameraText + "（站台电影机位，不是车辆位姿）；" +
-            "node.direction " + segmentText + "，未按最近站点或下一站方向推断。";
+            "未按最近站点猜测。";
         return spawn;
     }
 

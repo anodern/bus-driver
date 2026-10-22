@@ -28,6 +28,15 @@ public sealed class RouteStopDefinition {
     /// <summary>atan2(forward.x, forward.z) in degrees; 0° = +Z, 90° = +X.</summary>
     public float HeadingDegrees;
 
+    /// <summary>
+    /// Normalised leg direction the bus should face while stopped here: previous stop → this stop
+    /// (first stop: first leg, i.e. stop 0 → stop 1). The MBD node direction points at the platform /
+    /// roadside, so it must not be used as the docking heading.
+    /// </summary>
+    public Vec3 ApproachForward;
+    /// <summary>atan2(approachForward.x, approachForward.z) in degrees; used by docking alignment.</summary>
+    public float ApproachHeadingDegrees;
+
     /// <summary>driving_times[Order]: seconds needed to drive from this stop to the next one (last stop: 0 sentinel).</summary>
     public int PlannedDriveSeconds;
     /// <summary>bus_stop_times[Order]: dwell seconds at this stop.</summary>

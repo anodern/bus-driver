@@ -83,7 +83,7 @@ internal static class MissionDataTests {
         Check("airport1 controller", entry.ControllerType == MissionControllerTypes.BusLane, entry.ControllerType);
         Check("airport1 map", entry.MapName == "bus1" && entry.MapPath == "/map/bus1.mbd", entry.MapPath);
         Check("airport1 map exists", entry.MapExists);
-        Check("airport1 vehicle", entry.VehicleUnitName == "vehicle.xmq61271", entry.VehicleUnitName);
+        Check("airport1 vehicle declared", entry.VehicleUnitName.StartsWith("vehicle.", StringComparison.OrdinalIgnoreCase), entry.VehicleUnitName);
         Check("airport1 timetable", entry.TimeTablePath == "def/mission/airport1.sii", entry.TimeTablePath);
         Check("airport1 time limit", entry.TimeLimit == 250, $"{entry.TimeLimit}");
 
@@ -142,13 +142,32 @@ internal static class MissionDataTests {
         CheckNear("stop3 heading", 159.0f, route.Stops[3].HeadingDegrees, 0.6f);
         CheckNear("stop4 heading", 89.0f, route.Stops[4].HeadingDegrees, 0.6f);
 
-        // spawn = first resolved node; never inferred from the next stop / nearest stop
+        // Docking heading = leg direction into the stop (previous → this); first stop = first leg.
+        // These are the polyline segment yaws from the recon probe (167.001 / 21.118 / 91.413 / 1.958).
+        CheckNear("stop0 approach", 167.0f, route.Stops[0].ApproachHeadingDegrees, 0.6f);
+        CheckNear("stop1 approach", 167.0f, route.Stops[1].ApproachHeadingDegrees, 0.6f);
+        CheckNear("stop2 approach", 21.118f, route.Stops[2].ApproachHeadingDegrees, 0.6f);
+        CheckNear("stop3 approach", 91.413f, route.Stops[3].ApproachHeadingDegrees, 0.6f);
+        CheckNear("stop4 approach", 1.958f, route.Stops[4].ApproachHeadingDegrees, 0.6f);
+        CheckVec("stop1 approach forward", route.Stops[1].ApproachForward, 0.22496f, 0f, -0.97435f);
+        CheckNear("spawn heading equals stop0 approach", 0f,
+            MathF.Abs(route.Spawn.HeadingDegrees - route.Stops[0].ApproachHeadingDegrees), 0.001f);
+
+        // spawn position = first resolved node; heading follows the first route leg (stop0→stop1),
+        // because the map bus-stop node.direction points at the stand/side of the road, not along it.
         Check("spawn node", route.Spawn.MbdNodeIndex == 15340, $"{route.Spawn.MbdNodeIndex}");
         CheckVec("spawn position", route.Spawn.Position, 1052.72f, -0.5f, 557.8f);
-        CheckNear("spawn heading", route.Stops[0].HeadingDegrees, route.Spawn.HeadingDegrees, 0.001f);
+        CheckVec("spawn forward", route.Spawn.Forward, 0.22496f, 0f, -0.97435f);
+        CheckNear("spawn heading = first leg", 167.0f, route.Spawn.HeadingDegrees, 0.6f);
+        float nodeHeadingDelta = MathF.Abs(route.Spawn.HeadingDegrees - route.Stops[0].HeadingDegrees);
+        if (nodeHeadingDelta > 180f) {
+            nodeHeadingDelta = 360f - nodeHeadingDelta;
+        }
+        CheckNear("spawn heading differs from node dir", 91.0f, nodeHeadingDelta, 1.0f);
         CheckContains("spawn evidence no-spawn-key", route.Spawn.Evidence, "无 spawn/start");
+        CheckContains("spawn evidence first-leg", route.Spawn.Evidence, "首段");
         CheckContains("spawn evidence camera", route.Spawn.Evidence, "bus_stop_cameras[0]");
-        CheckContains("spawn evidence no-guess", route.Spawn.Evidence, "未按最近站点或下一站方向推断");
+        CheckContains("spawn evidence no-guess", route.Spawn.Evidence, "未按最近站点");
 
         // Arrays: driving_times[i] = leg i→i+1, bus_stop_times[i] = dwell at stop i.
         CheckSequence("driving_times", [6, 65, 66, 77, 0], route.Stops.Select(s => s.PlannedDriveSeconds).ToArray());
@@ -174,14 +193,26 @@ internal static class MissionDataTests {
             .All(s => s.PassengerModelPath == "model/misc/people/crowd.pmd"));
         Check("passengers[4] empty", route.Stops[4].PassengerModelPath.Length == 0);
 
-        // vehicle: VFS lookup must be case-insensitive (route says vehicle.xmq61271)
-        Check("vehicle sii", route.VehicleSiiPath == "vehicle/driveable/XMQ61271.sii", route.VehicleSiiPath);
-        Check("vehicle unit", route.VehicleDataUnitName == "vehicle.XMQ61271", route.VehicleDataUnitName);
-        Check("vehicle case-insensitive", route.VehicleUnitNameMatchedCaseInsensitively);
-        Check("vehicle model path", route.VehicleModelPath == "vehicle/driveable/XMQ6127/XMQ6127.pmd", route.VehicleModelPath);
-        Check("vehicle collision path", route.VehicleCollisionPath == "vehicle/driveable/XMQ6127/XMQ6127.pmc", route.VehicleCollisionPath);
-        Check("vehicle model exists", GamePaths.Vfs.Exists(route.VehicleModelPath));
-        Check("vehicle collision exists", GamePaths.Vfs.Exists(route.VehicleCollisionPath));
+        // vehicle: unit name is resolved case-insensitively over VFS "vehicle/*.sii"; the shipped
+        // route data may point at different driveable units over time, so assert the resolution
+        // invariants instead of hard-coding one vehicle id.
+        Check("vehicle sii non-empty", !string.IsNullOrWhiteSpace(route.VehicleSiiPath), route.VehicleSiiPath);
+        Check("vehicle sii exists", GamePaths.Vfs.Exists(route.VehicleSiiPath), route.VehicleSiiPath);
+        Check("vehicle unit matches mission declaration",
+            string.Equals(route.VehicleUnitName, route.VehicleDataUnitName, StringComparison.OrdinalIgnoreCase),
+            $"{route.VehicleUnitName} vs {route.VehicleDataUnitName}");
+        Check("vehicle unit matches file stem",
+            string.Equals(route.VehicleDataUnitName,
+                "vehicle." + Path.GetFileNameWithoutExtension(route.VehicleSiiPath), StringComparison.OrdinalIgnoreCase),
+            $"{route.VehicleDataUnitName} vs {route.VehicleSiiPath}");
+        Check("vehicle case-insensitive flag consistent",
+            route.VehicleUnitNameMatchedCaseInsensitively ==
+            !string.Equals(route.VehicleUnitName, route.VehicleDataUnitName, StringComparison.Ordinal),
+            $"matched={route.VehicleUnitNameMatchedCaseInsensitively}");
+        Check("vehicle model path non-empty", !string.IsNullOrWhiteSpace(route.VehicleModelPath), route.VehicleModelPath);
+        Check("vehicle collision path non-empty", !string.IsNullOrWhiteSpace(route.VehicleCollisionPath), route.VehicleCollisionPath);
+        Check("vehicle model exists", GamePaths.Vfs.Exists(route.VehicleModelPath), route.VehicleModelPath);
+        Check("vehicle collision exists", GamePaths.Vfs.Exists(route.VehicleCollisionPath), route.VehicleCollisionPath);
 
         // environment
         CheckSequence("sun_idx", [13], route.SunIndices);

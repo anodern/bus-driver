@@ -155,12 +155,13 @@ internal static class MissionDataCommands {
         Console.WriteLine($"--- stops ({route.Stops.Length}, from bus_line_data_table.data_table) ---");
         Console.WriteLine(
             $"{"order",-5} {"stopID",-7} {"stopNum",-8} {"nodeIdx",-8} {"origin",-7} " +
-            $"{"position",-28} {"heading",-8} {"drive",-6} {"dwell",-6} {"arrive",-7} {"depart",-7} " +
+            $"{"position",-28} {"heading",-8} {"approach",-9} {"drive",-6} {"dwell",-6} {"arrive",-7} {"depart",-7} " +
             $"{"enter",-6} {"maxLeave",-9} {"cameraDist",-11} bus_stop.def");
         foreach (RouteStopDefinition stop in route.Stops) {
             Console.WriteLine(
                 $"{stop.Order,-5} {stop.StopId,-7} {stop.StopNum,-8} {stop.MbdNodeIndex,-8} {stop.BusStopOriginIndex,-7} " +
-                $"{Vec(stop.Position),-28} {F(stop.HeadingDegrees) + "°",-8} {Sched(stop.PlannedDriveSeconds),-6} {Sched(stop.PlannedDwellSeconds),-6} " +
+                $"{Vec(stop.Position),-28} {F(stop.HeadingDegrees) + "°",-8} {F(stop.ApproachHeadingDegrees) + "°",-9} " +
+                $"{Sched(stop.PlannedDriveSeconds),-6} {Sched(stop.PlannedDwellSeconds),-6} " +
                 $"{Sched(stop.PlannedArrivalSeconds),-7} {Sched(stop.PlannedDepartureSeconds),-7} {stop.EnteringPassengers,-6} {stop.MaxLeavingPassengers,-9} " +
                 $"{F(stop.CameraDistanceToStop),-11} {stop.BusStopDefName}");
             Console.WriteLine(
