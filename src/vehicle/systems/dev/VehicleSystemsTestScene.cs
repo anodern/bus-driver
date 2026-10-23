@@ -362,6 +362,10 @@ public partial class VehicleSystemsTestScene : Node3D {
         await Frames(MaxFrames(1f));
 
         Node3D? animated = bus.GetNodeOrNull<Node3D>("VisualBody/AnimatedParts");
+        Node3D? aiTrafficGroup = bus.GetNodeOrNull<Node3D>("VisualBody/traffic");
+        Check("S6", "AI-traffic static group hidden on the driveable bus",
+            aiTrafficGroup == null || !aiTrafficGroup.Visible,
+            aiTrafficGroup == null ? "no 'traffic' group" : $"visible={aiTrafficGroup.Visible}");
         Check("S6", "SII vehicle declares door_open/door_close clips",
             bus.Doors.HasOpenAnimation && bus.Doors.HasCloseAnimation,
             $"open={bus.Doors.HasOpenAnimation} close={bus.Doors.HasCloseAnimation} "
@@ -412,6 +416,20 @@ public partial class VehicleSystemsTestScene : Node3D {
                     },
                 });
                 GD.Print($"[S6] capture camera enabled -> {captureBase}.<phase>-<view>.png");
+                if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DOOR_ANIM_HIDE_STATIC") == "1"
+                    && animated?.GetParent() is Node3D visualBody) {
+                    int hidden = 0;
+                    foreach (Node child in visualBody.GetChildren()) {
+                        if (child == animated || child.Name == animated.Name) {
+                            continue;
+                        }
+                        if (child is Node3D node3D) {
+                            node3D.Visible = false;
+                            hidden++;
+                        }
+                    }
+                    GD.Print($"[S6] static visuals hidden for capture ({hidden} nodes)");
+                }
                 await CaptureDoorPhaseAsync(captureCamera, bus, captureBase, "closed", animated);
                 if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DOOR_ANIM_HIDE") == "1"
                     && animated != null) {
@@ -581,6 +599,7 @@ public partial class VehicleSystemsTestScene : Node3D {
         }
         if (animated != null) {
             CollectMeshes(animated);
+            DumpMeshWorldBounds(animated.GetParent() as Node3D, animated);
         }
 
         void CollectMeshes(Node node) {
@@ -603,6 +622,34 @@ public partial class VehicleSystemsTestScene : Node3D {
             }
             foreach (Node child in node.GetChildren()) {
                 CollectMeshes(child);
+            }
+        }
+    }
+
+    /// <summary>Prints the world-space bounds of every mesh under the visual root (static + animated).</summary>
+    private static void DumpMeshWorldBounds(Node3D? visualRoot, Node3D? animated) {
+        if (visualRoot == null) {
+            return;
+        }
+        GD.Print($"[S6dbg] visual mesh bounds (root='{visualRoot.Name}'):");
+        Walk(visualRoot, false);
+
+        void Walk(Node node, bool inAnimated) {
+            bool isAnimated = inAnimated || node == animated;
+            if (node is MeshInstance3D mesh && mesh.Mesh != null) {
+                Aabb local = mesh.Mesh.GetAabb();
+                Vector3 center = mesh.GlobalTransform * local.GetCenter();
+                Vector3 size = (mesh.GlobalTransform.Basis * local.Size).Abs();
+                string skin = mesh is PmgSkinnedMeshInstance skinned
+                    ? $" skinVerts={skinned.Skin.VertexCount} posed={skinned.CurrentPoseMaxDisplacement:F3}"
+                    : string.Empty;
+                GD.Print($"[S6dbg]  mesh '{mesh.Name}' animated={isAnimated} "
+                         + $"surf={mesh.Mesh.GetSurfaceCount()} "
+                         + $"center=({center.X:F2},{center.Y:F2},{center.Z:F2}) "
+                         + $"size=({size.X:F2},{size.Y:F2},{size.Z:F2}){skin}");
+            }
+            foreach (Node child in node.GetChildren()) {
+                Walk(child, isAnimated);
             }
         }
     }

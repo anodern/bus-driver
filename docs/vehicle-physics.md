@@ -120,7 +120,7 @@ scenes/dev/
 ├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
 ├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
 ├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T8）
-└── VehicleSystemsTest.tscn          # 无头车辆功能回归（40 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 13 项门动画）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（40 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 14 项门动画）
 ```
 
 ---
@@ -333,7 +333,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
 | `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
 | `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 加速 / T3 制动 / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹；exit 0/1 |
-| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性 / 调试无联锁 S7，默认 40 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 13 项（共 53）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性 / 调试无联锁 S7，默认 40 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 54）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
 
 无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
 `BUSDRIVER_DEBUG_HUD=1` 可切回旧的逐轮调试 HUD。

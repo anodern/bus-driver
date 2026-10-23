@@ -32,6 +32,7 @@ public static class VehicleModelGeometry {
 
         VehicleLoadLog.Section("PMG body model");
         Node3D body = LoadVisual(modelPmdPath, out PmgMeshBuilder.BuildReport modelReport);
+        int hiddenAiGroups = HideAiOnlyGroups(body);
         LogBuildReport("model", modelReport);
 
         LogPmgWheelLocators(modelPmdPath);
@@ -75,7 +76,8 @@ public static class VehicleModelGeometry {
         VehicleLoadLog.Info(
             $"BodyVisual summary: MeshInstance3D={meshCount}, " +
             $"modelVisual={modelReport?.VisualMeshInstances ?? 0}, " +
-            $"locatorNodes={modelReport?.LocatorNodes ?? 0}");
+            $"locatorNodes={modelReport?.LocatorNodes ?? 0}, " +
+            $"aiOnlyGroupsHidden={hiddenAiGroups}");
 
         return new LoadResult {
             BodyVisual = body,
@@ -84,6 +86,32 @@ public static class VehicleModelGeometry {
             ModelReport = modelReport,
             AnimatedReport = animatedReport,
         };
+    }
+
+    /// <summary>
+    /// PMD group that holds the simplified AI-traffic variant of the body (painted side panels
+    /// with closed doors). A driveable (player) vehicle must not render it: the
+    /// <c>animated_model</c> doors fill those openings, and drawing both leaves a second, static
+    /// closed door standing next to the animated one (reported in-game 2026-10-23).
+    /// </summary>
+    const string AiTrafficGroupName = "traffic";
+
+    /// <summary>Hides the AI-only top-level visual groups; returns how many were hidden.</summary>
+    static int HideAiOnlyGroups(Node3D root) {
+        int hidden = 0;
+        foreach (Node child in root.GetChildren()) {
+            if (child is not Node3D node) {
+                continue;
+            }
+            if (string.Equals(child.Name, AiTrafficGroupName, StringComparison.OrdinalIgnoreCase)) {
+                node.Visible = false;
+                hidden++;
+            }
+        }
+        if (hidden > 0) {
+            VehicleLoadLog.Info($"AI-only visual groups hidden: {hidden} ('{AiTrafficGroupName}')");
+        }
+        return hidden;
     }
 
     public static Node3D LoadVisual(string pmdPath) => LoadVisual(pmdPath, out _);

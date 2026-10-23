@@ -222,6 +222,9 @@ public interface IVehicleInputSource {
   - **保持末帧**：Godot `AnimationPlayer.Stop()` 默认 `keep_state:false` 会把被动画属性回卷到播放前的值
     （门会在 ramp 结束瞬间弹回关闭）。`VehicleDoorSystem.StopActiveAnimation` 先 `ApplyFrame(末帧)` 再
     `Stop(true)`，开门/关门结束后姿态保持。
+  - **只渲染玩家组**：PMD 的 `traffic` 组是 AI 交通用的简化车身（含关闭的车门）。可驾驶车辆加载时
+    由 `VehicleModelGeometry.HideAiOnlyGroups` 隐藏该组；否则开门时动画车门旁会多出一扇静止的关门
+    （2026-10-23 反馈修复：`traffic` 组不参与玩家车辆视觉）。
 - 查询：`CanOpen`、`CanClose`、`CanDriveAway`、`LastDeniedReason`、`ClampThrottle()`，供后续线路玩法使用。
 
 ### 7.2 雨刮（`WiperSystem`）
@@ -296,7 +299,7 @@ $env:BUSDRIVER_DOOR_ANIM_SII='/vehicle/driveable/remark1.sii'
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-S6 额外 13 项断言（含 S6 时总计 **53 项**）：SII 车辆声明 `door_open`/`door_close`；`animated_model`
+S6 额外 14 项断言（含 S6 时总计 **54 项**）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
 构出 `PmaRig` 骨骼层级并被动画复用（17 bones）；绑定后动画保持 idle（不再自播放）；停稳+驻车开门被接受；
 ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open` 后姿态保持（铰链骨 ~90° 不弹回）；
 关门后恢复约 0°。可选：`BUSDRIVER_DOOR_ANIM_DEBUG=1` 打印轨道/骨骼/蒙皮诊断；
@@ -323,7 +326,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（40 项，S6 门动画需 base 时再加 13 项）
+7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（40 项，S6 门动画需 base 时再加 14 项）
    防止回归。
 
 ### 10.1 已修正的历史坑（重要）
@@ -335,6 +338,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 | 加硬防倾杆反而更倾 | `VehicleAxle.ApplyAntiRollBar` 符号反了（压缩侧被向下压） | 侧倾放大、极限抓地下降。修复：压缩侧向上、伸展侧向下 |
 | 开门/关门看不到动画 | ① `animated_model` 未带骨骼表构建，PMA 只转空 rig；② 绑定时自动播放 + 应用第 0 帧（`door_close` 第 0 帧是开门姿态）；③ ramp 结束时 `AnimationPlayer.Stop()` 把门弹回关闭 | 车门静止/生成即半开/开门后瞬间闭合。修复：骨骼表构建 + `autoPlay:false` + 结束 `ApplyFrame(末帧)` & `Stop(true)` |
 | 代码巴士悬空/箱体先着地 | `CityBus2Axle.MountHeight=0.75` 与车体原点高度不自洽 | 轮子悬空、靠箱体滑行。修复：MountHeight 负值 + CoM/碰撞盒重标 |
+| 开门时门旁多一扇静止的门 | PMD `traffic` 组（AI 交通简化车身，含关闭的车门）与 `vis` 组一起被渲染 | 动画门打开后露出另一扇静态关门。修复：可驾驶车辆隐藏 `traffic` 组（`VehicleModelGeometry.HideAiOnlyGroups`），S6 新增断言（2026-10-23） |
 
 ---
 
