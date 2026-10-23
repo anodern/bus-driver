@@ -203,7 +203,8 @@ public static class MaterialConverter {
         }
         material.SetShaderParameter("specular_amount", specular);
         material.SetShaderParameter("metallic", 0f);
-        // pbr_emissive multiplies EMISSION by emission_gain (2× original term) * emission_energy (global calibration).
+        // pbr_emissive multiplies EMISSION by emission_gain (1× = original dif_lum emissive branch, which
+        // outputs the raw texture; the 2× in the original only applies to the lit branch) * emission_energy.
         material.SetShaderParameter("emission_energy",
             spec.Family == MaterialFamily.Emissive ? MaterialGlobals.EmissionEnergyCalibration : 0f);
     }
@@ -211,7 +212,7 @@ public static class MaterialConverter {
     static void ApplyFamily(ShaderMaterial material, MaterialSpec spec) {
         switch (spec.Family) {
             case MaterialFamily.Emissive:
-                material.SetShaderParameter("emission_gain", 2f);
+                material.SetShaderParameter("emission_gain", 1f);
                 material.SetShaderParameter("night_blend", MaterialGlobals.NightBlend);
                 break;
             case MaterialFamily.SurfaceEnv:

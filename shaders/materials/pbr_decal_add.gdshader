@@ -46,7 +46,10 @@ void fragment() {
 	vec2 uv = use_planar_uv ? world_pos.xz / max(uv_scale, vec2(0.0001)) : UV;
 	vec4 tex = texture(albedo_texture, uv);
 
-	vec3 vcol = use_vertex_color ? clamp(vertex_color_rgb * vertex_color_gain, 0.0, 1.0) : vec3(1.0);
+	// 契约 §3.1：原版受光族 color = 2·D·tex + S，D = COLOR0·light。0x7F=0.5 表示中性 1.0，
+	// 所以 COLOR0×2 可能 >1（白顶点 = 原版 2.0）。不钳位才能保住原版的 HDR 加色亮度与 Bloom；
+	// 钳到 1 会让高亮贴花（车站停车区、灯下光斑）比原版暗一半，看起来"发淡"。
+	vec3 vcol = use_vertex_color ? vertex_color_rgb * vertex_color_gain : vec3(1.0);
 	float va = use_vertex_color ? vertex_color_alpha : 1.0;
 
 	// 原版 2·D·tex（受光项在这里，光照由 Godot 的 ALBEDO 管线完成）

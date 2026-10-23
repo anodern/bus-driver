@@ -24,7 +24,7 @@ uniform float metallic = 0.0;
 uniform float emission_energy = 0.0;
 
 // ===== 族专属 uniform（契约 §3.2）=====
-uniform float emission_gain = 2.0;   // 原版 2× 亮度项
+uniform float emission_gain = 1.0;   // 自发光分支 1×（原版 dif_lum 的 2× 只作用于受光项）
 uniform float night_blend = 1.0;     // 0=全受光，1=全自发光（昼夜过渡）
 
 varying vec3 world_pos;
@@ -48,17 +48,24 @@ void fragment() {
 	vec2 uv = use_planar_uv ? world_pos.xz / max(uv_scale, vec2(0.0001)) : UV;
 	vec4 tex = texture(albedo_texture, uv);
 
-	vec3 vcol = use_vertex_color ? clamp(vertex_color_rgb * vertex_color_gain, 0.0, 1.0) : vec3(1.0);
+	// 契约 §3.1：受光族原版 color = 2·D·tex + S，D = COLOR0·light；0x7F=0.5 表示中性 1.0，
+	// 白顶点在原版就是 2.0。不钳位以保留 HDR 加色亮度（钳位会让发光牌比原版暗一半）。
+	vec3 vcol = use_vertex_color ? vertex_color_rgb * vertex_color_gain : vec3(1.0);
 	float va = use_vertex_color ? vertex_color_alpha : 1.0;
 
-	// 贴图 α = 亮度掩码（不是透明度）；night_blend 做昼夜过渡
-	float lum = clamp(tex.a * night_blend, 0.0, 1.0);
+	// 贴图 α = 亮度掩码（不是透明度）。原版 dif_lum.add 没有昼夜门控：白天掩码区也直接
+	// 输出贴图原色（x_xxxxx_add.rs + dif_lum/arb2.fp），故这里不再乘 night_blend，否则
+	// 白天发光面变成"只受光"的暗色（2026-10-22 车站停车区/箭头面发淡反馈）。
+	float lum = clamp(tex.a, 0.0, 1.0);
 
-	// 原版 mix(lit, tex, lum)：受光部分与自发光部分互补
+	// 原版 arb2.fp（dif_lum）：TEX R0=tex; R1=tex·v.diffuse; R1.xyz=2·R1+S;
+	// R0=mix(R1, tex, tex.a) —— 自发光项直接取贴图原色，不乘 COLOR0（顶点色只参与
+	// 受光项与 α）。车站地面牌的竖面 COLOR0=0x000000，乘上去会把"STOP POLICE"
+	// 橙色灯箱整个乘黑；关闭 Use Vertex Color 变亮的正是这一项（用户反馈 m01922）。
 	ALBEDO = tex.rgb * albedo_tint.rgb * vcol * (1.0 - lum);
 	// emission_energy 是契约 §2 的全局校准：0 表示未设置，按 1.0 处理，保持族默认自发光
 	float global_emission = emission_energy > 0.0 ? emission_energy : 1.0;
-	EMISSION = tex.rgb * albedo_tint.rgb * vcol * lum * emission_gain * global_emission;
+	EMISSION = tex.rgb * albedo_tint.rgb * lum * emission_gain * global_emission;
 
 	ROUGHNESS = roughness;
 	SPECULAR = specular_amount;

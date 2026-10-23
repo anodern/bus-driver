@@ -80,14 +80,15 @@ uniform float fresnel_bias = 0.05;
 
 ### 3.2 `pbr_emissive.gdshader`
 ```glsl
-uniform float emission_gain = 2.0;   // 原版 2× 亮度项
+uniform float emission_gain = 1.0;   // 自发光分支 1×（原版 dif_lum 的 2× 只作用于受光项）
 uniform float night_blend = 1.0;     // 0=全受光，1=全自发光（昼夜过渡）
 ```
 - `lum = texture(albedo_texture, uv).a * night_blend`
 - `ALBEDO = tex.rgb * albedo_tint.rgb * vcol * (1.0 - lum)`
-- `EMISSION = tex.rgb * albedo_tint.rgb * vcol * lum * emission_gain`
+- `EMISSION = tex.rgb * albedo_tint.rgb * lum * emission_gain`
+- **`EMISSION` 不乘 `vcol`**：原版 `dif_lum/arb2.fp` 在贴图 α 掩码区直接输出贴图原色（`R0.xyz = mix(2·D·tex + S, tex, tex.a)`），`COLOR0` 只参与受光项与 α。地面牌 "STOP POLICE" 灯箱面在 PMG 里是 `COLOR0 = 0x000000`，把顶点色乘进自发光会整个乘黑——这正是用户关闭 `Use Vertex Color` 后明显变亮的原因（2026-10-23 反馈）。
 - 若 `use_alpha_cutout`：`ALPHA = tex.a * va`，`ALPHA_SCISSOR_THRESHOLD = alpha_scissor`。
-- `.add` 变体（`bus.dif_lum.add`）走 `pbr_emissive_add.gdshader`：`render_mode blend_add, depth_draw_never`；`lum`/`ALBEDO`/`EMISSION` 计算同本节，`ALPHA = tex.a * albedo_tint.a * va`。原版 `dif_lum.add` 是 `depth{write:false}` + `blend(src_alpha, one)`（`x_xxxxx_add.rs`）；若落到不透明 `pbr_emissive`，贴图 α=0 的黑底会被画成不透明黑块（2026-10-22：激活车站地面牌橙色停车区域发黑，见 `docs/material-p1-status.md` §3.10）。`.a` 变体的 alpha test 用 `if (use_alpha_cutout && ALPHA < alpha_scissor) discard;`，不能用 `ALPHA_SCISSOR_THRESHOLD`（会强制不透明管线、破坏 `blend_add`）。
+- `.add` 变体（`bus.dif_lum.add`）走 `pbr_emissive_add.gdshader`：`render_mode blend_add, depth_draw_never`；`ALPHA = tex.a * albedo_tint.a * va`。**该变体不乘 `night_blend`**：原版 `dif_lum.add` 没有昼夜门控，贴图 α 掩码区在任何时段都直接输出原色（`x_xxxxx_add.rs` + `dif_lum/arb2.fp`）；若白天把 `lum` 乘 0，发光面会退化成"只受光"的暗色（2026-10-23 车站停车区/发光牌"太淡"反馈）。受光族顶点色同样**不钳位**：原版 `color = 2·D·tex + S`（`D = COLOR0·light`），0x7F=0.5 代表中性 1.0，白顶点在原版是 2.0；钳到 1 会丢掉高亮贴花的 HDR 加色亮度与 Bloom。原版 `dif_lum.add` 是 `depth{write:false}` + `blend(src_alpha, one)`（`x_xxxxx_add.rs`）；若落到不透明 `pbr_emissive`，贴图 α=0 的黑底会被画成不透明黑块（2026-10-22：激活车站地面牌橙色停车区域发黑，见 `docs/material-p1-status.md` §3.10）。`.a` 变体的 alpha test 用 `if (use_alpha_cutout && ALPHA < alpha_scissor) discard;`，不能用 `ALPHA_SCISSOR_THRESHOLD`（会强制不透明管线、破坏 `blend_add`）。
 
 ### 3.3 `unlit_*.gdshader`
 - `ALBEDO = tex.rgb * albedo_tint.rgb * vcol`，`ALPHA = tex.a * albedo_tint.a * va`。

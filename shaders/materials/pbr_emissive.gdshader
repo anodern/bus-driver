@@ -22,7 +22,7 @@ uniform float metallic = 0.0;
 uniform float emission_energy = 0.0;
 
 // ===== 族专属 uniform（契约 §3.2）=====
-uniform float emission_gain = 2.0;   // 原版 2× 亮度项
+uniform float emission_gain = 1.0;   // 自发光分支 1×（原版 dif_lum 的 2× 只作用于受光项）
 uniform float night_blend = 1.0;     // 0=全受光，1=全自发光（昼夜过渡）
 // 本族不使用 use_depth_bias / depth_bias（契约要求全部声明）。
 
@@ -46,11 +46,12 @@ void fragment() {
 	// 贴图 α = 亮度掩码（不是透明度）；night_blend 做昼夜过渡
 	float lum = clamp(tex.a * night_blend, 0.0, 1.0);
 
-	// 原版 mix(lit, tex, lum)：受光部分与自发光部分互补
+	// 原版 mix(lit, tex, lum)：受光部分与自发光部分互补；自发光项不乘顶点色（见
+	// pbr_emissive_add 的说明：dif_lum 的 arb2.fp 自发光分支直接输出贴图原色）。
 	ALBEDO = tex.rgb * albedo_tint.rgb * vcol * (1.0 - lum);
 	// emission_energy 是契约 §2 的全局校准：0 表示未设置，按 1.0 处理，保持族默认自发光
 	float global_emission = emission_energy > 0.0 ? emission_energy : 1.0;
-	EMISSION = tex.rgb * albedo_tint.rgb * vcol * lum * emission_gain * global_emission;
+	EMISSION = tex.rgb * albedo_tint.rgb * lum * emission_gain * global_emission;
 
 	ROUGHNESS = roughness;
 	SPECULAR = specular_amount;
