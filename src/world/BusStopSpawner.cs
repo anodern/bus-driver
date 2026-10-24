@@ -10,6 +10,54 @@ namespace BusDriver.World;
 /// <summary>Instantiates bus stop meshes and collision from bus_stop.def.</summary>
 public static class BusStopSpawner {
     static readonly Dictionary<string, Node3D> Templates = new();
+    static readonly Dictionary<string, Vector3> ShelterCenterCache = new();
+
+    /// <summary>
+    /// Local-space XZ centre of the shelter model's vertex bounds. Model origins are not centred
+    /// (e.g. bus_stop_03a spans x -8.6..1.6), so a fixed offset leaves the crowd at one end of the
+    /// canopy or outside it. Cached per PMD path; geometry is shared by all instantiations.
+    /// </summary>
+    static bool TryGetShelterCenter(string pmdPath, out Vector3 center) {
+        center = Vector3.Zero;
+        if (string.IsNullOrWhiteSpace(pmdPath)) {
+            return false;
+        }
+
+        if (ShelterCenterCache.TryGetValue(pmdPath, out center)) {
+            return true;
+        }
+
+        try {
+            var pmg = new PmgFile(pmdPath);
+            float minX = float.PositiveInfinity, minZ = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+            bool any = false;
+            foreach (var mesh in pmg.meshes) {
+                if (mesh?.vertex == null) {
+                    continue;
+                }
+
+                foreach (var vertex in mesh.vertex) {
+                    any = true;
+                    minX = Mathf.Min(minX, vertex.x);
+                    maxX = Mathf.Max(maxX, vertex.x);
+                    minZ = Mathf.Min(minZ, vertex.z);
+                    maxZ = Mathf.Max(maxZ, vertex.z);
+                }
+            }
+
+            if (!any) {
+                return false;
+            }
+
+            center = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
+            ShelterCenterCache[pmdPath] = center;
+            return true;
+        } catch (Exception ex) {
+            CoreLog.Warn($"BusStopSpawner: failed to read shelter bounds '{pmdPath}': {ex.Message}");
+            return false;
+        }
+    }
 
     public static void AttachTo(Node3D root, ushort stopNum, uint originIndex) {
         root.SetMeta(StopNumMeta, stopNum);
@@ -127,6 +175,114 @@ public static class BusStopSpawner {
     }
 
     /// <summary>
+    /// Spawns the crowd model that the active route defines for this stop (mission
+    /// <c>passengers[order]</c>) inside the stop shelter. Returns null for invisible route markers
+    /// or when the model cannot be built. The node is a child of the stop root so it streams with
+    /// the map chunk; the route scene removes it once the stop has been served.
+    /// </summary>
+    public static Node3D? AttachPassengers(Node3D stopRoot, string pmdPath) {
+        if (!GodotObject.IsInstanceValid(stopRoot) || string.IsNullOrWhiteSpace(pmdPath)) {
+            return null;
+        }
+
+        if (GetPassengers(stopRoot) != null) {
+            return GetPassengers(stopRoot);
+        }
+
+        if (!stopRoot.HasMeta(StopNumMeta)) {
+            return null;
+        }
+
+        ushort stopNum = (ushort)stopRoot.GetMeta(StopNumMeta).AsInt32();
+        var entry = BusStopDefLoader.GetModel(stopNum);
+        if (entry == null || entry.IsInvisibleMarker || !entry.HasModel) {
+            return null;
+        }
+
+        // The shelter anchor sits at stop-local -ModelOffset (the def offset points from the stop
+        // origin towards the station). Place the crowd under the canopy centre, with a small
+        // road-side bias so they stand near the opening rather than against the back wall. Using
+        // the shelter PMD bounds matters because model origins are not centred (an earlier fixed
+        // 0.62*offset offset placed passengers about 3 m in front of the canopy, on the lane).
+        float offset = entry.ModelOffset;
+        Vector3 localPosition;
+        if (TryGetShelterCenter(entry.ModelPmdPath, out Vector3 shelterCenter)) {
+            float roadSideBias = Mathf.Min(0.35f, offset * 0.06f);
+            localPosition = new Vector3(shelterCenter.X, 0f, -offset + shelterCenter.Z + roadSideBias);
+        } else {
+            localPosition = new Vector3(0f, 0f, -offset + Mathf.Clamp(offset * 0.15f, 0.3f, 0.8f));
+        }
+
+        var group = new Node3D {
+            Name = PassengersNodeName,
+            Position = localPosition,
+        };
+        stopRoot.AddChild(group);
+
+        if (!TryAttachMesh(group, pmdPath, lookIndex: 0, includeCollision: false, CrowdMeshName, out var crowd)) {
+            stopRoot.RemoveChild(group);
+            group.QueueFree();
+            return null;
+        }
+
+        // The handler builds the stop before it joins the tree, so the ground raycast has to wait
+        // until the chunk is added (otherwise the crowd would stand on the raw node origin).
+        Callable.From(() => AlignPassengersToGround(group)).CallDeferred();
+        return group;
+    }
+
+    /// <summary>Returns the stop's crowd node, or null when no crowd is spawned at this stop.</summary>
+    public static Node3D? GetPassengers(Node3D stopRoot) {
+        if (!GodotObject.IsInstanceValid(stopRoot)) {
+            return null;
+        }
+
+        foreach (Node child in stopRoot.GetChildren()) {
+            if (child is Node3D child3D && child.Name.ToString().StartsWith(PassengersNodeName, StringComparison.Ordinal)) {
+                return child3D;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when the stop currently has a crowd model spawned.</summary>
+    public static bool HasPassengers(Node3D stopRoot) => GetPassengers(stopRoot) != null;
+
+    /// <summary>Removes the stop's crowd (after the route served this stop).</summary>
+    public static bool RemovePassengers(Node3D stopRoot) {
+        Node3D? group = GetPassengers(stopRoot);
+        if (group == null) {
+            return false;
+        }
+
+        stopRoot.RemoveChild(group);
+        group.QueueFree();
+        return true;
+    }
+
+    static void AlignPassengersToGround(Node3D group) {
+        if (!GodotObject.IsInstanceValid(group) || !group.IsInsideTree()) {
+            return;
+        }
+
+        World3D? world = group.GetWorld3D();
+        if (world == null) {
+            return;
+        }
+
+        Vector3 origin = group.GlobalPosition + new Vector3(0f, 2f, 0f);
+        var query = PhysicsRayQueryParameters3D.Create(
+            origin, origin + new Vector3(0f, -6f, 0f), WorldPhysicsLayers.VehicleGroundMask);
+        query.CollideWithAreas = false;
+        Godot.Collections.Dictionary hit = world.DirectSpaceState.IntersectRay(query);
+        if (hit.Count > 0 && hit.TryGetValue("position", out Variant hitPosition)) {
+            Vector3 position = group.GlobalPosition;
+            group.GlobalPosition = new Vector3(position.X, hitPosition.AsVector3().Y + 0.02f, position.Z);
+        }
+    }
+
+    /// <summary>
     /// Switches the ground plate of an already spawned bus stop between its active (orange stop
     /// area) and inactive variants. The original swaps these variants per target stop; the map
     /// spawner always builds the inactive one so the route scene can highlight the next stop.
@@ -169,6 +325,8 @@ public static class BusStopSpawner {
     const string StopLookActiveMeta = "stop_look_active";
     const string PlateActiveMeta = "plate_active";
     const string PlateInstanceName = "plate_instance";
+    const string PassengersNodeName = "passengers";
+    const string CrowdMeshName = "crowd_mesh";
 
     /// <summary>PMD material-look names used by the original bus stop models.</summary>
     const string ActiveLookName = "active";

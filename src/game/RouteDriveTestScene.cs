@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Threading.Tasks;
 using BusDriver.Core;
 using BusDriver.Core.Game;
@@ -50,6 +51,12 @@ public partial class RouteDriveTestScene : Node3D {
     Node3D? _highlightedStopRoot;
     int _highlightedStopIndex = -1;
     int _debugDockStop = -1;
+    bool _debugAutoServe;
+    bool _debugHoldDwell;
+    VehicleMultiViewCamera? _vehicleCamera;
+    Camera3D? _stopCamera;
+    int _stopCameraStopIndex = -1;
+    readonly HashSet<uint> _servedStopIds = new();
 
     public override async void _Ready() {
         try {
@@ -97,6 +104,18 @@ public partial class RouteDriveTestScene : Node3D {
             routeStopIds.Add(stop.StopId);
         }
         _manager.RouteBusStopIds = routeStopIds;
+
+        // Route crowds are load-time data too: mission passengers[order] PMD per stop ID. The bus-stop
+        // handler places them inside the shelter; served stops are tracked so a re-streamed chunk does
+        // not respawn a crowd that was already picked up.
+        var passengerModels = new Dictionary<uint, string>();
+        foreach (RouteStopDefinition stop in _route.Stops) {
+            if (!string.IsNullOrWhiteSpace(stop.PassengerModelPath)) {
+                passengerModels[stop.StopId] = stop.PassengerModelPath;
+            }
+        }
+        _manager.RouteBusStopPassengerModels = passengerModels;
+        _manager.ServedBusStopIds = _servedStopIds;
 
         AddChild(_manager);
         _manager.UpdateStreaming(spawnPosition);
@@ -154,6 +173,7 @@ public partial class RouteDriveTestScene : Node3D {
             };
             AddChild(vehicleCamera);
             camera = vehicleCamera;
+            _vehicleCamera = vehicleCamera;
         }
 
         _manager.SetStreamingCamera(camera);
@@ -171,9 +191,13 @@ public partial class RouteDriveTestScene : Node3D {
         string? debugDock = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_DOCK");
         if (int.TryParse(debugDock, out int dockStop) && dockStop > 0 && dockStop < _route.StopCount) {
             _debugDockStop = dockStop;
+            _debugAutoServe = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_AUTOSERVE") == "1";
+            _debugHoldDwell = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_HOLD_DWELL") == "1";
             GD.Print($"RouteDriveTest: debug dock mode at stop #{dockStop} " +
                      $"({StopNodeName(_route.Stops[dockStop])}, approach " +
-                     $"{_route.Stops[dockStop].ApproachHeadingDegrees:0.##}°)");
+                     $"{_route.Stops[dockStop].ApproachHeadingDegrees:0.##}°)" +
+                     (_debugAutoServe ? ", auto-serve (doors open when docking is ready)" : "") +
+                     (_debugHoldDwell ? ", hold dwell (stop camera stays for capture)" : ""));
         }
 
         string? capturePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_CAPTURE");
@@ -251,13 +275,122 @@ public partial class RouteDriveTestScene : Node3D {
     public override void _Process(double delta) {
         UpdateBeacons();
         UpdateTargetStopPlate();
+        UpdateRouteStopCamera();
 
         // Debug dock: hold the bus at the configured stop so a windowed capture shows the parking
         // accuracy readout (distance/angle/speed/hold) without driving the route by hand.
         if (_debugDockStop > 0 && _controller != null && !_controller.Finished &&
             _controller.Session.NextStopIndex == _debugDockStop) {
             HoldBusAt(_route.Stops[_debugDockStop]);
+            if (_debugAutoServe && _controller.DockingReady && !_controller.ServiceDoorsOpen) {
+                _vehicle.Doors.Snap(fullyOpen: true);
+            }
+
+            // Screenshot aid: freeze the dwell timer on the first served frame so a windowed capture
+            // always shows the mission stop camera and the crowd instead of racing a 7 s dwell.
+            if (_debugHoldDwell && _controller.Session.Phase == RouteSessionPhase.AtStop) {
+                _controller.DebugTimeScale = 0f;
+            }
         }
+    }
+
+    /// <summary>
+    /// Switches to the mission-defined stop camera while the bus serves a stop (the route's
+    /// <c>bus_stop_cameras[order]</c> placement), then restores the driving camera and removes the
+    /// served stop's crowd when the dwell ends. The stop camera replaces the driving view only; the
+    /// vehicle keeps simulating (the original blends a cinematic view for the boarding sequence).
+    /// </summary>
+    void UpdateRouteStopCamera() {
+        if (_controller?.Session == null) {
+            return;
+        }
+
+        RouteSession session = _controller.Session;
+        int serving = session.Phase == RouteSessionPhase.AtStop ? session.NextStopIndex : -1;
+        if (serving == _stopCameraStopIndex) {
+            return;
+        }
+
+        if (_stopCameraStopIndex >= 0) {
+            int served = _stopCameraStopIndex;
+            RouteStopDefinition servedStop = _route.Stops[served];
+            _servedStopIds.Add(servedStop.StopId);
+
+            Node3D? stopNode = FindMapStop(servedStop);
+            if (stopNode != null) {
+                BusStopSpawner.RemovePassengers(stopNode);
+            }
+
+            if (_stopCamera != null && GodotObject.IsInstanceValid(_stopCamera)) {
+                _stopCamera.QueueFree();
+            }
+            _stopCamera = null;
+            if (_vehicleCamera != null) {
+                _vehicleCamera.Current = true;
+            }
+            GD.Print($"RouteDriveTest: stop camera off, driving camera restored " +
+                     $"(stop #{served} crowd removed={stopNode != null})");
+        }
+
+        _stopCameraStopIndex = serving;
+        if (serving < 0 || serving >= _route.Stops.Length) {
+            return;
+        }
+
+        RouteStopDefinition stop = _route.Stops[serving];
+        if (_vehicleCamera == null) {
+            // Free/debug camera: serving still tracked (crowd removal), but no camera switch.
+            return;
+        }
+
+        if (!stop.HasCameraPlacement) {
+            GD.Print($"RouteDriveTest: stop #{serving} has no bus_stop_cameras placement; keeping driving camera");
+            return;
+        }
+
+        _stopCamera = CreateStopCamera(stop);
+        AddChild(_stopCamera);
+        _stopCamera.Current = true;
+        GD.Print($"RouteDriveTest: stop camera on for stop #{serving} ({_controller.StopLabel(serving)}) " +
+                 $"pos={stop.CameraPlacement.Position} distanceToStop={stop.CameraDistanceToStop:0.###} m");
+    }
+
+    Camera3D CreateStopCamera(RouteStopDefinition stop) {
+        Vector3 position = ToGodot(stop.CameraPlacement.Position);
+        var camera = new Camera3D {
+            Name = $"StopCamera_{stop.Order}",
+            Position = position,
+            Fov = 60f,
+            Near = 0.1f,
+            Far = 1500f,
+        };
+
+        // The placement quaternion's +Z points *away* from the stop node for every airport1 stop
+        // (dot(forward, toNode) is -0.78..-0.99), i.e. the original cinematic camera looks along its
+        // own -Z. Godot cameras also look along -Z, so pass the negated placement forward to LookingAt.
+        Vector3 forward = -QuaternionForward(stop.CameraPlacement.Rotation);
+        Basis basis;
+        if (forward.LengthSquared() < 0.0001f) {
+            Vector3 target = ToGodot(stop.Position) + new Vector3(0f, 1.5f, 0f);
+            basis = Basis.LookingAt(target - position, Vector3.Up);
+        } else {
+            basis = Basis.LookingAt(forward.Normalized(), Vector3.Up);
+        }
+
+        camera.Transform = new Transform3D(basis, position);
+        return camera;
+    }
+
+    /// <summary>Rotates +Z by the placement quaternion (x,y,z,w): the original's placement forward.</summary>
+    static Vector3 QuaternionForward(Vec4 q) {
+        float x = q.x;
+        float y = q.y;
+        float z = q.z;
+        float w = q.w;
+        return new Vector3(
+            2f * (x * z + w * y),
+            2f * (y * z - w * x),
+            1f - 2f * (x * x + y * y));
     }
 
     /// <summary>
@@ -517,6 +650,47 @@ public partial class RouteDriveTestScene : Node3D {
         return 0;
     }
 
+    int CheckStopPassengers(RouteStopDefinition stop, bool expected, string label, bool allowMissing = false) {
+        Node3D? node = FindMapStop(stop);
+        if (node == null) {
+            if (allowMissing) {
+                GD.Print($"RouteDriveTest self-test crowd: stop {stop.Order} node {StopNodeName(stop)} " +
+                         $"not loaded, skipped ({label})");
+                return 0;
+            }
+
+            GD.PushError($"RouteDriveTest self-test crowd: stop {stop.Order} node {StopNodeName(stop)} not loaded ({label})");
+            return 1;
+        }
+
+        return CheckNodePassengers(node, expected, $"{label} stop {stop.Order}");
+    }
+
+    int CheckNodePassengers(Node3D node, bool expected, string label) {
+        bool present = BusStopSpawner.HasPassengers(node);
+        if (present != expected) {
+            GD.PushError($"RouteDriveTest self-test crowd: {node.Name} present={present} expected={expected} ({label})");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test crowd: {node.Name} present={present} [{label}]");
+        return 0;
+    }
+
+    int CheckStopCamera(bool expectedStopCamera, string label) {
+        bool stopCameraActive = _stopCamera != null && GodotObject.IsInstanceValid(_stopCamera) && _stopCamera.Current;
+        bool drivingActive = _vehicleCamera != null && GodotObject.IsInstanceValid(_vehicleCamera) && _vehicleCamera.Current;
+        if (stopCameraActive != expectedStopCamera || stopCameraActive == drivingActive) {
+            GD.PushError($"RouteDriveTest self-test camera: stopCamera={stopCameraActive} " +
+                         $"drivingCamera={drivingActive} expectedStopCamera={expectedStopCamera} ({label})");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test camera: stopCamera={stopCameraActive} " +
+                 $"drivingCamera={drivingActive} [{label}]");
+        return 0;
+    }
+
     async Task<Node3D?> WaitForMapStopAsync(RouteStopDefinition stop, int maxFrames) {
         for (int i = 0; i < maxFrames; i++) {
             Node3D? node = FindMapStop(stop);
@@ -546,9 +720,77 @@ public partial class RouteDriveTestScene : Node3D {
         return FindMapStop(stop);
     }
 
+    int CheckParkingBrake(bool expected, string label) {
+        bool engaged = _vehicle.Aids.ParkingBrakeEngaged;
+        if (engaged != expected) {
+            GD.PushError($"RouteDriveTest self-test brake: parking brake engaged={engaged} != expected {expected} [{label}]");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test brake: parking brake engaged={engaged} [{label}]");
+        return 0;
+    }
+
+    int CheckDoorsClosed(string label) {
+        if (_vehicle.Doors.State != DoorState.Closed) {
+            GD.PushError($"RouteDriveTest self-test doors: state={_vehicle.Doors.State} fraction={_vehicle.Doors.OpenFraction:0.00} [{label}]");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test doors: closed after service [{label}]");
+        return 0;
+    }
+
+    int CheckMissionSave(string expectedPlayerName) {
+        string saveDirectory = MissionResultStore.ResolveSaveDirectory();
+        string path = Path.Combine(saveDirectory, _route.MissionId + MissionSaveStore.SaveFileExtension);
+        int expectedScore = _controller.Session.Score.FinalScore;
+        if (!File.Exists(path)) {
+            GD.PushError($"RouteDriveTest self-test save: file '{path}' missing (expected score {expectedScore})");
+            return 1;
+        }
+
+        try {
+            var store = new MissionSaveStore(saveDirectory);
+            HighScoreTable table = store.Load(_route.MissionId);
+            int rank = -1;
+            for (int i = 0; i < table.Count; i++) {
+                if (table[i].Score == expectedScore && table[i].PlayerName == expectedPlayerName) {
+                    rank = i;
+                    break;
+                }
+            }
+
+            if (rank < 0) {
+                GD.PushError($"RouteDriveTest self-test save: no row with score {expectedScore} / player " +
+                             $"'{expectedPlayerName}' in '{path}'");
+                return 1;
+            }
+
+            GD.Print($"RouteDriveTest self-test save: path='{path}' score={expectedScore} " +
+                     $"rank=#{rank + 1} player='{table[rank].PlayerName}' rows={table.Count}");
+            return 0;
+        } catch (Exception exception) {
+            GD.PushError($"RouteDriveTest self-test save: failed to read '{path}': {exception.Message}");
+            return 1;
+        }
+    }
+
     async Task RunSelfTestAsync(int timeScale) {
         _controller.DebugTimeScale = timeScale;
         GD.Print($"RouteDriveTest self-test: scale={timeScale}x, expected stops={_route.StopCount}");
+
+        // Keep the result-save assertion deterministic: write this run's save into the git-ignored
+        // save/selftest subdirectory and drop a stale file from an earlier run.
+        string saveDirectory = Path.Combine(ProjectSettings.GlobalizePath("res://"), "save", "selftest");
+        Directory.CreateDirectory(saveDirectory);
+        System.Environment.SetEnvironmentVariable(MissionResultStore.SaveDirectoryEnv, saveDirectory);
+        string staleSave = Path.Combine(saveDirectory, _route.MissionId + MissionSaveStore.SaveFileExtension);
+        if (File.Exists(staleSave)) {
+            File.Delete(staleSave);
+        }
+        GD.Print($"RouteDriveTest self-test: save dir='{saveDirectory}'");
+
         for (int i = 0; i < 30; i++) {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
@@ -566,11 +808,16 @@ public partial class RouteDriveTestScene : Node3D {
             failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
             failures += CheckStopLook(_route.Stops[1], true, "initial target look");
             failures += CheckStopLook(_route.Stops[0], true, "start stop look", allowMissing: true);
+            // Route crowds are load-time data: stop #1 defines passengers[1]=crowd.pmd and must have
+            // the crowd inside the shelter; the route start marker defines no passenger model.
+            failures += CheckStopPassengers(_route.Stops[1], true, "initial target crowd");
+            failures += CheckStopPassengers(_route.Stops[0], false, "start stop crowd", allowMissing: true);
             Node3D? otherStop = FindNonRouteStopNode();
             if (otherStop == null) {
                 GD.Print("RouteDriveTest self-test look: no non-route stop loaded, gray check skipped");
             } else {
                 failures += CheckNodeStopLook(otherStop, false, "non-route stop stays gray");
+                failures += CheckNodePassengers(otherStop, false, "non-route stop has no route crowd");
             }
         }
 
@@ -628,11 +875,46 @@ public partial class RouteDriveTestScene : Node3D {
             }
 
             _vehicle.Doors.Snap(true);
+
+            // Opening the doors serves the stop: the session switches to AtStop, the route scene
+            // enters the mission-defined stop camera and keeps the crowd until the dwell ends.
             frames = 0;
-            while (frames < 300 && _controller.Session.NextStopIndex == stop && !_controller.Finished) {
+            while (frames < 60 && _controller.Session.Phase != RouteSessionPhase.AtStop) {
                 HoldBusAt(definition);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 frames++;
+            }
+
+            if (_controller.Session.Phase != RouteSessionPhase.AtStop) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} never entered AtStop after opening the doors " +
+                             $"(phase={_controller.Session.Phase})");
+                failures++;
+                break;
+            }
+
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            bool expectsCrowd = !string.IsNullOrWhiteSpace(definition.PassengerModelPath);
+            failures += CheckStopCamera(true, $"serving stop {stop}");
+            failures += CheckStopPassengers(definition, expectsCrowd, $"serving stop {stop} crowd");
+            // The handbrake must stay applied for the whole stop service (stop camera / boarding /
+            // door closing), including when the player only held the handbrake key to open the doors.
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            failures += CheckParkingBrake(true, $"serving stop {stop}");
+
+            bool sawDoorClosing = false;
+            frames = 0;
+            while (frames < 300 && _controller.Session.NextStopIndex == stop && !_controller.Finished) {
+                HoldBusAt(definition);
+                if (_vehicle.Doors.State == DoorState.Closing) {
+                    sawDoorClosing = true;
+                }
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                frames++;
+            }
+
+            if (!sawDoorClosing) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} left AtStop without playing the door-closing animation");
+                failures++;
             }
 
             // The last served stop ends the mission without advancing NextStopIndex, so the
@@ -645,6 +927,25 @@ public partial class RouteDriveTestScene : Node3D {
                 failures++;
                 break;
             }
+
+            for (int i = 0; i < 5; i++) {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+
+            // The service brake is released when the bus departs; the spring brake takes a moment to
+            // vent, so wait for the physical release before asserting. The end-of-route terminus keeps
+            // it engaged so the finished bus stays parked.
+            if (!_controller.Finished) {
+                for (int i = 0; i < 240 && _vehicle.Aids.ParkingBrakeEngaged; i++) {
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+            }
+
+            failures += CheckParkingBrake(_controller.Finished, $"departed stop {stop}");
+            failures += CheckDoorsClosed($"departed stop {stop}");
+
+            failures += CheckStopCamera(false, $"departed stop {stop}");
+            failures += CheckStopPassengers(definition, false, $"departed stop {stop} crowd removed", allowMissing: true);
         }
 
         if (!_controller.Finished) {
@@ -680,6 +981,35 @@ public partial class RouteDriveTestScene : Node3D {
                 failures++;
             }
         }
+
+        // The original game asks for the player name on the result screen; the file must not be
+        // written before the player confirms. The self-test types a deterministic name.
+        const string selfTestPlayerName = "selftest driver";
+        string expectedSavePath = Path.Combine(MissionResultStore.ResolveSaveDirectory(),
+            _route.MissionId + MissionSaveStore.SaveFileExtension);
+        if (!_controller.AwaitingPlayerName) {
+            GD.PushError("RouteDriveTest self-test save: expected the player-name prompt after finishing");
+            failures++;
+        }
+
+        if (File.Exists(expectedSavePath)) {
+            GD.PushError($"RouteDriveTest self-test save: '{expectedSavePath}' was written before the name was submitted");
+            failures++;
+        }
+
+        if (_controller.AwaitingPlayerName) {
+            bool submitted = _controller.SubmitPlayerName("  " + selfTestPlayerName + "  ");
+            GD.Print($"RouteDriveTest self-test save: submit player name -> {submitted}");
+            if (!submitted) {
+                failures++;
+            }
+        }
+
+        for (int i = 0; i < 3; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        failures += CheckMissionSave(selfTestPlayerName);
 
         if (failures == 0) {
             GD.Print("RouteDriveTest PASS");

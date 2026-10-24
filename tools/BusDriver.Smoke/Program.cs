@@ -171,6 +171,10 @@ internal static class Program {
             return 9;
         }
 
+        if (saveUnit != 0) {
+            return 10;
+        }
+
         Console.WriteLine("FsSmokeRunner OK");
         return 0;
     }

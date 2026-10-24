@@ -18,6 +18,19 @@ public sealed class OriginSpawnContext {
     public IReadOnlySet<uint>? RouteBusStopIds { get; init; }
 
     /// <summary>
+    /// Per-stop passenger crowd models for the active route (mission <c>passengers[order]</c> PMD,
+    /// keyed by <see cref="MbdFile.BusStop.stopID"/>). The bus-stop handler spawns the crowd inside the
+    /// shelter at load time; null (free roam) spawns no route crowds.
+    /// </summary>
+    public IReadOnlyDictionary<uint, string>? RouteBusStopPassengerModels { get; init; }
+
+    /// <summary>
+    /// Bus stop IDs already served by the active route. A re-streamed chunk must not respawn crowds at
+    /// these stops; null means no stop has been served yet.
+    /// </summary>
+    public IReadOnlySet<uint>? ServedBusStopIds { get; init; }
+
+    /// <summary>
     /// Builds Mover models (with their animation and path motion). Default true; a scene that only wants
     /// to inspect the map can turn movers off without affecting the other origin types. When false the
     /// handler keeps its marker-only behaviour (<see cref="ShowMoverPaths"/>/<see cref="ShowDebugMarkers"/>).

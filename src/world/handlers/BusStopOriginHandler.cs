@@ -33,6 +33,15 @@ public sealed class BusStopOriginHandler : IOriginHandler {
             BusStopSpawner.SetStopActive(root, true);
         }
 
+        // Route crowd: mission passengers[order] for this stop is placed inside the shelter at load
+        // time. Stops already served by the route never get their crowd back when the chunk reloads.
+        if (ctx.RouteBusStopPassengerModels != null
+            && ctx.RouteBusStopPassengerModels.TryGetValue(stop.stopID, out string? passengerPmd)
+            && !string.IsNullOrWhiteSpace(passengerPmd)
+            && (ctx.ServedBusStopIds == null || !ctx.ServedBusStopIds.Contains(stop.stopID))) {
+            BusStopSpawner.AttachPassengers(root, passengerPmd);
+        }
+
         var zonePivot = new Node3D {
             Name = "zone_pivot",
             RotationDegrees = new Vector3(0f, MbdModelSpawner.BusStopPlateYawDegrees, 0f),

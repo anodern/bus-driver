@@ -38,6 +38,13 @@ public sealed class VehicleDrivingSystems {
     private bool _parkingRequested;
     private bool _engineBrakeSwitch;
 
+    /// <summary>
+    /// Gameplay/service hook: force the spring parking brake request as a state (route stop service).
+    /// Unlike <see cref="VehicleCommandState.ParkingBrakeToggle"/> this is not an edge; the next
+    /// <see cref="Update"/> picks it up and the player can still toggle the brake normally afterwards.
+    /// </summary>
+    public void SetParkingBrakeRequested(bool engaged) => _parkingRequested = engaged;
+
     /// <summary>驻车制动手柄是否处于请求状态（HUD/测试可读）。</summary>
     public bool ParkingBrakeRequested => _parkingRequested;
 

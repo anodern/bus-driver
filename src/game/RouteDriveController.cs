@@ -75,6 +75,8 @@ public partial class RouteDriveController : Node {
     float _dwellRemaining = -1f;
     float _wrongStopCooldown;
     int _lastWrongStop = -1;
+    bool _closingDoors;
+    bool _serviceParkingBrakeOwned;
 
     /// <summary>Horizontal distance to the next route stop (metres), or -1 when finished.</summary>
     public float DistanceToNextStop { get; private set; } = -1f;
@@ -140,6 +142,7 @@ public partial class RouteDriveController : Node {
                 UpdateApproach(dt, speed);
                 break;
             case RouteSessionPhase.AtStop:
+                HoldServiceParkingBrake();
                 UpdateStopDwell(dt);
                 break;
             case RouteSessionPhase.Finished:
@@ -227,13 +230,16 @@ public partial class RouteDriveController : Node {
             return;
         }
 
-        // The doors are already open (player action). Wait the planned dwell time, then the controller
-        // closes the doors and advances the route.
+        // The doors are already open (player action). Keep the parking brake applied for the whole
+        // service (stop camera / boarding / door closing) and wait the planned dwell time, then close
+        // the doors with their animation and advance the route.
         _dwellRemaining = stop.PlannedDwellSeconds > 0 ? stop.PlannedDwellSeconds : FallbackDwellSeconds;
         if (!Route.TimetableAvailable) {
             _dwellRemaining = FallbackDwellSeconds;
         }
 
+        _closingDoors = false;
+        HoldServiceParkingBrake();
         _stoppedTimer = 0f;
         DockingReady = false;
         LastMessage = $"Boarding at stop #{stop.Order} ({StopLabel(target)}): " +
@@ -269,6 +275,27 @@ public partial class RouteDriveController : Node {
         StopAligned = angle <= HeadingToleranceDegrees;
     }
 
+    /// <summary>
+    /// Keeps the spring parking brake applied for the whole stop service (stop camera, boarding and
+    /// door closing). Forcing the request also covers players who only hold the handbrake key to open
+    /// the doors: during the stop camera the bus must stay parked.
+    /// </summary>
+    void HoldServiceParkingBrake() {
+        if (!_serviceParkingBrakeOwned && !Vehicle.Aids.ParkingBrakeEngaged) {
+            _serviceParkingBrakeOwned = true;
+        }
+        Vehicle.SetParkingBrakeRequested(true);
+    }
+
+    /// <summary>Releases the parking brake after the service only when the service itself engaged it.</summary>
+    void ReleaseServiceParkingBrake() {
+        if (!_serviceParkingBrakeOwned) {
+            return;
+        }
+        _serviceParkingBrakeOwned = false;
+        Vehicle.SetParkingBrakeRequested(false);
+    }
+
     void UpdateStopDwell(float dt) {
         if (_dwellRemaining > 0f) {
             _dwellRemaining -= dt;
@@ -277,12 +304,35 @@ public partial class RouteDriveController : Node {
             }
 
             _dwellRemaining = 0f;
+
+            // Service ends: play the real door-closing animation instead of snapping the doors shut.
+            if (Vehicle.Doors.IsOpenOrMoving) {
+                _closingDoors = Vehicle.Doors.TryClose();
+                if (_closingDoors) {
+                    LastMessage = $"Closing doors at stop #{Session.NextStopIndex}";
+                    GD.Print($"RouteDriveController: {LastMessage} " +
+                             $"(frame {Engine.GetPhysicsFrames()}, duration {Vehicle.Doors.DurationSeconds:0.00} s)");
+                }
+                return;
+            }
         }
 
-        // Departure: close the doors and advance the timetable / stop index.
-        Vehicle.Doors.Snap(fullyOpen: false);
+        // Hold the stop camera and the parking brake until the doors have finished closing.
+        if (Vehicle.Doors.IsOpenOrMoving) {
+            if (!_closingDoors) {
+                _closingDoors = Vehicle.Doors.TryClose();
+            }
+            return;
+        }
+
+        // Departure: the doors are closed, release the service brake (unless the mission ended here,
+        // where the bus stays parked) and advance the timetable / stop index.
+        _closingDoors = false;
         _dwellRemaining = -1f;
         Session.CompleteStop();
+        if (Session.Phase != RouteSessionPhase.Finished) {
+            ReleaseServiceParkingBrake();
+        }
         LastMessage = Session.Phase == RouteSessionPhase.Finished
             ? "All stops served - mission finished"
             : $"Departing stop #{Session.NextStopIndex - 1}; next stop #{Session.NextStopIndex} " +

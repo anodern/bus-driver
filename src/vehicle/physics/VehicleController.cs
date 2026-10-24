@@ -63,6 +63,13 @@ public partial class VehicleController : RigidBody3D {
     /// <summary>Electronic driving aids (ABS/ASR/ESC) and auxiliary brakes (engine brake/retarder).</summary>
     public VehicleDrivingSystems DrivingSystems { get; private set; }
 
+    /// <summary>
+    /// Gameplay/service hook: force the spring parking brake request as a state (used while the bus is
+    /// being serviced at a route stop, where the handbrake must stay applied during the stop camera).
+    /// The player can still toggle the brake normally after the service ends.
+    /// </summary>
+    public void SetParkingBrakeRequested(bool engaged) => DrivingSystems?.SetParkingBrakeRequested(engaged);
+
     public SteeringController Steering => _steering;
     public BrakeController Brakes => _brakes;
     public IReadOnlyList<VehicleAxle> Axles => _axles;
