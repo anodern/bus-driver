@@ -128,7 +128,7 @@ Godot 可视化 + 无头自检：
 
 ## 3. 图规模与审计数字（真实地图 `/map/bus1.mbd`）
 
-一次 bake（单线程，load 时）：`buildMs≈120–150`，`version=1421707588`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
+一次 bake（单线程，load 时）：`buildMs≈120–220`，`version=229784018`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
 
 构建报告：
 
@@ -141,7 +141,8 @@ forbidden road=1718 connector=24
   forbiddenReason connector: noPort=0 continuationAmbiguous=0 propagated=24 duplicate=0 other=0
 ports unmatched=0 ambiguous=0 duplicateConnectors=0 continuations=2928 ambiguousContinuations=0
 oneWay forward=105 backward=0 unverified=19 ambiguous=1
-junctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
+junctions=308 maxJunctionLanes=16 connectorsWithoutJunction=9
+junctionInterior propagated=1295 ambiguous=130 unresolved=9
 linkContinuity brokenLinksDropped=0 brokenLinkMaxGap=0.00
 ```
 
@@ -154,7 +155,9 @@ outOfRangeEdges=0 selfLoops=0 asymmetricEdges=0 unfindableLanes=0
 ambiguousOrUnmatchedEnabled=0
 sampleForwardOpposed=0 successorLinks=5445 brokenSuccessorLinks=0
 successorGapP50=0.000 successorGapP95=0.000 successorGapMax=0.014
-distinctJunctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
+distinctJunctions=308 maxJunctionLanes=16 connectorsWithoutJunction=9
+junctionInterior connectorWithJunctionId=1852 interiorSegments=1295 unmarkedInterior=0
+  junctionsWithUnmarkedInterior=0
 enabledLanes=4037 largestComponent=3765 (65.1% of lanes) forbiddenDeadEnds=412 spawnableLanes=2233
 ```
 
@@ -178,13 +181,14 @@ enabledLanes=4037 largestComponent=3765 (65.1% of lanes) forbiddenDeadEnds=412 s
 `Lane.JunctionId` 必须**全图唯一**：旧实现直接用 prefab 内 PDD 节点下标（0..3），跨 117 个 prefab placement 复用，全图只有 4 个 distinct 值 → P2 `WholeJunctionMutex` 把全图当 4 个巨型路口（realmbench：denials 161814、16.1% 车长期停驶）。现按 `(prefab placement 的 originIndex, 该 placement 内的 PDD 节点下标)` 注册成**稠密 id**（`id = 注册顺序`，确定性，同一次 Build 内唯一），修后：
 
 ```
-distinctJunctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
--- junction identity (connectors) distinct=308 maxLanes=3 top5=j0:3, j1:3, j2:3, j3:3, j4:3
+distinctJunctions=308 maxJunctionLanes=16 connectorsWithoutJunction=9
+-- junction identity (connectors) distinct=308 maxLanes=16 top5=j0:16, j...:16
 ```
 
-- 携带 JunctionId 的 connector = **557** 条（每个 prefab 端口节点的出向曲线；308 个物理路口），`maxJunctionLanes=3`，远小于 1017。
-- `connectorsWithoutJunction=1304` 是 prefab **内部**曲线（起点不是端口节点）：没有"即将进入的路口"，按语义保持 −1，P2 视为普通 lane。`SourcePddNode` 仍保留原始 PDD 节点下标。
-- 语义（写死，与 P2 一致）：road lane = −1；connector 携带"该 lane **出发**节点对应物理路口"的 id。P2 在"接近非路口车道末端"时看目标后继的 `JunctionId` 登记请求，因此进入路口的第一条 connector 必须带 id —— 当前实现正好如此。
+- 携带 JunctionId 的 connector = **1852/1861**（557 条端口出向曲线 + 1295 条经链传播获得 id 的路口内部段），308 个物理路口。
+- `connectorsWithoutJunction=9` = 没有任何带 id 入口链可达的孤立 connector（无端口起点、链首也不可达），P2 视为普通 lane；`SourcePddNode` 保留原始 PDD 节点下标。
+- 语义（写死，与 P2 一致）：road lane = −1；connector 携带"该 lane **出发**节点对应物理路口"的 id（内部段由链首入口继承）。P2 在"接近非路口车道末端"时看目标后继的 `JunctionId` 登记请求，因此进入路口的第一条 connector 必须带 id —— 当前实现正好如此。
+- 一个 prefab placement（一个物理路口 footprint）可能对应多个 id（每个端口节点一个，如 origin 6564 的 280/281）：取向是"最小互斥粒度"，代价是**内部段被多个入口链共享时只能归属其中一个**（见 §3.6 的歧义计数与保守策略）。若 P4 后续观察到"不同入口方向在路口内部重叠"，可改为按 placement 注册 footprint 级 id（一个 placement 一个 id），语义改动需 Lead 批准。
 
 ### 3.3 每 look 覆盖率（P4 问题 2）
 
@@ -253,6 +257,32 @@ sim-core 在 P4 真实图长跑（N=1000 × 36000 tick）里测到 1 处同链�
 
 lane 的 id 与集合不变（只改采样顺序/端点标签一致性），所以 lanes/spawnable 不变是预期；若未来地图触发链接裁剪，spawnable 应随"显式禁用"下降，而不是保留坏链接。
 
+### 3.6 路口内部 connector 的 JunctionId 传播（task-12）
+
+**现象**：`connectorLanes=1861`，但只有 557 条端口出向 connector 带 `JunctionId`（入口段）。prefab 内部段（起点不是端口节点的曲线）为 −1，P2 整路口互斥只看 `JunctionId >= 0` → 内部段上的车互相不可见。sim-core 在 N=1000 × 36000 tick 里抓到唯一 1 处重叠（minGap=-2.511 m），定位例子：路口 280（origin 6564）入口段 1671/1672=280，内部段 1674/1694/1699/1695/1700/1701 全 −1，且 1695/1700 为双前驱 merge、几何互相覆盖（横向 1.2 m vs 车道宽 4.5 m）；重叠对 `lane 1695 s=1.49` 与 `1694 s=22.75`。
+
+**修法**（`TrafficGraphBuilder.PropagateJunctionIds`，Phase 4c，在 `LinkCurveChains`/链接裁剪之后、回写 `Lane.JunctionId` 之前）：从带 id 的入口 connector 出发，沿 connector→connector successor 链 BFS 传播同一 id，遇到 road lane（链已离开路口 footprint）即停。确定性：seed 与扩展都按 lane id（插入）顺序，**先到先得**；同一内部段被两个不同路口 id 触达时计入 `AmbiguousInteriorJunctions`（示例写入 report examples），不按"更像哪个"乱选。传播后统一 `SetJunctionId/SetSourcePddNode` 回写已 AddLane 的 lane（`AddLane` 在端口附着之前，必须回写）。
+
+**选择与理由（歧义 130 条）**：一个 prefab placement 的多个端口节点各有独立 id（如 origin 6564 的 280/281），内部段被不同入口链共享时只能归属其中一个。保守处理 = 保留先到 id（不做几何/随机挑选），并把 `ambiguous=130` 打进审计与文档；没有采用"把歧义 connector 标 AiForbidden"（会切断路口内部通行），也没有单方面改成 placement 级 footprint id（语义变更需 Lead 批准）。若后续长跑在**不同入口方向**间再出现重叠，首选方案是 footprint 级 id（一个 placement 一个 id，130 歧义归零、跨入口互斥完整，代价是互斥粒度变粗）。
+
+**数字**：
+
+| 指标 | 修前 | 修后 |
+|---|---|---|
+| `connectorWithJunctionId` | 557 / 1861 | **1852 / 1861** |
+| `junctionInteriorConnectorsWithoutId`（sim-core 口径） | 1295 | **0** |
+| `junctionsWithUnmarkedInteriorSegments` | 270 / 308 | **0 / 308** |
+| `unmarkedInterior`（可达内部段） | 1295 | **0** |
+| 传播获得 id 的内部段 | — | 1295 |
+| 歧义内部段（多入口共享） | — | 130（显式计数） |
+| 无端口可达的孤立 connector | — | 9（P2 当普通 lane） |
+| `distinctJunctions` / `maxJunctionLanes` | 308 / 3 | 308 / **16** |
+| `version` | 1421707588 | 229784018 |
+| lanes / enabled / spawnable / forbidden | 5779 / 4037 / 2233 / 1742 | **不变** |
+| `TrafficGraphTests` | 85 checks | **93 checks PASS** |
+
+sim-core 独立验证（version=229784018，raw 矩阵 N=200/500/1000 × w=1/2/4）：四门禁全 PASS，N=1000 长跑 `audit=0`（修前 minGap=-2.511 m 的重叠消失），跨 worker hash 全等。副作用：整路口互斥真正覆盖全程后吞吐下降（stopped% 5.5/14.2/25.3 → 15.5/36.2/50.6），属"保守整路口互斥"的固有代价，P4 记录为配额/仲裁建议。
+
 ## 4. 公共 API（P2/P3/P4 使用）
 
 `src/core/traffic/graph/`（命名空间 `BusDriver.Core.traffic.graph`，纯 core）：
@@ -269,7 +299,7 @@ lane 的 id 与集合不变（只改采样顺序/端点标签一致性），所�
 
 语义约定：
 
-- `JunctionId`：road lane = −1；connector lane = 该 lane **出发**节点对应物理路口的**全局唯一稠密 id**（`(prefab placement originIndex, PDD node)` 注册，`id = 0..307`）。P2 arbiter 拿它当整路口互斥键（"接近非路口车道末端时看目标后继的 JunctionId"）。**绝不能用 PDD 文件内节点下标 0..n-1**（跨 prefab 复用，旧 bug 导致全图只剩 4 个巨型路口）。prefab 内部曲线（起点非端口节点）保持 −1。`SourcePddNode` 仍是原始 PDD 节点下标。
+- `JunctionId`：road lane = −1；connector lane = 该 lane **出发**节点对应物理路口的**全局唯一稠密 id**（`(prefab placement originIndex, PDD node)` 注册，`id = 0..307`）。路口内部段（起点非端口节点）由入口链传播继承同一个 id（task-12，见 §3.6），只有 9 条无端口可达的孤立 connector 保持 −1。P2 arbiter 拿它当整路口互斥键（"接近非路口车道末端时看目标后继的 JunctionId"）。**绝不能用 PDD 文件内节点下标 0..n-1**（跨 prefab 复用，旧 bug 导致全图只剩 4 个巨型路口）。`SourcePddNode` 仍是原始 PDD 节点下标（传播段继承其链首端口节点的下标）。
 - `LeftLane/RightLane`：仅对 road lane 计算（同一 origin+方向，按 lateral 排序；前进方向左=更小 lateral，反向左=更大 lateral）。connector 为 −1。
 - `StopLineS = -1`（数据里没有可靠停止线来源，不伪造）。
 - `MaxAbsCurvature` 由 bake 时采样切线计算（1/m）。

@@ -53,6 +53,22 @@ public sealed class TrafficGraphBuildReport {
     /// <summary>Connector lanes that carry no junction id (interior prefab lanes: no port start node).</summary>
     public int ConnectorsWithoutJunction;
 
+    /// <summary>Interior connector lanes that received a junction id by propagating along connector chains.</summary>
+    public int InteriorConnectorsMarked;
+
+    /// <summary>
+    /// Interior connector lanes reached from two different junction ids (an interior segment shared by more
+    /// than one port node). Assigned deterministically to the first id seen (lowest lane id) and counted
+    /// here — the ambiguity is never resolved by picking a "better looking" match.
+    /// </summary>
+    public int AmbiguousInteriorJunctions;
+
+    /// <summary>
+    /// Connector lanes still without a junction id after propagation because no marked entry connector
+    /// reaches them along the connector chains.
+    /// </summary>
+    public int InteriorConnectorsUnresolved;
+
     /// <summary>
     /// Successor links dropped because the successor start was not geometrically continuous with the
     /// predecessor end (&gt; <see cref="TrafficGraphBuilder.LinkContinuityTolerance"/>). Such links must never
@@ -106,6 +122,7 @@ public sealed class TrafficGraphBuildReport {
         Console.WriteLine($"ports unmatched={UnmatchedPorts} ambiguous={AmbiguousPorts} duplicateConnectors={DuplicateConnectors} continuations={ContinuationLinks} ambiguousContinuations={AmbiguousContinuations}");
         Console.WriteLine($"oneWay forward={OneWayForward} backward={OneWayBackward} unverified={OneWayUnverified} ambiguous={OneWayAmbiguous}");
         Console.WriteLine($"junctions={Junctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
+        Console.WriteLine($"junctionInterior propagated={InteriorConnectorsMarked} ambiguous={AmbiguousInteriorJunctions} unresolved={InteriorConnectorsUnresolved}");
         Console.WriteLine($"linkContinuity brokenLinksDropped={BrokenLinksDropped} brokenLinkMaxGap={BrokenLinkMaxGap:F2}");
         for (int i = 0; i < LanesPerLook.Length; i++) {
             if (RoadsPerLook[i] > 0 || LanesPerLook[i] > 0 || ForbiddenLanesPerLook[i] > 0) {

@@ -37,6 +37,10 @@ public sealed class TrafficGraphAuditResult {
     public int DistinctJunctions;
     public int MaxJunctionLanes;
     public int ConnectorsWithoutJunction;
+    public int ConnectorsWithJunctionId;
+    public int InteriorConnectorSegments;
+    public int UnmarkedInteriorSegments;
+    public int JunctionsWithUnmarkedInteriorSegments;
 
     // Coverage / usability evidence for P4 (impl-plan §3).
     public int EnabledLanes;
@@ -67,6 +71,9 @@ public sealed class TrafficGraphAuditResult {
                           $"brokenSuccessorLinks={BrokenSuccessorLinks} successorGapP50={SuccessorGapP50:F3} " +
                           $"successorGapP95={SuccessorGapP95:F3} successorGapMax={SuccessorGapMax:F3}");
         Console.WriteLine($"distinctJunctions={DistinctJunctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
+        Console.WriteLine($"junctionInterior connectorWithJunctionId={ConnectorsWithJunctionId} " +
+                          $"interiorSegments={InteriorConnectorSegments} unmarkedInterior={UnmarkedInteriorSegments} " +
+                          $"junctionsWithUnmarkedInterior={JunctionsWithUnmarkedInteriorSegments}");
         Console.WriteLine($"enabledLanes={EnabledLanes} largestComponent={LargestComponentLanes} " +
                           $"largestNonEmptyComponent={LargestNonEmptyComponentLanes} ({LargestNonEmptyComponentShare:P1} of lanes) " +
                           $"forbiddenDeadEnds={ForbiddenDeadEndLanes} spawnableLanes={SpawnableLanes}");
@@ -94,6 +101,7 @@ public static class TrafficGraphAudit {
         ArgumentNullException.ThrowIfNull(graph);
         var result = new TrafficGraphAuditResult { Pass = true, Lanes = graph.LaneCount };
         var junctionLaneCounts = new Dictionary<int, int>();
+        var unmarkedInteriorJunctions = new HashSet<int>();
         ReadOnlySpan<Lane> lanes = graph.Lanes;
         ReadOnlySpan<LaneSample> samples = graph.Samples;
         ReadOnlySpan<int> successors = graph.Successors;
@@ -116,6 +124,7 @@ public static class TrafficGraphAudit {
 
             if (lane.Kind == LaneKind.Connector) {
                 if (lane.JunctionId >= 0) {
+                    result.ConnectorsWithJunctionId++;
                     junctionLaneCounts.TryGetValue(lane.JunctionId, out int junctionLaneCount);
                     junctionLaneCounts[lane.JunctionId] = junctionLaneCount + 1;
                 } else {
@@ -204,10 +213,31 @@ public static class TrafficGraphAudit {
                 }
             }
 
+            bool interiorConnector = false;
             for (int p = 0; p < lane.PredecessorCount; p++) {
                 int previous = predecessors[lane.PredecessorStart + p];
                 if ((uint)previous >= (uint)lanes.Length) {
                     result.OutOfRangeEdges++;
+                    continue;
+                }
+
+                if (lane.Kind == LaneKind.Connector && lanes[previous].Kind == LaneKind.Connector) {
+                    interiorConnector = true;
+                    if (lane.JunctionId < 0) {
+                        int inherited = lanes[previous].JunctionId;
+                        if (inherited >= 0) {
+                            unmarkedInteriorJunctions.Add(inherited);
+                        }
+                    }
+                }
+            }
+
+            // Defect C: every connector segment reachable from inside a junction footprint must carry the id,
+            // otherwise the P2 whole-junction mutex cannot see vehicles on merged interior geometry.
+            if (interiorConnector) {
+                result.InteriorConnectorSegments++;
+                if (lane.JunctionId < 0) {
+                    result.UnmarkedInteriorSegments++;
                 }
             }
 
@@ -405,6 +435,7 @@ public static class TrafficGraphAudit {
         }
 
         result.DistinctJunctions = junctionLaneCounts.Count;
+        result.JunctionsWithUnmarkedInteriorSegments = unmarkedInteriorJunctions.Count;
         foreach (int junctionLaneCount in junctionLaneCounts.Values) {
             if (junctionLaneCount > result.MaxJunctionLanes) {
                 result.MaxJunctionLanes = junctionLaneCount;
@@ -413,6 +444,16 @@ public static class TrafficGraphAudit {
 
         if (report.Junctions > 0 && report.Junctions != result.DistinctJunctions) {
             result.Fail($"build report junctions={report.Junctions} != graph distinct junctions={result.DistinctJunctions}");
+        }
+
+        if (result.UnmarkedInteriorSegments > 0) {
+            result.Fail($"{result.UnmarkedInteriorSegments} interior connector segments carry no junction id " +
+                        $"(junctions={result.JunctionsWithUnmarkedInteriorSegments}, " +
+                        $"ambiguous={report.AmbiguousInteriorJunctions}, unresolved={report.InteriorConnectorsUnresolved})");
+        }
+
+        if (result.ConnectorsWithoutJunction != report.ConnectorsWithoutJunction) {
+            result.Fail($"build report connectorsWithoutJunction={report.ConnectorsWithoutJunction} != graph {result.ConnectorsWithoutJunction}");
         }
 
         return result;

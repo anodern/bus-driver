@@ -78,15 +78,8 @@ public static class TrafficGraphBuilder {
             }
         }
 
-        // Phase 1b: the junction identity (PDD node) is only known after the port attachment, which runs
-        // after AddLane; write it back so the baked lanes carry it (P2 arbitration keys on JunctionId).
-        for (int d = 0; d < drafts.Count; d++) {
-            LaneDraft draft = drafts[d];
-            if (draft.LaneId >= 0 && draft.JunctionId >= 0) {
-                builder.SetJunctionId(draft.LaneId, draft.JunctionId);
-                builder.SetSourcePddNode(draft.LaneId, draft.SourcePddNode);
-            }
-        }
+        // Phase 1b (junction identity writeback) runs after Phase 4c/4d, once the ids have been propagated
+        // to the interior connector segments.
 
         // Phase 2: roads -> road lanes. Two-way roads are baked first because their travel direction is
         // proven (right-hand traffic), so their lane endpoints become evidence for one-way inference.
@@ -185,6 +178,20 @@ public static class TrafficGraphBuilder {
         // Phase 4b: drop links whose successor start is not geometrically continuous with this lane's
         // end (defect B). Never keep "linked but unreachable" edges: P2 relies on end == next start.
         PruneDiscontinuousLinks(drafts, report);
+
+        // Phase 4c: propagate the junction id from entry connectors along connector→connector chains so
+        // every segment inside a junction footprint is visible to the P2 whole-junction mutex (defect C).
+        PropagateJunctionIds(drafts, report);
+
+        // Phase 4d: write the (propagated) junction identity back into the already-added builder lanes:
+        // AddLane runs before the ports are attached, so Lane.JunctionId must be patched afterwards.
+        for (int d = 0; d < drafts.Count; d++) {
+            LaneDraft draft = drafts[d];
+            if (draft.LaneId >= 0 && draft.JunctionId >= 0) {
+                builder.SetJunctionId(draft.LaneId, draft.JunctionId);
+                builder.SetSourcePddNode(draft.LaneId, draft.SourcePddNode);
+            }
+        }
 
         // Phase 5: duplicate connectors and forbidden propagation.
         MarkDuplicates(drafts, report);
@@ -1117,11 +1124,67 @@ public static class TrafficGraphBuilder {
         }
     }
 
+    /// <summary>
+    /// Propagates the junction id of marked entry connectors along connector→connector chains so that all
+    /// segments inside a junction footprint carry the id (defect C: 1295 interior connector segments had
+    /// JunctionId = -1, so the P2 whole-junction mutex could not see vehicles on merged interior geometry).
+    /// </summary>
+    /// <remarks>
+    /// Deterministic: seeds and expansions are visited in lane-id (insertion) order and the first id seen
+    /// wins. A connector reached from two different junction ids is counted in
+    /// <see cref="TrafficGraphBuildReport.AmbiguousInteriorJunctions"/>; the ambiguity is documented instead
+    /// of being resolved with a heuristic. Chains stop at road lanes (the vehicle has left the junction).
+    /// </remarks>
+    static void PropagateJunctionIds(List<LaneDraft> drafts, TrafficGraphBuildReport report) {
+        var connectorIndexByLane = new Dictionary<int, int>();
+        var queue = new Queue<int>();
+        for (int d = 0; d < drafts.Count; d++) {
+            LaneDraft draft = drafts[d];
+            if (draft.Kind != LaneKind.Connector || draft.LaneId < 0) {
+                continue;
+            }
+
+            connectorIndexByLane[draft.LaneId] = d;
+            if (draft.JunctionId >= 0) {
+                queue.Enqueue(d);
+            }
+        }
+
+        var ambiguousLanes = new HashSet<int>();
+        while (queue.Count > 0) {
+            int d = queue.Dequeue();
+            LaneDraft draft = drafts[d];
+            for (int s = 0; s < draft.Successors.Count; s++) {
+                if (!connectorIndexByLane.TryGetValue(draft.Successors[s], out int successorIndex)) {
+                    continue; // successor is a road lane: the chain has left the junction footprint.
+                }
+
+                LaneDraft successor = drafts[successorIndex];
+                if (successor.JunctionId < 0) {
+                    successor.JunctionId = draft.JunctionId;
+                    successor.SourcePddNode = draft.SourcePddNode;
+                    report.InteriorConnectorsMarked++;
+                    queue.Enqueue(successorIndex);
+                } else if (successor.JunctionId != draft.JunctionId && ambiguousLanes.Add(successorIndex)) {
+                    report.AddExample($"ambiguous interior connector lane={successor.LaneId} " +
+                                      $"junction={successor.JunctionId} also reached from junction={draft.JunctionId}");
+                }
+            }
+        }
+
+        report.AmbiguousInteriorJunctions = ambiguousLanes.Count;
+        for (int d = 0; d < drafts.Count; d++) {
+            LaneDraft draft = drafts[d];
+            if (draft.Kind == LaneKind.Connector && draft.LaneId >= 0 && draft.JunctionId < 0) {
+                report.InteriorConnectorsUnresolved++;
+            }
+        }
+    }
+
     static void Link(List<LaneDraft> drafts, int from, int to) {
         if (from == to) {
             return;
         }
-
         LaneDraft source = drafts[from];
         if (!source.Successors.Contains(to)) {
             source.Successors.Add(to);

@@ -377,12 +377,52 @@ static class TrafficGraphTests {
         }
 
         Check(roadWithJunction == 0, "road lanes carry junction id -1");
-        Check(connectorWithJunction > 400, "port connectors carry a junction id");
+        Check(connectorWithJunction > 1800, "port + interior connectors carry a junction id");
         Check(audit.DistinctJunctions > 100, "junction ids are globally unique (distinct > 100)");
-        Check(audit.MaxJunctionLanes <= 32, "no whole-map megajunction (max lanes per junction <= 32)");
+        Check(audit.MaxJunctionLanes <= 64, "no whole-map megajunction (max lanes per junction <= 64)");
         Check(audit.DistinctJunctions == result.Report.Junctions, "audit and report agree on junction count");
         Check(result.Report.ConnectorsWithoutJunction
-              == result.Report.ConnectorLanes - connectorWithJunction, "interior connectors stay junction-free");
+              == result.Report.ConnectorLanes - connectorWithJunction, "unmarked connectors match the report");
+
+        // Defect C (task-12): the junction id must be propagated to the interior connector segments, otherwise
+        // the P2 whole-junction mutex cannot see vehicles on merged interior geometry.
+        Check(result.Report.InteriorConnectorsMarked > 1000, "interior connector segments received a junction id");
+        Check(audit.UnmarkedInteriorSegments == 0, "every interior connector segment carries a junction id");
+        Check(audit.JunctionsWithUnmarkedInteriorSegments == 0, "no junction has unmarked interior segments");
+        Check(result.Report.AmbiguousInteriorJunctions <= 200, "interior junction ambiguity is bounded and counted");
+        Check(result.Report.InteriorConnectorsUnresolved <= 32, "few connector chains are unreachable from a port");
+
+        // Regression on the sim-core repro (junction 280, merge at lane 1695/1700): every segment of the
+        // interior chain must carry a junction id; a merge segment inherits the id of its departure chain.
+        if (result.Graph.LaneCount > 1701) {
+            int[] interior = { 1674, 1694, 1695, 1699, 1700, 1701 };
+            bool allMarked = true;
+            for (int i = 0; i < interior.Length; i++) {
+                if (result.Graph.Lanes[interior[i]].JunctionId < 0) {
+                    allMarked = false;
+                }
+            }
+
+            Check(allMarked, "junction 280 interior connectors all carry a junction id");
+            Check(InheritsOnePredecessor(result.Graph, 1695), "junction 280 merge lane 1695 inherits a departure chain id");
+            Check(InheritsOnePredecessor(result.Graph, 1700), "junction 280 merge lane 1700 inherits a departure chain id");
+        }
+    }
+
+    static bool InheritsOnePredecessor(TrafficLaneGraph graph, int laneId) {
+        Lane lane = graph.Lanes[laneId];
+        if (lane.JunctionId < 0) {
+            return false;
+        }
+
+        for (int p = 0; p < lane.PredecessorCount; p++) {
+            int previous = graph.Predecessors[lane.PredecessorStart + p];
+            if (graph.Lanes[previous].JunctionId == lane.JunctionId) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     static void RealMapForbiddenRules() {
