@@ -39,6 +39,13 @@ public static class TrafficGraphBuilder {
     /// <summary>Two connectors whose start/end positions agree within this distance are duplicates (m).</summary>
     public const float DuplicateTolerance = 0.05f;
 
+    /// <summary>
+    /// Maximum end→successor-start gap for which a link is kept (m). P2 advances vehicles across
+    /// segments assuming <c>predecessor end == successor start</c>; a larger gap would teleport the
+    /// occupancy projection, so such links are dropped and counted in the report.
+    /// </summary>
+    public const float LinkContinuityTolerance = 0.5f;
+
     // Forbidden reason codes (counted in TrafficGraphBuildReport; 0 = not forbidden).
     const byte ForbiddenTerrain = 1;
     const byte ForbiddenNoTraffic = 2;
@@ -174,6 +181,10 @@ public static class TrafficGraphBuilder {
 
         // Phase 4: PDD curve next/prve chains (turn-lane topology inside a prefab).
         LinkCurveChains(drafts, placements);
+
+        // Phase 4b: drop links whose successor start is not geometrically continuous with this lane's
+        // end (defect B). Never keep "linked but unreachable" edges: P2 relies on end == next start.
+        PruneDiscontinuousLinks(drafts, report);
 
         // Phase 5: duplicate connectors and forbidden propagation.
         MarkDuplicates(drafts, report);
@@ -1071,6 +1082,41 @@ public static class TrafficGraphBuilder {
         }
     }
 
+    /// <summary>
+    /// Drops successor/predecessor links whose endpoints are not geometrically continuous. A link is
+    /// kept only when the successor's first sample lies within <see cref="LinkContinuityTolerance"/> of
+    /// this lane's last sample. Dropped links are counted and sampled into the report (never silent).
+    /// </summary>
+    static void PruneDiscontinuousLinks(List<LaneDraft> drafts, TrafficGraphBuildReport report) {
+        for (int i = 0; i < drafts.Count; i++) {
+            LaneDraft draft = drafts[i];
+            if (draft.Samples.Count == 0 || draft.Successors.Count == 0) {
+                continue;
+            }
+
+            Vec3 end = draft.Samples[^1].Position;
+            for (int s = draft.Successors.Count - 1; s >= 0; s--) {
+                int successorIndex = draft.Successors[s];
+                LaneDraft successor = drafts[successorIndex];
+                float gap = successor.Samples.Count == 0
+                    ? float.PositiveInfinity
+                    : GraphMath.Length(GraphMath.Sub(successor.Samples[0].Position, end));
+                if (gap <= LinkContinuityTolerance) {
+                    continue;
+                }
+
+                draft.Successors.RemoveAt(s);
+                successor.Predecessors.Remove(i);
+                report.BrokenLinksDropped++;
+                if (gap > report.BrokenLinkMaxGap && !float.IsInfinity(gap)) {
+                    report.BrokenLinkMaxGap = gap;
+                }
+
+                report.AddExample($"broken link dropped lane={draft.LaneId}->{successor.LaneId} gap={gap:F2}");
+            }
+        }
+    }
+
     static void Link(List<LaneDraft> drafts, int from, int to) {
         if (from == to) {
             return;
@@ -1135,8 +1181,11 @@ public static class TrafficGraphBuilder {
         Vec3 previousForward = default;
         bool hasPrevious = false;
         float s = 0f;
-        for (int i = 0; i < parameters.Count; i++) {
-            float t = parameters[i];
+        int parameterCount = parameters.Count;
+        for (int n = 0; n < parameterCount; n++) {
+            // Backward lanes must visit the same centreline in reverse: position order and forwards
+            // have to agree, otherwise P2 projects vehicles backwards along the lane (defect A).
+            float t = parameters[travelSign < 0 ? parameterCount - 1 - n : n];
             Vec3 position = OffsetPoint(c1, c2, p0, p1, t, lateral);
             Vec3 tangent = BezierTangent(c1, c2, p0, p1, t);
             Vec3 forward = GraphMath.NormalizeOr(tangent, new Vec3(0f, 0f, 1f));

@@ -23,6 +23,15 @@ public sealed class TrafficGraphAuditResult {
     public int UnfindableLanes;
     public int AmbiguousOrUnmatchedEnabled;
 
+    // Geometry consistency (task-11): sample forwards must agree with the direction of travel, and every
+    // enabled successor link must be geometrically continuous (end == successor start within tolerance).
+    public int OpposedSampleSteps;
+    public int SuccessorLinks;
+    public int BrokenSuccessorLinks;
+    public float SuccessorGapP50;
+    public float SuccessorGapP95;
+    public float SuccessorGapMax;
+
     // Junction identity (P2 whole-junction mutex key): road lanes must be -1, connectors carry the dense
     // id of the physical junction they depart from.
     public int DistinctJunctions;
@@ -54,6 +63,9 @@ public sealed class TrafficGraphAuditResult {
         Console.WriteLine($"badSampleOrder={BadSampleOrder} nonFiniteSamples={NonFiniteSamples} nonUnitForwards={NonUnitForwards}");
         Console.WriteLine($"outOfRangeEdges={OutOfRangeEdges} selfLoops={SelfLoops} asymmetricEdges={AsymmetricEdges} unfindableLanes={UnfindableLanes}");
         Console.WriteLine($"ambiguousOrUnmatchedEnabled={AmbiguousOrUnmatchedEnabled}");
+        Console.WriteLine($"sampleForwardOpposed={OpposedSampleSteps} successorLinks={SuccessorLinks} " +
+                          $"brokenSuccessorLinks={BrokenSuccessorLinks} successorGapP50={SuccessorGapP50:F3} " +
+                          $"successorGapP95={SuccessorGapP95:F3} successorGapMax={SuccessorGapMax:F3}");
         Console.WriteLine($"distinctJunctions={DistinctJunctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
         Console.WriteLine($"enabledLanes={EnabledLanes} largestComponent={LargestComponentLanes} " +
                           $"largestNonEmptyComponent={LargestNonEmptyComponentLanes} ({LargestNonEmptyComponentShare:P1} of lanes) " +
@@ -86,6 +98,7 @@ public static class TrafficGraphAudit {
         ReadOnlySpan<LaneSample> samples = graph.Samples;
         ReadOnlySpan<int> successors = graph.Successors;
         ReadOnlySpan<int> predecessors = graph.Predecessors;
+        var successorGaps = new List<float>();
 
         for (int i = 0; i < lanes.Length; i++) {
             ref readonly Lane lane = ref lanes[i];
@@ -144,6 +157,21 @@ public static class TrafficGraphAudit {
                 result.Fail($"lane {i}: last sample S {previousS:F3} != length {lane.Length:F3}");
             }
 
+            // Forward/position agreement: sample forwards must point along increasing S (task-11 defect A).
+            for (int s = lane.FirstSample; s + 1 < lane.FirstSample + lane.SampleCount; s++) {
+                Vec3 step = GraphMath.Sub(samples[s + 1].Position, samples[s].Position);
+                float stepLength = GraphMath.Length(step);
+                if (stepLength <= GraphMath.Epsilon) {
+                    continue;
+                }
+
+                Vec3 stepDirection = GraphMath.Mul(step, 1f / stepLength);
+                if (GraphMath.Dot(stepDirection, samples[s].Forward) <= 0f
+                    && GraphMath.Dot(stepDirection, samples[s + 1].Forward) <= 0f) {
+                    result.OpposedSampleSteps++;
+                }
+            }
+
             if (lane.SuccessorStart < 0 || lane.SuccessorStart + lane.SuccessorCount > successors.Length
                 || lane.PredecessorStart < 0 || lane.PredecessorStart + lane.PredecessorCount > predecessors.Length) {
                 result.Fail($"lane {i}: CSR slice out of bounds");
@@ -156,6 +184,23 @@ public static class TrafficGraphAudit {
                     result.OutOfRangeEdges++;
                 } else if (next == i) {
                     result.SelfLoops++;
+                } else {
+                    // Geometric continuity: P2 assumes predecessor end == successor start (task-11 defect B).
+                    ref readonly Lane nextLane = ref lanes[next];
+                    if (nextLane.SampleCount > 0) {
+                        Vec3 end = samples[lane.FirstSample + lane.SampleCount - 1].Position;
+                        Vec3 start = samples[nextLane.FirstSample].Position;
+                        float gap = GraphMath.Length(GraphMath.Sub(start, end));
+                        result.SuccessorLinks++;
+                        successorGaps.Add(gap);
+                        if (gap > result.SuccessorGapMax) {
+                            result.SuccessorGapMax = gap;
+                        }
+
+                        if (gap > TrafficGraphBuilder.LinkContinuityTolerance) {
+                            result.BrokenSuccessorLinks++;
+                        }
+                    }
                 }
             }
 
@@ -204,6 +249,20 @@ public static class TrafficGraphAudit {
 
         if (result.NonFiniteSamples > 0 || result.BadSampleOrder > 0 || result.NonUnitForwards > 0) {
             result.Fail($"sample tables: nonFinite={result.NonFiniteSamples} order={result.BadSampleOrder} nonUnit={result.NonUnitForwards}");
+        }
+
+        if (successorGaps.Count > 0) {
+            successorGaps.Sort();
+            result.SuccessorGapP50 = successorGaps[(int)MathF.Floor(0.5f * (successorGaps.Count - 1))];
+            result.SuccessorGapP95 = successorGaps[(int)MathF.Ceiling(0.95f * (successorGaps.Count - 1))];
+        }
+
+        if (result.OpposedSampleSteps > 0) {
+            result.Fail($"{result.OpposedSampleSteps} sample steps oppose their forwards");
+        }
+
+        if (result.BrokenSuccessorLinks > 0) {
+            result.Fail($"{result.BrokenSuccessorLinks} successor links are geometrically discontinuous");
         }
 
         // Weak components over undirected edges; count components without any AI-enabled lane.

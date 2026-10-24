@@ -53,6 +53,16 @@ public sealed class TrafficGraphBuildReport {
     /// <summary>Connector lanes that carry no junction id (interior prefab lanes: no port start node).</summary>
     public int ConnectorsWithoutJunction;
 
+    /// <summary>
+    /// Successor links dropped because the successor start was not geometrically continuous with the
+    /// predecessor end (&gt; <see cref="TrafficGraphBuilder.LinkContinuityTolerance"/>). Such links must never
+    /// be kept silently: P2 projects occupancy across segments assuming end == successor start.
+    /// </summary>
+    public int BrokenLinksDropped;
+
+    /// <summary>Largest end-to-start gap among the dropped (broken) successor links (m).</summary>
+    public float BrokenLinkMaxGap;
+
     /// <summary>AI-enabled road lanes per road look id (index = look id).</summary>
     public readonly int[] LanesPerLook = new int[TrafficRoadProfiles.All.Length];
 
@@ -96,6 +106,7 @@ public sealed class TrafficGraphBuildReport {
         Console.WriteLine($"ports unmatched={UnmatchedPorts} ambiguous={AmbiguousPorts} duplicateConnectors={DuplicateConnectors} continuations={ContinuationLinks} ambiguousContinuations={AmbiguousContinuations}");
         Console.WriteLine($"oneWay forward={OneWayForward} backward={OneWayBackward} unverified={OneWayUnverified} ambiguous={OneWayAmbiguous}");
         Console.WriteLine($"junctions={Junctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
+        Console.WriteLine($"linkContinuity brokenLinksDropped={BrokenLinksDropped} brokenLinkMaxGap={BrokenLinkMaxGap:F2}");
         for (int i = 0; i < LanesPerLook.Length; i++) {
             if (RoadsPerLook[i] > 0 || LanesPerLook[i] > 0 || ForbiddenLanesPerLook[i] > 0) {
                 TrafficRoadProfiles.TryGet((uint)i, out var profile);

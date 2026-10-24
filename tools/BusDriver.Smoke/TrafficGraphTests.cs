@@ -26,6 +26,7 @@ static class TrafficGraphTests {
         RunTest("synthetic/missing-port-forbidden", MissingPortForbidden);
         RunTest("synthetic/duplicate-lanes", DuplicateLanes);
         RunTest("synthetic/zero-length-cycle", ZeroLengthCycle);
+        RunTest("synthetic/opposed-forward-rejected", OpposedForwardRejected);
         RunTest("synthetic/arc-length-lookup", ArcLengthLookup);
         RunTest("synthetic/degenerate-frame-rejected", DegenerateFrameRejected);
         RunTest("synthetic/find-nearest-lane", FindNearestLane);
@@ -175,7 +176,8 @@ static class TrafficGraphTests {
     static void ZeroLengthCycle() {
         var builder = new TrafficLaneGraphBuilder();
         int a = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 5f);
-        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 5f), new Vec3(0f, 0f, 1f), 5f);
+        // b runs back along the same segment (a U-turn loop), so both links close geometrically.
+        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 5f), new Vec3(0f, 0f, -1f), 5f);
         builder.AddSuccessor(a, b);
         builder.AddSuccessor(b, a);
         TrafficLaneGraph graph = builder.Build();
@@ -183,6 +185,32 @@ static class TrafficGraphTests {
         Check(graph.TryGetSuccessors(b, out ReadOnlySpan<int> sb) && sb[0] == a, "cycle edge b->a");
         TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, EmptyReport());
         Check(audit.Pass, "closed loop is legal (not an audit failure)");
+        Check(audit.BrokenSuccessorLinks == 0, "closed loop links are geometrically continuous");
+    }
+
+    static void OpposedForwardRejected() {
+        var builder = new TrafficLaneGraphBuilder();
+        var samples = new[] {
+            new LaneSample(Vec3.Zero, new Vec3(0f, 0f, 1f), 0f),
+            new LaneSample(new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 10f),
+        };
+        int lane = builder.AddLane(LaneKind.Road, samples, 4.5f, 13.888889f);
+        TrafficLaneGraph graph = builder.Build();
+        TrafficGraphAuditResult clean = TrafficGraphAudit.Run(graph, EmptyReport());
+        Check(clean.Pass, "aligned samples pass the audit");
+        Check(clean.OpposedSampleSteps == 0, "no opposed steps on an aligned lane");
+
+        // Rebuild the same positions with reversed forwards: the audit must reject this (task-11 defect A).
+        var opposed = new[] {
+            new LaneSample(Vec3.Zero, new Vec3(0f, 0f, -1f), 0f),
+            new LaneSample(new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, -1f), 10f),
+        };
+        var broken = new TrafficLaneGraphBuilder();
+        broken.AddLane(LaneKind.Road, opposed, 4.5f, 13.888889f);
+        TrafficGraphAuditResult rejected = TrafficGraphAudit.Run(broken.Build(), EmptyReport());
+        Check(rejected.OpposedSampleSteps == 1, "opposed forwards are detected");
+        Check(!rejected.Pass, "opposed forwards fail the audit");
+        _ = lane;
     }
 
     static void ArcLengthLookup() {
@@ -316,6 +344,12 @@ static class TrafficGraphTests {
         Check(audit.Pass, "real map graph passes structural audit");
         Check(audit.UnfindableLanes == 0, "spatial index finds every lane");
         Check(audit.AsymmetricEdges == 0, "CSR symmetric");
+        // Task-11 geometry consistency: forwards must follow the sample order and links must be continuous.
+        Check(audit.OpposedSampleSteps == 0, "every sample forward agrees with position advance");
+        Check(audit.SuccessorLinks > 3000, "real map has successor links");
+        Check(audit.BrokenSuccessorLinks == 0, "every successor link is geometrically continuous");
+        Check(audit.SuccessorGapMax <= TrafficGraphBuilder.LinkContinuityTolerance, "successor gap max within tolerance");
+        Check(result.Report.BrokenLinksDropped == 0, "no link needed dropping after the orientation fix");
     }
 
     static void RealMapJunctionIdentity() {

@@ -9,7 +9,7 @@
 # 构建（0 error 是硬门槛）
 dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 
-# P1 门禁 1：合成图 + 真实图回归（75 checks）
+# P1 门禁 1：合成图 + 真实图回归（85 checks）
 dotnet run --project tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release -- --traffic-graph-tests
 #   → TrafficGraphTests PASS/FAIL，退出码 0/1
 
@@ -128,7 +128,7 @@ Godot 可视化 + 无头自检：
 
 ## 3. 图规模与审计数字（真实地图 `/map/bus1.mbd`）
 
-一次 bake（单线程，load 时）：`buildMs≈120–150`，`version=1497123251`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
+一次 bake（单线程，load 时）：`buildMs≈120–150`，`version=1421707588`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
 
 构建报告：
 
@@ -139,9 +139,10 @@ lanes road=3918 connector=1861 total=5779 samples=317362 zeroLength=0 spatialCel
 forbidden road=1718 connector=24
   forbiddenReason road: terrain=1204 noTraffic=470 oneWayUnverified=44 other=0
   forbiddenReason connector: noPort=0 continuationAmbiguous=0 propagated=24 duplicate=0 other=0
-ports unmatched=0 ambiguous=0 duplicateConnectors=0 continuations=2914 ambiguousContinuations=0
+ports unmatched=0 ambiguous=0 duplicateConnectors=0 continuations=2928 ambiguousContinuations=0
 oneWay forward=105 backward=0 unverified=19 ambiguous=1
 junctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
+linkContinuity brokenLinksDropped=0 brokenLinkMaxGap=0.00
 ```
 
 结构审计（全部为硬失败项，当前全 0）：
@@ -151,6 +152,8 @@ weakComponents=446 emptyComponents=414 deadEndLanes=31 connectorsWithoutEdges=0
 badSampleOrder=0 nonFiniteSamples=0 nonUnitForwards=0
 outOfRangeEdges=0 selfLoops=0 asymmetricEdges=0 unfindableLanes=0
 ambiguousOrUnmatchedEnabled=0
+sampleForwardOpposed=0 successorLinks=5445 brokenSuccessorLinks=0
+successorGapP50=0.000 successorGapP95=0.000 successorGapMax=0.014
 distinctJunctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
 enabledLanes=4037 largestComponent=3765 (65.1% of lanes) forbiddenDeadEnds=412 spawnableLanes=2233
 ```
@@ -217,6 +220,38 @@ look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少�
 - 最大非空分量：**3765 lane = 全部 lane 的 65.1%**（`largestComponent` 也是 3765 —— 最大的分量就是主路网）。其余 31 个非空分量是零散小片区（由 NoTraffic/terrain 或单向未证断开），P4 若要全图连通需要后续"单向链传播"或人工 override。
 - 死端：`deadEndLanes = 31` 是**启用的合法终点**（有前驱、无后继；按定义统计）；另有 `forbiddenDeadEnds = 412`（禁用 lane 的死端）。P1 不把死端当错误，SCC/环检测见 audit 的弱分量。
 - P4 随机出生点规则（`length ≥ 30 m`、至少一个启用后继、非禁用）：**2233 条 lane 可出生**，其中 road 2117（按 look：2→434、4→666、5→318、18→156、3→156、9→135、24→73、1→48、20→36、10→25、25→24、16→20、22→12、23→12、19→2）与 connector 116。规则常量 = `TrafficGraphAudit.SpawnMinLength`。
+
+### 3.5 几何一致性缺陷与修复（task-11）
+
+sim-core 在 P4 真实图长跑（N=1000 × 36000 tick）里测到 1 处同链重叠（`minGap=-2.511 m`），而 `--no-respawn` 同配置 audit=0 —— 说明是 lane 图几何问题，不是 tick 安全提交问题。定位到两个同根因缺陷：
+
+**缺陷 A：采样 `Forward` 与位置推进方向相反（947/4037 enabled lane，923/2031 spawnable）。**
+- 实证 lane 3229（`Road lateral=-1 look=4 origin=1776`）：`sample[0] pos=(3050.61,-2445.92) fwd=(-0.225,+0.974)`、`sample[1] pos=(3050.96,-2447.32)` → `step·fwd0 = -1.433`，`TryGetFrame` 在 25/50/75/100% 全部 OPPOSED；对照 lane 1694（lateral=0）`step·fwd0 = +1.904` 全程 aligned。
+- 根因：`TrafficGraphBuilder.BuildSamples` 的 Bezier 参数序列永远是 `t=0→1` 升序；`travelSign < 0`（双向路左侧 lane、单向逆行路）只把 `forward` 取负，**采样位置顺序没有反转**。于是位置沿 +t 前进、朝向却是 −t。
+- 修法：`travelSign < 0` 时倒序遍历参数（`t` 从 1→0），位置仍用 +t 方向的 `Right` 做横向偏移（横向不镜像），`forward = -tangent`。`StartNode/EndNode/StartDirection/EndDirection` 本就按 `travelSign` 定义，修后与采样顺序一致。
+
+**缺陷 B：successor 链接几何断裂（1166/4085 条 end→start > 1 m，最大 593.38 m）。**
+- 例：`2992(len=148) → 2986(Road) 593.38 m`、`3042 → 3072 590.37 m`、`2986 → 3052 553.08 m`；近距离 `3190 → 3160 127 m`、`3229 → 927 121 m`。
+- 根因与 A 相同：链接表按 `StartNode/EndNode` 建；反向 lane 的节点标签按 `travelSign` 定义，但旧采样从 +t 端开始，节点与真实端点错位，于是把几何上相距数百米的两条 lane 连在一起。修 A 后端点标签与采样一致，重测自动消失。
+- 防御：新增 `TrafficGraphBuilder.PruneDiscontinuousLinks`（`LinkContinuityTolerance = 0.5 m`），任何 end→start > 0.5 m 的链接**丢弃并计数**（`report.BrokenLinksDropped` / `report.BrokenLinkMaxGap` + 示例行），绝不静默保留"链接但不可达"。本次真实图 0 条触发，但为未来地图/合成图兜底。
+
+**审计与测试加固（硬失败项）：**
+- `TrafficGraphAudit` 新增 `OpposedSampleSteps`（相邻采样位置差分与 forward 点积 ≤0 且与下一 forward 也 ≤0 则计数）、`SuccessorLinks` / `BrokenSuccessorLinks` / `SuccessorGapP95` / `SuccessorGapMax`；`OpposedSampleSteps>0` 或 `BrokenSuccessorLinks>0` 直接 Fail。
+- `--traffic-graph-tests` 增加 `synthetic/opposed-forward-rejected`（反向 forward 必须被审计拒绝），`synthetic/zero-length-cycle` 改为几何闭合的 U 型环，`realmap/bake-and-audit` 增加 5 条断言（forward 对齐、链接连续、gap max ≤ 0.5 m、无丢弃链接）→ **85 checks**。
+
+**修前 → 修后（真实地图）：**
+
+| 指标 | 修前 | 修后 |
+|---|---|---|
+| `sampleForwardOpposed` | 947 | **0** |
+| 断裂 successor 链接（>1 m） | 1166 / 4085 | **0 / 5445** |
+| successor gap p95 / max | 593.38 m（max） | **0.000 m / 0.014 m** |
+| `continuations`（road 续接） | 2914 | 2928 |
+| `version` | 1497123251 | 1421707588 |
+| lanes / enabled / spawnable / forbidden | 5779 / 4037 / 2233 / 1742 | 不变 |
+| `TrafficGraphTests` | 75 checks | **85 checks PASS** |
+
+lane 的 id 与集合不变（只改采样顺序/端点标签一致性），所以 lanes/spawnable 不变是预期；若未来地图触发链接裁剪，spawnable 应随"显式禁用"下降，而不是保留坏链接。
 
 ## 4. 公共 API（P2/P3/P4 使用）
 
