@@ -79,6 +79,25 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     /// </summary>
     public const uint KinematicGroundContactLayers = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain;
 
+    /// <summary>
+    /// 出生位姿落地探测使用的层。只认路面/地形：建筑碰撞也在 <see cref="WorldPhysicsLayers.Terrain"/> 层
+    /// （`BuildingSpawner.cs:846`），所以落地高度探测无法只靠层排除建筑——出生前用
+    /// <see cref="IsSpawnPoseClear"/> 做盒形状查询另行过滤。
+    /// </summary>
+    public const uint SpawnGroundProbeLayers = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain;
+
+    /// <summary>出生落地余量默认值（米）：吸收双线性路面/曲率采样误差，同时保证壳不悬空。</summary>
+    public const float DefaultSpawnGroundClearanceMeters = 0.04f;
+
+    /// <summary><see cref="TryResolveSpawnPose"/> 求解器余量补偿的抬升步长（米）。</summary>
+    public const float SpawnLiftStepMeters = 0.01f;
+
+    /// <summary>抬升步数上限（20 × 1 cm = 20 cm；超过说明该处几何异常，宁可不生也不穿模）。</summary>
+    public const int MaxSpawnLiftSteps = 20;
+
+    /// <summary>查询 clear 之后仍追加的固定安全余量（米），吸收 Jolt 求解器 margin。</summary>
+    public const float SpawnSolverPaddingMeters = 0.01f;
+
     /// <summary>均质盒惯量（kg·m²）。Godot/Jolt 在未显式设置时也会算，这里显式设置保证与 <paramref name="massKg"/> 一致。</summary>
     public static Vector3 BoxInertia(float massKg, Vector3 size) {
         float x = size.X;
@@ -101,6 +120,34 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
 
     /// <summary>壳节点挂载的父节点；为空时自动在第一个壳创建时建立 <c>Shells</c> 子节点。</summary>
     public Node3D? ShellContainer { get; set; }
+
+    /// <summary>
+    /// 为 true 时 <see cref="SpawnShell"/> 内部先调 <see cref="TryResolveSpawnPose"/> 再落位。
+    /// 默认 <b>false</b>：保持 P4 T1–T9 / T3 / T6 的"按给定位姿出生"语义；生产成本建议显式调用
+    /// <see cref="TryResolveSpawnPose"/>（可拿到 reason 与拒绝率统计），行为等价。
+    /// </summary>
+    public bool AutoSnapSpawnToGround { get; set; }
+
+    /// <summary>出生落地余量（米），由 <see cref="TryResolveSpawnPose"/> 使用。</summary>
+    public float SpawnGroundClearanceMeters { get; set; } = DefaultSpawnGroundClearanceMeters;
+
+    /// <summary>诊断计数：<see cref="TryResolveSpawnPose"/> 成功修正次数（只读统计，不影响物理/生命周期）。</summary>
+    public int SpawnPoseResolvedCount { get; private set; }
+
+    /// <summary>诊断计数：<see cref="TryResolveSpawnPose"/> 失败次数（该处无路面命中/无物理空间）。</summary>
+    public int SpawnPoseResolveFailedCount { get; private set; }
+
+    /// <summary>诊断计数：期望位姿本来会与碰撞体相交、已被修正的出生点数量。</summary>
+    public int SpawnPenetrationPreventedCount { get; private set; }
+
+    /// <summary>诊断计数：<see cref="IsSpawnPoseClear"/> 判为不清（相交）的次数。</summary>
+    public int SpawnPoseUnclearCount { get; private set; }
+
+    /// <summary>诊断：单次出生位姿求解中求解器余量补偿的最大抬升量（米）。</summary>
+    public float SpawnSolverLiftMaxMeters { get; private set; }
+
+    /// <summary>诊断：所有出生位姿求解中求解器余量补偿的累计抬升量（米）。</summary>
+    public float SpawnSolverLiftTotalMeters { get; private set; }
 
     public int SpawnedShellCount { get; private set; }
     public int RecycledShellCount { get; private set; }
@@ -148,9 +195,10 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     /// <param name="id">业务 ID（Director 的实体 ID）。</param>
     /// <param name="generation">代次；重建时递增，旧代次命令全部失效。</param>
     /// <param name="info">资产库的车辆信息（壳尺寸/中心/质量/惯量来源）。</param>
-    /// <param name="initialPose">初始位姿+速度（车道运动学阶段起点）。</param>
+    /// <param name="initialPose">初始位姿+速度（车道运动学阶段起点）。只有 <see cref="AutoSnapSpawnToGround"/>=true
+    /// 时才会被修正为不穿透路面的位姿；否则按给定值落位。</param>
     public TrafficPhysicsShell? SpawnShell(int id, int generation, TrafficModelInfo info,
-                                           in TrafficPoseSnapshot initialPose) {
+                                           TrafficPoseSnapshot initialPose) {
         if (_shells.ContainsKey(id)) {
             GD.PushError($"TrafficPhysicsBridge.SpawnShell: shell#{id} already exists; despawn first");
             return null;
@@ -164,17 +212,19 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
                            $"using BodySize as fallback");
         }
 
-        Vector3 size = info.CollisionShellSize;
-        if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
-            size = info.BodySize;
-        }
-        if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
-            size = new Vector3(1.9f, 1.4f, 4.6f);
-        }
-        Vector3 center = info.HasCollisionShell ? info.CollisionShellCenter : Vector3.Zero;
+        ResolveShellBox(info, out Vector3 size, out Vector3 center);
         float massKg = DiagnosticInfiniteMass
             ? Mathf.Max(1f, DiagnosticInfiniteMassKg)
             : Mathf.Max(1f, info.CollisionShellMassKg > 0f ? info.CollisionShellMassKg : info.MassKg);
+
+        string snapReason = string.Empty;
+        if (AutoSnapSpawnToGround &&
+            TryResolveSpawnPose(info, initialPose, out TrafficPoseSnapshot snapped, out snapReason)) {
+            initialPose = snapped;
+        } else if (AutoSnapSpawnToGround) {
+            GD.PushWarning($"TrafficPhysicsBridge.SpawnShell: shell#{id} spawn pose not resolved " +
+                           $"({snapReason}); using desired pose");
+        }
 
         var shell = new TrafficPhysicsShell();
         // 必须先入树再 Configure：Node3D.GlobalPosition/GlobalBasis 在未入树时会报
@@ -187,6 +237,282 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
         _shellIds.Sort();
         SpawnedShellCount++;
         return shell;
+    }
+
+    // ------------------------------------------------------------------ spawn pose resolution (task-13)
+
+    /// <summary>
+    /// 把期望出生位姿修正为**不穿透路面**的位姿：沿车身前/中/后 + 左/中/右打 5 条向下射线
+    /// （mask = <see cref="SpawnGroundProbeLayers"/>），用命中点拟合路面法线做俯仰/侧倾对齐，
+    /// 再按外壳盒 8 个角的最低点取"最高地面点 + <see cref="SpawnGroundClearanceMeters"/> m"落位。
+    ///
+    /// <para><b>纯查询</b>：只做 <see cref="PhysicsDirectSpaceState3D"/> 查询与纯数学，不创建/修改刚体、
+    /// 不改壳生命周期；除诊断计数外不修改桥接状态，因此可在 <c>_Process</c> 里对多个候选位姿连续调用。</para>
+    ///
+    /// <para><b>失败</b>：该处没有任何 Road/Terrain 命中（空中/地图外）、桥接不在场景树内、info 为空 →
+    /// 返回 false，<paramref name="resolved"/> 原样返回 <paramref name="desired"/>，Director 应跳过/下 tick 重试。</para>
+    /// </summary>
+    public bool TryResolveSpawnPose(TrafficModelInfo info, in TrafficPoseSnapshot desired,
+                                    out TrafficPoseSnapshot resolved, out string reason) {
+        resolved = desired;
+        if (info == null) {
+            reason = "null TrafficModelInfo";
+            SpawnPoseResolveFailedCount++;
+            return false;
+        }
+
+        PhysicsDirectSpaceState3D? space = GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            reason = "bridge has no physics space (not inside a scene tree?)";
+            SpawnPoseResolveFailedCount++;
+            return false;
+        }
+
+        ResolveShellBox(info, out Vector3 size, out Vector3 center);
+        Basis desiredBasis = new(desired.Rotation);
+        Vector3 forward = desiredBasis.Z;
+        Vector3 forwardFlat = new(forward.X, 0f, forward.Z);
+        if (forwardFlat.LengthSquared() < 1e-6f) {
+            forwardFlat = new Vector3(0f, 0f, 1f);
+        }
+        forwardFlat = forwardFlat.Normalized();
+        // 物理右侧 = forward × up = (fz, 0, -fx)；探测点前后左右对称，符号不影响结果。
+        Vector3 rightFlat = new(forwardFlat.Z, 0f, -forwardFlat.X);
+
+        Vector3 boxCenter = desired.Position + desiredBasis * center;
+        float halfX = size.X * 0.5f;
+        float halfY = size.Y * 0.5f;
+        float halfZ = size.Z * 0.5f;
+        float lift = Mathf.Max(6f, size.Y * 2f);
+        float drop = lift + Mathf.Max(8f, size.Y * 8f);
+
+        // 探测顺序固定：0=中心 1=前 2=后 3=右 4=左（与 forward/right 对齐）。
+        Vector3[] offsets = {
+            Vector3.Zero,
+            forwardFlat * (halfZ * 0.8f),
+            forwardFlat * (-halfZ * 0.8f),
+            rightFlat * (halfX * 0.8f),
+            rightFlat * (-halfX * 0.8f),
+        };
+        var hitPoints = new Vector3[offsets.Length];
+        var hitOk = new bool[offsets.Length];
+        int hitCount = 0;
+        float groundPeakY = float.NegativeInfinity;
+        for (int i = 0; i < offsets.Length; i++) {
+            Vector3 from = boxCenter + offsets[i] + Vector3.Up * lift;
+            if (TryRaycastDown(space, from, drop, out Vector3 point)) {
+                hitPoints[i] = point;
+                hitOk[i] = true;
+                hitCount++;
+                if (point.Y > groundPeakY) {
+                    groundPeakY = point.Y;
+                }
+            }
+        }
+
+        if (hitCount == 0) {
+            reason = $"no road/terrain under spawn pose (y={desired.Position.Y:F2}, probes=0/5)";
+            SpawnPoseResolveFailedCount++;
+            return false;
+        }
+
+        // 路面法线：前/后/右三点拟合平面（曲率+坡度都会体现在三点高度差里）。三点不全命中时退回世界向上，
+        // 只做高度对齐——比"按 lane Up 硬贴"更保守：不会把车壳转到与真实路面不一致的俯仰上。
+        Vector3 normal = Vector3.Up;
+        if (hitOk[1] && hitOk[2] && hitOk[3]) {
+            Vector3 candidate = (hitPoints[1] - hitPoints[2]).Cross(hitPoints[3] - hitPoints[2]);
+            if (candidate.LengthSquared() > 1e-8f) {
+                candidate = candidate.Normalized();
+                if (candidate.Y < 0f) {
+                    candidate = -candidate;
+                }
+                if (float.IsFinite(candidate.X) && float.IsFinite(candidate.Y) && float.IsFinite(candidate.Z) &&
+                    candidate.Y > 0.5f) {
+                    normal = candidate;
+                }
+            }
+        }
+
+        Vector3 planeForward = forward - normal * forward.Dot(normal);
+        if (planeForward.LengthSquared() < 1e-6f) {
+            planeForward = forwardFlat;
+        }
+        planeForward = planeForward.Normalized();
+        Vector3 planeRight = normal.Cross(planeForward).Normalized();   // Basis X = up × forward
+        var basis = new Basis(planeRight, normal, planeForward);
+
+        // 旋转后盒子的最低角：盒底 = 最高地面点 + 余量 → 保证整块盒（含前后端/左右角）都不穿透。
+        float lowestCornerY = float.MaxValue;
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+                for (int sz = -1; sz <= 1; sz += 2) {
+                    Vector3 local = center + new Vector3(halfX * sx, halfY * sy, halfZ * sz);
+                    float cornerY = (basis * local).Y;
+                    if (cornerY < lowestCornerY) {
+                        lowestCornerY = cornerY;
+                    }
+                }
+            }
+        }
+
+        float bodyY = groundPeakY + SpawnGroundClearanceMeters - lowestCornerY;
+        resolved = new TrafficPoseSnapshot(
+            new Vector3(desired.Position.X, bodyY, desired.Position.Z),
+            basis.GetRotationQuaternion(),
+            desired.LinearVelocity,
+            desired.AngularVelocity);
+
+        // 求解器余量：shape query 用精确几何判断，Jolt 求解器还会叠 margin/恢复，实测 4 cm 余量下
+        // 仍有长壳（gmc_10ft，9 m 级）在出生首帧擦出 ~100 N*s 的接触冲量。按 1 cm 步进抬升直到查询
+        // clear，再额外加一个固定安全余量；代价只是几厘米的视觉悬浮，避免把正常停放误判成穿透。
+        int liftSteps = LiftUntilClear(space, info, ref resolved, SpawnLiftStepMeters, MaxSpawnLiftSteps);
+        resolved = resolved with {
+            Position = resolved.Position + Vector3.Up * SpawnSolverPaddingMeters,
+        };
+        float liftedBy = liftSteps * SpawnLiftStepMeters + SpawnSolverPaddingMeters;
+
+        bool desiredClear = IsSpawnPoseClearInternal(space, info, desired, out _);
+        bool resolvedClear = IsSpawnPoseClearInternal(space, info, resolved, out string resolvedDetail);
+        SpawnPoseResolvedCount++;
+        if (!desiredClear) {
+            SpawnPenetrationPreventedCount++;
+        }
+
+        reason = $"snapped y {desired.Position.Y:F3}->{resolved.Position.Y:F3} m " +
+                 $"(groundPeak={groundPeakY:F3}, clearance={SpawnGroundClearanceMeters:F2} m, " +
+                 $"solverLift={liftedBy:F2} m, probes={hitCount}/5, " +
+                 $"normal=({normal.X:F2},{normal.Y:F2},{normal.Z:F2}), desiredClear={desiredClear}, " +
+                 $"resolvedClear={resolvedClear}{(resolvedClear ? string.Empty : "; " + resolvedDetail)})";
+        SpawnSolverLiftMaxMeters = Mathf.Max(SpawnSolverLiftMaxMeters, liftedBy);
+        SpawnSolverLiftTotalMeters += liftedBy;
+        return true;
+    }
+
+    /// <summary>
+    /// 逐步抬升 <paramref name="pose"/>，直到壳盒形状查询返回 clear（最多 <paramref name="maxSteps"/> 步）。
+    /// 返回实际抬升步数。用于吸收"查询精确 clear 但求解器 margin 仍产生擦地接触"的边界情形。
+    /// 纯查询 + 纯数学，不修改刚体或物理状态。
+    /// </summary>
+    private static int LiftUntilClear(PhysicsDirectSpaceState3D space, TrafficModelInfo info,
+                                      ref TrafficPoseSnapshot pose, float stepMeters, int maxSteps) {
+        for (int steps = 0; steps < maxSteps; steps++) {
+            if (IsSpawnPoseClearInternal(space, info, pose, out _)) {
+                return steps;
+            }
+
+            pose = pose with { Position = pose.Position + Vector3.Up * stepMeters };
+        }
+
+        return maxSteps;
+    }
+
+    /// <summary>
+    /// 以该车型的壳盒做形状查询（mask = Road|Terrain|Vehicle|Traffic），判断该位姿是否会与任何碰撞体相交。
+    /// 用途：<b>建筑碰撞与地形同在 Terrain 层</b>（`BuildingSpawner.cs:846`），仅靠层无法区分，出生前用本方法
+    /// 对已落地位姿做最后一道过滤；Director 对返回 false 的位姿应跳过/重试。纯查询，不修改物理状态。
+    /// </summary>
+    public bool IsSpawnPoseClear(TrafficModelInfo info, in TrafficPoseSnapshot pose, out string reason) {
+        if (info == null) {
+            reason = "null TrafficModelInfo";
+            SpawnPoseUnclearCount++;
+            return false;
+        }
+        PhysicsDirectSpaceState3D? space = GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            reason = "bridge has no physics space (not inside a scene tree?)";
+            SpawnPoseUnclearCount++;
+            return false;
+        }
+
+        bool clear = IsSpawnPoseClearInternal(space, info, pose, out reason);
+        if (!clear) {
+            SpawnPoseUnclearCount++;
+        }
+        return clear;
+    }
+
+    private static bool IsSpawnPoseClearInternal(PhysicsDirectSpaceState3D space, TrafficModelInfo info,
+                                                 in TrafficPoseSnapshot pose, out string reason) {
+        ResolveShellBox(info, out Vector3 size, out Vector3 center);
+        var basis = new Basis(pose.Rotation);
+        var query = new PhysicsShapeQueryParameters3D {
+            Shape = new BoxShape3D { Size = size },
+            Transform = new Transform3D(basis, pose.Position + basis * center),
+            CollisionMask = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain
+                            | WorldPhysicsLayers.Vehicle | WorldPhysicsLayers.Traffic,
+            CollideWithAreas = false,
+        };
+        Godot.Collections.Array<Godot.Collections.Dictionary> hits = space.IntersectShape(query, 8);
+        if (hits.Count == 0) {
+            reason = "clear";
+            return true;
+        }
+
+        var builder = new System.Text.StringBuilder();
+        builder.Append(hits.Count).Append(" overlap(s): ");
+        for (int i = 0; i < hits.Count; i++) {
+            Godot.Collections.Dictionary hit = hits[i];
+            string colliderName = "?";
+            uint layer = 0;
+            if (hit.TryGetValue("collider", out Variant collider) &&
+                collider.AsGodotObject() is CollisionObject3D body) {
+                colliderName = body.Name.ToString();
+                layer = body.CollisionLayer;
+            }
+            if (i > 0) {
+                builder.Append(", ");
+            }
+            builder.Append("layer=").Append(layer)
+                .Append(' ').Append(ClassifySpawnOverlap(layer, colliderName))
+                .Append(" name=").Append(colliderName);
+        }
+        reason = builder.ToString();
+        return false;
+    }
+
+    /// <summary>层 + 命名启发式区分碰撞体来源（建筑碰撞在 Terrain 层且命名为 <c>*_col</c>；地形为 <c>terrain_*</c>）。</summary>
+    public static string ClassifySpawnOverlap(uint layer, string colliderName) {
+        if (layer == WorldPhysicsLayers.Road) {
+            return "road";
+        }
+        if (layer == WorldPhysicsLayers.Terrain) {
+            return colliderName.StartsWith("terrain_", StringComparison.Ordinal)
+                ? "terrain"
+                : "terrain-layer-static(building-or-prop)";
+        }
+        if (layer == WorldPhysicsLayers.Vehicle) {
+            return "vehicle";
+        }
+        if (layer == WorldPhysicsLayers.Traffic) {
+            return "traffic";
+        }
+        return "other";
+    }
+
+    private static bool TryRaycastDown(PhysicsDirectSpaceState3D space, Vector3 from, float distance,
+                                       out Vector3 point) {
+        point = default;
+        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * distance,
+            SpawnGroundProbeLayers);
+        query.CollideWithAreas = false;
+        Godot.Collections.Dictionary hit = space.IntersectRay(query);
+        if (hit.Count == 0 || !hit.TryGetValue("position", out Variant hitPosition)) {
+            return false;
+        }
+        point = hitPosition.AsVector3();
+        return float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
+    }
+
+    /// <summary>壳盒尺寸/中心（与 <see cref="SpawnShell"/> 使用同一套退化规则）。</summary>
+    private static void ResolveShellBox(TrafficModelInfo info, out Vector3 size, out Vector3 center) {
+        size = info.CollisionShellSize;
+        if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
+            size = info.BodySize;
+        }
+        if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
+            size = new Vector3(1.9f, 1.4f, 4.6f);
+        }
+        center = info.HasCollisionShell ? info.CollisionShellCenter : Vector3.Zero;
     }
 
     /// <summary>回收壳（QueueFree，节点在本帧末释放）。必须在主线程非物理回调中调用。</summary>

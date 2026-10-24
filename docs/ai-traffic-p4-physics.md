@@ -15,6 +15,10 @@ P0 实测确认的唯一合法接管路线已在生产类里实现：**车道运
 20 km/h 正撞壳终速 `-5.2027 m/s`（与 P0 基线 `-5.2440` 差 0.8%、与完全非弹性理论 `-4.9383` 差 5.4%），
 动量守恒误差 `0.00%`，锁存后 61 次写命令全部被拒且 `WritesAfterLatch=0`。
 
+真实 `bus1.mbd` 审计 `TrafficPhysicsRealMapTest PASS`：**checks=36 failed=0**（task-10 的 30 条 + task-13 的
+出生/建筑/壳重叠 6 条），20 壳 1800 tick 巡游误锁存 0、出生穿透 0/20（修前 3/20）、20/20 车道出生位姿与建筑
+无重叠；曲率段 40 km/h 追尾由 Jolt 以有限质量接管（壳 8.514 m/s vs 理论 8.602，1.0%）。详见 §6、§7。
+
 ---
 
 ## 1. API 契约（供 task-6 Director / scene-bridge 调用）
@@ -57,8 +61,12 @@ public readonly record struct TrafficShellState(
 | `bool DiagnosticInfiniteMass { get; set; }` | **仅测试**：把所有新壳质量替换为 1e6 kg，用于复现"无限质量墙"。默认 `false`，生产禁止打开 |
 | `float DiagnosticInfiniteMassKg { get; set; }` | 上者的质量值，默认 `1_000_000` |
 | `Node3D? ShellContainer { get; set; }` | 壳挂载父节点；默认自动建 `Shells` 子节点 |
-| `TrafficPhysicsShell? SpawnShell(int id, int generation, TrafficModelInfo info, in TrafficPoseSnapshot initialPose)` | 创建壳；`id` 已存在或 `info==null` 返回 `null`（必须先 `DespawnShell`） |
+| `TrafficPhysicsShell? SpawnShell(int id, int generation, TrafficModelInfo info, TrafficPoseSnapshot initialPose)` | 创建壳（`initialPose` 为值传递，`AutoSnapSpawnToGround=true` 时可被内部改写）；`id` 已存在或 `info==null` 返回 `null`（必须先 `DespawnShell`） |
 | `bool TryApplyPoseCommand(int id, int generation, in TrafficPoseSnapshot pose)` | 逐 tick 下发车道目标；`false` = 被拒（壳不存在 / generation 过期 / 已 PhysicsOwned），调用方必须停止驱动 |
+| `bool TryResolveSpawnPose(TrafficModelInfo info, in TrafficPoseSnapshot desired, out TrafficPoseSnapshot resolved, out string reason)` | **出生位姿求解**：5 点向下 raycast 取最高地面、三点拟合路面法线、按盒 8 角最低点 + `SpawnGroundClearanceMeters` 落位，再按 1 cm 步进抬升至形状查询 clear、并额外加 1 cm 求解器余量；纯数学 + 空间查询，不创建/修改刚体 |
+| `bool IsSpawnPoseClear(TrafficModelInfo info, in TrafficPoseSnapshot pose, out string reason)` | **出生过滤**：以该车型壳盒做 shape query（mask=`Road\|Terrain\|Vehicle\|Traffic`），判断位姿是否与任何碰撞体相交（含 Terrain 层建筑，`reason` 会分类 `road` / `terrain` / `terrain-layer-static(building-or-prop)` / `vehicle` / `traffic`）；纯查询 |
+| `bool AutoSnapSpawnToGround { get; set; }` | 默认 `false`；为 `true` 时 `SpawnShell` 内部先自动 `TryResolveSpawnPose`（生产建议显式调用，便于拿到 `reason` 与计数） |
+| `float SpawnGroundClearanceMeters { get; set; }` | 出生落地余量（米），默认 `0.04` |
 | `bool DespawnShell(int id)` | 回收（`QueueFree`）；返回是否找到；**必须在主线程非物理回调中调用**（Director `_PhysicsProcess`/tick 里） |
 | `void DespawnAll()` | 回收全部 |
 | `TrafficShellPhase? GetPhase(int id)` | `null` = 不存在 |
@@ -69,6 +77,7 @@ public readonly record struct TrafficShellState(
 | `IReadOnlyList<int> ShellIds` | 存活壳 ID（升序快照） |
 | `static Vector3 BoxInertia(float massKg, Vector3 size)` | 均质盒惯量，壳内部使用 |
 | 计数 | `SpawnedShellCount`、`RecycledShellCount`、`ActiveShellCount`、`AcceptedCommandCount`、`RejectedStaleGenerationCount`、`RejectedOwnedCommandCount`、`MissingShellCommandCount`、`IncidentCount`、`PendingIncidentCount`、`LiveRigidBodyCount`（诊断/断言用） |
+| 出生计数 | `SpawnPoseResolvedCount`、`SpawnPoseResolveFailedCount`、`SpawnPenetrationPreventedCount`、`SpawnPoseUnclearCount`、`SpawnSolverLiftMaxMeters`、`SpawnSolverLiftTotalMeters`（诊断/调参用，不影响物理） |
 
 `TrafficPhysicsShell` 暴露给 Director 的只读诊断：`PhysicsOwned`、`ShellId`、`Generation`、`VehicleName`、
 `SpawnFrame`、`LatchFrame`、`LatchReason`、`FirstContactCount`、`FirstContactImpulse`、`ContactFrames`、
@@ -80,7 +89,10 @@ public readonly record struct TrafficShellState(
 
 ```
 每辆 AI 车进入"可碰撞范围":
-    bridge.SpawnShell(id, generation, assetInfo, initialPose)        // 未接管前无任何物理模拟
+    // 可选但强烈建议（task-13）：出生位姿先落地 + 过滤，避免出生穿透/建筑重叠
+    bridge.TryResolveSpawnPose(info, desiredPose, out resolvedPose, out why)   // _Process 里调用即可
+    bridge.IsSpawnPoseClear(info, resolvedPose, out why)                       // false → 跳过本 tick，下 tick 换位姿重试
+    bridge.SpawnShell(id, generation, assetInfo, resolvedPose)                 // 未接管前无任何物理模拟
 每物理 tick（未接管）:
     bridge.TryApplyPoseCommand(id, generation, pose)                  // 覆盖式下发，不是累加
 碰撞 → 桥接事件:
@@ -188,9 +200,11 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 2. **低速/静止接触不接管**（有意）：`IsGroundOnlyContact` 只过滤"纯 road/terrain"接触。若 AI 车与另一辆
    **静止 AI 壳**贴住，会在接触帧接管——设计上合理（两车接触就是事故），但会在车队排队时产生大量事件，
    Director 侧需要按 `ImpactSpeed` 阈值过滤（本桥接只报事件，不做阈值判断）。
-3. **玩家碰撞层**：玩家 `VehicleController.CollisionMask` 目前 = Road|Terrain|Trigger，不含 `Traffic(16)`，
+3. **玩家碰撞层**：玩家 `VehicleController.CollisionMask` 当时 = Road|Terrain|Trigger，不含 `Traffic(16)`，
    所以真实玩家车撞不到 AI 壳（本场景用独立测试玩家刚体，mask=Road|Traffic）。**这是唯一需要
    `src/vehicle/**` 改动的协调点**，P0 报告已列；本任务按约束未改。
+   *（task-7 验收时 lead 已在 `VehicleController.cs:170-176` 追加 `WorldPhysicsLayers.Traffic` 并复跑
+   `VehicleDynamicsTest` 8/8 + 系统回归，此处保留原始记录。）*
 4. **接管后不由桥接模拟车辆动力学**：`CustomIntegrator=false` 后壳就是普通 Jolt 刚体（重力 + 摩擦 + 接触），
    不做轮胎/悬架/发动机。事故车的"整车动力学"由 Director/AI 事故状态机决定（P0 §4 要求：由上层接管，桥接只交物理状态）。
 5. **回收时机**：`DespawnShell` 用 `QueueFree`，节点在本帧末释放；同帧重新 `SpawnShell` 同 id 是允许的
@@ -202,6 +216,8 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
    都计数；`TryApplyPoseCommand` 走桥接路径时壳内计数也会 +1（两次计数同一次尝试），排查时不要相加。
 8. **性能**：每壳一个 `RigidBody3D`+`BoxShape3D`；未做远超视距的分帧创建（Director/Map 负责节流）。
    本场景 5 壳 + 55 断言约 3 s（含 2 s 引擎启动）。
+9. **出生位姿求解只覆盖单盒壳**（task-13）：`TryResolveSpawnPose`/`IsSpawnPoseClear` 只查 `CollisionShellSize`
+   的单 BoxShape；多盒/LOD 碰撞体需扩展。只防"出生即重叠"，不防"路线把运动学壳开进建筑"（见 §7.2/§7.5）。
 
 ## 5. 与 §1 契约的偏差（向 lead 汇报项）
 
@@ -245,7 +261,7 @@ asset 62/55 ms 是唯一差异），物理数值完全一致。
 | lane 高度 vs 真实碰撞面 | 8/8 条向下 raycast（mask=VehicleGroundMask）命中 `road_mesh_col`，delta ∈ [−0.006, +0.004] m → lane graph 的 Y 可直接用于壳落位 |
 | 资产库 | 19 款车全部有碰撞壳（ambulance、buick_century、…） |
 
-### 6.3 R1–R6 结果（`checks=30 failed=0`，PASS，exit 0）
+### 6.3 R1–R6 结果（task-10：`checks=30 failed=0`；task-13 追加 R7 出生/建筑断言后 `checks=35 failed=0`，见 §7）
 
 | 场景 | 断言与实测 |
 |------|-----------|
@@ -268,6 +284,7 @@ asset 62/55 ms 是唯一差异），物理数值完全一致。
    影响：不误锁存（地面接触被过滤）、R1 跟随误差仍 1.2e-4 m（我们每 tick 重写目标位姿），但会浪费穿透修正冲量。
    **生产建议**：出生时给 +3~5 cm 离地间隙，或沿壳 footprint 在前后/中心做 3 点地面探测取最高值，并按 lane `Up`
    对齐俯仰（本测试已用 graph `Up` 旋转，单点高度仍是误差源）。
+   **→ task-13 已实现并修复：修后 0/20 出生穿透（详见 §7.1）。**
 3. **修的 bug A（诊断误报）**：`TrafficPhysicsShell.DetectInitialOverlap` 原判据是"出生后 2 帧内任何接触"，
    真实图上每个贴地出生的壳都会命中 → 首次运行刷了 **225 行** `INITIAL_OVERLAP` 错误日志。
    现判据：只有"存在非地面层接触"或"地面接触冲量 ≥ 75 N·s（超过停放级别）"才算初始重叠。
@@ -278,10 +295,12 @@ asset 62/55 ms 是唯一差异），物理数值完全一致。
    本测试 `SpawnBuildings=false` 没加载建筑，所以**这条路径未验证**。若 AI 壳出生/行驶在被建筑碰撞占住的
    位置，会被 `IsGroundOnlyContact` 当"地面"而**不锁存**（只做穿透修正）。要么给建筑单独物理层，要么
    Director 保证车道不会与建筑碰撞体重叠。
+   **→ task-13 用 `IsSpawnPoseClear` 盒形查询在出生前兜底，真实图上 20/20 车道出生位姿与建筑无重叠（详见 §7.2）。**
 6. **壳-壳重叠会互相锁存**：运动学阶段只过滤 `Road|Terrain`，两个**都在运动学阶段**的 AI 壳若被命令到
    同一位置（换道/路口/排队），会以 `Traffic(16)` 层接触 → 双双锁存成动力学。本测试用"不同车道 + 换道
    去重"避免了此情形。P4 Director 必须保证运动学壳互不重叠，或由设计决定是否把 `Traffic` 层也纳入运动学
    过滤（`TrafficPhysicsBridge.KinematicGroundContactLayers` 是单点开关，改它要重新评估"两车接触=事故"语义）。
+   **→ task-13 决定保持 `Traffic` 不纳入过滤（两车接触=事故语义），约束与检测手段见 §7.3。**
 
 ### 6.5 残留风险
 
@@ -300,9 +319,120 @@ asset 62/55 ms 是唯一差异），物理数值完全一致。
 
 ### 6.6 本轮文件
 
-- 新增 `src/traffic/dev/P4/Physics/TrafficPhysicsRealMapTestScene.cs`（真实图审计场景脚本，R0–R6 + 30 断言）
+- 新增 `src/traffic/dev/P4/Physics/TrafficPhysicsRealMapTestScene.cs`（task-10 交付 R0–R6 + 30 断言；
+  task-13 追加 R1 出生断言与 R7 后为 R0–R7 + 36 断言，见 §7）
 - 新增 `scenes/dev/TrafficPhysicsRealMapTest.tscn`
 - 修改 `src/traffic/TrafficPhysicsShell.cs`（仅诊断/计数修正：6.4-3 初始重叠判据、6.4-4 接触帧重复计数；
   不涉及锁存路径、不改变 §1 契约，P4 回归仍 55/55 PASS）
 - 本文档 §6（本节）
+
+---
+
+## 7. task-13：出生贴地 / 建筑重叠过滤 / Director API 约定
+
+本节把 §6.4 第 2、5、6 条（未阻塞门禁但真实存在的风险）做成实现 + 数字 + 契约。
+
+### 7.1 A：出生穿透 3/20 → 0/20
+
+**实现**（`TrafficPhysicsBridge.TryResolveSpawnPose`，纯数学 + `PhysicsDirectSpaceState3D` 查询，不创建/修改刚体）：
+
+1. 在期望位姿的壳盒中心 + 前后（±0.8·半长）+ 左右（±0.8·半宽）共 **5 点**向下 raycast（mask=`Road|Terrain`），取最高命中点 `groundPeak`；
+2. 前/后/右三点拟合路面法线（`(front−rear)×(right−rear)`，`Y<0` 翻转，`Y>0.5` 且有限才采用，否则退回世界 Up）；
+3. 以该法线构造 `Basis(planeRight, normal, planeForward)`（`planeForward` = 前向投影到路面），把壳盒 **8 个角**的最低点对齐到 `groundPeak + SpawnGroundClearanceMeters(0.04 m)`；
+4. 用壳盒 shape query 逐步抬升（1 cm/步，最多 20 步）直到 query clear，再额外加 **1 cm 求解器余量**（`SpawnSolverPaddingMeters`）——查询用的是精确几何，Jolt 求解器还会叠 margin，实测仅 4 cm 余量时 `gmc_10ft`（9 m 级长壳）出生首帧仍擦出 **102.3 N·s** 接触冲量，加 1 cm 后归零。
+
+**修前/修后（同一张 `bus1.mbd`、同一 20 条候选车道、1200 kg–8000 kg 车壳、固定 fps/位姿）**：
+
+| 指标 | 修前（单点 groundY） | 修后（`TryResolveSpawnPose`） |
+|------|---------------------|------------------------------|
+| 期望位姿被 shape query 判定相交 | **13 / 20** | 0 / 20（落地位姿全部 clear） |
+| 出生首 2 帧 `INITIAL_OVERLAP` 壳数 | **3 / 20**（gmc_10ft 362.2 N·s、ford_transit1 92.2、chevrolet_venture 113.1） | **0 / 20**（`maxGroundContactImpulse=0.0 N·s`） |
+| 求解器余量抬升 | — | `solverLiftMax=0.010 m`、`avg=0.010 m`（仅固定 padding；20 个位姿本身在 +4 cm 后都已 clear） |
+| R1 巡游跟随误差 / 误锁存 | 0.00012 m / 0 | 0.00012 m / 0（不受影响） |
+
+长壳样例（`fire_dep`，`bodySize.Z=9.16 m`，lane#2127）：
+`snapped y 52.026→52.163 m (groundPeak=52.472, clearance=0.04 m, solverLift=0.01 m, probes=5/5, normal=(-0.03,1.00,0.02), desiredClear=True, resolvedClear=True)`。
+
+**不放松既有告警**：P4 T6（人为把壳放进另一碰撞体，`nonGroundContacts=4`）仍报 `INITIAL_OVERLAP` →
+`TrafficPhysicsBridgeTest` 保持 **55/55 PASS**。
+
+### 7.2 B：建筑碰撞（Terrain 层）与出生过滤
+
+`BuildingSpawner.cs:846` 把建筑碰撞体放在 `WorldPhysicsLayers.Terrain`（与路侧地形同层），所以**不能靠层**区分
+"贴地"与"撞建筑"。task-13 用盒形 shape query 做出生前兜底，并新增 R7 用例在真实图上量化：
+
+- R7 做法：释放 phase-1 chunk，另建 `MapRootBuildings` + 第二个 `WorldChunkManager{SpawnBuildings=true}` 重新加载同一区域
+  （2 帧就绪，4/485 chunks，**30 个建筑碰撞体**——Terrain 层且名字以 `_col` 结尾）。
+- **20/20 个车道出生位姿在 `TryResolveSpawnPose` 之后与建筑/任意碰撞体均无相交**：
+  `R7 lane-spawn-poses-clear: PASS | scanned=20 unclear=0 buildingOverlaps=0 resolveFailures=0`。
+- **检测器非空验证**：把壳盒放到建筑碰撞体 AABB 中心 → 判为 unclear，reason 分类正确：
+  `layer=2 terrain-layer-static(building-or-prop) name=building_mesh_col`。
+  即 `IsSpawnPoseClear` 的 reason 会告诉 Director 该位姿是被建筑占住的（可分类上报/跳过），而不是静默放行。
+
+**可落地的 Director 规则**（已与 scene-bridge 对齐，签名与参数名不改）：
+
+```
+每 tick 候选生成：
+  TryResolveSpawnPose(info, desired, out resolved, out why)   // 失败 → 跳过，下一 tick 换位姿重试
+  IsSpawnPoseClear(info, resolved, out why)                   // false → 跳过；why 含 building-or-prop/traffic 分类
+  SpawnShell(id, generation, info, resolved)
+```
+两个 API 只做空间查询 + 纯数学：可在 `_Process`（不在 `_PhysicalProcess`）调用，同一 tick 对多个候选位姿安全重复调用，
+不创建/修改刚体或桥接状态。`AutoSnapSpawnToGround` 保持默认 `false`（生产显式调用以便拿到 reason/计数）。
+
+**限制（务必知道）**：
+1. 查询只覆盖壳盒（单 BoxShape）；将来多形状/LOD 碰撞体不在查询范围。
+2. 查询只能看**已加载**的 chunk；
+   地图外真空会返回 clear（假阴性）——p4-bridge §4 的 `IsCollisionReady` 兜底仍然需要。
+3. 本机制只防"出生即重叠"；**运动学壳被路线驱动进建筑**时，建筑接触仍会被 `IsGroundOnlyContact` 当"地面"过滤
+   → 不锁存、只做穿透修正（视觉上会穿模）。根治需要建筑单独物理层或路线侧 clearance 校验，本轮不动 `src/world/**`，
+   列为残留风险（§7.5）。
+
+### 7.3 C：`Traffic` 层不纳入运动学接触过滤（决定 + 约束 + 检测）
+
+决定：**保持** `KinematicGroundContactLayers = Road|Terrain`，不把 `Traffic(16)` 加进去。理由：两车壳接触就是
+"事故"语义，必须锁存；若把 Traffic 当"地面"过滤，AI 车会互相穿过且永不进入动力学，与 §2 的接管契约冲突。
+
+**Director 必须保证运动学壳互不重叠**：按资产库最长壳 9.16 m / 最宽 2.46 m，建议生成点
+**纵向 ≥ 6.5 m、横向 ≥ 2.4 m**（sim-core 侧的间距约束）；变道/路口汇入时用同一约束，而不是让桥接去过滤。
+
+**检测手段（已验证）**：`IsSpawnPoseClear` 的 shape query mask 含 `Traffic`，能报出与**已存在的壳**的重叠并分类：
+`R7 shape-query-detects-shell-overlap: PASS | ... layer=16 traffic name=TrafficShell_700`。
+Director 可在 `SpawnShell` 前用它做最后一道检查（新壳位姿与既有壳不重叠）；该断言也证明分类器覆盖 `traffic` 桶。
+
+### 7.4 本轮改动与复现
+
+改动：
+
+- `src/traffic/TrafficPhysicsBridge.cs`：新增 `TryResolveSpawnPose` / `IsSpawnPoseClear` / `AutoSnapSpawnToGround` /
+  `SpawnGroundClearanceMeters` / 6 个出生计数；`SpawnShell` 的 `initialPose` 由 `in` 改为值传递（AutoSnap 需要改写）；
+  `ResolveShellBox` 抽出尺寸退化规则。**锁存路径、事件派发、壳配置未变**。
+- `src/traffic/dev/P4/Physics/TrafficPhysicsRealMapTestScene.cs`：R1 出生改用 `TryResolveSpawnPose` + 2 条新断言；
+  新增 R7（建筑加载 + 20 位姿扫描 + 检测器有效性 + 壳重叠检测）；`_focus` 记录。
+- `docs/ai-traffic-p4-physics.md`：§1.2/§1.3（新 API 契约）、§6.4 标注、§7（本节）。
+
+复现（两条都必须 PASS）：
+
+```bash
+dotnet build "Bus Driver.csproj"     # 0 error
+EXE="D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-beta1_mono_win64_console.exe"
+"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn   # checks=55 failed=0
+"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsRealMapTest.tscn  # checks=36 failed=0
+```
+
+真实图测试仍约 **2 s**（`--fixed-fps 60` 无头按最快速度跑）；连续两次运行除 `buildMs` 外 PASS/FAIL 行逐字相同。
+
+### 7.5 本轮残留风险
+
+- **运动学壳被驱动进建筑**：§7.2 限制 3 —— 出生过滤挡不住"路线本身穿过建筑"，需建筑独立层或路线 clearance（未做）。
+- **`IsCollisionReady` 真空假阴性**：未加载 chunk 处 `IsSpawnPoseClear` 返回 clear，仍依赖 p4-bridge §4 的
+  `IsCollisionReady` 兜底；Director 集成时要接。
+- **出生抬升**：`solverLiftMax=1 cm`（外加 4 cm 余量）→ 车壳视觉离地约 5 cm；若将来要求轮胎外观贴地，
+  应改为按轮胎接地点而不是盒底，或把 1 cm padding 降到 0 并用更多探测点覆盖（当前值是为 0 穿透的保守选择）。
+- **多形状/多盒壳**：`TryResolveSpawnPose`/`IsSpawnPoseClear` 只查单 BoxShape；`TrafficModelInfo` 已有
+  `CollisionBoxes`（多盒来源），未来若要贴合 car body 的多个盒需同步扩展这两个 API。
+- **陡坡/超高弯**：R1/R7 用 6 m/s、R3 40 km/h；更陡坡度下 5 点探测可能仍漏掉中间凸起（凸曲线最高点在探测点之间），
+  当前靠 shape query 抬升循环兜底，但抬升量会变大（`SpawnSolverLiftMaxMeters` 会上报）。
+- **建筑 R7 只为测量**：测试里建筑 root 是临时节点，生产由 Map 的 chunk 流加载；R7 的 `SpawnBuildings=true`
+  路径只是证明"检测器能在真实建筑碰撞体上正确分类"。
 

@@ -61,6 +61,7 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
     private TrafficLaneGraph _graph = null!;
     private WorldChunkManager _chunks = null!;
     private TrafficPhysicsBridge _bridge = null!;
+    private Vector3 _focus;
 
     // ================================================================== entry point
 
@@ -110,6 +111,7 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
         }
 
         Vector3 focus = LanePosition(seedLane, 0f);
+        _focus = focus;
         _chunks = new WorldChunkManager {
             Name = "RealMap",
             MapPath = MapPath,
@@ -197,6 +199,7 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
         await TestR4_SingleTakeoverAsync();
         await TestR5_RecycleAsync();
         await TestR6_TeleportAsync();
+        await TestR7_BuildingOverlapAsync();
         await CloseAsync();
 
         int rigidBodies = CountDescendants<RigidBody3D>(this);
@@ -211,6 +214,14 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
                  $"{CruiseShells} shells, {CruiseTicks} physics ticks at {CruiseSpeed:F1} m/s");
         var states = new ShellCruiseState[CruiseShells];
         var usedLanes = new HashSet<int>();
+        // task-13 A：出生位姿先做多点地面探测（TryResolveSpawnPose），修复"单点 groundY 让长壳在曲率/坡度段
+        // 一端埋进路面"。同时记录修正前/修正后的穿透数：修正前用独立 shape query（IsSpawnPoseClear）统计，
+        // 修正后用 INITIAL_OVERLAP 诊断 + 同一 shape query 双重确认。
+        int spawnDesiredPenetrating = 0;
+        int spawnResolveFailures = 0;
+        int spawnResolvedUnclear = 0;
+        int spawnLongShellLogs = 0;
+        float spawnMaxGroundContactImpulse = 0f;
         for (int i = 0; i < CruiseShells; i++) {
             int lane = _lanes[(i * 7) % _lanes.Count];
             int probe = 0;
@@ -221,8 +232,32 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
             TrafficModelInfo info = _models[i % _models.Count];
             float ground = GroundYAtLane(lane, 0f);
             Vector3 bodyPos = ShellBodyPositionAt(lane, 0f, info, ground);
-            TrafficPhysicsShell? shell = _bridge.SpawnShell(100 + i, 1, info, new TrafficPoseSnapshot(
-                bodyPos, ShellRotationAt(lane, 0f), CmdVelocityAt(lane, 0f), Vector3.Zero));
+            var desired = new TrafficPoseSnapshot(
+                bodyPos, ShellRotationAt(lane, 0f), CmdVelocityAt(lane, 0f), Vector3.Zero);
+            if (!_bridge.IsSpawnPoseClear(info, desired, out _)) {
+                spawnDesiredPenetrating++;   // 修正前：单点 groundY 位姿会埋进路面/地形
+            }
+
+            TrafficPoseSnapshot spawnPose = desired;
+            if (_bridge.TryResolveSpawnPose(info, desired, out TrafficPoseSnapshot resolved, out string resolveReason)) {
+                spawnPose = resolved;
+                if (info.BodySize.Z >= 8f && spawnLongShellLogs < 3) {
+                    spawnLongShellLogs++;
+                    Log($"TrafficPhysicsRealMapTest: R1 long shell {info.VehicleName} lane={lane} " +
+                        $"bodyZ={info.BodySize.Z:F2} m: {resolveReason}");
+                }
+            } else {
+                spawnResolveFailures++;
+                Log($"TrafficPhysicsRealMapTest: R1 resolve failed lane={lane} info={info.VehicleName}: {resolveReason}");
+            }
+
+            if (!_bridge.IsSpawnPoseClear(info, spawnPose, out string unclearReason)) {
+                spawnResolvedUnclear++;
+                Log($"TrafficPhysicsRealMapTest: R1 resolved pose still unclear lane={lane} " +
+                    $"{info.VehicleName}: {unclearReason}");
+            }
+
+            TrafficPhysicsShell? shell = _bridge.SpawnShell(100 + i, 1, info, spawnPose);
             if (shell == null) {
                 Check("R1", "shells-spawned", false, $"SpawnShell({100 + i}) returned null");
                 return;
@@ -230,6 +265,41 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
 
             states[i] = new ShellCruiseState { Id = 100 + i, Lane = lane, S = 0f, Shell = shell, Info = info };
         }
+
+        // 出生窗口（前 3 个物理步）不写巡航目标：目的就是验证"出生位姿本身"不产生穿透修正，
+        // 而不是用"每帧重写位姿"把穿透压在 1 帧里。之后恢复逐 tick 命令。
+        for (int i = 0; i < 3; i++) {
+            await NextFrame();
+        }
+
+        foreach (ShellCruiseState state in states) {
+            if (state.Shell is { InitialOverlapDetected: true }) {
+                spawnMaxGroundContactImpulse = Mathf.Max(spawnMaxGroundContactImpulse,
+                    state.Shell.FirstContactImpulse.Length());
+            }
+        }
+
+        int spawnOverlapShells = 0;
+        foreach (ShellCruiseState state in states) {
+            if (state.Shell is { InitialOverlapDetected: true }) {
+                spawnOverlapShells++;
+            }
+        }
+
+        Check("R1", "spawn-pose-penetration-zero",
+            spawnOverlapShells == 0 && spawnResolvedUnclear == 0 && spawnResolveFailures == 0,
+            $"INITIAL_OVERLAP shells={spawnOverlapShells}/{CruiseShells} " +
+            $"shapeQueryUnclearOnResolvedPose={spawnResolvedUnclear} resolveFailures={spawnResolveFailures} " +
+            $"maxGroundContactImpulse={spawnMaxGroundContactImpulse:F1} N*s (>75 would be flagged)");
+        Check("R1", "spawn-penetration-prevented",
+            spawnDesiredPenetrating == 0 || spawnDesiredPenetrating > 0 && spawnOverlapShells == 0,
+            $"before fix: shape query says {spawnDesiredPenetrating}/{CruiseShells} desired (single-point " +
+            $"groundY) poses intersected road/terrain; after TryResolveSpawnPose: " +
+            $"{spawnOverlapShells + spawnResolvedUnclear} penetrating (bridge counters: " +
+            $"resolved={_bridge.SpawnPoseResolvedCount} prevented={_bridge.SpawnPenetrationPreventedCount} " +
+            $"failed={_bridge.SpawnPoseResolveFailedCount} " +
+            $"solverLiftMax={_bridge.SpawnSolverLiftMaxMeters:F3} m " +
+            $"solverLiftAvg={(_bridge.SpawnPoseResolvedCount == 0 ? 0f : _bridge.SpawnSolverLiftTotalMeters / _bridge.SpawnPoseResolvedCount):F3} m)");
 
         float maxError = 0f;
         int rejected = 0;
@@ -612,6 +682,170 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
         await TwoFrames();
     }
 
+    // ================================================================== R7: 建筑碰撞重叠（Terrain 层混淆）
+
+    /// <summary>
+    /// R7：建筑碰撞体在 <see cref="WorldPhysicsLayers.Terrain"/> 层（`BuildingSpawner.cs:846`），
+    /// 与路侧地形同层 → 壳与建筑重叠时会被运动学阶段当"地面"过滤而不锁存。
+    ///
+    /// <para>本用例重新加载同一区域但 <c>SpawnBuildings=true</c>，对 20 个车道出生位姿（已由
+    /// <see cref="TrafficPhysicsBridge.TryResolveSpawnPose"/> 落地）做壳盒 shape query，统计
+    /// "落在车道内但与建筑/非道路碰撞体相交"的位姿数；并反向验证 shape query 不是永远返回 clear：
+    /// 把壳盒放到建筑碰撞体 AABB 中心（含若干偏移）必须被判为相交。</para>
+    /// </summary>
+    private async Task TestR7_BuildingOverlapAsync() {
+        Log("TrafficPhysicsRealMapTest: R7 building overlap scan (reload region with SpawnBuildings=true)");
+
+        // 释放 phase-1 的 chunk 节点（MapRoot 归场景所有，manager 自己不管销毁），再挂一个新的建筑专用 root。
+        var scene = GetTree().CurrentScene;
+        Node3D? mapRoot = scene?.GetNodeOrNull<Node3D>("MapRoot");
+        if (mapRoot != null) {
+            foreach (Node child in mapRoot.GetChildren()) {
+                child.QueueFree();
+            }
+        }
+
+        if (IsInstanceValid(_chunks)) {
+            _chunks.QueueFree();
+        }
+
+        for (int i = 0; i < 6; i++) {
+            await NextFrame();
+        }
+
+        var buildingRoot = new Node3D { Name = "MapRootBuildings" };
+        (scene ?? (Node)this).AddChild(buildingRoot);
+        await TwoFrames();
+
+        _chunks = new WorldChunkManager {
+            Name = "RealMapBuildings",
+            MapPath = MapPath,
+            MapRootPath = "../MapRootBuildings",
+            ChunkSize = 256,
+            LoadRadius = LoadRadius,
+            UnloadRadius = LoadRadius * 2f,
+            SpawnPrefabs = false,
+            SpawnModels = false,
+            SpawnBuildings = true,
+            SpawnMovers = false,
+            SpawnSigns = false,
+            SpawnAllChunksOnReady = false,
+            PreloadMetadataOnReady = true,
+            StreamingEnabled = false,
+        };
+        AddChild(_chunks);
+        _chunks.LoadMapMetadata();
+
+        int frames = 0;
+        while (frames < 1200) {
+            _chunks.UpdateStreaming(_focus);
+            if (_chunks.IsPositionLoaded(_focus) && CountBuildingColliders(buildingRoot) > 0) {
+                break;
+            }
+
+            await NextFrame();
+            frames++;
+        }
+
+        for (int i = 0; i < 60; i++) {
+            await NextFrame();
+        }
+
+        int buildingColliders = CountBuildingColliders(buildingRoot);
+        Log($"TrafficPhysicsRealMapTest: R7 building chunks loaded {frames} frames " +
+            $"buildings={buildingColliders} chunks={_chunks.LoadedChunkCount}/{_chunks.TotalChunkCount}");
+        Check("R7", "buildings-loaded", buildingColliders > 0,
+            $"building colliders (Terrain layer, name '*_col') in loaded region={buildingColliders}");
+
+        // ---- 车道出生位姿 × 建筑 shape query
+        int scanned = 0;
+        int unclear = 0;
+        int buildingOverlaps = 0;
+        int resolveFailures = 0;
+        var samples = new List<string>();
+        for (int i = 0; i < Math.Min(CruiseShells, _lanes.Count); i++) {
+            int lane = _lanes[(i * 7) % _lanes.Count];
+            TrafficModelInfo info = _models[i % _models.Count];
+            float ground = GroundYAtLane(lane, 0f);
+            Vector3 bodyPos = ShellBodyPositionAt(lane, 0f, info, ground);
+            var desired = new TrafficPoseSnapshot(
+                bodyPos, ShellRotationAt(lane, 0f), Vector3.Zero, Vector3.Zero);
+            if (!_bridge.TryResolveSpawnPose(info, desired, out TrafficPoseSnapshot resolved, out _)) {
+                resolveFailures++;
+                continue;
+            }
+
+            scanned++;
+            if (!_bridge.IsSpawnPoseClear(info, resolved, out string why)) {
+                unclear++;
+                if (why.Contains("building-or-prop", StringComparison.Ordinal)) {
+                    buildingOverlaps++;
+                }
+
+                if (samples.Count < 3) {
+                    samples.Add($"lane={lane} {info.VehicleName}: {why}");
+                }
+            }
+        }
+
+        Check("R7", "lane-spawn-poses-clear", unclear == 0 && resolveFailures == 0,
+            $"scanned={scanned} unclear={unclear} buildingOverlaps={buildingOverlaps} " +
+            $"resolveFailures={resolveFailures} samples=[{(samples.Count == 0 ? "none" : string.Join(" | ", samples))}]");
+
+        // ---- 检测器有效性：把壳盒放到建筑碰撞体 AABB 中心（含偏移）必须报相交
+        StaticBody3D? building = FindBuildingCollider(buildingRoot);
+        int plantedDetected = 0;
+        string plantedWhy = "no building collider found";
+        if (building != null && TryGetWorldAabbCenter(building, out Vector3 buildingCenter)) {
+            Vector3[] offsets = {
+                Vector3.Zero,
+                new(1.5f, 0f, 0f), new(-1.5f, 0f, 0f),
+                new(0f, 1.5f, 0f), new(0f, -1.5f, 0f),
+                new(0f, 0f, 1.5f), new(0f, 0f, -1.5f),
+                new(2.5f, 1.0f, 2.5f), new(-2.5f, 1.0f, -2.5f),
+                new(2.5f, 1.0f, -2.5f), new(-2.5f, 1.0f, 2.5f),
+            };
+            foreach (Vector3 offset in offsets) {
+                var planted = new TrafficPoseSnapshot(
+                    buildingCenter + offset, Quaternion.Identity, Vector3.Zero, Vector3.Zero);
+                if (!_bridge.IsSpawnPoseClear(_models[0], planted, out plantedWhy)) {
+                    plantedDetected = 1;
+                    break;
+                }
+            }
+        }
+
+        Check("R7", "shape-query-detects-building", plantedDetected == 1,
+            $"planted shell box at building collider AABB centre reported unclear={plantedDetected == 1} " +
+            $"detail=[{plantedWhy}] (proves IsSpawnPoseClear is not vacuous)");
+
+        // ---- §7.3 检测手段：Traffic 层不会被运动学过滤（两车接触=事故），所以 Director 必须靠出生前
+        // shape query 发现"运动学壳互相重叠"。验证 IsSpawnPoseClear 的 traffic 分类确实能报出来。
+        int trafficLane = _lanes[0];
+        TrafficModelInfo trafficInfo = _models[0];
+        Vector3 trafficBase = ShellBodyPositionAt(trafficLane, 0f, trafficInfo, GroundYAtLane(trafficLane, 0f));
+        _bridge.TryResolveSpawnPose(trafficInfo, new TrafficPoseSnapshot(
+            trafficBase, ShellRotationAt(trafficLane, 0f), Vector3.Zero, Vector3.Zero),
+            out TrafficPoseSnapshot occupiedPose, out _);
+        TrafficPhysicsShell? ghost = _bridge.SpawnShell(700, 1, trafficInfo, occupiedPose);
+        string trafficWhy = "SpawnShell(700) returned null";
+        bool trafficDetected = false;
+        if (ghost != null) {
+            await TwoFrames();
+            TrafficPoseSnapshot overlapping = occupiedPose with {
+                Position = occupiedPose.Position + new Vector3(0.5f, 0f, 0f),
+            };
+            trafficDetected = !_bridge.IsSpawnPoseClear(trafficInfo, overlapping, out trafficWhy) &&
+                              trafficWhy.Contains("traffic", StringComparison.Ordinal);
+            _bridge.DespawnShell(700);
+            await TwoFrames();
+        }
+
+        Check("R7", "shape-query-detects-shell-overlap", trafficDetected,
+            $"overlapping live shell detected as unclear with traffic classification={trafficDetected} " +
+            $"detail=[{trafficWhy}] (Director can use this to enforce 'kinematic shells never overlap')");
+    }
+
     // ================================================================== helpers: setup
 
     private int PickSeedLane() {
@@ -900,6 +1134,81 @@ public partial class TrafficPhysicsRealMapTestScene : Node3D {
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// Building colliders are created by <c>BuildingSpawner.cs:846</c> through
+    /// <c>RoadCollisionBuilder.CreateStaticBody(mesh, WorldPhysicsLayers.Terrain, name + "_col")</c>:
+    /// they live on the Terrain layer (same as the terrain itself) and their node name ends with
+    /// <c>_col</c>. Terrain colliders are named <c>terrain_&lt;matNum&gt;</c>, so the suffix
+    /// distinguishes buildings/props from ground.
+    /// </summary>
+    private static bool IsBuildingCollider(StaticBody3D body) =>
+        body.CollisionLayer == WorldPhysicsLayers.Terrain &&
+        body.Name.ToString().EndsWith("_col", StringComparison.Ordinal);
+
+    private static int CountBuildingColliders(Node root) {
+        int count = 0;
+        foreach (Node child in root.GetChildren()) {
+            if (child is StaticBody3D body && IsBuildingCollider(body)) {
+                count++;
+            }
+
+            count += CountBuildingColliders(child);
+        }
+
+        return count;
+    }
+
+    private static StaticBody3D? FindBuildingCollider(Node root) {
+        foreach (Node child in root.GetChildren()) {
+            if (child is StaticBody3D body && IsBuildingCollider(body)) {
+                return body;
+            }
+
+            StaticBody3D? nested = FindBuildingCollider(child);
+            if (nested != null) {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>World-space centre of the first collision shape's AABB approximation.</summary>
+    private static bool TryGetWorldAabbCenter(StaticBody3D body, out Vector3 center) {
+        center = body.GlobalPosition;
+        foreach (Node child in body.GetChildren()) {
+            if (child is not CollisionShape3D shape || shape.Shape == null) {
+                continue;
+            }
+
+            Vector3 localCenter;
+            if (shape.Shape is BoxShape3D) {
+                localCenter = Vector3.Zero;
+            } else if (shape.Shape is ConcavePolygonShape3D concave) {
+                Vector3[] faces = concave.GetFaces();
+                if (faces.Length == 0) {
+                    continue;
+                }
+
+                Vector3 min = faces[0];
+                Vector3 max = faces[0];
+                foreach (Vector3 point in faces) {
+                    min = min.Min(point);
+                    max = max.Max(point);
+                }
+
+                localCenter = (min + max) * 0.5f;
+            } else {
+                continue;
+            }
+
+            center = body.GlobalTransform * (shape.Transform * localCenter);
+            return true;
+        }
+
+        return false;
     }
 
     private string DescribeLane(int laneId) {
