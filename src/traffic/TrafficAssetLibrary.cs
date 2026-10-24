@@ -1,0 +1,621 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using BusDriver.Core;
+using BusDriver.Core.fs;
+using BusDriver.Core.fs.units;
+using Godot;
+
+namespace BusDriver.Traffic;
+
+/// <summary>
+/// Cross-check: AI traffic car body style. Only used for documentation and conservative physics defaults
+/// (mass / inertia); it is not an SII field — see <see cref="TrafficAssetLibrary"/> for what the original
+/// data actually carries and what is a project default.
+/// </summary>
+public enum TrafficVehicleClass {
+    Sedan,
+    Sports,
+    Suv,
+    Van,
+    LightTruck,
+    HeavyTruck,
+    Emergency,
+}
+
+/// <summary>One model file (.pmd/.pmg pair) measured without building a Godot node.</summary>
+public sealed class TrafficMeshStats {
+    public string Path = "";
+    public bool Exists;
+    /// <summary>Number of PMG meshes that ended up in the model (all meshes of the LOD).</summary>
+    public int MeshCount;
+    public int TriangleCount;
+    public int VertexCount;
+    /// <summary>AABB in <b>vehicle body space</b> (+Z forward / +Y up / -X right), i.e. after the Y-π model
+    /// correction the loader applies. Empty when the model could not be read.</summary>
+    public Aabb VehicleAabb;
+
+    public bool IsValid => Exists && MeshCount > 0 && TriangleCount > 0 && VehicleAabb.Size.LengthSquared() > 0.01f;
+
+    public Vector3 Size => VehicleAabb.Size;
+    public Vector3 Center => VehicleAabb.Position + VehicleAabb.Size * 0.5f;
+}
+
+/// <summary>One dynamic collision box of a vehicle (from its <c>.pmc</c>), already mapped to vehicle space.</summary>
+public sealed class TrafficCollisionBox {
+    public string SourcePath = "";
+    public int Index;
+    /// <summary>Box centre in vehicle body space.</summary>
+    public Vector3 Center;
+    /// <summary>Full box extents in vehicle body space.</summary>
+    public Vector3 Size;
+    /// <summary>Box rotation in radians (Godot Euler XYZ), vehicle space.</summary>
+    public Vector3 RotationRadians;
+
+    public BoxShape3D CreateShape() => new() { Size = Size };
+
+    public override string ToString() =>
+        $"box[{Index}] c=({Center.X:F2},{Center.Y:F2},{Center.Z:F2}) " +
+        $"s=({Size.X:F2},{Size.Y:F2},{Size.Z:F2}) rot=({RotationRadians.X:F2},{RotationRadians.Y:F2},{RotationRadians.Z:F2})";
+}
+
+/// <summary>
+/// One shared wheel model (<c>/vehicle/wheel/&lt;idx&gt;/wheel.pmd</c>) an AI car refers to via
+/// <c>wheel_f</c>/<c>wheel_r</c>. The SII value is an <b>index</b>, so this only tells us which wheel
+/// visual to use — not where the axle sits.
+/// </summary>
+public sealed class TrafficWheelInfo {
+    /// <summary>Raw SII value, e.g. <c>"1"</c>, <c>"8r"</c>.</summary>
+    public string ModelIndex = "";
+    public string ModelPath = "";
+    public bool ModelExists;
+    /// <summary>Wheel AABB in vehicle space as parsed from the shared wheel PMD (diameter along Y).</summary>
+    public Aabb MeshAabb;
+    /// <summary>Radius from the wheel model's Y extent; project default 0.33 m when the model is missing.</summary>
+    public float Radius = TrafficAssetLibrary.DefaultWheelRadius;
+
+    public override string ToString() =>
+        $"idx=\"{ModelIndex}\" path={ModelPath} exists={ModelExists} radius={Radius:F3}";
+}
+
+/// <summary>
+/// Everything the P4 traffic renderer/physics bridge needs to know about one ambient AI car, plus an
+/// explicit record of which fields are authored data and which are project defaults.
+/// </summary>
+public sealed class TrafficModelInfo {
+    /// <summary>Vehicle folder name, e.g. <c>mustang</c>.</summary>
+    public string VehicleName = "";
+    /// <summary>Descriptor path, e.g. <c>/vehicle/ai/mustang/!desc.sii</c>.</summary>
+    public string DescPath = "";
+    /// <summary>SII unit name as authored — always <c>_nameless._</c> for traffic models.</summary>
+    public string UnitName = "";
+
+    /// <summary>High-detail model derived by convention (<c>/vehicle/ai/&lt;dir&gt;/&lt;dir&gt;.pmd</c>).</summary>
+    public string HighModelPath = "";
+    /// <summary>Low-detail model authored in <c>low_model_desc</c> (<c>.../lod.pmd</c>).</summary>
+    public string LowModelPath = "";
+
+    public float Speed;
+    public int SpeedClass;
+    public int AllowedCount;
+    public bool HasAllowedCount;
+
+    public TrafficMeshStats High = new();
+    public TrafficMeshStats Low = new();
+
+    /// <summary>Dynamic collision boxes from the high-detail PMC (falls back to <c>lod.pmc</c>).</summary>
+    public TrafficCollisionBox[] CollisionBoxes = [];
+    public string CollisionSourcePath = "";
+    public bool CollisionSourceExists;
+
+    public TrafficVehicleClass VehicleClass;
+    /// <summary>Mass used by the traffic physics shell. Project default: the base files carry no mass.</summary>
+    public float MassKg;
+    /// <summary>Principal inertia (kg·m²) about X (pitch), Y (yaw), Z (roll), from a uniform box of the
+    /// measured AABB — project default, replaced when a real vehicle tuning source exists.</summary>
+    public Vector3 InertiaKgM2;
+
+    public TrafficWheelInfo FrontWheel = new();
+    public TrafficWheelInfo RearWheel = new();
+
+    /// <summary>Conservative axle/wheel placement defaults in vehicle space (SII has no axle positions).</summary>
+    public Vector3 FrontAxleLeft;
+    public Vector3 FrontAxleRight;
+    public Vector3 RearAxleLeft;
+    public Vector3 RearAxleRight;
+    /// <summary>True for every shipped car: stance is derived from the AABB, not authored.</summary>
+    public bool AxlePositionsAreDefaults = true;
+
+    /// <summary>Index into <see cref="CollisionBoxes"/> of the largest box — the one P4 uses as the AI
+    /// car's physics shell (the remaining boxes are secondary contact volumes), or -1 when no PMC box
+    /// was usable and callers must fall back to <see cref="BoundingBox"/>.</summary>
+    public int PrimaryCollisionBoxIndex = -1;
+
+    /// <summary>Model AABB in vehicle space (high model, low model as fallback). Public entry point for
+    /// the P4 render pool + physics bridge: overall car extents and centre.</summary>
+    public Aabb BoundingBox => High.IsValid ? High.VehicleAabb : Low.VehicleAabb;
+
+    /// <summary>Overall car size (X width / Y height / Z length) in metres, vehicle space.</summary>
+    public Vector3 BodySize => BoundingBox.Size;
+
+    /// <summary>Primary physical shell box, or null when the car has no usable PMC box.</summary>
+    public TrafficCollisionBox? PrimaryCollisionBox =>
+        PrimaryCollisionBoxIndex >= 0 && PrimaryCollisionBoxIndex < CollisionBoxes.Length
+            ? CollisionBoxes[PrimaryCollisionBoxIndex]
+            : null;
+
+    /// <summary>
+    /// True when a usable one-box shell exists (<see cref="PrimaryCollisionBox"/>). All 19 shipped cars have PMC
+    /// boxes; <see cref="CollisionShellAabb"/> additionally falls back to the model AABB when they would not.
+    /// </summary>
+    public bool HasCollisionShell => PrimaryCollisionBox != null;
+
+    /// <summary>
+    /// Axis-aligned shell AABB (vehicle space) covering <b>every</b> PMC box of the car, or the model AABB
+    /// when the car has no usable PMC box. P4 takes one <see cref="BoxShape3D"/> per AI car, so a multi-box
+    /// car (e.g. van body + cab, or a car with a hood box) is covered by this union instead of one segment.
+    /// </summary>
+    public Aabb CollisionShellAabb { get; internal set; }
+
+    /// <summary>P4 physics-shell centre in vehicle space.</summary>
+    public Vector3 CollisionShellCenter => CollisionShellAabb.Position + CollisionShellAabb.Size * 0.5f;
+
+    /// <summary>P4 physics-shell full extents (m).</summary>
+    public Vector3 CollisionShellSize => CollisionShellAabb.Size;
+
+    /// <summary>Half extents of <see cref="CollisionShellSize"/>.</summary>
+    public Vector3 CollisionShellHalfExtents => CollisionShellAabb.Size * 0.5f;
+
+    /// <summary>Shell is axis aligned (the union AABB absorbs per-box rotations) — always zero.</summary>
+    public Vector3 CollisionShellRotationRadians => Vector3.Zero;
+
+    /// <summary>Mass (kg) the P4 physics shell must use (project default, see <see cref="UnknownFields"/>).</summary>
+    public float CollisionShellMassKg => MassKg;
+
+    /// <summary>Convenience BoxShape3D for the P4 shell; null when even the AABB fallback is unusable.</summary>
+    public BoxShape3D? CreateCollisionShellShape() {
+        Vector3 size = CollisionShellSize;
+        if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
+            return null;
+        }
+        return new BoxShape3D { Size = size };
+    }
+
+    /// <summary>Fields the shipped data does not carry, so callers know what is a default.</summary>
+    public readonly List<string> UnknownFields = [];
+    /// <summary>Non-fatal parse problems (missing lod, PMC failure, ...).</summary>
+    public readonly List<string> Warnings = [];
+
+    /// <summary>High model usable for rendering.</summary>
+    public bool HasHighModel => High.IsValid;
+    /// <summary>Low model usable for distance rendering.</summary>
+    public bool HasLowModel => Low.IsValid;
+
+    public override string ToString() =>
+        $"{VehicleName} speed={Speed:F1} class={SpeedClass} mass={MassKg:F0}kg " +
+        $"size=({High.Size.X:F2},{High.Size.Y:F2},{High.Size.Z:F2}) tris={High.TriangleCount} " +
+        $"coll={CollisionBoxes.Length}";
+}
+
+/// <summary>
+/// P4 AI traffic asset library: enumerates <c>/vehicle/ai/*/!desc.sii</c> through the VFS (the only legal
+/// data entry point), parses the <c>traffic_model</c> unit, measures the PMD/PMG geometry without creating
+/// Godot nodes, reads the PMC collision box, and fills the physics fields the original data does not have
+/// with documented conservative defaults.
+///
+/// <para><b>Authored by the game</b> (19 descriptors shipped): low model path, speed, speed class, wheel
+/// model indices, optional spawn cap.</para>
+///
+/// <para><b>Project defaults</b> (recorded in <see cref="TrafficModelInfo.UnknownFields"/>): mass, inertia,
+/// axle positions, wheel radius fallback, and the high model path (derived by convention, since only
+/// <c>lod.pmd</c> is named in SII). Defaults are intentionally conservative: a slightly heavier, wider
+/// car is safer for the interaction domain than a too-light one that gets shoved through terrain.</para>
+/// </summary>
+public static class TrafficAssetLibrary {
+    /// <summary>VFS root of the ambient traffic vehicles.</summary>
+    public const string AiVehicleRoot = "/vehicle/ai";
+    /// <summary>Descriptor file name inside every vehicle folder.</summary>
+    public const string DescriptorName = "!desc.sii";
+    /// <summary>Shared wheel model root; <c>wheel_f</c>/<c>wheel_r</c> index into it.</summary>
+    public const string WheelRoot = "/vehicle/wheel";
+
+    /// <summary>Fallback wheel radius (m) when the shared wheel model cannot be read.</summary>
+    public const float DefaultWheelRadius = 0.33f;
+
+    /// <summary>Front/rear axle offset as a fraction of the body length (symmetric conservative default).</summary>
+    public const float AxleOffsetLengthFraction = 0.29f;
+
+    /// <summary>Track width as a fraction of body width (conservative: leaves a little body overhang).</summary>
+    public const float TrackWidthFraction = 0.82f;
+
+    /// <summary>
+    /// Project-default mass per shipped vehicle, chosen from the real-world class of the car the model
+    /// imitates (sedan/sports/SUV/van/light truck/emergency). The base game data has no mass field, so
+    /// these are tuning values like the design's "1,500 kg traffic shell" baseline, not extracted data.
+    /// </summary>
+    static readonly Dictionary<string, (TrafficVehicleClass Class, float MassKg)> Defaults = new() {
+        ["ambulance"] = (TrafficVehicleClass.Emergency, 3500f),
+        ["fire_dep"] = (TrafficVehicleClass.Emergency, 8000f),
+        ["buick_century"] = (TrafficVehicleClass.Sedan, 1550f),
+        ["chevrolet_metro"] = (TrafficVehicleClass.Sedan, 1150f),
+        ["chevrolet_monte_carlo"] = (TrafficVehicleClass.Sedan, 1550f),
+        ["ford_taurus"] = (TrafficVehicleClass.Sedan, 1500f),
+        ["hyundai_accent"] = (TrafficVehicleClass.Sedan, 1250f),
+        ["hyundai_sonata"] = (TrafficVehicleClass.Sedan, 1450f),
+        ["oldsmobile_alero"] = (TrafficVehicleClass.Sedan, 1400f),
+        ["mustang"] = (TrafficVehicleClass.Sports, 1500f),
+        ["toyota_supra"] = (TrafficVehicleClass.Sports, 1450f),
+        ["chevrolet_blazer"] = (TrafficVehicleClass.Suv, 2000f),
+        ["ford_escape"] = (TrafficVehicleClass.Suv, 1700f),
+        ["chevrolet_suburban"] = (TrafficVehicleClass.Suv, 2400f),
+        ["ford_ranger"] = (TrafficVehicleClass.LightTruck, 1900f),
+        ["gmc_10ft"] = (TrafficVehicleClass.LightTruck, 3000f),
+        ["chevrolet_venture"] = (TrafficVehicleClass.Van, 1900f),
+        ["ford_transit1"] = (TrafficVehicleClass.Van, 2200f),
+        ["ford_transit2"] = (TrafficVehicleClass.Van, 2400f),
+    };
+
+    /// <summary>Fallback mass by speed class for a model a mod adds that is not in <see cref="Defaults"/>.</summary>
+    static float FallbackMass(int speedClass) => speedClass switch {
+        <= 0 => 1500f,
+        1 => 2200f,
+        2 => 1800f,
+        3 => 1550f,
+        _ => 1450f,
+    };
+
+    /// <summary>
+    /// Enumerates and parses every AI traffic descriptor in the mounted game data. Files are sorted by
+    /// vehicle name so callers get a stable order (tests and screenshots depend on it).
+    /// </summary>
+    public static List<TrafficModelInfo> LoadAll() {
+        var descriptors = new List<string>();
+        foreach (string path in GamePaths.Vfs.EnumerateFiles(AiVehicleRoot, DescriptorName)) {
+            if (!string.IsNullOrWhiteSpace(path)) {
+                descriptors.Add(GamePaths.NormalizeRelativePath(path));
+            }
+        }
+
+        if (descriptors.Count == 0) {
+            throw new InvalidOperationException(
+                $"TrafficAssetLibrary: no '{DescriptorName}' under {AiVehicleRoot} in the mounted game data " +
+                "(is base/ mounted? see GamePaths.MountGameData)");
+        }
+
+        descriptors.Sort(StringComparer.OrdinalIgnoreCase);
+        var result = new List<TrafficModelInfo>(descriptors.Count);
+        foreach (string descriptorPath in descriptors) {
+            result.Add(Load(descriptorPath));
+        }
+
+        return result;
+    }
+
+    /// <summary>Parses a single <c>!desc.sii</c> (accepts a folder path too: <c>/vehicle/ai/mustang</c>).</summary>
+    public static TrafficModelInfo Load(string descriptorPath) {
+        string path = GamePaths.NormalizeRelativePath(descriptorPath);
+        if (!path.EndsWith(DescriptorName, StringComparison.OrdinalIgnoreCase)) {
+            path = $"{path.TrimEnd('/')}/{DescriptorName}";
+        }
+
+        var info = new TrafficModelInfo { DescPath = path };
+        string directory = path[..path.LastIndexOf('/')];
+        info.VehicleName = directory[(directory.LastIndexOf('/') + 1)..];
+
+        if (!GamePaths.Vfs.Exists(path)) {
+            throw new FileNotFoundException($"TrafficAssetLibrary: descriptor not found: {path}");
+        }
+
+        var document = new SiiNunit(path); // CoreUnitFactory → TrafficModelUnit
+        TrafficModelUnit? unit = null;
+        foreach (var pair in document.unitMap) {
+            if (pair.Value is TrafficModelUnit modelUnit) {
+                unit = modelUnit;
+                info.UnitName = pair.Key;
+                break;
+            }
+        }
+
+        if (unit == null) {
+            throw new InvalidDataException($"TrafficAssetLibrary: no traffic_model unit in {path}");
+        }
+
+        FillAuthoredFields(info, unit, directory);
+        FillModelData(info, directory);
+        FillPhysicsDefaults(info);
+
+        info.UnknownFields.Add("axle positions / wheelbase (SII stores only wheel model indices)");
+        info.UnknownFields.Add("mass and inertia (not in base data; project defaults)");
+        info.UnknownFields.Add("high model path (derived: <dir>/<dir>.pmd; SII names only lod.pmd)");
+        return info;
+    }
+
+    static void FillAuthoredFields(TrafficModelInfo info, TrafficModelUnit unit, string directory) {
+        info.Speed = unit.Speed;
+        info.SpeedClass = unit.SpeedClass;
+        info.AllowedCount = unit.AllowedCount;
+        info.HasAllowedCount = unit.HasAllowedCount;
+
+        info.LowModelPath = string.IsNullOrEmpty(unit.LowModelDescriptor)
+            ? $"{directory}/lod.pmd"
+            : unit.LowModelDescriptor;
+        info.HighModelPath = $"{directory}/{info.VehicleName}.pmd";
+        if (string.IsNullOrEmpty(unit.LowModelDescriptor)) {
+            info.Warnings.Add("low_model_desc missing; assumed <dir>/lod.pmd");
+        }
+
+        info.FrontWheel = MakeWheel(unit.WheelFrontModel);
+        info.RearWheel = MakeWheel(unit.WheelRearModel);
+        if (string.IsNullOrEmpty(info.FrontWheel.ModelIndex)) {
+            info.Warnings.Add("wheel_f missing; front wheel model unknown");
+        }
+        if (string.IsNullOrEmpty(info.RearWheel.ModelIndex)) {
+            info.Warnings.Add("wheel_r missing; rear wheel model unknown");
+        }
+    }
+
+    static TrafficWheelInfo MakeWheel(string modelIndex) {
+        var wheel = new TrafficWheelInfo { ModelIndex = modelIndex };
+        if (string.IsNullOrEmpty(modelIndex)) {
+            return wheel;
+        }
+
+        wheel.ModelPath = $"{WheelRoot}/{modelIndex}/wheel.pmd";
+        wheel.ModelExists = GamePaths.Vfs.Exists(wheel.ModelPath);
+        if (!wheel.ModelExists) {
+            return wheel;
+        }
+
+        try {
+            var stats = ReadMeshStats(wheel.ModelPath);
+            wheel.MeshAabb = stats.VehicleAabb;
+            float diameter = Mathf.Abs(stats.VehicleAabb.Size.Y);
+            if (diameter > 0.1f) {
+                wheel.Radius = diameter * 0.5f;
+            }
+        } catch (Exception e) {
+            wheel.ModelExists = false;
+            GD.PushWarning($"TrafficAssetLibrary: wheel model {wheel.ModelPath} failed to parse: {e.Message}");
+        }
+
+        return wheel;
+    }
+
+    static void FillModelData(TrafficModelInfo info, string directory) {
+        info.High = ReadMeshStats(info.HighModelPath);
+        if (!info.High.Exists) {
+            info.Warnings.Add($"high model missing: {info.HighModelPath}");
+        }
+
+        info.Low = ReadMeshStats(info.LowModelPath);
+        if (!info.Low.Exists) {
+            info.Warnings.Add($"low model missing: {info.LowModelPath}");
+        }
+
+        // Prefer the high-detail PMC: its box is what the collision shape should match.
+        string highPmc = $"{directory}/{info.VehicleName}.pmc";
+        string lowPmc = $"{directory}/lod.pmc";
+        if (GamePaths.Vfs.Exists(highPmc)) {
+            info.CollisionSourcePath = highPmc;
+        } else if (GamePaths.Vfs.Exists(lowPmc)) {
+            info.CollisionSourcePath = lowPmc;
+        }
+
+        info.CollisionSourceExists = info.CollisionSourcePath.Length > 0;
+        if (!info.CollisionSourceExists) {
+            info.Warnings.Add("no .pmc collision box; fallback to model AABB");
+            info.CollisionShellAabb = info.BoundingBox;
+            return;
+        }
+
+        try {
+            var pmc = new PmcFile(info.CollisionSourcePath);
+            var boxes = new List<TrafficCollisionBox>(pmc.Collisions.Length);
+            for (int i = 0; i < pmc.Collisions.Length; i++) {
+                PmcFile.PmcBlock block = pmc.Collisions[i];
+                if (!block.IsValid) {
+                    continue;
+                }
+
+                // Model space → vehicle space (Y-π yaw): centre splits X/Z, extents are unchanged.
+                var box = new TrafficCollisionBox {
+                    SourcePath = info.CollisionSourcePath,
+                    Index = i,
+                    Center = new Vector3(-block.Center.x, block.Center.y, -block.Center.z),
+                    Size = new Vector3(block.Size.x, block.Size.y, block.Size.z),
+                    RotationRadians = new Vector3(0f, Mathf.Pi, 0f),
+                };
+                if (block.Rotation.w != 0f || block.Rotation.x != 0f || block.Rotation.y != 0f || block.Rotation.z != 0f) {
+                    var quaternion = new Quaternion(block.Rotation.x, block.Rotation.y, block.Rotation.z, block.Rotation.w);
+                    Basis basis = new Basis(new Vector3(0f, 1f, 0f), Mathf.Pi) * new Basis(quaternion);
+                    box.RotationRadians = basis.GetEuler();
+                }
+
+                boxes.Add(box);
+            }
+
+            info.CollisionBoxes = boxes.ToArray();
+            if (info.CollisionBoxes.Length == 0) {
+                info.Warnings.Add($"PMC {info.CollisionSourcePath} has no valid box; fallback to model AABB");
+                info.CollisionShellAabb = info.BoundingBox;
+            } else {
+                info.PrimaryCollisionBoxIndex = FindLargestBox(info.CollisionBoxes);
+                info.CollisionShellAabb = UnionCollisionBoxes(info.CollisionBoxes);
+            }
+        } catch (Exception e) {
+            info.Warnings.Add($"PMC parse failed ({e.Message}); fallback to model AABB");
+        }
+    }
+
+    /// <summary>Index of the largest-volume collision box (the P4 physics shell).</summary>
+    static int FindLargestBox(TrafficCollisionBox[] boxes) {
+        int best = 0;
+        float bestVolume = -1f;
+        for (int i = 0; i < boxes.Length; i++) {
+            Vector3 size = boxes[i].Size;
+            float volume = Mathf.Abs(size.X * size.Y * size.Z);
+            if (volume > bestVolume) {
+                bestVolume = volume;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Axis-aligned union of the car's oriented PMC boxes in vehicle space. A single <see cref="BoxShape3D"/>
+    /// must cover the whole car, so rotated/segmented boxes are folded into one AABB.
+    /// </summary>
+    static Aabb UnionCollisionBoxes(TrafficCollisionBox[] boxes) {
+        float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
+        float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+
+        foreach (TrafficCollisionBox box in boxes) {
+            Basis basis = box.RotationRadians.LengthSquared() > 1e-8f
+                ? new Basis(Quaternion.FromEuler(box.RotationRadians))
+                : Basis.Identity;
+            Vector3 half = box.Size * 0.5f;
+            for (int sx = -1; sx <= 1; sx += 2) {
+                for (int sy = -1; sy <= 1; sy += 2) {
+                    for (int sz = -1; sz <= 1; sz += 2) {
+                        Vector3 corner = box.Center + basis * new Vector3(half.X * sx, half.Y * sy, half.Z * sz);
+                        if (corner.X < minX) { minX = corner.X; }
+                        if (corner.Y < minY) { minY = corner.Y; }
+                        if (corner.Z < minZ) { minZ = corner.Z; }
+                        if (corner.X > maxX) { maxX = corner.X; }
+                        if (corner.Y > maxY) { maxY = corner.Y; }
+                        if (corner.Z > maxZ) { maxZ = corner.Z; }
+                    }
+                }
+            }
+        }
+
+        return new Aabb(new Vector3(minX, minY, minZ), new Vector3(maxX - minX, maxY - minY, maxZ - minZ));
+    }
+
+    /// <summary>Fills mass/inertia/axle defaults from the measured high model (low model as fallback).</summary>
+    static void FillPhysicsDefaults(TrafficModelInfo info) {
+        Vector3 size = info.High.Size;
+        if (size.LengthSquared() < 0.01f) {
+            size = info.Low.Size;
+        }
+
+        if (Defaults.TryGetValue(info.VehicleName, out var entry)) {
+            info.VehicleClass = entry.Class;
+            info.MassKg = entry.MassKg;
+        } else {
+            info.VehicleClass = TrafficVehicleClass.Sedan;
+            info.MassKg = FallbackMass(info.SpeedClass);
+            info.Warnings.Add($"mass default for unknown model '{info.VehicleName}' from speed_class={info.SpeedClass}");
+        }
+
+        float length = Mathf.Abs(size.Z);
+        float width = Mathf.Abs(size.X);
+        float height = Mathf.Abs(size.Y);
+        if (length < 0.5f) {
+            length = 4.5f;
+            width = 1.8f;
+            height = 1.5f;
+            info.Warnings.Add("model AABB unusable; axle/inertia defaults assume a 4.5×1.8×1.5 m car");
+        }
+
+        // Uniform box inertia about the vehicle axes (X pitch, Y yaw, Z roll).
+        float mass = info.MassKg;
+        info.InertiaKgM2 = new Vector3(
+            mass * (height * height + length * length) / 12f,
+            mass * (width * width + length * length) / 12f,
+            mass * (width * width + height * height) / 12f);
+
+        float radius = info.FrontWheel.ModelExists ? info.FrontWheel.Radius : DefaultWheelRadius;
+        if (!info.FrontWheel.ModelExists) {
+            info.FrontWheel.Radius = radius;
+        }
+        if (!info.RearWheel.ModelExists) {
+            info.RearWheel.Radius = radius;
+        }
+
+        Vector3 center = info.High.IsValid ? info.High.Center : Vector3.Zero;
+        float halfTrack = width * TrackWidthFraction * 0.5f;
+        float axleOffset = length * AxleOffsetLengthFraction;
+        float groundY = -center.Y + (info.High.IsValid ? info.High.VehicleAabb.Position.Y : -height * 0.5f) + radius;
+        // Vehicle space: +Z front, -X is physical right; "Left"/"Right" keep the physics naming used by
+        // AxlePreset (naming is mirrored vs. physics, see AGENTS.md), so L sits at -X.
+        float frontZ = center.Z + axleOffset;
+        float rearZ = center.Z - axleOffset;
+        info.FrontAxleLeft = new Vector3(-halfTrack, groundY, frontZ);
+        info.FrontAxleRight = new Vector3(halfTrack, groundY, frontZ);
+        info.RearAxleLeft = new Vector3(-halfTrack, groundY, rearZ);
+        info.RearAxleRight = new Vector3(halfTrack, groundY, rearZ);
+
+        if (info.CollisionShellAabb.Size.LengthSquared() < 0.01f && info.BoundingBox.Size.LengthSquared() > 0.01f) {
+            info.CollisionShellAabb = info.BoundingBox;
+        }
+    }
+
+    /// <summary>
+    /// Measures a PMD/PMG pair without creating nodes. Vertices are returned in vehicle space
+    /// (X/Z negated, matching the Y-π model correction the loaders apply).
+    /// </summary>
+    public static TrafficMeshStats ReadMeshStats(string pmdPath) {
+        var stats = new TrafficMeshStats { Path = pmdPath };
+        if (string.IsNullOrEmpty(pmdPath) || !GamePaths.Vfs.Exists(pmdPath)) {
+            return stats;
+        }
+
+        stats.Exists = true;
+        try {
+            var pmd = new PmdFile(pmdPath);
+            PmgFile pmg = pmd.pmgFile;
+            if (pmg?.meshes == null) {
+                return stats;
+            }
+
+            float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
+            float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+            bool anyVertex = false;
+
+            foreach (PmgFile.Mesh mesh in pmg.meshes) {
+                if (mesh == null) {
+                    continue;
+                }
+
+                stats.MeshCount++;
+                stats.TriangleCount += (int)mesh.triangleCount;
+                stats.VertexCount += (int)mesh.vertsCount;
+                if (mesh.vertex == null) {
+                    continue;
+                }
+
+                foreach (Vec3 vertex in mesh.vertex) {
+                    anyVertex = true;
+                    if (vertex.x < minX) { minX = vertex.x; }
+                    if (vertex.y < minY) { minY = vertex.y; }
+                    if (vertex.z < minZ) { minZ = vertex.z; }
+                    if (vertex.x > maxX) { maxX = vertex.x; }
+                    if (vertex.y > maxY) { maxY = vertex.y; }
+                    if (vertex.z > maxZ) { maxZ = vertex.z; }
+                }
+            }
+
+            if (anyVertex) {
+                stats.VehicleAabb = new Aabb(
+                    new Vector3(-maxX, minY, -maxZ),
+                    new Vector3(maxX - minX, maxY - minY, maxZ - minZ));
+            }
+        } catch (Exception e) {
+            stats.Exists = false;
+            GD.PushWarning($"TrafficAssetLibrary: model {pmdPath} failed to parse: {e.Message}");
+        }
+
+        return stats;
+    }
+
+    /// <summary>One-line-per-model table for logs (speed class, size, triangles, mass, collision boxes).</summary>
+    public static string Describe(IReadOnlyList<TrafficModelInfo> models) {
+        var builder = new System.Text.StringBuilder();
+        foreach (TrafficModelInfo model in models) {
+            builder.Append("  ").AppendLine(model.ToString());
+        }
+        return builder.ToString();
+    }
+}

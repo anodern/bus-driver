@@ -20,6 +20,9 @@ namespace BusDriver.Core.fs.units {
                 "bus_line_data_table" => new BusLineDataTable(),
                 "high_score_data" => new HighScoreData(),
                 "high_score_data_table" => new HighScoreDataTable(),
+                // Ambient AI traffic car descriptors (/vehicle/ai/*/!desc.sii); parsed by the traffic
+                // asset library (see TrafficAssetLibrary). Read-only data, no Godot dependency.
+                "traffic_model" => new TrafficModelUnit(),
                 _ => new UnknownClassUnit(className),
             };
         }

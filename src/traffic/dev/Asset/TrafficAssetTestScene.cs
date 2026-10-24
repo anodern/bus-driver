@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using BusDriver.Core;
+using BusDriver.Vehicle;
+using Godot;
+
+namespace BusDriver.Traffic.Dev.Asset;
+
+/// <summary>
+/// Headless regression for the P4 AI traffic asset library (<see cref="TrafficAssetLibrary"/>).
+///
+/// <para>Asserts, for every shipped <c>/vehicle/ai/*/!desc.sii</c>: the <c>traffic_model</c> unit parses,
+/// speed/speed_class are in range, the high <c>.pmd/.pmg</c> really builds meshes
+/// (<see cref="PmgMeshBuilder.BuildWithReport"/>), the measured AABB is car-sized, the PMC collision box
+/// exists and is sane, and mass/inertia/wheel defaults are positive. Also asserts the shared wheel models
+/// referenced by <c>wheel_f</c>/<c>wheel_r</c> exist.</para>
+///
+/// <para>Run headless: <c>godot --headless --fixed-fps 60 scenes/dev/TrafficAssetTest.tscn</c>.
+/// Set <c>BUSDRIVER_CAPTURE=&lt;png&gt;</c> and drop <c>--headless</c> for a side-by-side render of every
+/// car (the cars are laid out in a grid; the image is saved at frame ~150 and the scene exits).</para>
+/// </summary>
+public partial class TrafficAssetTestScene : Node3D {
+    [Export] public int CaptureFrame = 150;
+    [Export] public float GridSpacing = 6f;
+    [Export] public float RowSpacing = 9f;
+    [Export] public int Columns = 5;
+
+    readonly List<string> _failures = [];
+    readonly List<TrafficModelInfo> _models = [];
+    Node3D _carRoot = null!;
+    Camera3D _camera = null!;
+    string _capturePath = "";
+    int _framesSeen;
+
+    public override async void _Ready() {
+        try {
+            RunChecks();
+            BuildPreview();
+            if (SetupCapture()) {
+                return; // capture path saves the image and exits from _Process
+            }
+
+            Finish();
+        } catch (Exception e) {
+            GD.PrintErr($"TrafficAssetTest: unhandled exception: {e}");
+            Finish();
+        }
+    }
+
+    // ---- data assertions ----------------------------------------------------------------------
+
+    void RunChecks() {
+        GD.Print($"TrafficAssetTest: mounted game data root: {DescribeBase()}");
+        _models.AddRange(TrafficAssetLibrary.LoadAll());
+        GD.Print($"TrafficAssetTest: traffic_model descriptors = {_models.Count}");
+        Check(_models.Count > 0, $"found traffic_model descriptors ({_models.Count})");
+        if (_models.Count == 0) {
+            return;
+        }
+
+        // The shipped base has 19 descriptors; report rather than hard-code the design doc's "25".
+        GD.Print($"TrafficAssetTest: expected 19 shipped cars, found {_models.Count}" +
+                 (_models.Count == 19 ? "" : " (DIFFERENT from the shipped base)"));
+
+        foreach (TrafficModelInfo model in _models) {
+            CheckModel(model);
+        }
+
+        GD.Print("TrafficAssetTest: model table");
+        GD.Print(TrafficAssetLibrary.Describe(_models));
+    }
+
+    void CheckModel(TrafficModelInfo model) {
+        string tag = model.VehicleName;
+
+        Check(model.LowModelPath.Length > 0 && model.Low.Exists, $"{tag}: low model exists ({model.LowModelPath})");
+        Check(model.High.Exists, $"{tag}: high model exists ({model.HighModelPath})");
+        Check(model.High.MeshCount > 0, $"{tag}: high PMG meshes = {model.High.MeshCount}");
+        Check(model.High.TriangleCount > 0, $"{tag}: high triangles = {model.High.TriangleCount}");
+
+        Vector3 size = model.High.Size;
+        Check(size.Z is > 2.5f and < 10.5f, $"{tag}: length Z={size.Z:F2} m in [2.5, 10.5]");
+        Check(size.X is > 1.2f and < 2.8f, $"{tag}: width X={size.X:F2} m in [1.2, 2.8]");
+        Check(size.Y is > 0.8f and < 4.0f, $"{tag}: height Y={size.Y:F2} m in [0.8, 4.0]");
+
+        Check(model.Speed is > 5f and < 70f, $"{tag}: speed={model.Speed:F1} m/s in (5, 70)");
+        Check(model.SpeedClass is >= 1 and <= 4, $"{tag}: speed_class={model.SpeedClass} in 1..4");
+
+        Check(model.FrontWheel.ModelExists, $"{tag}: front wheel model exists ({model.FrontWheel})");
+        Check(model.RearWheel.ModelExists, $"{tag}: rear wheel model exists ({model.RearWheel})");
+        Check(model.FrontWheel.Radius is > 0.15f and < 0.7f, $"{tag}: front wheel radius={model.FrontWheel.Radius:F3} m");
+        Check(model.RearWheel.Radius is > 0.15f and < 0.7f, $"{tag}: rear wheel radius={model.RearWheel.Radius:F3} m");
+
+        Check(model.CollisionSourceExists, $"{tag}: PMC present ({model.CollisionSourcePath})");
+        Check(model.CollisionBoxes.Length > 0, $"{tag}: collision boxes = {model.CollisionBoxes.Length}");
+        for (int i = 0; i < model.CollisionBoxes.Length; i++) {
+            TrafficCollisionBox box = model.CollisionBoxes[i];
+            Vector3 boxSize = box.Size;
+            bool sane = boxSize.X is > 0.2f and < 6f && boxSize.Y is > 0.2f and < 6f && boxSize.Z is > 0.2f and < 12f;
+            Check(sane, $"{tag}: collision box[{i}] size=({boxSize.X:F2},{boxSize.Y:F2},{boxSize.Z:F2}) sane");
+        }
+
+        Check(model.MassKg is > 900f and < 9000f, $"{tag}: mass={model.MassKg:F0} kg in (900, 9000) [project default]");
+        Check(model.InertiaKgM2.X > 100f && model.InertiaKgM2.Y > 100f && model.InertiaKgM2.Z > 100f,
+            $"{tag}: inertia=({model.InertiaKgM2.X:F0},{model.InertiaKgM2.Y:F0},{model.InertiaKgM2.Z:F0}) kg·m² > 100");
+        Check(model.AxlePositionsAreDefaults, $"{tag}: axle positions flagged as defaults (SII has no axle data)");
+
+        // P4 bridge contract: mass / bounding box / collision shell must be readable as public
+        // properties (MassKg, BoundingBox, CollisionShellCenter/Size/HalfExtents, CreateCollisionShellShape).
+        Aabb body = model.BoundingBox;
+        Check(body.Size.LengthSquared() > 0.01f, $"{tag}: BoundingBox={body}");
+        Check(model.HasCollisionShell, $"{tag}: HasCollisionShell (primary box index={model.PrimaryCollisionBoxIndex})");
+        Vector3 shellSize = model.CollisionShellSize;
+        Check(shellSize.X is > 0.5f and < 3.2f && shellSize.Y is > 0.4f and < 3.6f && shellSize.Z is > 2f and < 10.5f,
+            $"{tag}: CollisionShellSize=({shellSize.X:F2},{shellSize.Y:F2},{shellSize.Z:F2}) m");
+        Vector3 half = model.CollisionShellHalfExtents;
+        Check(half.X > 0f && half.Y > 0f && half.Z > 0f,
+            $"{tag}: CollisionShellHalfExtents=({half.X:F2},{half.Y:F2},{half.Z:F2})");
+        BoxShape3D? shellShape = model.CreateCollisionShellShape();
+        Check(shellShape != null && shellShape.Size.IsEqualApprox(shellSize),
+            $"{tag}: CreateCollisionShellShape() size={(shellShape?.Size ?? Vector3.Zero)}");
+        Check(model.CollisionShellMassKg is > 900f and < 9000f, $"{tag}: CollisionShellMassKg={model.CollisionShellMassKg:F0}");
+        GD.Print($"  ..   {tag}: shellApi bbox={body.Size} shell={shellSize} " +
+                 $"center={model.CollisionShellCenter} mass={model.MassKg:F0}kg class={model.VehicleClass} " +
+                 $"wheels(f/r)=\"{model.FrontWheel.ModelIndex}\"/\"{model.RearWheel.ModelIndex}\" " +
+                 $"radius={model.FrontWheel.Radius:F3}");
+        if (model.CollisionBoxes.Length > 1) {
+            // Multi-box cars (van body+cab, hood box, ...) are folded into one shell AABB for P4.
+            for (int i = 0; i < model.CollisionBoxes.Length; i++) {
+                GD.Print($"  ..   {tag}: pmcBox[{i}] {model.CollisionBoxes[i]}");
+            }
+        }
+
+        // No fatal parse warnings; unknown-field notes are expected and printed once below.
+        foreach (string warning in model.Warnings) {
+            GD.PrintErr($"TrafficAssetTest: WARN {tag}: {warning}");
+        }
+    }
+
+    // ---- preview / screenshot ------------------------------------------------------------------
+
+    void BuildPreview() {
+        _carRoot = new Node3D { Name = "Cars" };
+        AddChild(_carRoot);
+
+        var light = new DirectionalLight3D {
+            Name = "Sun",
+            RotationDegrees = new Vector3(-50f, 30f, 0f),
+            ShadowEnabled = false,
+        };
+        AddChild(light);
+
+        var environment = new WorldEnvironment {
+            Name = "Environment",
+            Environment = new Godot.Environment {
+                BackgroundMode = Godot.Environment.BGMode.Sky,
+                Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
+                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                AmbientLightEnergy = 0.8f,
+            },
+        };
+        AddChild(environment);
+
+        _camera = new Camera3D { Name = "Camera3D", Current = true };
+        AddChild(_camera);
+
+        for (int i = 0; i < _models.Count; i++) {
+            TrafficModelInfo model = _models[i];
+            var anchor = new Node3D {
+                Name = $"Car{i:D2}_{model.VehicleName}",
+                Position = GridPosition(i),
+                RotationDegrees = new Vector3(0f, 180f, 0f),
+            };
+            _carRoot.AddChild(anchor);
+
+            string path = model.HighModelPath;
+            if (!model.High.Exists) {
+                path = model.LowModelPath;
+            }
+
+            Node3D node = PmgMeshBuilder.BuildWithReport(path, false, out PmgMeshBuilder.BuildReport report);
+            anchor.AddChild(node);
+            Check(report.PmdFileExists && report.PmgFileExists,
+                $"{model.VehicleName}: built node from {path} (pmd={report.PmdFileExists} pmg={report.PmgFileExists})");
+            Check(report.VisualMeshInstances > 0,
+                $"{model.VehicleName}: visual mesh instances = {report.VisualMeshInstances}");
+            Check(report.MeshBuildErrors == 0,
+                $"{model.VehicleName}: mesh build errors = {report.MeshBuildErrors}");
+            Check(CountMeshInstances(node) > 0, $"{model.VehicleName}: node tree has MeshInstance3D children " +
+                                                $"({CountMeshInstances(node)})");
+
+            // The P4 shell contract: exactly one BoxShape3D covering the car (union of its PMC boxes).
+            BoxShape3D? shell = model.CreateCollisionShellShape();
+            if (shell != null) {
+                var body = new StaticBody3D { Name = "ShellPreview" };
+                body.AddChild(new CollisionShape3D {
+                    Name = "Shell",
+                    Shape = shell,
+                    Position = model.CollisionShellCenter,
+                });
+                anchor.AddChild(body);
+            }
+        }
+
+        FrameCamera();
+    }
+
+    static int CountMeshInstances(Node node) {
+        int count = node is MeshInstance3D ? 1 : 0;
+        foreach (Node child in node.GetChildren()) {
+            count += CountMeshInstances(child);
+        }
+        return count;
+    }
+
+    Vector3 GridPosition(int index) {
+        int column = index % Columns;
+        int row = index / Columns;
+        float x = (column - (Columns - 1) * 0.5f) * GridSpacing;
+        float z = row * RowSpacing;
+        return new Vector3(x, 0f, z);
+    }
+
+    void FrameCamera() {
+        int rows = (_models.Count + Columns - 1) / Columns;
+        float width = Columns * GridSpacing;
+        float depth = Mathf.Max(1, rows - 1) * RowSpacing;
+        Vector3 target = new(0f, 0.9f, depth * 0.5f);
+        // Close enough to read the model silhouettes at 1080p (see artifacts/traffic-assets-preview.png).
+        float distance = Mathf.Clamp(Mathf.Max(width, depth) * 0.85f + 8f, 18f, 40f);
+        _camera.Fov = 62f;
+        _camera.Position = target + new Vector3(0f, distance * 0.38f, distance);
+        _camera.LookAt(target, Vector3.Up);
+        GD.Print($"TrafficAssetTest: preview grid {Columns}x{rows}, camera at {_camera.Position}, target {target}");
+    }
+
+    bool SetupCapture() {
+        _capturePath = OS.GetEnvironment("BUSDRIVER_CAPTURE");
+        if (string.IsNullOrWhiteSpace(_capturePath)) {
+            return false;
+        }
+
+        if (DisplayServer.GetName() == "headless") {
+            GD.PrintErr("TrafficAssetTest: BUSDRIVER_CAPTURE is set but the run is headless; no image can be saved");
+            _capturePath = "";
+            return false;
+        }
+
+        GD.Print($"TrafficAssetTest: capture requested -> {_capturePath} at frame {CaptureFrame}");
+        return true;
+    }
+
+    public override void _Process(double delta) {
+        if (_capturePath.Length == 0) {
+            return;
+        }
+
+        _framesSeen++;
+        if (_framesSeen < CaptureFrame) {
+            return;
+        }
+
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(_capturePath);
+        GD.Print($"TrafficAssetTest: capture frame={_framesSeen} path={_capturePath} error={error} " +
+                 $"size={image.GetWidth()}x{image.GetHeight()}");
+        Check(error == Error.Ok, $"capture saved to {_capturePath} ({error})");
+        _capturePath = "";
+        Finish();
+    }
+
+    // ---- helpers --------------------------------------------------------------------------------
+
+    void Check(bool condition, string message) {
+        if (condition) {
+            GD.Print($"  ok   {message}");
+            return;
+        }
+
+        _failures.Add(message);
+        GD.PrintErr($"  FAIL {message}");
+    }
+
+    void Finish() {
+        int exitCode = _failures.Count == 0 ? 0 : 1;
+        GD.Print($"TrafficAssetTest: descriptors={_models.Count} failures={_failures.Count}");
+        foreach (string failure in _failures) {
+            GD.PrintErr($"TrafficAssetTest: FAILED - {failure}");
+        }
+        GD.Print($"TrafficAssetTest {(exitCode == 0 ? "PASS" : "FAIL")}");
+        // SceneTree.Quit (not System.Environment.Exit): exiting the CLR from inside a Godot frame aborts
+        // with "managed code after the .NET runtime thread state has been destroyed" (shell exit 127),
+        // hiding the test result. Quit propagates the code through normal shutdown instead.
+        GetTree().Quit(exitCode);
+    }
+
+    static string DescribeBase() {
+        return GamePaths.BasePath;
+    }
+}

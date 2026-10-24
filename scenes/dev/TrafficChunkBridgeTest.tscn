@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://ctrafficchunkbridge1"]
+
+[ext_resource type="Script" path="res://src/traffic/dev/Chunk/TrafficChunkBridgeTestScene.cs" id="1_scene"]
+
+[node name="TrafficChunkBridgeTest" type="Node3D"]
+script = ExtResource("1_scene")

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://ctrafficassettest1"]
+
+[ext_resource type="Script" path="res://src/traffic/dev/Asset/TrafficAssetTestScene.cs" id="1_scene"]
+
+[node name="TrafficAssetTest" type="Node3D"]
+script = ExtResource("1_scene")

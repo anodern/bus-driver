@@ -196,6 +196,10 @@ public partial class WorldChunkManager : Node {
             }
         }
 
+        // AI traffic physics retention: chunks held by an AcquirePhysicsRegion lease stay desired, so they
+        // load even with the camera far away and only unload after the last lease is released.
+        AddRetainedChunksTo(desired);
+
         foreach (var coord in desired) {
             if (!_activeChunks.Contains(coord) && _chunks.TryGetValue(coord, out var chunk) && !chunk.IsLoaded && !chunk.IsLoading) {
                 _ = LoadChunkAsync(chunk);
@@ -309,12 +313,23 @@ public partial class WorldChunkManager : Node {
         chunk.MarkLoaded();
         _activeChunks.Add(chunk.Coord);
         LoadedChunkCount = _activeChunks.Count;
+
+        // Collision for this chunk is complete: traffic anchors may bind here.
+        NotifyChunkReady(chunk);
     }
 
     void UnloadChunk((int cx, int cz) coord) {
         if (!_chunks.TryGetValue(coord, out var chunk)) {
             return;
         }
+
+        // A physics-region lease (AI traffic body/incident needing this ground) keeps the chunk loaded.
+        if (IsChunkRetained(coord)) {
+            return;
+        }
+
+        // Node is still alive here: traffic anchors detach before the children are freed.
+        NotifyChunkBeforeUnload(chunk);
 
         // Release this chunk's reference on every multi-chunk origin it hosts; a mover is freed only when the
         // last chunk along its route unloads (it lives under the map root, not under any chunk).
