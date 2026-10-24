@@ -211,7 +211,11 @@ public sealed class LaneTable {
                 filtered = new int[succ.Length];
                 for (int k = 0; k < succ.Length; k++) {
                     int id = succ[k];
-                    if (id < 0 || id >= n || id == i) {
+                    // An AI vehicle must never route into a lane the graph marks AI-forbidden (reverse/service lanes
+                    // and zero-length lanes the baker disabled). Keeping such a link would let cars drive into
+                    // geometry the AI is not supposed to occupy and overlap bodies there, so the link is dropped
+                    // at table build time; the lane then becomes a sink for the AI and is recycled like any other.
+                    if (id < 0 || id >= n || id == i || !LaneUsable[id]) {
                         continue;
                     }
                     bool dup = false;

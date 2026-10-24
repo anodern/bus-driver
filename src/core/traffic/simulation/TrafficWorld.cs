@@ -1073,7 +1073,13 @@ public sealed class TrafficWorld {
     /// footprints overlap along a lane. Must stay at 0 for the P2 gate; also returns the minimum
     /// bumper-to-tail gap observed (metres).
     /// </summary>
-    public int AuditOverlaps(out float minGap) {
+    public int AuditOverlaps(out float minGap) => AuditOverlaps(out minGap, null);
+
+    /// <summary>
+    /// Same audit, additionally collecting every bumper-to-tail gap observed along a lane (metres).
+    /// Read-only diagnostic API used by the P4 real-map benchmark for its spacing distribution.
+    /// </summary>
+    public int AuditOverlaps(out float minGap, List<float>? gapSamples) {
         _occupancy.BeginBuild();
         for (int slot = 0; slot < _vehicles.Count; slot++) {
             TrafficEntityState state = _vehicles.State[slot];
@@ -1099,6 +1105,7 @@ public sealed class TrafficWorld {
                 float frontBehind = _occupancy.EntryFront(lane, k);
                 float tailAhead = _occupancy.EntryTail(lane, k + 1);
                 float gap = tailAhead - frontBehind;
+                gapSamples?.Add(gap);
                 if (gap < minGap) {
                     minGap = gap;
                 }
