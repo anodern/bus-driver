@@ -84,8 +84,8 @@ MissionCatalogEntry（任务目录行）
 | `RouteDriveController` | 任务加载、地图初始化、车辆生成、线路推进（已实现；停靠检测/服务流程首版内联，未拆独立 adapter） |
 | `RouteDriveTestScene` | 开发场景：`RouteDefinition` 解析、环境/流加载/车辆生成/站点呈现与 `BUSDRIVER_ROUTE_SELFTEST` 无头自检（已实现） |
 | `RouteHud` | 显示阶段、下一站、距离、计划/实际、乘客、车门和评分/结算面板（已实现；首版代码构建 UI） |
-| `StopDetectorAdapter` / `StopServiceController` | 首版由 `RouteDriveController` 内联实现（半径+朝向+静止判定、自动开关门与停站计时）；服务点与联锁拆分待 P3 |
-| `RouteStopPresentation` | 已实现（2026-10-22）：地图区块流生成站点 plate/shelter/zone，`BusStopSpawner.SetPlateActive/IsPlateActive` 切换 active/inactive 站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮目标站的橙色停车区域（见 §5.3） |
+| `StopDetectorAdapter` / `StopServiceController` | 首版由 `RouteDriveController` 内联实现（半径+进站段方向+静止保持判定、`DockingReady` 后由玩家开门确认、停站计时）；服务点与联锁拆分待 P3 |
+| `RouteStopPresentation` | 已实现（2026-10-22）：地图区块流生成站点 plate/shelter/zone，`BusStopSpawner.SetPlateActive/IsPlateActive` 切换 active/inactive 站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮目标站的橙色停车区域（见 §5.3）；2026-10-24 起按 PMD look 名 `active/inactive` 切换站亭的绿色/灰色表情，并在世界加载/区块生成阶段一次性应用（见 §5.4） |
 
 线路状态机：
 
@@ -163,6 +163,23 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 地面高度：站点 MBD 节点的 Y 低于路面（`airport1` 站 0/1 节点 y=-0.5，实测路面约 -0.21），active plate 平面若按节点高度放置会被路面深度遮挡。原版材质是 decal（`bus.dif.decal.add.fx`），推测由引擎贴花/深度偏移贴到路面；首版未改材质管线，改为对地面做 `VehicleGroundMask` 射线并抬高 `plate_pivot`（命中点 +0.02 m；无命中回退局部 +0.35 m）。
 - 站牌模型构成（`ground_sign_road_active.pmd`，`--stop-plate-probe` 临时探针实测后已删除）：3 个网格 / 2 个材质——4 顶点平面 quad（`bus.dif.decal.add.fx`，`signs_02a.dds` 橙色停车区域 5×15.2 m，法线朝上）+ 两侧竖向发光面（`bus.dif_lum.add.fx`，`signs_01a.dds` 黄色箭头）；inactive 只有 1 个 `bus.dif.a.decal.over.fx` 平面（`ground_title_01`）。材质分类：平面 quad 走 `pbr_decal_add`；竖向发光面 `bus.dif_lum.add.fx` 在原版是 `depth{write:false} + blend(src_alpha, one)`（`x_xxxxx_add.rs`），2026-10-22 起改走新增的 `pbr_emissive_add`——此前落到不透明 `pbr_emissive`，会把贴图 α=0 的黑底画成不透明黑面，导致激活停车区域整块发黑（见 `docs/material-p1-status.md` §3.10）。
 - 未做：错站/冲站时的站牌状态、`sun_idx/sky_idx` 到站切换时的站牌联动、原版 `bus_stop_item` transform 消费点（`FUN_0052eee0` 只解析字段）仍未定位；本轮不改地图站点视觉朝向。
+
+### 5.4 站点站亭外观变体（绿色 / 灰色表情，2026-10-24 实现）
+
+原版每个站点模型带两套材质 look，名字分别为 `active` / `inactive`（PMD look 名，`--stop-variant-probe` 临时探针实测后已删除）：
+
+- `active` = 绿色表情站牌：`signs_01a.dds`（绿色笑脸方块 + 绿色 `-- STOP --` 灯条），用于**当前激活线路使用到的站点**。
+- `inactive` = 灰色表情站牌：`signs_01b.dds`（灰色方块、X 眼灰脸 + 灰色灯条），用于其余所有站点。
+
+关键数据事实：look 顺序因模型而异（`bus_stop_01a/03a/04a` 的 look0 是 active，`bus_stop_02a/school` 的 look0 是 inactive），不能固定使用 lookIndex 0；必须按 look 名解析。exe 中 `active` / `inactive` 字符串位于 `bus_stop_item` RTTI 附近（VA 0x699c98 / 0x699ca0），但未找到直接立即数引用（推测经表/间接传递），实现以数据 look 名 + 用户描述为准。
+
+实现：
+- `PmdFile.GetLookIndex(string name)`：按 look token 名（忽略大小写）返回索引，找不到返回 -1。
+- `BusStopSpawner` 新增 `ResolveLookIndex(pmdPath, active)`（缓存每个 PMD 的 active/inactive 索引；请求缺失时回退另一 look，都没有则回退 0），`SetStopActive(Node3D stopRoot, bool active)` / `IsStopActive(Node3D stopRoot)`；`AttachTo` 建站亭时默认使用 `inactive` look（地图无线路上下文，默认灰色），并把状态写入 `model_anchor` 的 `stop_look_active` meta。
+- 线路站点外观在**世界加载阶段一次性应用**（2026-10-24 按用户反馈从场景逐帧扫描改为加载期设置，因为“某站是否属于当前线路”在整条线路中是稳定的）：`RouteDriveTestScene` 在创建 `WorldChunkManager` 后、首次 `UpdateStreaming` 前设置 `RouteBusStopIds`（线路站点 stopID 集合）；`OriginSpawnContext.RouteBusStopIds` 随每个 origin 传给 handler，`BusStopOriginHandler.Spawn` 在 `BusStopSpawner.AttachTo` 之后若 `stop.stopID` 属于该集合就调用 `SetStopActive(root, true)`。因此区块首次加载和卸载重载都会在生成时得到正确颜色，无需逐帧扫描或按实例 id 重新追踪；非线路站点保持地图默认 `inactive`（灰色）。`RouteBusStopIds` 必须在首次流加载前赋值（`WorldChunkManager` 注释已注明）。
+- 自检新增断言：目标站/所有已加载线路站点为 active、已服务站保持 active、随机的非线路 `bus_stop_*` 节点保持 inactive；`invisible-route-start/end` 等无站亭模型的路线标记跳过（无 look 可切换）。实测输出 `self-test look: bus_stop_5432_199 active=True [initial target look]`、`bus_stop_4305_88 active=False [non-route stop stays gray]`。
+
+截图复核 `recon/stops-look-roadside.png`（及裁剪 `recon/stops-look-roadside-crop.png`）：线路站点为绿色笑脸 + 绿色 `-- STOP --` 灯条，附近非线路站点为灰色站牌。
 
 ## 6. 车辆运营功能
 
@@ -269,7 +286,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 | P0 数据调查 | 增加任务和线路转储，确认 Mission、BusLine、BusStop 的关联规则（QuestPoint 经数据验证不参与线路组装） | **已完成（2026-10-21）**：`--dump-missions` 42 条路线 0 错误；`airport1` 5 站关联链 5/5 验证（`node_index` = `BusStop.stopID`）；起点与朝向、数组/资源校验规则已固化，见 §4.2 |
 | P1 核心数据 | 引擎无关 SII 文档、Mission loader、RouteAssembler、数组校验和无头测试 | **已完成（2026-10-21）**：`src/core/game/` 无 Godot 引用；`MissionDataTests` 135 项 PASS（真实 airport1 + 合成路线 + 12 类负例 + 缺时间/缺图标规则 + 进站段方向）；`--dump-missions` / `--dump-route` exit 0，错误路径 exit 1 |
 | P2 任务启动 | `RouteDriveController`、起点区块加载、任务车辆生成和线路状态机 | **首版已完成（2026-10-21）**：`RouteDriveTestScene` 按 `RouteDefinition` 预加载起点区块、任务环境/车辆、spawn 位姿与流加载；无头自检 `RouteDriveTest PASS`；交互式驾驶验收待补 |
-| P3 车辆运营 | 输入源抽象、车门状态、服务点和驻车制动联锁 | 输入/车门/PMA/联锁已完成；首版停靠用车辆原点 + `Doors.Snap` 自动开关门，`DoorServicePoint` 与驻车制动联锁仍待实现 |
+| P3 车辆运营 | 输入源抽象、车门状态、服务点和驻车制动联锁 | 输入/车门/PMA/联锁已完成；首版停靠用车辆原点 + 进站段方向 + `DockingReady` + 玩家开门确认（停站计时结束自动关门），`DoorServicePoint` 仍待实现 |
 | P4 站点闭环 | 目标站检测、停靠、上下客、时刻表和下一站 HUD | **首版已完成（2026-10-21）**：12 m/20°/0.5 m/s/0.5 s 停靠条件、先下后上、容量上限、停站计时、错误站拒绝、HUD/结算；冲站与重复触发专项测试待补 |
 | P5 完成与加固 | 冲站、错误站、基础评分、重载和区块卸载测试 | 部分完成：评分子集/准点分/里程一次性奖励/结算已实现；冲站、区块卸载回归、评级对等、交互式完整跑线仍未实现 |
 
@@ -305,6 +322,8 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 2026-10-22 停车确认修复后复测 exit 0、`RouteDriveTest PASS`：自检改为按 `RouteStopDefinition.ApproachHeadingDegrees` 停车（不再用 `node.direction`），等待 `DockingReady` 后断言“未开门 10 帧内不推进”，再 `Doors.Snap(true)` 模拟玩家开门并等待到达/停站/推进；逐站输出 `Boarding at stop #…` 与 plate 切换断言。实测结算：乘客 27、用时 51 s/计划 248 s、奖励 +400、罚分 −0、准点 +100、显示分 10%。`--dump-route airport1` 的站点表新增 `approach` 列（5 站为 167.001° / 167.001° / 21.118° / 91.413° / 1.958°）。截图 `recon/route-dock-hud.png`（`BUSDRIVER_ROUTE_DEBUG_DOCK=1`）显示左上 `Parking: dist 0.0 / 12.0 m [ok] angle 0.0° / 20° [ok]` 与 `speed 0.0 / 0.5 m/s [ok] hold 4.4 / 0.5 s [ok] READY - open doors (door key)`，底部提示需驻车制动后开门（车辆门联锁既有规则）。
 
+2026-10-24 站点站亭绿色/灰色外观（active/inactive look）实现后复测 exit 0、`RouteDriveTest PASS`（Godot 4.8 beta1 控制台；项目已由并发会话升级到 4.8，4.6.3 可执行文件不再能启动该工程）：线路站点 look 在**世界加载阶段一次性应用**——`RouteDriveTestScene` 在首次 `UpdateStreaming` 前把线路 stopID 集合写入 `WorldChunkManager.RouteBusStopIds`，`OriginSpawnContext` 把它传给 `BusStopOriginHandler`，该 handler 在 `BusStopSpawner.AttachTo` 后按集合调用 `SetStopActive`；区块重载在生成时即得到正确颜色。自检新增断言“目标站与所有已加载线路站点 `active`（绿色）、已服务站保持绿色、随机非线路 `bus_stop_*` 保持 `inactive`（灰色）”，实测输出 `self-test look: bus_stop_5432_199 active=True [initial target look]`、`bus_stop_4305_88 active=False [non-route stop stays gray]`；`invisible-route-start`（站 0，无站亭模型）按预期跳过。截图 `recon/stops-look-roadside.png` 与裁剪 `recon/stops-look-roadside-crop.png`：线路站点为绿色笑脸 + 绿色 `-- STOP --` 灯条，旁边非线路站点为灰色站牌；2026-10-24 改为加载期应用后重新截图 `recon/route-look-loadtime.png`（同位置绿色灯条仍在）。临时探针 `--stop-variant-probe` 与 `StopVariantProbe.cs` 已删除。
+
 **站点呈现归属**：站牌（plate）、站亭（model）与 `BusStopZone` 由 `WorldChunkManager` → `BusStopOriginHandler` → `BusStopSpawner` 在区块流加载时生成；`RouteDriveTestScene` 只叠加路线级 beacon（悬于车顶以上，避免穿过车辆），不得再次调用 `BusStopSpawner.AttachTo`，否则同一 origin 会出现两套站点网格（2026-10-22 已修复）。
 
 调试相机（仅开发场景，用于截图取证；不影响正式运行）：
@@ -317,7 +336,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | `BUSDRIVER_ROUTE_CAPTURE=<png>` + `BUSDRIVER_ROUTE_CAPTURE_FRAMES` | 第 N 帧保存截图后退出；`BUSDRIVER_ROUTE_CAPTURE_KEEP=1` 保留窗口 |
 | `BUSDRIVER_ROUTE_DEBUG_DOCK=<stopIndex>` | 把车保持在该站进站位姿（用于验证停车准确性 HUD / 截图；不影响正常驾驶） |
 
-已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`。
+已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`、线路站点站亭为 active（绿色）而非线路站点为 inactive（灰色）。
 
 尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、门联锁与“开门确认”的原版一致性（开门确认按用户反馈实现，原版规则未直接取证）。
 

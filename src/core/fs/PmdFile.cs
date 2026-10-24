@@ -108,6 +108,25 @@ namespace BusDriver.Core.fs {
             return matPath[look * lookCount + mat];
         }
 
+        /// <summary>
+        /// Finds the material-look index whose token name matches <paramref name="name"/>
+        /// (case-insensitive), for example the bus-stop looks <c>active</c> / <c>inactive</c>.
+        /// Returns -1 when no look carries that name.
+        /// </summary>
+        public int GetLookIndex(string name) {
+            if (looks == null || string.IsNullOrEmpty(name)) {
+                return -1;
+            }
+
+            for (int i = 0; i < looks.Length; i++) {
+                if (string.Equals(looks[i].Text, name, StringComparison.OrdinalIgnoreCase)) {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
         public class AttribLink {
             public int from;
             public int to;

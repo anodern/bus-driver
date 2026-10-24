@@ -89,6 +89,15 @@ public partial class RouteDriveTestScene : Node3D {
             SpawnModels = true,
             SpawnBuildings = true,
         };
+        // Bus stop looks are route-stable: hand the map loader the active route's stop IDs before it
+        // joins the tree and starts streaming, so every chunk (including re-streamed ones) applies the
+        // green "active" look at spawn time.
+        var routeStopIds = new HashSet<uint>();
+        foreach (RouteStopDefinition stop in _route.Stops) {
+            routeStopIds.Add(stop.StopId);
+        }
+        _manager.RouteBusStopIds = routeStopIds;
+
         AddChild(_manager);
         _manager.UpdateStreaming(spawnPosition);
         await WaitForSpawnAreaAsync(spawnPosition);
@@ -288,6 +297,12 @@ public partial class RouteDriveTestScene : Node3D {
         }
     }
 
+    /// <summary>
+    /// Applies the original's per-route bus-stop look: stops used by the active route show the green
+    /// "active" shelter look (smiling signs), every other stop keeps the map's gray "inactive" look.
+    /// The look is route-stable, so it is applied by the chunk loader at spawn time through
+    /// <see cref="WorldChunkManager.RouteBusStopIds"/>; this scene does not rescan stop nodes per frame.
+    /// </summary>
     Node3D? FindMapStop(RouteStopDefinition stop) {
         string nodeName = StopNodeName(stop);
         return GetTree().Root.FindChild(nodeName, recursive: true, owned: false) as Node3D;
@@ -421,6 +436,63 @@ public partial class RouteDriveTestScene : Node3D {
         return 0;
     }
 
+    int CheckStopLook(RouteStopDefinition stop, bool expectedActive, string label, bool allowMissing = false) {
+        Node3D? node = FindMapStop(stop);
+        if (node == null) {
+            if (allowMissing) {
+                GD.Print($"RouteDriveTest self-test look: stop {stop.Order} node {StopNodeName(stop)} " +
+                         $"not loaded, skipped ({label})");
+                return 0;
+            }
+
+            GD.PushError($"RouteDriveTest self-test look: stop {stop.Order} node {StopNodeName(stop)} not loaded ({label})");
+            return 1;
+        }
+
+        return CheckNodeStopLook(node, expectedActive, label);
+    }
+
+    int CheckNodeStopLook(Node3D node, bool expectedActive, string label) {
+        if (!BusStopSpawner.HasShelterModel(node)) {
+            GD.Print($"RouteDriveTest self-test look: {node.Name} has no shelter model (route marker), skipped ({label})");
+            return 0;
+        }
+
+        bool active = BusStopSpawner.IsStopActive(node);
+        if (active != expectedActive) {
+            GD.PushError($"RouteDriveTest self-test look: {node.Name} active={active} expected={expectedActive} ({label})");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test look: {node.Name} active={active} [{label}]");
+        return 0;
+    }
+
+    Node3D? FindNonRouteStopNode() {
+        var routeNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (RouteStopDefinition stop in _route.Stops) {
+            routeNames.Add(StopNodeName(stop));
+        }
+
+        return FindNonRouteStopNode(GetTree().Root, routeNames);
+    }
+
+    static Node3D? FindNonRouteStopNode(Node node, HashSet<string> routeNames) {
+        foreach (Node child in node.GetChildren()) {
+            if (child is Node3D candidate && candidate.Name.ToString().StartsWith("bus_stop_", StringComparison.Ordinal)
+                && !routeNames.Contains(candidate.Name)) {
+                return candidate;
+            }
+
+            Node3D? nested = FindNonRouteStopNode(child, routeNames);
+            if (nested != null) {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     int CheckStopPlate(RouteStopDefinition stop, bool expectedActive, string label, bool allowMissing = false) {
         Node3D? node = FindMapStop(stop);
         if (node == null) {
@@ -492,6 +564,14 @@ public partial class RouteDriveTestScene : Node3D {
         } else {
             failures += CheckStopPlate(_route.Stops[1], true, "initial target");
             failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
+            failures += CheckStopLook(_route.Stops[1], true, "initial target look");
+            failures += CheckStopLook(_route.Stops[0], true, "start stop look", allowMissing: true);
+            Node3D? otherStop = FindNonRouteStopNode();
+            if (otherStop == null) {
+                GD.Print("RouteDriveTest self-test look: no non-route stop loaded, gray check skipped");
+            } else {
+                failures += CheckNodeStopLook(otherStop, false, "non-route stop stays gray");
+            }
         }
 
         for (int stop = 1; stop < _route.StopCount; stop++) {
@@ -512,6 +592,8 @@ public partial class RouteDriveTestScene : Node3D {
 
             failures += CheckStopPlate(definition, true, $"target stop {stop}");
             failures += CheckStopPlate(_route.Stops[stop - 1], false, $"served stop {stop - 1}", allowMissing: true);
+            failures += CheckStopLook(definition, true, $"target stop {stop} look");
+            failures += CheckStopLook(_route.Stops[stop - 1], true, $"served stop {stop - 1} look", allowMissing: true);
 
             int frames = 0;
 

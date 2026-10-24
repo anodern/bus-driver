@@ -13,6 +13,7 @@ public static class BusStopSpawner {
 
     public static void AttachTo(Node3D root, ushort stopNum, uint originIndex) {
         root.SetMeta(StopNumMeta, stopNum);
+        root.SetMeta(StopOriginMeta, (int)originIndex);
 
         var entry = BusStopDefLoader.GetModel(stopNum);
         if (entry == null || entry.IsInvisibleMarker) {
@@ -35,8 +36,11 @@ public static class BusStopSpawner {
         root.AddChild(modelAnchor);
 
         bool usePmcCollision = entry.HasCollisionPmc;
-        if (TryAttachMesh(modelAnchor, entry.ModelPmdPath, lookIndex: 0, includeCollision: !usePmcCollision,
-                $"shelter_{originIndex}", out var modelInstance)) {
+        // The map spawner has no route context, so every stop starts with the original's gray
+        // ("inactive") look; the route scene switches stops used by the current route to "active".
+        if (TryAttachMesh(modelAnchor, entry.ModelPmdPath, lookIndex: ResolveLookIndex(entry.ModelPmdPath, active: false),
+                includeCollision: !usePmcCollision, $"shelter_{originIndex}", out var modelInstance)) {
+            modelAnchor.SetMeta(StopLookActiveMeta, false);
             if (!usePmcCollision) {
                 ApplyTerrainCollisionLayer(modelInstance);
             }
@@ -44,6 +48,82 @@ public static class BusStopSpawner {
                 TryAttachPmcCollision(modelAnchor, entry.CollisionPmcPath, originIndex);
             }
         }
+    }
+
+    /// <summary>
+    /// Switches a spawned bus stop between the original's two shelter material looks:
+    /// <c>active</c> (green smiling faces, stops used by the current route) and
+    /// <c>inactive</c> (gray crossed faces, all other stops). The look names come from the PMD
+    /// (<c>lookNames: active / inactive</c>); the look order differs per model, so it is resolved
+    /// by name instead of a fixed index.
+    /// </summary>
+    public static bool SetStopActive(Node3D stopRoot, bool active) {
+        if (!GodotObject.IsInstanceValid(stopRoot) || !stopRoot.HasMeta(StopNumMeta)) {
+            return false;
+        }
+
+        ushort stopNum = (ushort)stopRoot.GetMeta(StopNumMeta).AsInt32();
+        var entry = BusStopDefLoader.GetModel(stopNum);
+        if (entry == null || entry.IsInvisibleMarker || !entry.HasModel) {
+            return false;
+        }
+
+        Node3D? modelAnchor = stopRoot.GetNodeOrNull<Node3D>("model_anchor");
+        if (modelAnchor == null) {
+            return false;
+        }
+
+        bool currentlyActive = modelAnchor.HasMeta(StopLookActiveMeta)
+            && modelAnchor.GetMeta(StopLookActiveMeta).AsBool();
+        if (FindShelterInstance(modelAnchor) != null && currentlyActive == active) {
+            return true;
+        }
+
+        Node3D? existing = FindShelterInstance(modelAnchor);
+        if (existing != null) {
+            modelAnchor.RemoveChild(existing);
+            existing.QueueFree();
+        }
+
+        int originIndex = stopRoot.HasMeta(StopOriginMeta) ? stopRoot.GetMeta(StopOriginMeta).AsInt32() : 0;
+        bool usePmcCollision = entry.HasCollisionPmc;
+        bool attached = TryAttachMesh(modelAnchor, entry.ModelPmdPath, lookIndex: ResolveLookIndex(entry.ModelPmdPath, active),
+            includeCollision: !usePmcCollision, $"shelter_{originIndex}", out var modelInstance);
+        if (!attached) {
+            return false;
+        }
+
+        if (!usePmcCollision) {
+            ApplyTerrainCollisionLayer(modelInstance);
+        }
+
+        modelAnchor.SetMeta(StopLookActiveMeta, active);
+        return true;
+    }
+
+    /// <summary>
+    /// True when the stop's def has a shelter model whose material look can be switched.
+    /// Invisible route markers (<c>A_invisible-route-start/end</c>) have no shelter.
+    /// </summary>
+    public static bool HasShelterModel(Node3D stopRoot) {
+        if (!GodotObject.IsInstanceValid(stopRoot) || !stopRoot.HasMeta(StopNumMeta)) {
+            return false;
+        }
+
+        ushort stopNum = (ushort)stopRoot.GetMeta(StopNumMeta).AsInt32();
+        var entry = BusStopDefLoader.GetModel(stopNum);
+        return entry != null && !entry.IsInvisibleMarker && entry.HasModel;
+    }
+
+    /// <summary>Returns true when the stop shelter currently shows the green "active" look.</summary>
+    public static bool IsStopActive(Node3D stopRoot) {
+        if (!GodotObject.IsInstanceValid(stopRoot)) {
+            return false;
+        }
+
+        Node3D? modelAnchor = stopRoot.GetNodeOrNull<Node3D>("model_anchor");
+        return modelAnchor != null && modelAnchor.HasMeta(StopLookActiveMeta)
+            && modelAnchor.GetMeta(StopLookActiveMeta).AsBool();
     }
 
     /// <summary>
@@ -85,8 +165,50 @@ public static class BusStopSpawner {
     }
 
     const string StopNumMeta = "bus_stop_num";
+    const string StopOriginMeta = "bus_stop_origin";
+    const string StopLookActiveMeta = "stop_look_active";
     const string PlateActiveMeta = "plate_active";
     const string PlateInstanceName = "plate_instance";
+
+    /// <summary>PMD material-look names used by the original bus stop models.</summary>
+    const string ActiveLookName = "active";
+    const string InactiveLookName = "inactive";
+
+    static readonly Dictionary<string, (int active, int inactive)> LookIndexCache = new();
+
+    /// <summary>
+    /// Resolves the PMD material-look index by name. Defaults to the inactive (gray) look when the
+    /// requested one is missing; falls back to look 0 only when the model has neither named look.
+    /// </summary>
+    static int ResolveLookIndex(string pmdPath, bool active) {
+        if (!LookIndexCache.TryGetValue(pmdPath, out (int active, int inactive) looks)) {
+            try {
+                var pmd = new PmdFile(pmdPath);
+                looks = (pmd.GetLookIndex(ActiveLookName), pmd.GetLookIndex(InactiveLookName));
+            } catch (Exception e) {
+                CoreLog.Warn($"BusStop pmd={pmdPath}: look lookup failed: {e.Message}");
+                looks = (-1, -1);
+            }
+
+            LookIndexCache[pmdPath] = looks;
+        }
+
+        int index = active ? looks.active : looks.inactive;
+        if (index < 0) {
+            index = active ? looks.inactive : looks.active;
+        }
+
+        return index < 0 ? 0 : index;
+    }
+
+    static Node3D? FindShelterInstance(Node3D modelAnchor) {
+        foreach (Node child in modelAnchor.GetChildren()) {
+            if (child is Node3D child3D && child.Name.ToString().StartsWith("shelter", StringComparison.Ordinal)) {
+                return child3D;
+            }
+        }
+        return null;
+    }
 
     static bool AttachPlate(Node3D root, BusStopDefEntry entry, bool active) {
         string platePath = entry.ResolvePlatePmdPath(active);

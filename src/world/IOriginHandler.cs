@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BusDriver.Core.fs;
 using Godot;
 
@@ -8,6 +9,13 @@ public sealed class OriginSpawnContext {
     public required Node3D Parent { get; init; }
     public required uint OriginIndex { get; init; }
     public bool ShowDebugMarkers { get; init; }
+
+    /// <summary>
+    /// Bus stop IDs used by the active route. The bus-stop handler shows the green "active" shelter
+    /// look for these stops and the map's default gray "inactive" look for every other stop. Null
+    /// (free-roam map loading without a route) leaves every stop gray.
+    /// </summary>
+    public IReadOnlySet<uint>? RouteBusStopIds { get; init; }
 
     /// <summary>
     /// Builds Mover models (with their animation and path motion). Default true; a scene that only wants

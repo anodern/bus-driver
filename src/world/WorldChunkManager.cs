@@ -26,6 +26,14 @@ public partial class WorldChunkManager : Node {
     [Export] public bool PreloadMetadataOnReady = true;
 
     /// <summary>
+    /// Bus stop IDs used by the active route. The bus-stop handler shows their green "active" shelter
+    /// look; every other stop keeps the map's default gray "inactive" look. This is a load-time setting:
+    /// assign it before the first streaming pass (<see cref="UpdateStreaming"/>/<see cref="BeginStreaming"/>).
+    /// The set is stable for a mission, so no per-frame rescan is needed; re-streamed chunks also apply it.
+    /// </summary>
+    public IReadOnlySet<uint>? RouteBusStopIds { get; set; }
+
+    /// <summary>
     /// When false the per-frame camera-driven streaming pass is paused; a scene can still preload a
     /// specific area with <see cref="UpdateStreaming"/> (used to load the player's spawn chunk before
     /// spawning the vehicle). Defaults to true.
@@ -265,6 +273,7 @@ public partial class WorldChunkManager : Node {
                 SpawnMovers = SpawnMovers,
                 ShowMoverPaths = ShowMoverPaths,
                 SpawnSigns = SpawnSigns,
+                RouteBusStopIds = RouteBusStopIds,
             };
 
             var node = handler.Spawn(ctx, origin);

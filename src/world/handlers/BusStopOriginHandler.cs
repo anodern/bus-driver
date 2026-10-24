@@ -26,6 +26,13 @@ public sealed class BusStopOriginHandler : IOriginHandler {
 
         BusStopSpawner.AttachTo(root, stop.stopNum, ctx.OriginIndex);
 
+        // Route-stable appearance: stops used by the active route show the green "active" shelter look.
+        // The map spawner defaults to the gray "inactive" look; there is no per-frame rescan, and a
+        // re-streamed chunk re-applies this at spawn time.
+        if (ctx.RouteBusStopIds != null && ctx.RouteBusStopIds.Contains(stop.stopID)) {
+            BusStopSpawner.SetStopActive(root, true);
+        }
+
         var zonePivot = new Node3D {
             Name = "zone_pivot",
             RotationDegrees = new Vector3(0f, MbdModelSpawner.BusStopPlateYawDegrees, 0f),
