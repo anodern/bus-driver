@@ -224,7 +224,11 @@ void Shutdown();                                     // 解绑事件、释放壳
 - `nearestLane` 是玩家到最近车道的 XZ 距离，用于诊断"为什么这个出生点没有 AI 车"；MapDriveTest 默认出生点
   距最近车道 **111 m**（桥面高差），车流在 170–220 m 生成带内，所以不把巴士开上路网时只有少量远景车属于正常现象。
 - 调试开关 `DebugCloseSpawns`（或 `BUSDRIVER_TRAFFIC_NEAR=1`）：生成带 40–160 m、视距内不生成放宽到 20 m，
-  让车流立即出现在视野里（会在视野内凭空出现，仅调试用）。
+  让车流立即出现在视野里（会在视野内凭空出现，仅调试用）；若此时玩家离最近车道仍 >30 m（如默认出生点 111 m），
+  直接把玩家挪到最近车道中心并朝向车道前进方向（打印 `TrafficMapAttachment: snapped player onto lane <id> ...`），
+  退出开关后不再移动玩家。
+- 诊断日志总会打印一行 `TrafficMapAttachment: nearest lane id=<id> at (x, y, z) distance=<d>m`，
+  可直接把该坐标填进 `MapDriveTestScene.SpawnPosition`（或场景里改 `SpawnPosition`）把默认出生点放到路网上。
 
 ## 4. 参数与开关
 

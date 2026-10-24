@@ -137,12 +137,21 @@ public partial class TrafficMapAttachment : Node {
             director.SetCamera(camera);
         }
         _director = director;
-        float nearestLane = DescribeNearestLane();
+        float nearestLane = DescribeNearestLane(out int nearestLaneId, out Vector3 nearestLanePoint,
+            out Vector3 nearestLaneForward);
         GD.Print($"TrafficMapAttachment: attached (lanes={director.GraphLaneCount} " +
                  $"graphBuild={director.GraphBuildMs:F1}ms worldBuild={director.WorldBuildMs:F1}ms " +
                  $"maxVehicles={director.MaxVehicles} spawnBand={director.SpawnMinDistance:F0}-" +
                  $"{director.SpawnMaxDistance:F0}m nearestLane={nearestLane:F0}m" +
                  $"{(closeSpawns ? " closeSpawns=true" : "")})");
+        GD.Print($"TrafficMapAttachment: nearest lane id={nearestLaneId} at " +
+                 $"({nearestLanePoint.X:F1}, {nearestLanePoint.Y:F1}, {nearestLanePoint.Z:F1}) " +
+                 $"distance={nearestLane:F1}m");
+        if (closeSpawns && nearestLane > 30f) {
+            // 近距离调试时玩家若在路网外（MapDriveTest 默认出生点距最近车道 111 m，桥面/地形隔开），
+            // 直接把巴士挪到最近车道上，否则视野里始终没有车。
+            TrySnapPlayerOntoLane(nearestLaneId, nearestLanePoint, nearestLaneForward, nearestLane);
+        }
         if (nearestLane > director.SpawnMaxDistance) {
             // 玩家出生点离路网太远时（例如 MapDriveTest 出生点距最近车道 111 m），生成带内几乎没有可用车道，
             // 车流会很少——这是几何限制而不是 director 故障，打一行提示避免调试时误判。
@@ -152,8 +161,14 @@ public partial class TrafficMapAttachment : Node {
         }
     }
 
-    /// <summary>玩家到最近车道的 XZ 距离（&gt; 生成半径时 Director 不会生成任何车，便于诊断）。</summary>
-    private float DescribeNearestLane() {
+    /// <summary>
+    /// 玩家到最近车道的 XZ 距离（&gt; 生成半径时 Director 不会生成任何车，便于诊断），
+    /// 同时返回车道 id 与最近采样点世界坐标（可直接拿去设 <c>SpawnPosition</c>）。
+    /// </summary>
+    private float DescribeNearestLane(out int laneId, out Vector3 lanePoint, out Vector3 laneForward) {
+        laneId = -1;
+        lanePoint = Vector3.Zero;
+        laneForward = Vector3.Forward;
         if (_director?.LaneGraph is not { } graph || _vehicle is null) {
             return -1f;
         }
@@ -170,9 +185,32 @@ public partial class TrafficMapAttachment : Node {
             float distance = Mathf.Sqrt(dx * dx + dz * dz);
             if (distance < best) {
                 best = distance;
+                laneId = lane;
+                lanePoint = new Vector3(p.x, p.y, p.z);
+                BusDriver.Core.Vec3 f = samples[i].Forward;
+                laneForward = new Vector3(f.x, 0f, f.z).Normalized();
             }
         }
         return best;
+    }
+
+    /// <summary>
+    /// 调试用：把玩家从"路网外"（如 MapDriveTest 默认出生点距车道 111 m）挪到最近车道中心，
+    /// 朝向沿车道前进方向，让车流立刻出现在视野里。只由 <see cref="DebugCloseSpawns"/> /
+    /// <c>BUSDRIVER_TRAFFIC_NEAR=1</c> 触发；车辆速度清零，落地由物理自行完成。
+    /// </summary>
+    private void TrySnapPlayerOntoLane(int laneId, Vector3 lanePoint, Vector3 laneForward, float nearestLane) {
+        if (laneId < 0 || nearestLane <= 30f || _vehicle is null) {
+            return;
+        }
+        float yaw = Mathf.Atan2(laneForward.X, laneForward.Z);
+        _vehicle.GlobalPosition = new Vector3(lanePoint.X, lanePoint.Y + 0.35f, lanePoint.Z);
+        _vehicle.GlobalRotation = new Vector3(0f, yaw, 0f);
+        _vehicle.LinearVelocity = Vector3.Zero;
+        _vehicle.AngularVelocity = Vector3.Zero;
+        GD.Print($"TrafficMapAttachment: snapped player onto lane {laneId} at " +
+                 $"({lanePoint.X:F1}, {lanePoint.Y + 0.35f:F1}, {lanePoint.Z:F1}) yaw={Mathf.RadToDeg(yaw):F1}° " +
+                 $"(was {nearestLane:F0}m away) for close-spawn debugging");
     }
 
     /// <summary>在场景树里找第一个 <typeparamref name="T"/>（跳过本节点自身子树）。</summary>

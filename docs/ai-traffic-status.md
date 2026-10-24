@@ -81,4 +81,4 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-24：出生位姿一律走 `TryResolveSpawnPose → IsSpawnPoseClear → SpawnShell`；单点地面高度落位会让 4.5–9 m 长的壳在坡度/曲率段埋地（实测 3/20）。
 - 2026-10-24：P4 收口——三个交通门禁场景（P0 碰撞 44、物理桥接 55、真实图物理 36、区块桥接 37、资产 19、图测试 93、模拟 94、集成 62）+ 既有回归（8/8、40 项、MapStreamTest）全部 PASS，交通 P0–P4 提交链 13 个 commit 完成。
 - 2026-10-25：`scenes/dev/MapDriveTest.tscn` 的 `TrafficIntegration` 节点改为**默认开启**（`Enabled=true`），便于在编辑器里直接调试车流；`BUSDRIVER_TRAFFIC=0` 可一键关回基线，`BUSDRIVER_BENCH=1` 时自动休眠以保持既有性能基准口径（显式设 `BUSDRIVER_TRAFFIC` 仍可覆盖）。
-- 2026-10-25：新增调试旋钮 `BUSDRIVER_TRAFFIC_NEAR=1`（或 attachment 的 `DebugCloseSpawns`）：生成带压到 40–160 m、"视距内不生成"放宽到 20 m，让车流立刻出现在视野里；代价是车辆会在视野内凭空出现，只用于调试。MapDriveTest 默认出生点距最近车道 111 m（桥面高差），不驱动到路网上时车流天然稀疏——attach 日志会打印 `nearestLane=...` 便于判断。
+- 2026-10-25：新增调试旋钮 `BUSDRIVER_TRAFFIC_NEAR=1`（或 attachment 的 `DebugCloseSpawns`）：生成带压到 40–160 m、"视距内不生成"放宽到 20 m，让车流立刻出现在视野里；代价是车辆会在视野内凭空出现，只用于调试。MapDriveTest 默认出生点距最近车道 111 m（桥面高差），不驱动到路网上时车流天然稀疏——attach 日志会打印 `nearestLane=...` 与 `nearest lane id=<id> at (x,y,z)` 便于判断/改出生点；NEAR 模式下若玩家仍离车道 >30 m，会把巴士挪到最近车道（打印 `snapped player onto lane ...`）。
