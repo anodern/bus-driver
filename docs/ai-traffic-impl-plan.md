@@ -139,11 +139,43 @@ P1 在 `src/core/traffic/graph/` 提供不可变烘焙图 `TrafficLaneGraph`（p
 
 ## 3 阶段与门禁
 
-- **P0 碰撞接管**：P0.0 时序实测 → 八场景无头回归（12 车碰撞率 + 玩家碰撞 + 稳定性）；输出 `TrafficCollisionTest PASS/FAIL` exit 0/1。
-- **P1 车道图**：烘焙全图 → 断言 17 路型 profile、无孤立/重复端口、可连通性（`next`/`prve` 与 PDD 端口一致）、长度合理（0.5–200 m 段占比）、`--traffic-graph-tests` 无头通过。
-- **P2 顺序模拟**：IDM 跟驰 + 路口让行 + 玩家阻挡 + 接管剔除；`--traffic-sim-tests` 确定性（同 seed 逐位一致）。
-- **P3 并行**：`--traffic-bench` 输出 N 车/线程串行 vs 并行耗时，加速比与逐位一致性；交互帧预算 < 2 ms。
-- **P4 集成**：区块钩子 + 资产库 + 渲染池 + `MapDriveTest` 交通跑通；玩家 mask 改动后既有回归全绿。
+> 状态：P0–P4 全部交付并提交（见 §6 提交记录与 `docs/ai-traffic-status.md`）。
+> 每个阶段的门禁都以「可重跑无头命令 + 退出码」固化，且必须同时跑既有回归（§3.6）。
+
+- **P0 碰撞接管（已完成，`85a3bba`）**：P0.0 四组时序实测（custom_integrator true/false、PP 写目标时锁存、不锁存负对照）→
+  `TrafficCollisionTest` **44 checks PASS** exit 0。结论并入 §4.4。
+- **P1 车道图（已完成，`830ac71`）**：全图烘焙 5779 lane（road 3918 + connector 1861）、317362 采样、prefab 变换 117/117
+  残差 0.000 m；**17/17 在用路型 verified**，未用 11 路型禁用；`--traffic-graph-audit` invariants 全 0（unmatched/ambiguous
+  端口 0、重复 connector 0）；`--traffic-graph-tests` **69 checks PASS**；`TrafficGraphTest.tscn` headless PASS
+  （337314 顶点 / 164935 段）。禁用 = terrain 1204 + NoTraffic 470 + 单向未证 178 + connector 28，全部**计数而非静默**。
+  单向语义取证（task-9）属 P1 收尾项，未定前该 178 lane 保持禁用。
+- **P2 顺序模拟（已完成，`764491a`）**：IDM 跟驰 + 路口整互斥 + 出口容量 + 玩家 OBB 投影阻挡 + 接管永久剔除；
+  `--traffic-sim-tests` 覆盖 8 组集成场景与 500 辆 × 20 模拟分钟长跑（重叠 0，状态 hash 固定）。
+- **P3 并行（已完成，`764491a`/`c376a39`）**：`ITrafficJobExecutor` + 固定区间并行（<256 辆内联、workers=1 顺序回退、
+  auto=min(4,cores-2)）；`TrafficBench` 合成图 5 场景 × N=100..10000 × w=1/2/4，N=2000 p95 ≤ 0.385 ms（阈值 2.0 ms，
+  余量 ≥5.2×），同 seed 60 配置跨 workers hash 全等，顺序路径 0 B/tick。**真实烘焙图基准**（task-8）为 P4 前置门禁。
+- **P4 集成（已完成，`71b5dc6`/`1c73cde`/`32a62c7`/`004afd9`/`911dc8b`）**：
+  - 物理桥接（task-7/task-10/task-13）：`TrafficPhysicsBridge` 运动学壳在 `_IntegrateForces` 见接触即锁存、本帧停写，
+    下一帧交还 Jolt 动力学，generation 是唯一防旧命令机制；`TrafficPhysicsBridgeTest` **55 checks**、
+    `TrafficPhysicsRealMapTest` **36 checks** PASS（真实图 20 壳 1800 tick 跟随误差 0.00012 m、误锁存 0、
+    过滤地面接触 34819 contact-frames；40 km/h 追尾 8.514 m/s vs 理论 8.602，1.0%）。出生贴地改 5 点 raycast + 三点
+    法线 + 4 cm 余量：出生穿透 3/20 → **0/20**（修前最大 362.2 N·s 地面冲量）；`TryResolveSpawnPose` /
+    `IsSpawnPoseClear` 供 Director 过滤路面/建筑/壳重叠。
+  - 场景集成（task-6）：`TrafficDirector`（真实图烘焙 + 视野带人口政策）+ `TrafficRenderPool`（<70 m 高模 /
+    70–220 m 低模 / >220 m 隐藏）+ `TrafficMapAttachment`（`BUSDRIVER_TRAFFIC=1`，默认休眠不影响既有回归）；
+    `TrafficIntegrationTest` 真实图 32 车 **62 checks PASS**：贴地 Δy max 0.016 m（sunk=0）、可视 yaw 相对 lane
+    Forward 偏差 0.000°、对向车道偏差 ≤3.9°、间距违规 0、220 m 视野 12 辆、无游离壳、视野内拒绝出生 0。
+  - 真实图基准（task-8）：`--realmabench` 四门禁 PASS（build+SoA 225 ms、N=500 w4 p95 0.234 ms、9 组重叠 0
+    minGap 2.000 m、跨 workers hash 全等），并顺带修掉 `LaneTable.BuildSuccessors` 未剔除 AI 禁行后继的 bug。
+  - 人口政策标定（task-14）：`--directorpolicy` 20 模拟分钟、虚拟玩家 55 km/h 走 23.5 km 路线，cap 120/200/500
+    感知密度相同（active 40.6、视野内 29.5、stopped 14%）→ 推荐 `MaxVehicles=120`、生成 170–220 m、
+    回收 300 m、事故车保留 650 m、每 200 m ≤8 辆；列出 cap 的结论是"不是旋钮"，每格配额才是。
+  - 验收：① 两处 build 0 错误 ✅；② 既有回归全绿（`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40 项、
+    `MapStreamTest` PASS）✅；③ 交通门禁全绿（P0/P1/P2/P3 + 桥接 + 真实图物理 + 集成 + 基准）✅；
+    ④ 非 headless 截图存证（`artifacts/lead-traffic-anchor.png` / `lead-traffic-closeup.png`：5 辆车贴地、朝向正确）✅；
+    ⑤ `BUSDRIVER_TRAFFIC=1` 下 `MapStreamTest` 仍 PASS（玩家 mask 与交通共存）✅。
+- **§3.6 既有回归基线**：`dotnet build "Bus Driver.csproj"`、`dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release`、
+  `VehicleDynamicsTest.tscn --headless --fixed-fps 60`、`VehicleSystemsTest.tscn`、`BUSDRIVER_MAP_STREAM_TEST=1 MapDriveTest.tscn`。
 
 ## 4 实现决定
 
@@ -173,3 +205,24 @@ P1 在 `src/core/traffic/graph/` 提供不可变烘焙图 `TrafficLaneGraph`（p
 | 物理接管后帧率抖动 | 只对接管车开物理，其余纯运动学；渲染池按距离分级 |
 | 流式加载与交通状态不一致 | 区块钩子事件化；`ResetTrafficStreaming` 在 dev 场景重载 |
 | 玩家 mask 改动破坏既有回归 | M6 单独提交 + 全量复跑 |
+
+## 6 提交记录
+
+| commit | 内容 |
+|---|---|
+| `3811e8e` | docs(traffic): 验证并修正设计稿（design 副本 + 本文件 + 状态板） |
+| `85a3bba` | feat(traffic): P0 碰撞接管原型（`src/traffic/dev/P0/` + `TrafficCollisionTest` + P0 报告） |
+| `31ccb9f` | feat(traffic): P4 前置（区块物理保留钩子 + 19 款 AI 车资产库 + `Traffic=16` 物理层） |
+| `830ac71` | feat(traffic): P1 全图车道图（`src/core/traffic/graph/` + 审计/测试工具 + 可视化场景 + 文档） |
+| `764491a` | feat(traffic): P2/P3 模拟核心（`simulation/` + `jobs/` + 94 项测试 + 文档） |
+| `c376a39` | feat(traffic): P3 基准工具（`tools/BusDriver.TrafficBench`）+ 阶段状态 |
+| `e018eb6` | fix(traffic): 路口 id 全局唯一（distinct 4→308）+ 单向车道取证 |
+| `533fac5` | fix(traffic): 反向车道按行进顺序采样（947 条 Forward 反向 + 1166 条断裂链接 → 0） |
+| `79422d1` | fix(traffic): 路口内部 connector 继承路口 id（1295 条，N=1000 重叠根因） |
+| `71b5dc6` | feat(traffic): P4 物理桥接（运动学壳 + 接触即锁存 + 55/30 检查） |
+| `32a62c7` | feat(traffic): P4 真实图基准（四门禁 PASS）+ 后继剔除 AI 禁行车道 |
+| `1c73cde` | feat(traffic): 出生贴地（5 点探测）与出生 clearance 查询（出生穿透 3/20→0） |
+| `004afd9` | feat(traffic): director 人口政策标定（cap/生成带/回收/事故保留推荐值） |
+| `911dc8b` | feat(traffic): P4 场景集成（Director + 渲染池 + MapDriveTest 挂载 + 玩家 mask + 62 checks） |
+
+至此 P0–P4 全部交付；仓库里既有业务改动由用户自行提交（`dd9a539` 等），不混入交通提交。
