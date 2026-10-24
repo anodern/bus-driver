@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://ctgs3gnh1nqp" path="res://src/loaders/MbdSceneBuilder.cs" id="3_hq075"]
 [ext_resource type="Script" uid="uid://bjcs63y3u43gw" path="res://Scripts/FreeDebugCamera.gd" id="3_uwhlk"]
 [ext_resource type="Environment" uid="uid://cxnmobw2f4yh7" path="res://environments/subtropical_clear_day.tres" id="4_env"]
+[ext_resource type="Script" uid="uid://eg8457o1kdkt" path="res://src/traffic/dev/Map/TrafficMapAttachment.cs" id="5_traffic"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_uwhlk"]
 size = Vector3(40, 0.1, 40)
@@ -93,6 +94,10 @@ text = "mbd
 "
 
 [node name="MapRoot" type="Node3D" parent="." unique_id=2116931640]
+
+[node name="TrafficIntegration" type="Node" parent="."]
+script = ExtResource("5_traffic")
+Enabled = true
 
 [connection signal="pressed" from="Control2/Button" to="Mbd" method="LoadMapAsync"]
 

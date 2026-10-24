@@ -7,28 +7,30 @@ using Godot;
 namespace BusDriver.Traffic.Dev.Map;
 
 /// <summary>
-/// MapDriveTest / 驾驶场景的 AI 交通挂载点。是否启用由场景里的 <see cref="Enabled"/> 决定
-/// （<c>scenes/dev/MapDriveTest.tscn</c> 默认开启，便于在编辑器里直接调试车流）；
-/// 环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
+/// 驾驶/地图场景的 AI 交通挂载点，默认由场景里的 <see cref="Enabled"/> 决定
+/// （<c>scenes/dev/MapDriveTest.tscn</c> 与 <c>scenes/MapTest.tscn</c> 都设为 true，便于在编辑器里
+/// 直接调试车流）；环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
 /// <c>1</c>/<c>true</c> 强制开启，便于无头回归临时关掉它。
 ///
-/// <para>启用后，等场景里的 <see cref="VehicleController"/> 与
-/// <see cref="WorldChunkManager"/> 就绪，再创建 <see cref="TrafficDirector"/>：
-/// 车道图烘焙 → 资产库 → 模拟核 → 渲染池 → 物理桥，并把玩家（车辆）与区块管理器接上，
-/// 让 AI 车随玩家移动生成/回收、近距车的物理壳由 P4 桥接管。可选
+/// <para>启用后，等场景里的玩家载体（有 <see cref="VehicleController"/> 就用它，否则退化为
+/// 自由相机 <see cref="Camera3D"/>）就绪，再创建 <see cref="TrafficDirector"/>：
+/// 车道图烘焙 → 资产库 → 模拟核 → 渲染池 → 物理桥；如果有 <see cref="WorldChunkManager"/>
+/// 就接上区块就绪/保留，没有（如 <c>MapTest.tscn</c> 的全图加载场景）则跳过区块门控。
+/// 让 AI 车随玩家/相机移动生成/回收、近距车的物理壳由 P4 桥接管。可选
 /// <c>BUSDRIVER_TRAFFIC_MAX</c> 覆盖车辆上限。</para>
 ///
-/// <para>节点在 <c>scenes/dev/MapDriveTest.tscn</c> 里以 <c>TrafficIntegration</c> 命名挂载；
-/// 本文件属于 <c>src/traffic/dev/Map/</c> 写域，不改 <c>src/vehicle/**</c>。</para>
+/// <para>节点在 <c>scenes/dev/MapDriveTest.tscn</c> / <c>scenes/MapTest.tscn</c> 里以
+/// <c>TrafficIntegration</c> 命名挂载；本文件属于 <c>src/traffic/dev/Map/</c> 写域，
+/// 不改 <c>src/vehicle/**</c>。</para>
 /// </summary>
 public partial class TrafficMapAttachment : Node {
     /// <summary>
-    /// 场景默认是否开启交通。MapDriveTest 里设为 true（调试车流用）；
+    /// 场景默认是否开启交通。MapDriveTest / MapTest 里设为 true（调试车流用）；
     /// <c>BUSDRIVER_TRAFFIC</c> 非空时由它覆盖本值。
     /// </summary>
     [Export] public bool Enabled = false;
 
-    /// <summary>等待车辆/区块管理器就绪的最大帧数（超时则打印错误并放弃）。</summary>
+    /// <summary>等待玩家载体就绪的最大帧数（超时则打印错误并放弃）。</summary>
     [Export] public int SetupTimeoutFrames = 1200;
 
     /// <summary>
@@ -43,6 +45,8 @@ public partial class TrafficMapAttachment : Node {
 
     private TrafficDirector? _director;
     private VehicleController? _vehicle;
+    private Camera3D? _camera;
+    private Node3D? _player;
     private WorldChunkManager? _chunks;
     private int _frames;
     private float _logTimer;
@@ -59,7 +63,7 @@ public partial class TrafficMapAttachment : Node {
             GD.Print($"TrafficMapAttachment: dormant ({why}; set Enabled=true in the scene or BUSDRIVER_TRAFFIC=1)");
             return;
         }
-        GD.Print("TrafficMapAttachment: armed (debug traffic); waiting for vehicle + chunk manager");
+        GD.Print("TrafficMapAttachment: armed (debug traffic); waiting for player vehicle/camera");
     }
 
     /// <summary>
@@ -100,13 +104,20 @@ public partial class TrafficMapAttachment : Node {
         if (_vehicle is null || !IsInstanceValid(_vehicle)) {
             _vehicle = FindInScene<VehicleController>();
         }
+        if (_camera is null || !IsInstanceValid(_camera)) {
+            _camera = FindInScene<Camera3D>();
+        }
         if (_chunks is null || !IsInstanceValid(_chunks)) {
             _chunks = FindInScene<WorldChunkManager>();
         }
-        if (_vehicle is null || _chunks is null) {
+
+        // 玩家载体：优先整车控制器；没有驾驶车辆的场景（如 scenes/MapTest.tscn 的自由相机场景）
+        // 退化为用相机位置当"玩家"，让车流围绕相机生成/回收。
+        Node3D? player = _vehicle is not null ? _vehicle : _camera;
+        if (player is null || !IsInstanceValid(player)) {
             if (_frames > SetupTimeoutFrames) {
-                GD.PushError($"TrafficMapAttachment: no vehicle/chunk manager after {_frames} frames " +
-                             $"(vehicle={_vehicle is not null} chunks={_chunks is not null}); giving up");
+                GD.PushError($"TrafficMapAttachment: no vehicle/camera after {_frames} frames " +
+                             $"(vehicle={_vehicle is not null} camera={_camera is not null}); giving up");
                 SetProcess(false);
             }
             return;
@@ -131,33 +142,38 @@ public partial class TrafficMapAttachment : Node {
             SetProcess(false);
             return;
         }
-        director.SetPlayer(_vehicle);
-        director.SetChunkManager(_chunks);
-        if (FindInScene<Camera3D>() is { } camera) {
-            director.SetCamera(camera);
+        _player = player;
+        director.SetPlayer(player);
+        if (_camera is not null) {
+            director.SetCamera(_camera);
+        }
+        if (_chunks is not null) {
+            director.SetChunkManager(_chunks);
         }
         _director = director;
         float nearestLane = DescribeNearestLane(out int nearestLaneId, out Vector3 nearestLanePoint,
             out Vector3 nearestLaneForward);
+        string mode = _vehicle is not null ? "vehicle" : "camera";
         GD.Print($"TrafficMapAttachment: attached (lanes={director.GraphLaneCount} " +
                  $"graphBuild={director.GraphBuildMs:F1}ms worldBuild={director.WorldBuildMs:F1}ms " +
                  $"maxVehicles={director.MaxVehicles} spawnBand={director.SpawnMinDistance:F0}-" +
-                 $"{director.SpawnMaxDistance:F0}m nearestLane={nearestLane:F0}m" +
+                 $"{director.SpawnMaxDistance:F0}m nearestLane={nearestLane:F0}m player={mode} " +
+                 $"chunks={(_chunks is not null ? "yes" : "none")}" +
                  $"{(closeSpawns ? " closeSpawns=true" : "")})");
         GD.Print($"TrafficMapAttachment: nearest lane id={nearestLaneId} at " +
                  $"({nearestLanePoint.X:F1}, {nearestLanePoint.Y:F1}, {nearestLanePoint.Z:F1}) " +
                  $"distance={nearestLane:F1}m");
-        if (closeSpawns && nearestLane > 30f) {
+        if (closeSpawns && nearestLane > 30f && _vehicle is not null) {
             // 近距离调试时玩家若在路网外（MapDriveTest 默认出生点距最近车道 111 m，桥面/地形隔开），
-            // 直接把巴士挪到最近车道上，否则视野里始终没有车。
+            // 直接把巴士挪到最近车道上，否则视野里始终没有车。自由相机场景不挪相机。
             TrySnapPlayerOntoLane(nearestLaneId, nearestLanePoint, nearestLaneForward, nearestLane);
         }
         if (nearestLane > director.SpawnMaxDistance) {
             // 玩家出生点离路网太远时（例如 MapDriveTest 出生点距最近车道 111 m），生成带内几乎没有可用车道，
             // 车流会很少——这是几何限制而不是 director 故障，打一行提示避免调试时误判。
             GD.Print($"TrafficMapAttachment: note - player is {nearestLane:F0}m from the nearest lane " +
-                     $"(spawn band ends at {director.SpawnMaxDistance:F0}m); traffic will be sparse until the bus " +
-                     "drives onto the road network");
+                     $"(spawn band ends at {director.SpawnMaxDistance:F0}m); traffic will be sparse until you " +
+                     "move onto the road network");
         }
     }
 
@@ -169,10 +185,11 @@ public partial class TrafficMapAttachment : Node {
         laneId = -1;
         lanePoint = Vector3.Zero;
         laneForward = Vector3.Forward;
-        if (_director?.LaneGraph is not { } graph || _vehicle is null) {
+        Node3D? anchor = _player ?? _vehicle;
+        if (_director?.LaneGraph is not { } graph || anchor is null || !IsInstanceValid(anchor)) {
             return -1f;
         }
-        Vector3 position = _vehicle.GlobalPosition;
+        Vector3 position = anchor.GlobalPosition;
         int lane = graph.FindNearestLane(new BusDriver.Core.Vec3(position.X, position.Y, position.Z), 10000f);
         if (lane < 0 || !graph.TryGetSamples(lane, out var samples) || samples.Length == 0) {
             return -1f;

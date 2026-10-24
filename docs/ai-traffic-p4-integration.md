@@ -214,15 +214,19 @@ void Shutdown();                                     // 解绑事件、释放壳
 `TryGetVisualBases` 是朝向断言的入口：`rootBasis` 的 `-Z` 是世界前向，`bodyBasis`（带 `ModelYawDegrees=180`）的
 `+Z` 才是"画出来的车头"。
 
-### 3.3 TrafficMapAttachment（MapDriveTest 挂载点）
+### 3.3 TrafficMapAttachment（MapDriveTest / MapTest 挂载点）
 
 - 是否启用由 `ResolveEnabled()` 决定：`BUSDRIVER_TRAFFIC` 非空则用环境变量，否则用场景里的 `Enabled`
-  （`MapDriveTest.tscn` 设为 `true`）；`BUSDRIVER_BENCH=1` 时默认休眠。
-  关闭时打印 `TrafficMapAttachment: dormant (...)` 并 `SetProcess(false)`。
-- 开启后逐帧递归查找 `VehicleController` 与 `WorldChunkManager`，创建 Director 并注入玩家/相机/区块管理器；
-  打印 `TrafficMapAttachment: attached (lanes=... spawnBand=... nearestLane=...m)`，之后每 2 s 打印 `Describe()`。
-- `nearestLane` 是玩家到最近车道的 XZ 距离，用于诊断"为什么这个出生点没有 AI 车"；MapDriveTest 默认出生点
-  距最近车道 **111 m**（桥面高差），车流在 170–220 m 生成带内，所以不把巴士开上路网时只有少量远景车属于正常现象。
+  （`scenes/dev/MapDriveTest.tscn` 与 `scenes/MapTest.tscn` 都设为 `true`，即两个调试场景默认带车流）；
+  `BUSDRIVER_BENCH=1` 时默认休眠。关闭时打印 `TrafficMapAttachment: dormant (...)` 并 `SetProcess(false)`。
+- 玩家载体：优先 `VehicleController`（MapDriveTest），没有则用**自由相机**当玩家（MapTest 的 FreeDebugCamera 场景，
+  车流围绕相机生成/回收、相机飞到哪车流跟到哪）；区块管理器可选——有 `WorldChunkManager` 就接上就绪/保留门控，
+  没有就跳过区块门控。打印
+  `TrafficMapAttachment: attached (lanes=... spawnBand=... nearestLane=...m player=vehicle|camera chunks=yes|none)`，
+  之后每 2 s 打印 `Describe()`。
+- `nearestLane` 是玩家/相机到最近车道的 XZ 距离，用于诊断"为什么这个位置没有 AI 车"；MapDriveTest 默认出生点
+  距最近车道 **111 m**（桥面高差），MapTest 的自由相机在原点约 **121 m**，车流在 170–220 m 生成带内，
+  所以不移动到路网上时只有少量远景车属于正常现象。
 - 调试开关 `DebugCloseSpawns`（或 `BUSDRIVER_TRAFFIC_NEAR=1`）：生成带 40–160 m、视距内不生成放宽到 20 m，
   让车流立即出现在视野里（会在视野内凭空出现，仅调试用）；若此时玩家离最近车道仍 >30 m（如默认出生点 111 m），
   直接把玩家挪到最近车道中心并朝向车道前进方向（打印 `TrafficMapAttachment: snapped player onto lane <id> ...`），
