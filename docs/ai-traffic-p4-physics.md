@@ -1,0 +1,308 @@
+# P4 物理桥接：AI 车有限质量壳 + `_IntegrateForces` 碰撞接管
+
+> task-7 交付物。实现：`src/traffic/TrafficPhysicsBridge.cs`、`src/traffic/TrafficPhysicsShell.cs`；
+> 无头回归：`scenes/dev/TrafficPhysicsBridgeTest.tscn` + `src/traffic/dev/P4/Physics/TrafficPhysicsBridgeTestScene.cs`。
+> 前置结论（已冻结）：`docs/ai-traffic-p0-collision.md`。任务设计：`docs/ai-traffic-p4-bridge.md` §4。
+
+## 0. 一句话结论
+
+P0 实测确认的唯一合法接管路线已在生产类里实现：**车道运动学阶段用 `CustomIntegrator=true` 屏蔽默认重力/阻尼，
+每个物理步在 `_IntegrateForces` 里写目标位姿+速度；同一回调入口先读 `GetContactCount()/GetContactImpulse()`，
+一旦有接触立即锁存 `PhysicsOwned`、本帧起不再写任何位姿/速度、同时置 `CustomIntegrator=false`（同一 body/shape/mass/惯量，
+不重建不二次接管），并向 Director 派发 `TrafficIncidentRequest`。**
+
+无头回归 `TrafficPhysicsBridgeTest PASS`：**checks=55 failed=0**，exit 0，两次连续运行 55 行输出逐字相同；
+20 km/h 正撞壳终速 `-5.2027 m/s`（与 P0 基线 `-5.2440` 差 0.8%、与完全非弹性理论 `-4.9383` 差 5.4%），
+动量守恒误差 `0.00%`，锁存后 61 次写命令全部被拒且 `WritesAfterLatch=0`。
+
+---
+
+## 1. API 契约（供 task-6 Director / scene-bridge 调用）
+
+命名空间 `BusDriver.Traffic`。**所有 API 与事件均在主线程调用**（Godot 场景树 / 物理步内）。
+
+### 1.1 数据类型
+
+```csharp
+public enum TrafficShellPhase { Kinematic = 0, PhysicsOwned = 1, Recycled = 2 }
+
+public readonly record struct TrafficPoseSnapshot(
+    Vector3 Position, Quaternion Rotation, Vector3 LinearVelocity, Vector3 AngularVelocity) {
+    public Transform3D ToTransform();
+    public static TrafficPoseSnapshot FromTransform(Transform3D transform,
+        Vector3 linearVelocity = default, Vector3 angularVelocity = default);
+}
+
+public readonly record struct TrafficIncidentRequest(
+    int Id, int Generation, string VehicleName, int Frame,
+    int ContactCount, Vector3 Impulse,
+    Vector3 Position, Vector3 LinearVelocity, Vector3 AngularVelocity);
+
+public readonly record struct TrafficShellState(
+    int Id, int Generation, TrafficShellPhase Phase, string VehicleName, float MassKg,
+    Vector3 Position, Quaternion Rotation, Vector3 LinearVelocity, Vector3 AngularVelocity,
+    int ContactFrames, int LatchFrame, int WritesAfterLatch);
+```
+
+- `TrafficPoseSnapshot.Rotation` 用 `Quaternion`（不是 Euler，不是"只给 yaw"）。车道坐标系：
+  `Forward=cross(Right, Up)`、`Right=cross(Forward, Up_world)`（AGENTS.md + impl-plan §4）。
+- `TrafficIncidentRequest.Position/LinearVelocity/AngularVelocity` 是**锁存帧 Jolt 已解出的物理结果**，
+  Director 应用它来初始化事故车辆的动力学状态，不要用车道目标覆盖。
+
+### 1.2 `TrafficPhysicsBridge : Node3D`
+
+| 成员 | 语义 |
+| --- | --- |
+| `event Action<TrafficIncidentRequest>? ShellLatched` | 壳锁存事件；在桥接节点 `_PhysicsProcess` 派发（同一物理帧 `_IntegrateForces` 之后） |
+| `bool DiagnosticInfiniteMass { get; set; }` | **仅测试**：把所有新壳质量替换为 1e6 kg，用于复现"无限质量墙"。默认 `false`，生产禁止打开 |
+| `float DiagnosticInfiniteMassKg { get; set; }` | 上者的质量值，默认 `1_000_000` |
+| `Node3D? ShellContainer { get; set; }` | 壳挂载父节点；默认自动建 `Shells` 子节点 |
+| `TrafficPhysicsShell? SpawnShell(int id, int generation, TrafficModelInfo info, in TrafficPoseSnapshot initialPose)` | 创建壳；`id` 已存在或 `info==null` 返回 `null`（必须先 `DespawnShell`） |
+| `bool TryApplyPoseCommand(int id, int generation, in TrafficPoseSnapshot pose)` | 逐 tick 下发车道目标；`false` = 被拒（壳不存在 / generation 过期 / 已 PhysicsOwned），调用方必须停止驱动 |
+| `bool DespawnShell(int id)` | 回收（`QueueFree`）；返回是否找到；**必须在主线程非物理回调中调用**（Director `_PhysicsProcess`/tick 里） |
+| `void DespawnAll()` | 回收全部 |
+| `TrafficShellPhase? GetPhase(int id)` | `null` = 不存在 |
+| `bool IsPhysicsOwned(int id)` | 是否已被 Jolt 接管 |
+| `bool TryGetState(int id, out TrafficShellState state)` | 读当前物理状态（渲染池/诊断） |
+| `TrafficPhysicsShell? GetShellBody(int id)` | 底层刚体（测试/诊断；Director 不要直接写它） |
+| `bool TryDequeueIncident(out TrafficIncidentRequest incident)` | 轮询式消费锁存事件（与 `ShellLatched` 二选一） |
+| `IReadOnlyList<int> ShellIds` | 存活壳 ID（升序快照） |
+| `static Vector3 BoxInertia(float massKg, Vector3 size)` | 均质盒惯量，壳内部使用 |
+| 计数 | `SpawnedShellCount`、`RecycledShellCount`、`ActiveShellCount`、`AcceptedCommandCount`、`RejectedStaleGenerationCount`、`RejectedOwnedCommandCount`、`MissingShellCommandCount`、`IncidentCount`、`PendingIncidentCount`、`LiveRigidBodyCount`（诊断/断言用） |
+
+`TrafficPhysicsShell` 暴露给 Director 的只读诊断：`PhysicsOwned`、`ShellId`、`Generation`、`VehicleName`、
+`SpawnFrame`、`LatchFrame`、`LatchReason`、`FirstContactCount`、`FirstContactImpulse`、`ContactFrames`、
+`LatchPosition`、`LatchLinearVelocity`、`InitialOverlapDetected`、`InitialOverlapDiagnostic`、
+`AppliedCommands`、`WritesAfterLatch`（不变量恒 0：锁存后真的写了位姿/速度的次数）、
+`OwnedCommandAttempts`（锁存后外部仍尝试下发被拒的次数）、`RejectedCommands`、`Mass`（刚体质量）、`ShellMassKg`、`ShellHalfExtents`。
+
+### 1.3 生命周期与调用序列（Director 视角）
+
+```
+每辆 AI 车进入"可碰撞范围":
+    bridge.SpawnShell(id, generation, assetInfo, initialPose)        // 未接管前无任何物理模拟
+每物理 tick（未接管）:
+    bridge.TryApplyPoseCommand(id, generation, pose)                  // 覆盖式下发，不是累加
+碰撞 → 桥接事件:
+    bridge.ShellLatched += incident => director.AcceptIncident(incident)  // Id/Generation/物理速度
+接管后:
+    bridge.TryApplyPoseCommand(...) 恒返回 false（命令被拒是契约，不是错误）
+Director 决定移除/重生:
+    bridge.DespawnShell(id);  generation++;  bridge.SpawnShell(id, generation, ...)
+```
+
+要点：
+
+- **generation 是唯一防旧命令机制**：重生必须 `Despawn` → `generation+1` → `Spawn`，否则旧 AI 实体的
+  车道命令会驱动新壳（P0 场景 F 已验证旧 epoch 命令 100% 被拒）。
+- 桥接每 tick 覆盖式写目标，`TryApplyPoseCommand` 返回 `true` 只表示"本帧已接受"，不代表壳已到目标。
+- 锁存后**不要**再写壳的速度/位姿/Transform；需要移动事故车请走它自己的动力学/拖车逻辑。
+- 桥接不依赖 `TrafficDirector` 类型，只用委托/record，可独立单测（本任务就是这么做）。
+
+### 1.4 场景集成（scene-bridge / Map）
+
+- 桥接节点挂到 map root 下（`new TrafficPhysicsBridge{Name="TrafficPhysics"}`），壳默认落在 `Shells` 子节点。
+- 壳 `CollisionLayer = WorldPhysicsLayers.Traffic (16)`，`CollisionMask = Road|Terrain|Traffic|Vehicle`。
+  玩家默认 mask 不含 `Traffic`，要撞 AI 车需玩家侧 `CollisionMask |= Traffic`（P0 报告已列为唯一协调点，
+  本任务不改 `src/vehicle/**`）。
+- 无头测试返回码用 `GetTree().Quit(code)`，不要 `System.Environment.Exit`（见 p4-bridge §3）。
+
+---
+
+## 2. P0 约束对照表
+
+| P0 约束（`docs/ai-traffic-p0-collision.md` §2/§4） | 生产实现 | 证据 |
+| --- | --- | --- |
+| 接管判定只能在 `_IntegrateForces` 入口读接触，立刻锁存 | `TrafficPhysicsShell._IntegrateForces`：`GetContactCount()/GetContactImpulse()` 求和 → `EnterPhysicsOwned` → 本帧 `return` | 测试 T2 锁存帧速度 = 理论值，`WritesAfterLatch==0` |
+| 禁止 `_PhysicsProcess` 写目标 + 仅 `body_entered` 锁存 | `_PhysicsProcess` 只计 `ContactFrames`；`body_entered` 只打印诊断 | 代码结构 + T2 |
+| 锁存后不覆盖速度/位姿、不重复施加冲量 | `PhysicsOwned` 后 IF 直接 return；`ApplyPoseCommand` 拒绝并计 `OwnedCommandAttempts`（真正写入计数 `WritesAfterLatch` 恒 0） | T3 锁存后 100 次命令全拒且位姿/速度不变 |
+| 同一 body/shape 切换，不重建不二次接管 | 只改 `CustomIntegrator=false`、`GravityScale=1`，无 `QueueFree`/`AddChild` | T3 `GetInstanceId()` 不变、shape 不变 |
+| 锁存后恢复重力、不再悬空 | `GravityScale=1`（原为 1 但被 custom integrator 屏蔽） | T4 锁存后 y 单调下降并落地 |
+| 旧 generation 命令无效 | `TryApplyPoseCommand` 先比 generation | T5 旧代次命令全拒 |
+| 初始重叠必须显式诊断 | 出生 ≤2 物理帧内接触 → `InitialOverlapDiagnostic` + `GD.PrintErr` | T6 |
+| 有限质量（非无限质量墙） | 壳质量来自 `TrafficModelInfo.CollisionShellMassKg`，惯量 `BoxInertia` | T2 动量/收敛速度 vs 理论；T7 无限质量对照可被检测 |
+| 回收无泄漏 | `DespawnShell` → `QueueFree` + 字典/ID 列表移除 | T8 节点数归零 |
+| 两次连续锁存/重建安全 | 每 body 独立状态，重建新 generation | T9 |
+
+## 3. 测试（`scenes/dev/TrafficPhysicsBridgeTest.tscn`，headless）
+
+### 3.1 复现命令
+
+```bash
+cd /d/Code/Godot/bus-driver
+dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
+"D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-beta1_mono_win64_console.exe" \
+  --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn
+# 末行：TrafficPhysicsBridgeTest PASS / FAIL；退出码 0/1（GetTree().Quit）
+```
+
+结果：**checks=55 failed=0，exit 0**；连续两次运行 `[TrafficPhysicsTest]` 输出逐字相同（固定 fps/位姿/无随机项）；
+全程无 `ERROR:`/`SCRIPT ERROR:`，退出时无 `ObjectDB instances leaked`（对比 P0 场景的泄漏噪音）。
+
+### 3.2 实测结果（关键数值）
+
+车型 `ford_taurus`：mass=1500 kg，壳 1.84×1.22×4.98 m，壳中心 (0, 0.83, 0)，惯量 (3305, 3540, 615) kg·m²。
+
+| 用例 | 断言 | 实测值 |
+| --- | --- | --- |
+| T1 运动学跟随 | 位姿误差 <1e-2；无接管；无车辆动力学子节点；IF 阶段 `CustomIntegrator=true` | `max|pos-target|=0.00000 m` / 60 帧，phase=Kinematic，children=1（仅 BoxShape3D），`custom_integrator=True`，末速 8.000 m/s |
+| T2 20 km/h 正撞 | 首次接触冲量非零；锁存；事件只派发一次；有限质量收敛速度；动量守恒；锁存后写全拒 | latchFrame=102，contacts=4，`|impulse|=7399.9 N·s`；壳 vz `0→-5.2027`（理论 -4.9383，5.4%；P0 基线 -5.2440，0.8%），玩家 vz `-5.5556→-4.9052`；`p=-66666.7` 前后一致（err 0.00%）；锁存后 61 次命令 accepted=0、`writesAfterLatch=0`、`ownedAttempts=61` |
+| T2 事件时序 | `ShellLatched` 在该帧 `_PhysicsProcess` 派发；载荷=锁存帧物理状态 | `dispatchFrame=102 == incidentFrame=102 == latchFrame=102`；`dv=0.00000`（incident 速度 = 壳锁存速度） |
+| T3 锁存后拒写 | 100 次 hijack 全拒；位姿/速度/角速度不变；同一 instance/shape；`custom_integrator=false` | accepted=0/rejected=100；`|dpos|=0.00005 m`、`|dvel|=0.0000 m/s`、`|drot|=0.00000 rad`（命令要求 +50..149 m / 30 m/s / 2 rad·s⁻¹）；instanceId 不变、shape=(1.8431439, 1.216881, 4.979425) 与资产一致 |
+| T4 重力恢复 | 空中锁存后 150 帧内下落并落地（不悬空） | air-latch f=283 y=7.17 → y=-0.24（drop 7.41 m），box 底 y=-0.020 m，vy≈0，contacts=153，`custom_integrator=False` |
+| T5 旧代次 | 旧 generation 命令被拒；重建后新代次可驱动 | gen1 接受、gen2 命令拒（`rejectedStale=1`）；回收重建 id=5 gen=2：旧代次再拒、新代次接受（spawns=2/recycles=1） |
+| T6 初始重叠 | 出生接触即诊断且仍接管 | `INITIAL_OVERLAP @f=440 (spawn f=439): contacts=4 impulse=0.0 …` + `GD.PrintErr`，phase=PhysicsOwned，incidents=1 |
+| T7 无限质量对照（非合格路线） | 检测器必须识别"玩家被无限质量墙挡回" | 壳 `|dv|=0.0043`、玩家 `|dv|=5.8745`（20 km/h 入射被几乎原速反号，vz→+0.3189）→ detector fired=True；对照 T2 正常有限质量：壳 `|dv|=5.20`、玩家 `|dv|=0.65` |
+| T8 回收 | 5 壳在位姿；回收后节点/容器归零；ID 失效 | 5 壳位置 `max|pos-commanded|=0.00000 m`（x=[0,6,12,18,24]）；一个壳先接管再统一回收；`rigidBodiesAfter=0 containerChildrenAfter=0 active=0 recycled=5 liveRigidBodyCount=0`，`GetPhase(80)=null` |
+| T9 连续两次锁存/重建 | 两次锁存均派发；重建后旧壳不共存、旧代次被拒 | 第一次 latch f=555（dispatch 555）；Despawn 后 `liveRigidBodyCount=0`、`GetShell(9)=null`；重建 gen2 后 `liveRigidBodyCount=1`、`oldShellValid=False`、`getShellBodyIsGen2=True`；第二次 latch f=562，`generations=[1,2]`、`dispatchFrames=[555,562]` |
+| 收尾 | 场景结束无遗留刚体 | `RigidBody3D descendants at end = 0` |
+
+### 3.3 本轮新确认的引擎行为（写实现时要记住）
+
+1. **`CustomIntegrator=true` 时 `_IntegrateForces` 里写的 `state.Transform` 就是该物理步的最终位姿**，
+   默认力积分不会再加 `v·dt`。T1 第一版把期望写成 `targetPos + v·Dt`，得到恒定 `0.13333 m`
+   （`8 m/s × 1/60 s`）偏差；改成 `targetPos` 后误差归零。→ 车道运动学目标位姿必须写成"本步结束时应处的位置"。
+2. **接触回调与 `_PhysicsProcess` 的次序**（P0.0 已测，本场景再次验证）：同一帧内 `_IntegrateForces`
+   先于 `_PhysicsProcess`；`ShellLatched` 由桥接在 `_PhysicsProcess` 派发时，派发帧号 == 锁存帧号
+   （T2/T9 断言 `dispatchFrame == incidentFrame == latchFrame`）。测试里 `await physics_frame` 在帧起始恢复，
+   因此看到"已锁存"后要再等 1 帧才能看到事件（T9 第一版 `incidents=0` 就是这个原因）。
+3. **`Node3D.GlobalPosition/GlobalBasis` 在未入树时会被忽略**并打印
+   `ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()`。壳必须先 `AddChild` 再 `Configure`
+   （T8 第一版五个壳全堆在原点互相 `body_entered`，就是这个 bug；现已由 T8 `five-shells-at-commanded-poses` 盯住）。
+4. **地面接触过滤**：运动学阶段壳贴地出生必然与 road 层接触，若不区分会在出生当帧误锁存
+   （P0 原型靠悬空 0.2 m 规避，生产不能靠它）。实现用 `IsGroundOnlyContact`：接触体层仅含
+   road|terrain 时不算接管触发；锁存之后不再过滤（地面碰撞恢复）。
+5. `Node3D` 子节点顺序无关；`PhysicsMaterial Friction=0/Bounce=0` 保证纯法向冲量、便于末期速度对理论值。
+
+### 3.4 与 P0 基线差异的解释
+
+- 20 km/h 正撞壳终速 `-5.2027` vs P0 `-5.2440`（0.8%）：生产壳质量/形状来自资产库（1.84×1.22×4.98、惯量 3305/3540/615），
+  P0 用的是通用盒 2.0×1.6×4.5（质量同为 1500）——差异来自形状/接触点高度，不是接管路线问题。
+- 与完全非弹性理论 `-4.9383` 的 5.4% 偏差主要来自 Jolt 的穿透恢复：末期 `|v_shell - v_player| = 0.298 m/s`
+  的残余分离速度。验收按"对 P0 基线 <5%"判定通过；若未来要求更贴近理论值，可在桥接里对事故车做
+  restitution/接触阻尼标定（属 Director 调参，不影响物理正确性）。
+
+## 4. 已知缺口 / 未做
+
+1. **多 shape / LOD 壳**：每车只用资产库的主凸盒（`CollisionShellSize`），不做多盒复合、不做高/低模切换壳。
+2. **低速/静止接触不接管**（有意）：`IsGroundOnlyContact` 只过滤"纯 road/terrain"接触。若 AI 车与另一辆
+   **静止 AI 壳**贴住，会在接触帧接管——设计上合理（两车接触就是事故），但会在车队排队时产生大量事件，
+   Director 侧需要按 `ImpactSpeed` 阈值过滤（本桥接只报事件，不做阈值判断）。
+3. **玩家碰撞层**：玩家 `VehicleController.CollisionMask` 目前 = Road|Terrain|Trigger，不含 `Traffic(16)`，
+   所以真实玩家车撞不到 AI 壳（本场景用独立测试玩家刚体，mask=Road|Traffic）。**这是唯一需要
+   `src/vehicle/**` 改动的协调点**，P0 报告已列；本任务按约束未改。
+4. **接管后不由桥接模拟车辆动力学**：`CustomIntegrator=false` 后壳就是普通 Jolt 刚体（重力 + 摩擦 + 接触），
+   不做轮胎/悬架/发动机。事故车的"整车动力学"由 Director/AI 事故状态机决定（P0 §4 要求：由上层接管，桥接只交物理状态）。
+5. **回收时机**：`DespawnShell` 用 `QueueFree`，节点在本帧末释放；同帧重新 `SpawnShell` 同 id 是允许的
+   （T5/T9 验证），但**同一帧**先 despawn 再 spawn 再查询 `LiveRigidBodyCount` 会看到 1（旧节点还没释放完）。
+6. **事件派发线程/顺序**：`ShellLatched` 在桥接 `_PhysicsProcess` 内同步派发；若 Director 的 `_PhysicsProcess`
+   排序在桥接之前，Director 会在**下一帧**才看到事件。scene-bridge 需保证桥接节点先于 Director 处理
+   （或 Director 直接消费 `TryDequeueIncident` 队列，队列是同步入队的）。
+7. **`OwnedCommandAttempts` vs 桥接计数**：桥接拒绝（`RejectedOwnedCommandCount`）和壳内拒绝（`OwnedCommandAttempts`）
+   都计数；`TryApplyPoseCommand` 走桥接路径时壳内计数也会 +1（两次计数同一次尝试），排查时不要相加。
+8. **性能**：每壳一个 `RigidBody3D`+`BoxShape3D`；未做远超视距的分帧创建（Director/Map 负责节流）。
+   本场景 5 壳 + 55 断言约 3 s（含 2 s 引擎启动）。
+
+## 5. 与 §1 契约的偏差（向 lead 汇报项）
+
+- 新增 `TrafficPhysicsShell`（`src/traffic/TrafficPhysicsShell.cs`）= 壳子类，独立文件（AGENTS.md：一个 partial
+  Godot 类一个文件）。在 lead 写域清单之外，但与 `TrafficDirector`/`TrafficRenderPool`/Map 无交集。
+- `TrafficPoseSnapshot`/`TrafficIncidentRequest` 与 core 的 `PoseSnapshot`/`IncidentRequest` **语义不同、不合并**：
+  前者是世界空间刚体载荷（位置+四元数+线速度+角速度 / 冲量+接触数+锁存帧物理状态），后者是车道空间发布位姿与
+  极简事故请求（`{TrafficId Id, float ImpactSpeed}`）。Director 负责转换：车道 `PoseSnapshot` → `TrafficPoseSnapshot`；
+  `TrafficIncidentRequest` → core `IncidentRequest{ Id, ImpactSpeed = |v_player - v_shell| }`。
+- 契约其余部分（类型名/方法签名/事件名/派发时机）与 §1 一致，无破坏性改动。
+
+## 6. 真实烘焙图物理审计（`scenes/dev/TrafficPhysicsRealMapTest.tscn`，task-10）
+
+§3 的 T1–T9 全部跑在合成直道上（平面、无地形、无曲率）。本节把同一套桥接放到 **真实 `bus1.mbd`** 上：
+真实 lane graph + 真实道路/地形 chunk 碰撞几何，验证运动学阶段的"纯 road/terrain 接触过滤"在曲率、坡度、
+路缘、地形条带、流式重载下不会误锁存。
+
+### 6.1 复现
+
+```bash
+dotnet build "Bus Driver.csproj"
+"D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-beta1_mono_win64_console.exe" \
+  --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsRealMapTest.tscn
+# 输出 TrafficPhysicsRealMapTest PASS/FAIL，exit 0/1（GetTree().Quit，不用 Environment.Exit）
+# 可选：BUSDRIVER_REALMAP_PROGRESS=<path> 把每行日志即时追加到文件
+```
+
+无头 + `--fixed-fps 60` 下整场约 **2 s**（1800+ 物理步按最快速度跑完；不是实时 30 s）。
+连续两次运行除"耗时毫秒数"外逐行相同（graph build 149/128 ms、chunk 213/175 ms、ground 16/17 ms、
+asset 62/55 ms 是唯一差异），物理数值完全一致。
+
+### 6.2 真实图装载（R0）
+
+| 项 | 数值 |
+|----|------|
+| 地图 | `/map/bus1.mbd`（VFS 挂载，`GameBootstrap` 自动挂 base） |
+| lane graph | 5779 lanes / 317362 samples，build 128–172 ms，version 229784018 |
+| 种子车道 | `lane#4705` len 88.1 m width 4.50 curv 0.0395 limit 13.9 m/s origin 6619 |
+| chunk 流 | ChunkSize 256 / LoadRadius 320 / UnloadRadius 640，只生成 road+terrain；全图 485 chunks / 7615 origins，聚焦区块在 **175–313 ms** 内就绪（waitFrames=0），实际加载 4 chunk / 23 origins |
+| 落在已加载区的候选车道 | 47 条（要求 ≥24；每条 start/mid/end 及中间采样都在已加载 chunk 内） |
+| lane 高度 vs 真实碰撞面 | 8/8 条向下 raycast（mask=VehicleGroundMask）命中 `road_mesh_col`，delta ∈ [−0.006, +0.004] m → lane graph 的 Y 可直接用于壳落位 |
+| 资产库 | 19 款车全部有碰撞壳（ambulance、buick_century、…） |
+
+### 6.3 R1–R6 结果（`checks=30 failed=0`，PASS，exit 0）
+
+| 场景 | 断言与实测 |
+|------|-----------|
+| **R1** 20 壳沿真实车道巡游 1800 物理步（30 s 仿真，6 m/s，49 次换道） | `max|pos−commanded| = 0.00012 m`（阈值 0.01）；**锁存 0/20、incident 0**；被过滤的地面接触 **34819 contact-frames**（证明过滤确实在真实几何上生效，否则该断言是空验证）；20 壳全部存活且仍 `Kinematic` |
+| **R2** 2 壳横向偏移 ±(Width/2+0.3)=±2.55 m 沿路缘 300 步（laneWidth 4.50） | 接触 **600 contact-frames**，**0 锁存**，`max|dy−commanded| = 0.0067 m` |
+| **R3** 最曲车道（`#4709` len 45.8 curv 0.0559）40 km/h 追尾（12000 kg 测试玩家 → 3500 kg ambulance 壳） | **锁存 tick 40**，锁存理由 `if_contact(contacts=1, impulse=5601.0 N·s)`（只统计非地面接触；同帧 8 个接触里 7 个是地面接触被过滤，`firstAnyContact=8/0.0 N·s` 只是停放接触）；壳终速 **8.514 m/s** vs 完全非弹性理论 **8.602 m/s**（err **1.0%**）、vs P0 追尾基线按速度/质量缩放 **10.461**（err 18.6%，阈值 25%）；速度方向与车道前向 `dot=0.9998`；玩家撞后 8.629 m/s。冲量 5601 N·s ≠ 0 → 是 Jolt 解出的真实冲量，不是我们写速度 |
+| **R4** 同一车只锁一次 + 锁存后命令全拒 | 锁存 tick 15；`ShellLatched` 事件 **1（锁存时）/ 1（再 300 步后）**；300 条命令 **accepted=0 rejected=300**（命令要求 0…29.9 m 位移、30 m/s、2 rad/s）；`|endPos−latchPos| = 2.645 m`（6 m/s 锤击+重力的真实位移；若命令生效应偏移 30.0 m）；`custom_integrator=false gravity=1` |
+| **R5** 沿真实车道 200 轮 spawn/despawn | spawns=224 recycles=224；末态 `liveRigidBodies=0 activeShells=0 containerChildren=0 场景 RigidBody3D=0`；generation 单调（lastGen=200）；旧句柄 `IsInstanceValid=false`；旧代次命令被拒（`bridgeRejectedStale=199`） |
+| **R6** 壳瞬移 +500 m（模拟流式重载）逐帧命令 120 步 | 不锁存（`phase=Kinematic`，`initialOverlap=False`，仅 3 contact-frames 地面接触）；`max|pos−teleportTarget| = 0.00000 m`（阈值 0.01）；位置/线速度/角速度全程有限 |
+| 收尾 | 场景内 `RigidBody3D` 归零 |
+
+### 6.4 真实几何上发现的问题（含本轮修的 2 个壳 bug）
+
+1. **过滤在真实几何上成立**：曲率段、路缘/路肩、地形条带、坡度都没有误锁存（R1/R2 共约 35400 个
+   被过滤的地面接触帧、0 锁存），40 km/h 真实曲率追尾仍由 Jolt 以有限质量接管（R3 1.0% 误差）。
+2. **出生穿透（真实风险，未阻塞门禁）**：20 个壳里有 **3 个**在出生第一个物理步被判 `INITIAL_OVERLAP`
+   （`gmc_10ft` 362.2 N·s、`ford_transit1` 92.2 N·s、`chevrolet_venture` 113.1 N·s，均 `nonGroundContacts=0`）。
+   原因：我们把壳的盒底贴到**车道起点单点** raycast 到的地面高度，但车壳沿车道延伸 4.5–9 m，在曲率/坡度段
+   另一端的真实路面更高 → 车壳一角埋进路面，Jolt 用穿透修正推出来。
+   影响：不误锁存（地面接触被过滤）、R1 跟随误差仍 1.2e-4 m（我们每 tick 重写目标位姿），但会浪费穿透修正冲量。
+   **生产建议**：出生时给 +3~5 cm 离地间隙，或沿壳 footprint 在前后/中心做 3 点地面探测取最高值，并按 lane `Up`
+   对齐俯仰（本测试已用 graph `Up` 旋转，单点高度仍是误差源）。
+3. **修的 bug A（诊断误报）**：`TrafficPhysicsShell.DetectInitialOverlap` 原判据是"出生后 2 帧内任何接触"，
+   真实图上每个贴地出生的壳都会命中 → 首次运行刷了 **225 行** `INITIAL_OVERLAP` 错误日志。
+   现判据：只有"存在非地面层接触"或"地面接触冲量 ≥ 75 N·s（超过停放级别）"才算初始重叠。
+   P4 T6（人为重叠，`nonGroundContacts=4`）仍然正确报警 → 回归 55/55 PASS。
+4. **修的 bug B（接触帧重复计数）**：`ContactFrames` 同时在 `_PhysicsProcess` 和 `_IntegrateForces` 里累加，
+   一个物理步计两次（R1 34819 是修正后的数字，之前是 69618）。现只由 `_IntegrateForces` 计数。
+5. **建筑碰撞在 Terrain 层**（`BuildingSpawner.cs:846` 用 `WorldPhysicsLayers.Terrain` 建建筑碰撞体）：
+   本测试 `SpawnBuildings=false` 没加载建筑，所以**这条路径未验证**。若 AI 壳出生/行驶在被建筑碰撞占住的
+   位置，会被 `IsGroundOnlyContact` 当"地面"而**不锁存**（只做穿透修正）。要么给建筑单独物理层，要么
+   Director 保证车道不会与建筑碰撞体重叠。
+6. **壳-壳重叠会互相锁存**：运动学阶段只过滤 `Road|Terrain`，两个**都在运动学阶段**的 AI 壳若被命令到
+   同一位置（换道/路口/排队），会以 `Traffic(16)` 层接触 → 双双锁存成动力学。本测试用"不同车道 + 换道
+   去重"避免了此情形。P4 Director 必须保证运动学壳互不重叠，或由设计决定是否把 `Traffic` 层也纳入运动学
+   过滤（`TrafficPhysicsBridge.KinematicGroundContactLayers` 是单点开关，改它要重新评估"两车接触=事故"语义）。
+
+### 6.5 残留风险
+
+- **陡坡/超高弯**：R1 用 6 m/s 巡游、R3 用 40 km/h，未覆盖高速过弯、陡坡起停、跳跃/腾空；出生穿透在更陡
+  坡度上会更严重（见 6.4-2）。
+- **流式卸载**：R6 只用"瞬移 500 m"模拟重载，没有真正让 chunk 在壳下方卸载再加载；`AcquirePhysicsRegion`
+  租约（防止事故车/近场壳掉进真空）本测试未接，属 Director/Map 集成要验证的路径。
+- **接管时刻的 chunk 边缘**：壳锁存后变成普通刚体；若其所在 chunk 被流式卸载，会掉出世界。需要 Map 侧对
+  "有 PhysicsOwned 壳的 chunk"持有租约（P4 §4 已列缺口）。
+- **多壳同时碰撞**：R3/R4 是单车撞击；多壳连环碰撞（尤其锁存后壳撞到另一运动学壳）没有数值基线。
+- **退出噪音**：场景结束时 Godot 打印 `57 ObjectDB instances were leaked at exit / 4 resources still in use`
+  （chunk manager 的 chunk 节点在 `Quit` 后才释放）；exit code 不受影响，但说明结束路径没有显式释放
+  chunk 资源——只在测试场景出现，生产 `WorldChunkManager` 生命周期由 Map 管。
+- **性能**：本测试跳过 prefab/model/building/mover/sign 只生成 road+terrain；全量生成下 chunk 就绪时间和
+  内存都会显著上升，本审计不能替代 `MapDriveTest` 级性能验证。
+
+### 6.6 本轮文件
+
+- 新增 `src/traffic/dev/P4/Physics/TrafficPhysicsRealMapTestScene.cs`（真实图审计场景脚本，R0–R6 + 30 断言）
+- 新增 `scenes/dev/TrafficPhysicsRealMapTest.tscn`
+- 修改 `src/traffic/TrafficPhysicsShell.cs`（仅诊断/计数修正：6.4-3 初始重叠判据、6.4-4 接触帧重复计数；
+  不涉及锁存路径、不改变 §1 契约，P4 回归仍 55/55 PASS）
+- 本文档 §6（本节）
+
