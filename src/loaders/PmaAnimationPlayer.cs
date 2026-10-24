@@ -246,7 +246,7 @@ public sealed class PmaAnimationPlayer {
             }
 
             if (frames > 0) {
-                animation.Length = MathF.Max(animation.Length, Pma.TimeAtFrame(frames - 1));
+                animation.Length = Math.Max(animation.Length, Pma.TimeAtFrame(frames - 1));
             }
         }
 

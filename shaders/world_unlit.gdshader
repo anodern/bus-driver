@@ -7,11 +7,11 @@ uniform bool use_alpha_cutout = false;
 uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
 
 void fragment() {
-    vec4 tex = texture(albedo_texture, UV);
-    ALBEDO = tex.rgb * albedo_color.rgb;
+	vec4 tex = texture(albedo_texture, UV);
+	ALBEDO = tex.rgb * albedo_color.rgb;
 
-    if (use_alpha_cutout) {
-        ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
-        ALPHA = tex.a * albedo_color.a;
-    }
+	if (use_alpha_cutout) {
+		ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+		ALPHA = tex.a * albedo_color.a;
+	}
 }
