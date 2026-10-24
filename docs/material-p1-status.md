@@ -1,5 +1,7 @@
 # P1 材质适配实现状态（色彩标定 + 混合/多纹理）
 
+> 版本说明（2026-10-24）：当前工程已升级为 Godot 4.8 beta1 / .NET 10；下文 Godot 4.6.3 的色彩/雾标定保留为历史基线，不能据此认定 4.8 的默认参数和渲染结果完全相同。
+
 > 承接 [`material-p0-status.md`](material-p0-status.md)：P0 首批 11 个 shader 与数据/环境管线已上线。
 > 本轮（P1 第一批）交付：**色彩/雾标定 + 5 个新 shader + Converter P1 映射**。
 > 截图与标定原始数据在 `artifacts/material-p1/`（gitignore，含原版贴图，不提交）。

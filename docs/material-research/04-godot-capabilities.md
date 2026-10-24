@@ -1,4 +1,6 @@
-# 04 · Godot 4.6 渲染/着色能力矩阵与仓库集成点
+# 04 · 渲染/着色能力矩阵与仓库集成点（Godot 4.6 历史基线）
+
+> 当前工程（2026-10-24）已升级为 Godot 4.8 beta1 / .NET 10，SDK 为 `Godot.NET.Sdk/4.8.0-beta.1`。本文保留原 4.6.3 研究的能力核对、可执行文件和实测版本；它们不代表当前安装要求或 4.8 已通过验证。新的场景复测使用 4.8 .NET 控制台，见 [AGENTS.md](../../AGENTS.md)。
 
 > 目标：回答"原版材质/效果特性在 Godot 4.6.3 里各能精确到什么程度"，并给出可执行的集成方案。
 > 证据约定：仓库结论给 `文件:行号`；Godot 结论给 docs.godotengine.org URL；`❓`=推断/待实测；`实测`=本机运行或对 `base/` 数据的统计确认。
@@ -24,7 +26,7 @@
 
 | 项 | 现状 | 证据 |
 |----|------|------|
-| 渲染器 | 未显式设置 `rendering/renderer/rendering_method` → 桌面默认 Forward+ | [`project.godot:274-289`](../project.godot) 无 renderer 段；Forward+ 为桌面默认 [G10] |
+| 渲染器 | 未显式设置 `rendering/renderer/rendering_method` → 桌面默认 Forward+ | [`project.godot:274-289`](../../project.godot) 无 renderer 段；Forward+ 为桌面默认 [G10] |
 | 抗锯齿/阴影 | MSAA 3D=1、方向/位置阴影软过滤=4、各向异性=3 | `project.godot:276-289` |
 | 默认环境 | `res://default_env.tres`：PhysicalSkyMaterial + SDFGI + AGX 色调映射 | `project.godot:288`、`default_env.tres:1-30` |
 | 场景光照 | 固定 `OutdoorSceneLighting`（太阳 + WorldEnvironment），不用 `Mission.sun_idx/sky_idx` | `src/world/OutdoorSceneLighting.cs:10-79`、`docs/world-pipeline.md:146`、`docs/parity-checklist.md:84-85` |

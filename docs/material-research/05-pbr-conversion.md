@@ -1,4 +1,6 @@
-# 05 原版材质 → Godot 4.6 PBR 转换设计、逐族映射与可行性裁决
+# 05 原版材质 → Godot PBR 转换设计、逐族映射与可行性裁决
+
+> 版本说明（2026-10-24）：当前实现目标为 Godot 4.8 beta1 / .NET 10。下述研究范围与证据形成于 Godot 4.6.3 阶段，保留原测量口径；不据此宣称已在 4.8 重新完成材质验收。
 
 > 范围：把 `base/` 的 `.mat` / `.rfx` / `.rs` / `.ts` / `.tobj` / `sun_data.def` / `sky_data.def` 描述的 2007 年材质体系，映射到 Godot 4.6.3（Forward+）的 PBR 光照/反射/雾管线，并给出可实现的转换规则与分层方案。
 > 前置文档：`01-effect-format.md`、`02-world-shading.md`、`03-bus-shading.md`、`04-godot-capabilities.md`（下文引作 `01 §x`…）。

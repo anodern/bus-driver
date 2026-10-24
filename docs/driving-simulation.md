@@ -1,7 +1,7 @@
 # 车辆驾驶模拟系统（Realistic Driving Simulation）
 
 > 面向开发者与后续 AI 智能体的驾驶系统说明。
-> 技术栈：**Godot 4.6 + Jolt + C#**；实现位置 `src/vehicle/`。
+> 技术栈：**Godot 4.8 beta1 + Jolt + C#（主工程 .NET 10，Godot.NET.Sdk/4.8.0-beta.1）**；实现位置 `src/vehicle/`。
 > 状态：**Phase 2 功能层第一版（2026-10-20）**——输入抽象、真实轮胎/动力/制动/辅助、车辆功能与仪表、
 > 无头动力学验收全部落地；物理层仍是"自定义刚体 + 逻辑轮"。
 
@@ -258,7 +258,7 @@ public interface IVehicleInputSource {
 ### 9.1 动力学 `scenes/dev/VehicleDynamicsTest.tscn`
 
 ```powershell
-D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_console.exe `
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' `
   --path . --headless --fixed-fps 60 scenes/dev/VehicleDynamicsTest.tscn
 ```
 
@@ -267,7 +267,7 @@ D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_con
 - **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 8 项约 2 s 跑完。
 - 退出前 `GC.Collect(); GC.WaitForPendingFinalizers()`：规避 Godot C# `Godot.Collections.Array`
   退出期 finalizer 崩溃（否则 PASS 也可能以非 0 退出码结束）。
-- 当前基线（2026-10-20，13.5 t 城市巴士，干沥青）：
+- 历史基线（2026-10-20，升级前 Godot 4.6.3，13.5 t 城市巴士，干沥青；不作为 4.8 复测结果）：
 
 | 测试 | 内容 | 实测 | 阈值 |
 |------|------|------|------|

@@ -1,5 +1,7 @@
 # Bus Driver 材质风格 → Godot 移植研究（结论与实施方案）
 
+> 版本说明（2026-10-24）：当前工程已升级为 Godot 4.8 beta1 / .NET 10。下列专项研究中的 Godot 4.6/4.6.3 能力核对和测量是历史依据，升级后的 shader 行为与画面仍以 4.8 复测为准。
+
 > 问题：原版 `base/effect/` 是 shader 所在地、`.mat` 引用对应 shader；这套 2007 年的材质风格如何移植到 Godot？
 > 如果要求兼容 Godot 的光照、反射、PBR，能否实现？
 >
@@ -7,7 +9,7 @@
 > [`01-effect-format.md`](material-research/01-effect-format.md)（效果/材质/光照数据格式）、
 > [`02-world-shading.md`](material-research/02-world-shading.md)（通用 `dry*` 族数学）、
 > [`03-bus-shading.md`](material-research/03-bus-shading.md)（车辆/建筑族数学与光照公式）、
-> [`04-godot-capabilities.md`](material-research/04-godot-capabilities.md)（Godot 4.6 能力矩阵与集成点）、
+> [`04-godot-capabilities.md`](material-research/04-godot-capabilities.md)（Godot 4.6 历史能力矩阵与集成点，当前工程为 4.8）、
 > [`05-pbr-conversion.md`](material-research/05-pbr-conversion.md)（PBR 逐族转换规则与裁决）。
 > 文中 `01 §x`… 即指向这些文档的小节；`❓` = 数据中无法唯一确定、需后续标定。
 

@@ -6,7 +6,7 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
 
 ## Setup
 
-1. Install Godot 4.6.3 with .NET support and the .NET 8 SDK (matching `Godot.NET.Sdk/4.6.3` in the project).
+1. Install Godot 4.8 beta1 with .NET support and the .NET 10 SDK (matching `Godot.NET.Sdk/4.8.0-beta.1` in the main project). The game, Smoke, and MaterialCheck projects all target `net10.0`; .NET 8 compatibility is no longer maintained. New tools and core features should use .NET 10. Use `project.godot` and the project files as the version source of truth.
 2. Place game data in a `base/` folder (same layout as the original Bus Driver):
    - **Zero config:** copy `base/` next to the Godot project root or exported executable.
    - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (directory or ZIP `.scs`).
@@ -14,6 +14,8 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
 See [docs/vfs.md](docs/vfs.md) for mount order, mod overlays, and `.scs` limitations.
+
+The project has already been upgraded to Godot 4.8; use the 4.8 .NET editor and console executable for scene tests. Older 4.6.3 measurements in the material and performance reports are historical baselines, not 4.8 validation results.
 
 ## Smoke test
 

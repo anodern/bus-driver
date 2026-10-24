@@ -4,6 +4,7 @@
 
 > 对应计划：[`material-p0-plan.md`](material-p0-plan.md)、接口契约：[`material-shader-contract.md`](material-shader-contract.md)。
 > 状态：**P0 首批已落地并在真实 Godot 4.6.3（Vulkan / Forward+）工程中完成渲染验证**。
+> 版本说明（2026-10-24）：上述为升级前的历史验收环境；当前工程使用 Godot 4.8 beta1 / .NET 10。下文复跑命令已更新为 4.8，原截图与测量不视作 4.8 复测结果。
 > 截图证据：`artifacts/material-p0/`（已 gitignore，含原版贴图，不提交）。
 
 ---
@@ -79,7 +80,7 @@ dotnet run --project tools/BusDriver.MaterialCheck -c Release -- "base" --report
 
 # 材质矩阵（非 headless 才渲染）
 $env:BUSDRIVER_PROBE_CAPTURE="$env:TEMP\probe.png"
-& 'D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_console.exe' --path . scenes/dev/MaterialProbe.tscn
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . scenes/dev/MaterialProbe.tscn
 
 # 真实地图 + 数据驱动光照（sun0/sky00 白昼）
 $env:BUSDRIVER_LIGHTING="1"; $env:BUS_DRIVER_DEBUG_CAPTURE="$env:TEMP\map.png"

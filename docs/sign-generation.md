@@ -335,20 +335,20 @@ dotnet run --project tools/BusDriver.Smoke -- --sign-probe furniture
 dotnet run --project tools/BusDriver.Smoke -- --sign-tests
 
 # 物理回归：静置稳定性 + 撞击翻倒（无头）
-Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignPhysicsTest.tscn
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless scenes/dev/SignPhysicsTest.tscn
 
 # 全图 idle 审计：所有 fall 刚体必须保持睡眠、零漂移（无头；约 1–2 分钟）
-Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignIdleAudit.tscn
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless scenes/dev/SignIdleAudit.tscn
 
 # 关闭出生睡眠做 A/B（预期：审计 FAIL、刚体自己倒/掉）
 $env:BUSDRIVER_SIGN_SLEEP='0'
-Godot_v4.6.3-stable_mono_win64_console.exe --path . --headless scenes/dev/SignIdleAudit.tscn
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless scenes/dev/SignIdleAudit.tscn
 
 # 截图验证（非 headless；BUSDRIVER_SIGNS=0 / BUSDRIVER_SIGN_PHYSICS=0 用于 A/B 对照）
 $env:BUS_DRIVER_DEBUG_CAMERA_POS='-240,32,-193'
 $env:BUS_DRIVER_DEBUG_CAMERA_TARGET='-301,34,-205'
 $env:BUS_DRIVER_DEBUG_CAPTURE="$env:TEMP\sign-verify-18b.png"
-Godot_v4.6.3-stable_mono_win64_console.exe --path . --resolution 1600x900 scenes/dev/WorldLoadTest.tscn
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --resolution 1600x900 scenes/dev/WorldLoadTest.tscn
 ```
 
 截图参考位置（bus1）：

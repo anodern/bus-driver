@@ -3,7 +3,7 @@
 本文件列出 **Bus Driver (Godot)** 仓库中包含、链接或参考的第三方软件与资料。  
 本仓库自身以 [GPL-2.0-or-later](LICENSE) 发布；下文各组件仍受其原始许可证约束。
 
-**最后更新：** 2026-07-01
+**最后更新：** 2026-10-24（同步当前引擎与 .NET 版本）
 
 ---
 
@@ -53,7 +53,7 @@
 
 | 项 | 内容 |
 |----|------|
-| 版本 | 4.6（见 `project.godot`） |
+| 版本 | 4.8 beta1（`project.godot` 标记 4.8；主工程 SDK 为 4.8.0-beta.1） |
 | 许可证 | [MIT License](https://github.com/godotengine/godot/blob/master/LICENSE.txt) |
 | 主页 | https://godotengine.org/ |
 
@@ -71,9 +71,9 @@ Godot 以 MIT 发布，与 GPL-2.0 兼容。导出游戏时须遵守 Godot 及�
 
 | 项 | 内容 |
 |----|------|
-| 目标框架 | .NET 8.0（主工程）；`tools/BusDriver.Smoke` 同为 net8.0 |
-| SDK | `Godot.NET.Sdk/4.6.3` |
-| NuGet | `System.Text.Encoding.CodePages` 8.0.0 |
+| 目标框架 | 主工程、`tools/BusDriver.Smoke`、`tools/BusDriver.MaterialCheck` 统一为 .NET 10.0（`net10.0`），不再维护 .NET 8 兼容 |
+| SDK | 主工程 `Godot.NET.Sdk/4.8.0-beta.1`；独立工具使用 `Microsoft.NET.Sdk` |
+| NuGet | `System.Text.Encoding.CodePages` 10.0.0（各工程统一） |
 | 许可证 | .NET 运行时与上述包均为 MIT（见 [dotnet/runtime](https://github.com/dotnet/runtime)） |
 
 ---

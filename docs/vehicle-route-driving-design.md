@@ -1,5 +1,7 @@
 # 车辆与线路驾驶设计方案
 
+> 当前运行环境（2026-10-24）：Godot 4.8 beta1 .NET 版，主工程 `Godot.NET.Sdk/4.8.0-beta.1`，Jolt Physics；主工程与独立 Smoke、MaterialCheck 工程统一为 `net10.0`，不再维护 .NET 8 兼容。场景命令使用 4.8 控制台，后文历史记录按各自日期和实际引擎版本解读。
+
 > 更新日期：2026-10-21。输入抽象、车门联锁/PMA、车辆功能与仪表已完成；引擎无关的任务/线路数据层（`src/core/game/`）已实现并通过无头验证；本文的任务状态机与 `RouteDriveTest` 仍为待实施设计。当前优先级见 [roadmap.md §2.7](roadmap.md#27-下一步执行顺序2026-10-21)。
 
 ## 1. 目标
@@ -181,6 +183,19 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 截图复核 `recon/stops-look-roadside.png`（及裁剪 `recon/stops-look-roadside-crop.png`）：线路站点为绿色笑脸 + 绿色 `-- STOP --` 灯条，附近非线路站点为灰色站牌。
 
+### 5.5 停站乘客与停站视角（2026-10-24 实现）
+
+原版在站点显示任务定义的乘客模型，并在停站时切到 `bus_stop_cameras[order]`（`mission` 的每站相机 placement）。本批实现：
+
+- 数据：`RouteStopDefinition.PassengerModelPath` 来自 `mission.passengers[order]`（空串 = 该站没有人物模型；`airport1` 仅站 1–3 为 `/model/misc/people/crowd.pmd`）；`CameraPlacement` / `HasCameraPlacement` 来自 `bus_stop_cameras[order]`，位置为 SII placement 的世界坐标，旋转为 `(w; x, y, z)` 四元数。
+- 加载期生成人物（与站点视觉同属区块流）：`WorldChunkManager.RouteBusStopPassengerModels`（stopID → PMD）与 `ServedBusStopIds` 随 `OriginSpawnContext` 传给 `BusStopOriginHandler`；handler 在 `BusStopSpawner.AttachTo` 后调用 `BusStopSpawner.AttachPassengers(root, pmdPath)`。人物作为 stop root 的 `passengers` 子节点放在站亭顶棚下：站位取 shelter PMD 顶点包围盒的 XZ 中心（模型原点并不居中，如 `bus_stop_03a` 的 x 范围 −8.6…1.6，固定偏移会让人物站在顶棚一端），再沿 road-side 方向加 `min(0.35, 0.06*offset)` 的小偏置靠近开口；2026-10-24 按用户反馈先后把旧的 `0.62*offset`（落到车道）与 `0.25*offset`（顶棚边缘）改成包围盒中心（“再往站亭中间去一些”）。入树后延迟做地面射线对齐；`invisible-route-start/end` 等无站亭模型的线路标记站跳过。
+- 停站视角：`RouteDriveTestScene` 在 `RouteSession.Phase == AtStop` 时按 `bus_stop_cameras[order]` 创建 `Camera3D`（位置 = placement 位置，Fov 60），朝向取 **placement 四元数前向的相反方向**（airport1 四个相机 placement 的 +Z 前向与“相机 → 站点”方向点积为 −0.98 / −0.986 / −0.784 / −0.952，说明原版相机朝自身 −Z 看；用 `Basis.LookingAt` 构建，避免节点未入树时 `LookAt` 报错）。停站计时结束、`CompleteStop` 推进后销毁停站相机并恢复车载 `VehicleMultiViewCamera`；调试相机模式不切换停站相机；无 camera placement 的线路保持驾驶视角。
+- 移除与服务：停站倒计时由 `RouteDriveController` 管理（`PlannedDwellSeconds`，无时刻表用 `FallbackDwellSeconds`）。停站服务期间**保持弹簧驻车制动**：`VehicleDrivingSystems.SetParkingBrakeRequested(true)`（状态式、非按键边沿；只有控制器在本次服务中主动拉起时才在离站时释放，终点站保留），因此停站相机/上下客过程中车辆不会溜车。停站计时结束调用 `Vehicle.Doors.TryClose()` **播放真实关门动画**（不再 `Snap(false)`），在 `Doors.IsOpenOrMoving` 期间保持停站相机与制动，门完全关闭后才 `Session.CompleteStop()` 推进；终点站保留制动。场景在离开 `AtStop` 时把该站 stopID 加入 `ServedBusStopIds` 并 `BusStopSpawner.RemovePassengers`——区块重载时 handler 看到已服务标记就不再生成人物。上下车人数仍由 `RouteSession` 计算（`entering_passengers` / `max_leaving_passengers` / 容量），人物只是表现，不改变计数。
+- 调试变量：`BUSDRIVER_ROUTE_DEBUG_AUTOSERVE=1`（配合 `BUSDRIVER_ROUTE_DEBUG_DOCK`，停车判定 READY 后自动 `Doors.Snap(true)`）、`BUSDRIVER_ROUTE_DEBUG_HOLD_DWELL=1`（进入 `AtStop` 后把 `DebugTimeScale` 置 0 冻结停站计时，便于截图）。
+- HUD：进站前显示停车判断值；停站期间第一行显示 `Parking: serving stop   dwell X s   handbrake held/--`，第二行显示 `serving stop   doors Open   brake held   open to board / close to depart`（关门阶段 `closing doors`；仪表盘 `PARK` 指示灯同时亮起）。
+- 自检断言（headless）：初始目标站（站 1）有乘客模型、站 0 与随机非线路站无人物；开门进入 `AtStop` 后停站相机为 `Current` 且人物仍在，**驻车制动为 engaged**；离站后停站相机销毁、驾驶相机恢复、人物已移除、**驻车制动已释放（终点站保留）**、**曾观察到 `DoorState.Closing` 帧且离站时车门为 `Closed`**。
+- 截图 `recon/route-stop-camera4.png`：停站相机视角可见公交停靠、约 4 名乘客站在绿色站亭入口/站台内侧、橙色 active plate 发光、HUD `AtStop` / `Doors: Open` / `9/36 on board`；`recon/route-stop-handbrake.png`（2026-10-24 驻车制动/关门修复后）：HUD 显示 `Parking: serving stop   dwell 6.9 s   handbrake held`、`serving stop   doors Open   brake held`，仪表盘 `PARK` 指示灯亮，停站视角/乘客/橙色区域不变；`recon/route-crowd-shelter.png` / `recon/route-crowd-shelter2.png`（2026-10-24 站位修正后）：乘客站在绿色站亭顶棚下、位于公交与站亭之间，不再站到车道上；第二张为按 PMD 包围盒中心定位后（用户要求“再往站亭中间去一些”）；`recon/route-crowd-ortho.png` / `recon/route-crowd-ortho2.png` 正交俯视可见人物被顶棚遮住（未出现在车道）。
+
 ## 6. 车辆运营功能
 
 ### 6.1 输入抽象（已实现，复用）
@@ -233,6 +248,8 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 4. 总人数受 `capacity_sitting + capacity_standing` 限制。
 5. 上下客进度在计划停站时间内均匀推进。
 
+6. 站点人物模型（`passengers[order]`）只是表现层：按 §5.5 在加载期生成、停站服务结束后移除，不改变上下车计数。
+
 如需随机化下车人数，必须使用任务种子，保证测试可复现。
 
 ### 7.3 评分（首版，按原版取证实现子集）
@@ -245,6 +262,28 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 准点分（`time_limit` 250 / `bonus_time_limit` 100 的 airport1 实测）：`L=time_limit`、`B=bonus_time_limit`，缺任一或 `elapsed >= L+B` 为 `0`；否则 `q=clamp((elapsed−L)/B, 0, 1)`，奖励 `= trunc(floor(100·pow(1−q, 1.5) + 0.5))`（recon Q1 实测公式）。
 - 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
+
+### 7.4 任务结果持久化（2026-10-24 首版，按原版 high-score 取证实现）
+
+原版每个任务一个存档文件：`/home/save/<mission>.sii`（样本 `Documents/Bus Driver/save/schoolbus2.sii`，830 B）。文档为 `SiiNunit`，内含一个 `high_score_data_table`（`data_table: 6` + 6 个 `data_table[i]` 指针）与 6 个 `high_score_data` unit（`player_name` / `time` / `score`）；unit 头 `class : _nameless.XXXXXXXX.XXXXXXXX`，属性行前 1 空格，空串写 `""`，CRLF 行尾。
+
+插入语义按原版 `FUN_0049c110`（recon）：
+
+- 容量固定 6，按 `score` 降序；
+- 查找第一个 `newScore >= entry.score` 的位置插入（同分新记录排在旧记录之前），其后各行下移，丢弃原最后一行；
+- `newScore <= 0` 不插入；低于表中全部 6 行也不插入（此时原版直接跳过，不写文件）；
+- 三个字段来自原版 entry 结构：`player_name`(+0x8)、`time`(+0x14)、`score`(+0x20)；`score` 即 `mission_data+0x68` 最终分。
+
+本实现（引擎无关，`src/core/game/`）：
+
+- `SaveDataException`（Path/Detail 与明确消息）、`HighScoreEntry`、`HighScoreTable`（`CreateEmpty` / `Parse` / `Insert` / `ToSiiText`，容量 6、降序、同分在前、非正分/低于全部不插入）、`MissionSaveStore`（`GetSavePath` / `Load` / `RecordScore`，文件缺失视为空表，损坏/缺表/指针未解析抛错，任务 ID 校验，写临时文件后原子替换）。
+- SII 复用：`SiiNunit.ParseText(text, IUnitFactory)` 用同一 SII 语法解析存档文本（存档是用户数据、不在游戏 VFS 中）；`HighScoreData` / `HighScoreDataTable` 实现字段解析并注册进 `CoreUnitFactory`。
+- 分数：`ScoreLedger.FinalScore = clamp(Σ奖励 − Σ罚分, −9999, 100000)`（原版 `mission_data+0x68`；仅 `> 0` 才可能写入）。
+- 保存时机与玩家名：任务结束后 `RouteDriveController.CompleteMission()` 生成结算但**不立即写盘**；若最终分为正，置 `AwaitingPlayerName=true` 并等待结果界面的名字输入（原版由玩家在结算界面手动输入，2026-10-24 用户确认），`SubmitPlayerName(name)` 确认后才写一次；HUD 在结算面板下显示输入框与 `Save score` 按钮（回车/按钮提交）。空输入写 `NoName`（原版插入函数缺省串）；`MissionSaveStore.NormalizePlayerName` 负责 trim 与空值回退，不使用 Windows 账户名。`time` 仍写 `""`（样本与全局空串一致；字段语义未取证）。
+- 存档目录：**验证完成前不使用原版 `Documents/Bus Driver/save`**；首版写工程/程序目录下 `save/`（根 `.gitignore` 已排除 `/save/`），`BUSDRIVER_SAVE_DIR` 可覆盖；自检使用 `save/selftest/` 隔离。
+- 读榜单（2026-10-24 第二批，写结果的读侧）：`MissionSaveStore.ListMissionIds()` 枚举已保存任务；`HighScoreBoard`（`SavedMissionIds` / `Load` / `Summaries` / `FormatRows` / `FormatSummary`）提供菜单与结算所需的只读视图（空槽显示 `(empty)`，新保存行以 `>` 标记）。结算面板在保存成功后直接列出本任务 6 行；开发场景 `scenes/dev/HighScoreBoardTest.tscn`（`HighScoreBoardScene`）列出全部已保存任务及选中任务榜单（`BUSDRIVER_SAVE_DIR`、`BUSDRIVER_HIGHSCORE_MISSION`、`BUSDRIVER_HIGHSCORE_SELFTEST=1`、`BUSDRIVER_HIGHSCORE_CAPTURE`）；无头命令行 `--dump-highscores [mission]`（`BUSDRIVER_SAVE_DIR`，默认 `<cwd>/save`）。
+
+验证：`SaveDataTests` 82 项（样本结构解析、插入规则、文本往返、临时目录写读、缺失/损坏/非法 ID、玩家名 trim/空值 `NoName`、airport1 到达分 400 落盘、已保存任务列表/榜单摘要/行格式高亮）PASS；`RouteDriveTest` 自检断言“结算后出现名字输入提示、提交前存档不存在、提交 `selftest driver` 后文件存在且名字/分数/名次正确”，实测 `airport1.sii` 839 B 结构与样本一致，score 400、rank #1、player `selftest driver`。未实现/未取证：`~index~`、`save_meta_data`、`finished_missions`、评级/时间/乘客/违规的完整落盘、原版写盘触发点与 `time` 字段语义（玩家名为手动输入，已由用户确认）。
 
 ## 8. 世界加载与车辆生成
 
@@ -303,6 +342,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 兼容规则（2026-10-21 新增）：`MissionDataTests` 断言 `airport1` 等 41 条路线进入菜单、缺 `icons` 的 `city3r` 不进 `MissionCatalog.MenuEntries`；缺 `driving_times/bus_stop_times` 的合成路线 `TimetableAvailable=false`、计划时间为 `-1`、不产生倒计时，`city3r` 装配成功；只缺一个时间数组或声明计数/条目数不一致仍抛错。
 - 运行时核心（`RouteSessionTests`，89 项 PASS）：`RouteSession` 分段倒计时、晚点只记一次、到站先下后上/容量截断、错误站拒绝不推进、完成结算；`ScoreLedger` 事件分值、质量分、准点分公式（含 275 s→65、300 s→35 曲线点）、里程一次性 `+170`；`airport1` 全程期望 4 次到站、4 段晚点、27 人、奖励 570、罚分 320。
 - 首次无头场景验收：`RouteDriveTest.tscn` 自检 `RouteDriveTest PASS`（exit 0），见 §11.2。
+- 任务结果持久化（`SaveDataTests`，82 项 PASS）：原版六槽 `high_score_data_table` 样本结构解析（`player_name`/`time`/`score`）；插入规则（降序、同分在前、满 6 行丢最后、非正分与低于全部不插入）；`ToSiiText` 往返；临时目录写入/重读与原子替换；文件缺失=空表，损坏/缺表/指针未解析抛 `SaveDataException`，非法任务 ID 拒绝；玩家名 trim 与空值回退 `NoName`（`RecordScore` 内部规范化）；已保存任务列表（忽略 `.tmp`/外来文件）、榜单摘要（最佳分/玩家/有效行数）、行格式与 `>` 高亮；`airport1` 仅到站奖励的会话 `FinalScore=400` 且在临时存档中可读。
 - 尚未覆盖：交互式实车驾驶、冲站与重复触发专项、区块卸载/重载状态保持、评级阈值与最终总分聚合、其他 41 条路线运行时。
 
 ### 11.2 Godot 开发场景
@@ -311,7 +351,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 ```powershell
 $env:BUSDRIVER_ROUTE_SELFTEST=1
-& "D:\Application\Godot_v4.6.3-stable_mono_win64\Godot_v4.6.3-stable_mono_win64_console.exe" --headless --path D:\Code\Godot\bus-driver res://scenes/dev/RouteDriveTest.tscn
+& "D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe" --headless --path D:\Code\Godot\bus-driver res://scenes/dev/RouteDriveTest.tscn
 ```
 
 2026-10-21 实测 exit 0、`RouteDriveTest PASS`：5 站顺序推进、结算 6 行（乘客 27、用时 42 s/计划 248 s、奖励 +400、罚分 −0、准点 +100、显示分 8%）。自检以传送方式逐站触发（无真实驾驶），因此里程奖励未触发。
@@ -324,7 +364,17 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 2026-10-24 站点站亭绿色/灰色外观（active/inactive look）实现后复测 exit 0、`RouteDriveTest PASS`（Godot 4.8 beta1 控制台；项目已由并发会话升级到 4.8，4.6.3 可执行文件不再能启动该工程）：线路站点 look 在**世界加载阶段一次性应用**——`RouteDriveTestScene` 在首次 `UpdateStreaming` 前把线路 stopID 集合写入 `WorldChunkManager.RouteBusStopIds`，`OriginSpawnContext` 把它传给 `BusStopOriginHandler`，该 handler 在 `BusStopSpawner.AttachTo` 后按集合调用 `SetStopActive`；区块重载在生成时即得到正确颜色。自检新增断言“目标站与所有已加载线路站点 `active`（绿色）、已服务站保持绿色、随机非线路 `bus_stop_*` 保持 `inactive`（灰色）”，实测输出 `self-test look: bus_stop_5432_199 active=True [initial target look]`、`bus_stop_4305_88 active=False [non-route stop stays gray]`；`invisible-route-start`（站 0，无站亭模型）按预期跳过。截图 `recon/stops-look-roadside.png` 与裁剪 `recon/stops-look-roadside-crop.png`：线路站点为绿色笑脸 + 绿色 `-- STOP --` 灯条，旁边非线路站点为灰色站牌；2026-10-24 改为加载期应用后重新截图 `recon/route-look-loadtime.png`（同位置绿色灯条仍在）。临时探针 `--stop-variant-probe` 与 `StopVariantProbe.cs` 已删除。
 
+2026-10-24 停站驻车制动与关门动画修复后复测 exit 0、`RouteDriveTest PASS`（Godot 4.8 beta1 console；工程已升级 4.8）：用户反馈“停站视角过程中保持拉好手刹；停站结束后车门动画未关闭”。根因：① `Aids.ParkingBrakeEngaged` 每个物理步由 `VehicleDrivingSystems.Update` 按 `_parkingRequested || brakes.ParkingBrakeEngaged` 重算，直接写 `Aids` 会被覆盖，服务期间必须走状态式请求；② 旧实现停站结束用 `Doors.Snap(false)` 瞬切，没有关门动画。修复：`VehicleDrivingSystems.SetParkingBrakeRequested(bool)`（新增状态 hook，非边沿；玩家按键仍可切换）+ `VehicleController.SetParkingBrakeRequested(bool)`；`RouteDriveController` 在 `AtStop` 每帧 `HoldServiceParkingBrake()`（仅当本次服务主动拉起时记录 owned，离站 `ReleaseServiceParkingBrake()`，终点站保留制动）；`UpdateStopDwell` 改成 `Doors.TryClose()` 播放动画并在 `IsOpenOrMoving` 期间保持停站相机/制动，门关闭后才 `CompleteStop`；HUD 停站行追加 `handbrake held/--` 与 `closing doors`。自检新增断言：每站服务中 `parking brake engaged=True`，离站后 `engaged=False`（终点站 `True`），离站时 `doors: closed after service`，且停站等待期间观察到 `DoorState.Closing` 帧；日志 `Closing doors at stop #1..#4 (frame N)`、`Departing stop ...` / `All stops served - mission finished`；exit 0、PASS。截图 `recon/route-stop-handbrake.png`（`BUSDRIVER_ROUTE_DEBUG_DOCK=1 BUSDRIVER_ROUTE_DEBUG_AUTOSERVE=1 BUSDRIVER_ROUTE_DEBUG_HOLD_DWELL=1 BUSDRIVER_ROUTE_CAPTURE_FRAMES=150`，camera=`StopCamera_1`）显示停站视角中 HUD `Parking: serving stop   dwell 6.9 s   handbrake held`、`serving stop   doors Open   brake held`，仪表盘 `PARK` 指示灯亮；乘客与橙色 active plate 均正常。
+
+自检输出（停站乘客/停站相机链路）：`self-test crowd: bus_stop_5432_199 present=True [initial target crowd stop 1]`、`bus_stop_6826_490 present=False`（起点标记站无乘客）、`bus_stop_4305_88 present=False [non-route stop has no route crowd]`；逐站 `serving stop N crowd present=True` → 离站 `departed stop N crowd removed`，停站相机 `stopCamera=True / driving=False` → 离站后恢复。截图 `recon/route-stop-camera4.png`（`BUSDRIVER_ROUTE_DEBUG_DOCK=1 BUSDRIVER_ROUTE_DEBUG_AUTOSERVE=1 BUSDRIVER_ROUTE_DEBUG_HOLD_DWELL=1 BUSDRIVER_ROUTE_CAPTURE_FRAMES=150`，camera=`StopCamera_1`）可见停站视角、乘客模型、橙色 active plate 与 HUD `AtStop/Doors Open/9/36`。
+
 **站点呈现归属**：站牌（plate）、站亭（model）与 `BusStopZone` 由 `WorldChunkManager` → `BusStopOriginHandler` → `BusStopSpawner` 在区块流加载时生成；`RouteDriveTestScene` 只叠加路线级 beacon（悬于车顶以上，避免穿过车辆），不得再次调用 `BusStopSpawner.AttachTo`，否则同一 origin 会出现两套站点网格（2026-10-22 已修复）。
+
+2026-10-24 车站乘客站位修正后复测 exit 0、`RouteDriveTest PASS`：用户反馈车站人物模型偏到车道上、随后要求“再往站亭中间去一些”。根因：`BusStopSpawner.AttachPassengers` 早期用 `-ModelOffset + clamp(offset*0.62, 1, 3)` 定位人物，`offset≈4.8 m` 时人物落在站亭中心前方约 3 m（顶棚投影之外）的车道上；改为 `0.25*offset` 后人物到了顶棚边缘仍偏外。最终修复：读取 shelter PMD 顶点包围盒的 XZ 中心作为站位（模型原点不居中，固定偏移不可靠），再沿 road-side 加 `min(0.35, 0.06*offset)` 偏置靠近开口；地面射线对齐与“服务后移除/区块重载不再生成”逻辑不变。验证：`dotnet build "Bus Driver.csproj"` 0 error；headless `BUSDRIVER_ROUTE_SELFTEST=1` → `RouteDriveTest PASS` exit 0（crowd 断言仍为：目标站 present、起点/非线路站 absent、离站移除）；截图 `recon/route-crowd-shelter2.png`（停站相机）显示乘客站在绿色站亭顶棚下、公交与站亭之间且更靠站亭中间，不再站到车道；`recon/route-crowd-ortho2.png` 正交俯视中人物被顶棚遮挡、车道无人。
+
+2026-10-24 任务结果持久化首版验证（含结果界面手输名字）：`RouteDriveTest` 自检开始时把 `BUSDRIVER_SAVE_DIR` 指到 `res://save/selftest` 并删除上轮残留；结算触发 `CompleteMission()` 后只进入“等待玩家输入名字”状态（`AwaitingPlayerName`），**不写盘**；自检断言此时文件不存在，随后调用 `SubmitPlayerName("  selftest driver  ")`（模拟结果界面输入，同时覆盖 trim），再重新加载文件，断言存在一行 `score == Session.Score.FinalScore` 且 `player_name == "selftest driver"`。实测 exit 0、`RouteDriveTest PASS`：`RouteDriveController: awaiting player name for the high-score row (score 400)`、`RouteDriveTest self-test save: submit player name -> True`、`RouteDriveController: mission result saved to '…\save\selftest\airport1.sii' (high-score rank #1, score 400, player 'selftest driver')`；写出的文件 839 B，结构（`SiiNunit` / `high_score_data_table: data_table: 6` / 6 × `high_score_data` / CRLF / 空串 `""` / 带空格名字加引号）与原版样本 `schoolbus2.sii` 一致。写入位置仅为工程目录 `save/`（`.gitignore` 已排除），**未修改** `Documents/Bus Driver/save` 下的原版文件。玩家名来源按用户说明实现为“任务结束后手动输入”（空输入 `NoName`），不再使用 Windows 账户名。
+
+2026-10-24 高分榜读侧验证（读榜单 + 写结果收尾）：新增 `HighScoreBoard`（core，只读视图）与 `scenes/dev/HighScoreBoardTest.tscn`（`HighScoreBoardScene`，列出已保存任务 + 选中任务 6 行榜单）。无头自检 `BUSDRIVER_HIGHSCORE_SELFTEST=1`（Godot 4.8 console `--headless`）在 `res://save/board-selftest` 播种 airport1=400/250、city1=123 后读回，断言任务列表 `airport1,city1`、摘要 `airport1 400 selftest (2/6)`、行格式 `> 1. selftest  400`、空槽 `(empty)`、缺失任务=空表，输出 `HighScoreBoardTest PASS` exit 0（截图 `recon/highscore-board.png`：标题/保存目录/已保存任务/6 行榜单）。无头命令 `--dump-highscores airport1`（`BUSDRIVER_SAVE_DIR=save/selftest`）exit 0 打印同一数据；`--save-tests` 扩到 82 项覆盖列表/摘要/行高亮；`RouteDriveTest` 自检仍 PASS（结果面板保存后附带 `HIGH SCORES` 行）。仍未改原版存档目录。
 
 调试相机（仅开发场景，用于截图取证；不影响正式运行）：
 
@@ -335,10 +385,12 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | `BUSDRIVER_ROUTE_CAMERA_ORTHO=1`（可选 `_ORTHO_SIZE`，默认 80） | 正交俯视相机（`RotationDegrees=(-90,0,0)`；画面 up=−Z、right=+X） |
 | `BUSDRIVER_ROUTE_CAPTURE=<png>` + `BUSDRIVER_ROUTE_CAPTURE_FRAMES` | 第 N 帧保存截图后退出；`BUSDRIVER_ROUTE_CAPTURE_KEEP=1` 保留窗口 |
 | `BUSDRIVER_ROUTE_DEBUG_DOCK=<stopIndex>` | 把车保持在该站进站位姿（用于验证停车准确性 HUD / 截图；不影响正常驾驶） |
+| `BUSDRIVER_ROUTE_DEBUG_AUTOSERVE=1` | 配合 `DEBUG_DOCK`：停车判定 READY 后自动开门，用于截停站视角 |
+| `BUSDRIVER_ROUTE_DEBUG_HOLD_DWELL=1` | 进入 `AtStop` 后冻结停站计时，便于截取停站视角 |
 
-已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`、线路站点站亭为 active（绿色）而非线路站点为 inactive（灰色）。
+已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`、线路站点站亭为 active（绿色）而非线路站点为 inactive（灰色）、停站时 `bus_stop_cameras[order]` 视角切换/离站恢复、线路定义的乘客模型在加载期生成并在服务站移除、结算后先等待玩家名字输入（提交前不写盘）、提交后任务结果写入临时存档且重新加载可见（分数/名次/玩家名 trim）。
 
-尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、门联锁与“开门确认”的原版一致性（开门确认按用户反馈实现，原版规则未直接取证）。
+尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、门联锁与“开门确认”的原版一致性（开门确认按用户反馈实现，原版规则未直接取证）、停站相机与乘客模型相对原版的构图/密度/动画一致性。
 
 ## 12. 完成定义
 

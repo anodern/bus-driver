@@ -26,7 +26,7 @@
 | `shaders/materials/env_reflection_add.gdshader` | `dif_opac.add.env`/`none_spec.add.env.tintadd` pass2 | unshaded + `blend_add` 立方环境反射（P1e） |
 | `shaders/materials/pbr_surface_env_alphablend.gdshader` | `dif_spec.add.env.tintadd/over` 单 pass 透明受光 env（P1f，85 个） | `blend_mix` + `depth_draw_never`，受光 + legacy 立方反射 |
 
-所有文件放在 `shaders/materials/`；Godot 4.6 spatial shader，不用 `#include`（避免运行时 include 问题）。
+所有文件放在 `shaders/materials/`；当前目标为 Godot 4.8 beta1 spatial shader，不用 `#include`（避免运行时 include 问题）。下文标注 4.6.3 的色彩标定保留其原测试环境，升级后需单独复测。
 
 ## 2. 公共 uniform（所有文件都声明；用不到的也会被 Converter 设默认值）
 

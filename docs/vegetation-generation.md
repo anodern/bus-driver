@@ -236,7 +236,7 @@ for side in [right, left]:          # terrain-only：左侧行数恒 0 ⇒ 自�
      `oak4-near` 516/545、`oak3-near` 377/377、`oak3-far` 362/390、`oak5-garden` 272/268……
      比例在各方案上一致（不是某个方案缺失），差异主要来自**数据侧估算用 3D 行距宽度 × tangent**
      （坡地会高估面积），而模板实际命中按 XZ 投影面积；另有同分布重建模板的离散实现差异。
-   - 视觉：`Godot_v4.6.3..._console.exe --path . scenes/dev/VegetationRenderTest.tscn`
+   - 视觉（当前 Godot 4.8 beta1）：`& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . scenes/dev/VegetationRenderTest.tscn`
      （`BUSDRIVER_VEG_CAPTURE=...png`）验证 6 个模型族的 billboard 朝向/图集/镂空/tint/假阴影；
      `WorldLoadTest.tscn` + `BUS_DRIVER_DEBUG_CAMERA_POS/TARGET` + `BUS_DRIVER_DEBUG_CAPTURE` 做地图内定点截图
      （oak1 林地、城市花园、东侧雪区三处已验收；见 `artifacts/vegetation/`）。

@@ -1,6 +1,7 @@
 # 初期材质适配计划（重制方向 · 首批代表性 Shader）
 
-> 定位：本项目是**重制**，不是复刻。画面上充分利用 Godot 4.6 现代渲染管线（Forward+/HDR、实时光照与阴影、SDFGI/SSAO/SSR、Sky IBL、Bloom/AgX、体积雾、Decal 等），只在少数点上保留原版可辨识的"味道"。
+> 定位：本项目是**重制**，不是复刻。画面上充分利用 Godot 4.8 现代渲染管线（Forward+/HDR、实时光照与阴影、SDFGI/SSAO/SSR、Sky IBL、Bloom/AgX、体积雾、Decal 等），只在少数点上保留原版可辨识的"味道"。
+> 当前工程：Godot 4.8 beta1 / .NET 10（`Godot.NET.Sdk/4.8.0-beta.1`）；既有材质测量的原测试版本见对应状态报告。
 > 本文给出**第一批要适配的 6 个代表性 shader**、逐一适配卡、数据/代码改动、阶段计划、验收与待标定项。
 > 数据依据：`docs/material-port-research.md` 及 `docs/material-research/01-05`（原版效果/材质/着色数学与 Godot 能力矩阵）。
 
