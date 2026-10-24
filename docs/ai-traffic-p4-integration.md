@@ -18,8 +18,8 @@
 | `src/traffic/TrafficRenderPool.cs` | 距离三级 LOD、节点按车款复用、双缓冲插值 + 外推上限、事故车直写 | 380 |
 | `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，62 项断言：生成/回收/接管/租约/贴地/朝向/人口） | 521 |
 | `scenes/dev/TrafficIntegrationTest.tscn` | 回归场景入口 | — |
-| `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（默认休眠，`BUSDRIVER_TRAFFIC=1` 开启） | 148 |
-| `scenes/dev/MapDriveTest.tscn` | 只新增 `TrafficIntegration` 节点 + ext_resource（默认行为不变） | — |
+| `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（场景默认开启；`BUSDRIVER_TRAFFIC=0` 关，`BUSDRIVER_TRAFFIC_NEAR=1` 近距离调试） | 182 |
+| `scenes/dev/MapDriveTest.tscn` | 新增 `TrafficIntegration` 节点（`Enabled=true`，默认带车流；`BUSDRIVER_BENCH=1` 时自动休眠） | — |
 
 ## 2. 架构与数据流
 
@@ -38,7 +38,10 @@ WorldChunkManager ──ChunkBeforeUnload──┐
 ### 2.1 启用门控
 
 - 场景里放 `TrafficDirector`（或 MapDriveTest 的 `TrafficMapAttachment`），`Enabled = true`。
-- `_Ready` 读环境变量：`BUSDRIVER_TRAFFIC=1` 才启用；`BUSDRIVER_TRAFFIC_MAX` 覆盖 `MaxVehicles`。
+- 环境变量优先级：`BUSDRIVER_TRAFFIC` 非空时**覆盖**场景里的 `Enabled`（`1`/`true` 开、其它值关）；
+  未设置时用场景值——`scenes/dev/MapDriveTest.tscn` 的 `TrafficIntegration.Enabled=true`，即该场景**默认带车流**，
+  便于在编辑器里直接调试。`BUSDRIVER_TRAFFIC_MAX` 覆盖 `MaxVehicles`。
+- `BUSDRIVER_BENCH=1`（性能基准）时 attachment 自动休眠，保持既有基准口径；要带车流跑基准需显式 `BUSDRIVER_TRAFFIC=1`。
   测试场景程序化构造 Director，不依赖环境变量（`Enabled` 直接设 true）。
 - `Initialize()` 失败（数据缺失、图烘焙异常）打印 `TrafficDirector: init failed: ...` 并保持空转，
   **不抛异常**，避免把宿主场景带崩。
@@ -213,11 +216,15 @@ void Shutdown();                                     // 解绑事件、释放壳
 
 ### 3.3 TrafficMapAttachment（MapDriveTest 挂载点）
 
-- `_Ready` 读 `BUSDRIVER_TRAFFIC`；非 `1` → 打印 `TrafficMapAttachment: dormant (set BUSDRIVER_TRAFFIC=1 to spawn AI traffic)`
-  并 `SetProcess(false)`（既有回归完全不受影响）。
+- 是否启用由 `ResolveEnabled()` 决定：`BUSDRIVER_TRAFFIC` 非空则用环境变量，否则用场景里的 `Enabled`
+  （`MapDriveTest.tscn` 设为 `true`）；`BUSDRIVER_BENCH=1` 时默认休眠。
+  关闭时打印 `TrafficMapAttachment: dormant (...)` 并 `SetProcess(false)`。
 - 开启后逐帧递归查找 `VehicleController` 与 `WorldChunkManager`，创建 Director 并注入玩家/相机/区块管理器；
-  打印 `TrafficMapAttachment: attached (lanes=... nearestLane=...m)`，之后每 2 s 打印 `Describe()`。
-- `nearestLane` 是玩家到最近车道的 XZ 距离，用于诊断"为什么这个出生点没有 AI 车"。
+  打印 `TrafficMapAttachment: attached (lanes=... spawnBand=... nearestLane=...m)`，之后每 2 s 打印 `Describe()`。
+- `nearestLane` 是玩家到最近车道的 XZ 距离，用于诊断"为什么这个出生点没有 AI 车"；MapDriveTest 默认出生点
+  距最近车道 **111 m**（桥面高差），车流在 170–220 m 生成带内，所以不把巴士开上路网时只有少量远景车属于正常现象。
+- 调试开关 `DebugCloseSpawns`（或 `BUSDRIVER_TRAFFIC_NEAR=1`）：生成带 40–160 m、视距内不生成放宽到 20 m，
+  让车流立即出现在视野里（会在视野内凭空出现，仅调试用）。
 
 ## 4. 参数与开关
 
@@ -264,8 +271,9 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 
 | 变量 | 作用 |
 |------|------|
-| `BUSDRIVER_TRAFFIC=1` | MapDriveTest 里启用 AI 交通（默认关） |
+| `BUSDRIVER_TRAFFIC` | 覆盖场景开关：`0` 关闭、`1` 开启；未设置时用场景 `Enabled`（MapDriveTest 默认开） |
 | `BUSDRIVER_TRAFFIC_MAX` | 车辆上限（覆盖 Director 默认 120） |
+| `BUSDRIVER_TRAFFIC_NEAR=1` | 调试：生成带 40–160 m、视距内不生成放宽到 20 m，车流立刻出现在视野里 |
 | `BUSDRIVER_TRAFFIC_TEST_GRAPH=real\|synthetic` | 集成测试用图（默认 real） |
 | `BUSDRIVER_TRAFFIC_TEST_MAX` | 集成测试车数（默认 32） |
 | `BUSDRIVER_TRAFFIC_TEST_TIMEOUT` | 集成测试帧预算 |

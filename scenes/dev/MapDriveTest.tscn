@@ -8,3 +8,4 @@ script = ExtResource("1_scene")
 
 [node name="TrafficIntegration" type="Node" parent="."]
 script = ExtResource("2_traffic")
+Enabled = true

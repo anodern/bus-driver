@@ -7,11 +7,12 @@ using Godot;
 namespace BusDriver.Traffic.Dev.Map;
 
 /// <summary>
-/// MapDriveTest / 驾驶场景的 AI 交通挂载点。默认完全休眠（<c>BUSDRIVER_TRAFFIC != 1</c> 时
-/// 只打印一行并 <c>SetProcess(false)</c>），因此既有回归（<c>BUSDRIVER_MAP_STREAM_TEST=1</c>、
-/// 动力学/系统测试）行为不变。
+/// MapDriveTest / 驾驶场景的 AI 交通挂载点。是否启用由场景里的 <see cref="Enabled"/> 决定
+/// （<c>scenes/dev/MapDriveTest.tscn</c> 默认开启，便于在编辑器里直接调试车流）；
+/// 环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
+/// <c>1</c>/<c>true</c> 强制开启，便于无头回归临时关掉它。
 ///
-/// <para>打开 <c>BUSDRIVER_TRAFFIC=1</c> 后，等场景里的 <see cref="VehicleController"/> 与
+/// <para>启用后，等场景里的 <see cref="VehicleController"/> 与
 /// <see cref="WorldChunkManager"/> 就绪，再创建 <see cref="TrafficDirector"/>：
 /// 车道图烘焙 → 资产库 → 模拟核 → 渲染池 → 物理桥，并把玩家（车辆）与区块管理器接上，
 /// 让 AI 车随玩家移动生成/回收、近距车的物理壳由 P4 桥接管。可选
@@ -21,8 +22,21 @@ namespace BusDriver.Traffic.Dev.Map;
 /// 本文件属于 <c>src/traffic/dev/Map/</c> 写域，不改 <c>src/vehicle/**</c>。</para>
 /// </summary>
 public partial class TrafficMapAttachment : Node {
+    /// <summary>
+    /// 场景默认是否开启交通。MapDriveTest 里设为 true（调试车流用）；
+    /// <c>BUSDRIVER_TRAFFIC</c> 非空时由它覆盖本值。
+    /// </summary>
+    [Export] public bool Enabled = false;
+
     /// <summary>等待车辆/区块管理器就绪的最大帧数（超时则打印错误并放弃）。</summary>
     [Export] public int SetupTimeoutFrames = 1200;
+
+    /// <summary>
+    /// 调试用：把生成带压到玩家近处（40–160 m）并放宽"视距内不生成"（20 m），
+    /// 让车流立刻出现在视野里（代价是车辆会在视野内凭空出现，不适合正式游玩）。
+    /// 也可用环境变量 <c>BUSDRIVER_TRAFFIC_NEAR=1</c> 临时打开。
+    /// </summary>
+    [Export] public bool DebugCloseSpawns = false;
 
     /// <summary>运行时把 Director 的诊断行打印到控制台的间隔（秒）；&lt;= 0 关闭。</summary>
     [Export] public float LogIntervalSeconds = 2f;
@@ -35,15 +49,33 @@ public partial class TrafficMapAttachment : Node {
     private bool _disabled;
 
     public override void _Ready() {
-        string flag = OS.GetEnvironment("BUSDRIVER_TRAFFIC");
-        bool enabled = flag.Trim() == "1" || flag.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+        bool enabled = ResolveEnabled() == "1";
         if (!enabled) {
             _disabled = true;
             SetProcess(false);
-            GD.Print("TrafficMapAttachment: dormant (set BUSDRIVER_TRAFFIC=1 to spawn AI traffic)");
+            string why = OS.GetEnvironment("BUSDRIVER_TRAFFIC").Trim().Length > 0
+                ? "BUSDRIVER_TRAFFIC=0"
+                : OS.GetEnvironment("BUSDRIVER_BENCH").Trim() == "1" ? "BUSDRIVER_BENCH=1" : "Enabled=false";
+            GD.Print($"TrafficMapAttachment: dormant ({why}; set Enabled=true in the scene or BUSDRIVER_TRAFFIC=1)");
             return;
         }
-        GD.Print("TrafficMapAttachment: armed (BUSDRIVER_TRAFFIC=1); waiting for vehicle + chunk manager");
+        GD.Print("TrafficMapAttachment: armed (debug traffic); waiting for vehicle + chunk manager");
+    }
+
+    /// <summary>
+    /// 决定是否启用：环境变量优先（非空即生效），否则用场景里的 <see cref="Enabled"/>。
+    /// <c>BUSDRIVER_BENCH=1</c> 时默认休眠，避免改变既有性能基准口径（显式设 BUSDRIVER_TRAFFIC 仍可覆盖）。
+    /// 返回 "1" / "0"。
+    /// </summary>
+    private string ResolveEnabled() {
+        string flag = OS.GetEnvironment("BUSDRIVER_TRAFFIC").Trim();
+        if (flag.Length > 0) {
+            return flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase) ? "1" : "0";
+        }
+        if (OS.GetEnvironment("BUSDRIVER_BENCH").Trim() == "1") {
+            return "0";
+        }
+        return Enabled ? "1" : "0";
     }
 
     public override void _Process(double delta) {
@@ -86,6 +118,12 @@ public partial class TrafficMapAttachment : Node {
             UseSyntheticGraph = false,
             SpawnPlayerObstacle = true,
         };
+        bool closeSpawns = DebugCloseSpawns || OS.GetEnvironment("BUSDRIVER_TRAFFIC_NEAR").Trim() == "1";
+        if (closeSpawns) {
+            director.SpawnMinDistance = 40f;
+            director.SpawnMaxDistance = 160f;
+            director.PlayerVisibilityDistance = 20f;
+        }
         AddChild(director);
         if (!director.Initialized) {
             GD.PushError("TrafficMapAttachment: TrafficDirector failed to initialize");
@@ -99,9 +137,19 @@ public partial class TrafficMapAttachment : Node {
             director.SetCamera(camera);
         }
         _director = director;
+        float nearestLane = DescribeNearestLane();
         GD.Print($"TrafficMapAttachment: attached (lanes={director.GraphLaneCount} " +
                  $"graphBuild={director.GraphBuildMs:F1}ms worldBuild={director.WorldBuildMs:F1}ms " +
-                 $"maxVehicles={director.MaxVehicles} nearestLane={DescribeNearestLane():F0}m)");
+                 $"maxVehicles={director.MaxVehicles} spawnBand={director.SpawnMinDistance:F0}-" +
+                 $"{director.SpawnMaxDistance:F0}m nearestLane={nearestLane:F0}m" +
+                 $"{(closeSpawns ? " closeSpawns=true" : "")})");
+        if (nearestLane > director.SpawnMaxDistance) {
+            // 玩家出生点离路网太远时（例如 MapDriveTest 出生点距最近车道 111 m），生成带内几乎没有可用车道，
+            // 车流会很少——这是几何限制而不是 director 故障，打一行提示避免调试时误判。
+            GD.Print($"TrafficMapAttachment: note - player is {nearestLane:F0}m from the nearest lane " +
+                     $"(spawn band ends at {director.SpawnMaxDistance:F0}m); traffic will be sparse until the bus " +
+                     "drives onto the road network");
+        }
     }
 
     /// <summary>玩家到最近车道的 XZ 距离（&gt; 生成半径时 Director 不会生成任何车，便于诊断）。</summary>
