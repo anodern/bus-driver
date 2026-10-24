@@ -40,6 +40,10 @@ internal static class Program {
             return SignTests.Run() == 0 ? 0 : 5;
         }
 
+        if (args.Length > 0 && args[0] == "--traffic-sim-tests") {
+            return TrafficSimulationCommands.RunTrafficSimTests() == 0 ? 0 : 6;
+        }
+
         if (args.Length > 0 && args[0] == "--map-feature-probe") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {

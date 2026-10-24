@@ -1,0 +1,466 @@
+using System;
+using System.Diagnostics;
+using BusDriver.Core;
+using BusDriver.Core.traffic.simulation;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// P2 integration coverage: cross-lane occupancy, stop line / red signal, junction mutex, blocked
+/// exit, sudden obstacle, incident latching, stale events after swap-remove, and the 500-vehicle
+/// 20-minute soak run. Numeric details are printed for every check.
+/// </summary>
+internal static partial class TrafficSimulationTests {
+    private static void RunIntegrationTests() {
+        TestCrossLaneSpan();
+        TestRedLightGate();
+        TestJunctionMutex();
+        TestExitBlocked();
+        TestSuddenObstacle();
+        TestIncidentLatch();
+        TestStaleEventAfterSwapRemove();
+        TestLongRun500();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static TrafficId HandleOf(TrafficWorld world, int serialId) {
+        if (!world.TryGetId(serialId, out TrafficId id)) {
+            throw new InvalidOperationException($"serial {serialId} not found");
+        }
+        return id;
+    }
+
+    private static bool TrySlotOf(TrafficWorld world, int serialId, out int slot) {
+        slot = -1;
+        return world.TryGetId(serialId, out TrafficId id) && world.Vehicles.TryFind(id, out slot);
+    }
+
+    private static int MaxLaneReached(TrafficWorld world, int serialId) {
+        return TrySlotOf(world, serialId, out int slot) ? world.Vehicles.FrontLane[slot] : -1;
+    }
+
+    // ------------------------------------------------------------------ cross lane
+
+    private static void TestCrossLaneSpan() {
+        Console.WriteLine("[cross-lane-span]");
+        TrafficWorld world = new(SyntheticGraphs.Chain(3, 100f), NewSettings());
+        // 12 m bus spawns with its front bumper exactly on the lane 0 -> 1 boundary.
+        int bus = SpawnAt(world, 0, 94f, 12f, 12f);
+        int carA = SpawnAt(world, 0, 75f, 12f);
+        int carB = SpawnAt(world, 0, 55f, 12f);
+        TrafficTickInput input = TrafficTickInput.Create();
+
+        bool observedSpan = false;
+        bool observedLane1 = false;
+        int violations = 0;
+        int gapViolations = 0;
+        float worstGap = float.PositiveInfinity;
+        for (int tick = 0; tick < 120; tick++) {
+            Step(world, tick, ref input);
+            violations += world.AuditOverlaps(out _);
+            if (!TrySlotOf(world, bus, out int busSlot)) {
+                continue;
+            }
+            int busLane = world.Vehicles.FrontLane[busSlot];
+            float busFront = world.Vehicles.FrontS[busSlot];
+            if (busLane == 1) {
+                observedLane1 = true;
+                if (busFront - 12f < 0f) {
+                    observedSpan = true;
+                }
+            }
+            // While the bus tail is still in lane 0 the follower front must stay behind it.
+            if (busLane == 1) {
+                float tailInLane0 = 100f + busFront - 12f;
+                if (TrySlotOf(world, carA, out int carSlot) && world.Vehicles.FrontLane[carSlot] == 0) {
+                    float gap = tailInLane0 - 2f - world.Vehicles.FrontS[carSlot];
+                    if (gap < worstGap) {
+                        worstGap = gap;
+                    }
+                    if (gap < -0.05f) {
+                        gapViolations++;
+                    }
+                }
+            }
+        }
+
+        (_, float busSpeed, _) = LeadState(world, bus);
+        (_, float carSpeed, _) = LeadState(world, carA);
+        Check("bus-into-lane1", observedLane1, "front lane advanced across the 100 m seam");
+        Check("tail-spans-seam", observedSpan, "bus body occupied two lanes at once");
+        Check("seam-gap-kept", gapViolations == 0, $"violations={gapViolations} worstGap={worstGap:F2}");
+        Check("no-overlap", violations == 0, $"violations={violations}");
+        Check("cross-lane-following", carSpeed > 5f && busSpeed > 5f, $"vBus={busSpeed:F2} vCar={carSpeed:F2}");
+        _ = carB;
+    }
+
+    // ------------------------------------------------------------------ junction
+
+    private static void TestRedLightGate() {
+        Console.WriteLine("[red-light-gate]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
+        int car = SpawnAt(world, 0, 80f, 15f);
+        TrafficTickInput input = TrafficTickInput.Create();
+        JunctionSignal[] signals = { new() { JunctionId = 900, State = JunctionSignalState.Stop } };
+        input.Signals = signals;
+        input.SignalCount = 1;
+
+        int grants = 0;
+        for (int tick = 0; tick < 300; tick++) {
+            grants += Step(world, tick, ref input).Stats.JunctionGrants;
+        }
+        (_, float stoppedSpeed, float stoppedFront) = LeadState(world, car);
+        Check("red-stops-before-line", stoppedSpeed < 0.3f && stoppedFront <= 120.5f && stoppedFront >= 118f,
+            $"v={stoppedSpeed:F3} frontS={stoppedFront:F2} laneEnd=120");
+        Check("red-no-grant", grants == 0, $"grants={grants}");
+
+        signals[0] = new JunctionSignal { JunctionId = 900, State = JunctionSignalState.Allow };
+        int allowGrants = 0;
+        int maxLane = 0;
+        for (int tick = 300; tick < 900; tick++) {
+            allowGrants += Step(world, tick, ref input).Stats.JunctionGrants;
+            int lane = MaxLaneReached(world, car);
+            if (lane > maxLane) {
+                maxLane = lane;
+            }
+        }
+        Check("green-granted", allowGrants > 0, $"grants={allowGrants}");
+        Check("green-passes-junction", maxLane >= 2, $"maxLane={maxLane} (0=approach,1=connector,2=exit)");
+    }
+
+    private static void TestJunctionMutex() {
+        Console.WriteLine("[junction-mutex]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
+        int carA = SpawnAt(world, 0, 80f, 14f);
+        int carB = SpawnAt(world, 3, 80f, 14f);
+        TrafficTickInput input = TrafficTickInput.Create();
+
+        int maxHolders = 0;
+        int grants = 0;
+        int denials = 0;
+        int violations = 0;
+        int laneA = 0;
+        int laneB = 0;
+        for (int tick = 0; tick < 900; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            grants += output.Stats.JunctionGrants;
+            denials += output.Stats.JunctionDenials;
+            int holders = 0;
+            for (int slot = 0; slot < world.Vehicles.Count; slot++) {
+                if (world.Vehicles.State[slot] == TrafficEntityState.Active && world.Vehicles.JunctionHeld[slot] >= 0) {
+                    holders++;
+                }
+            }
+            if (holders > maxHolders) {
+                maxHolders = holders;
+            }
+            violations += world.AuditOverlaps(out _);
+            // Both leave through sink exit lanes and get recycled, so the furthest lane has to be
+            // sampled while they are still alive.
+            laneA = Math.Max(laneA, MaxLaneReached(world, carA));
+            laneB = Math.Max(laneB, MaxLaneReached(world, carB));
+        }
+
+        Check("single-holder", maxHolders <= 1, $"maxConcurrentHolders={maxHolders}");
+        Check("both-granted", grants >= 2, $"grants={grants} denials={denials}");
+        Check("both-passed", laneA >= 2 && laneB >= 5, $"laneA={laneA} laneB={laneB} (3..5 = second approach)");
+        Check("no-overlap", violations == 0, $"violations={violations}");
+    }
+
+    private static void TestExitBlocked() {
+        Console.WriteLine("[exit-blocked]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
+        int car = SpawnAt(world, 0, 80f, 15f);
+
+        // Parked body inside the exit lane, right behind the junction mouth: no room for a 4.5 m car.
+        ObstacleSnapshot parked = ObstacleSnapshot.Create(
+            new Vec3(0f, 0f, 14f + 2f), new Vec3(0f, 0f, 1f), 2.25f, 1.25f, 1.5f, Vec3.Zero);
+        ObstacleSnapshot[] obstacles = { parked };
+        TrafficTickInput input = TrafficTickInput.Create();
+        input.Obstacles = obstacles;
+        input.ObstacleCount = 1;
+
+        int grants = 0;
+        int denials = 0;
+        for (int tick = 0; tick < 240; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            grants += output.Stats.JunctionGrants;
+            denials += output.Stats.JunctionDenials;
+        }
+        (_, float blockedSpeed, float blockedFront) = LeadState(world, car);
+        int blockedLane = MaxLaneReached(world, car);
+        Check("exit-blocked-no-entry", blockedLane == 0 && blockedFront <= 120.5f,
+            $"lane={blockedLane} frontS={blockedFront:F2} v={blockedSpeed:F3}");
+        Check("exit-blocked-denied", grants == 0 && denials > 0, $"grants={grants} denials={denials}");
+
+        input.ObstacleCount = 0;
+        int grantsAfter = 0;
+        int maxLane = 0;
+        for (int tick = 240; tick < 600; tick++) {
+            grantsAfter += Step(world, tick, ref input).Stats.JunctionGrants;
+            int lane = MaxLaneReached(world, car);
+            if (lane > maxLane) {
+                maxLane = lane;
+            }
+        }
+        Check("exit-cleared-enters", grantsAfter > 0 && maxLane >= 1, $"grants={grantsAfter} maxLane={maxLane}");
+    }
+
+    // ------------------------------------------------------------------ obstacles
+
+    private static void TestSuddenObstacle() {
+        Console.WriteLine("[sudden-obstacle]");
+        TrafficWorld world = new(SyntheticGraphs.Straight(1200f), NewSettings());
+        int car = SpawnAt(world, 0, 100f, 20f);
+        TrafficTickInput input = TrafficTickInput.Create();
+        for (int tick = 0; tick < 30; tick++) {
+            Step(world, tick, ref input);
+        }
+        (_, _, float frontBefore) = LeadState(world, car);
+        // Obstacle appears 8 m ahead of the bumper: inside the physical stopping distance at 20 m/s.
+        float obstacleCentre = frontBefore + 8f + 2.25f;
+        ObstacleSnapshot[] obstacles = {
+            ObstacleSnapshot.Create(new Vec3(0f, 0f, obstacleCentre), new Vec3(0f, 0f, 1f), 2.25f, 1.25f, 1.5f,
+                Vec3.Zero),
+        };
+        input.Obstacles = obstacles;
+        input.ObstacleCount = 1;
+
+        float previousFront = frontBefore;
+        int backwards = 0;
+        int corrections = 0;
+        int violations = 0;
+        float closest = float.PositiveInfinity;
+        for (int tick = 30; tick < 200; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            corrections += output.Stats.SafetyCorrections;
+            if (!TrySlotOf(world, car, out int slot)) {
+                continue;
+            }
+            float front = world.Vehicles.FrontS[slot];
+            if (front < previousFront - 1e-4f) {
+                backwards++;
+            }
+            previousFront = front;
+            float gap = obstacleCentre - 2.25f - front;
+            if (gap < closest) {
+                closest = gap;
+            }
+            violations += world.AuditOverlaps(out _);
+        }
+        (_, float speed, float front2) = LeadState(world, car);
+        Check("no-backwards-clip", backwards == 0, $"backwardsTicks={backwards}");
+        Check("hard-barrier", closest >= 1.9f, $"closestGap={closest:F3} minGap=2.0");
+        Check("correction-counted", corrections > 0, $"corrections={corrections}");
+        Check("stopped", speed < 0.2f, $"v={speed:F3} frontS={front2:F2}");
+        Check("no-overlap", violations == 0, $"violations={violations}");
+
+        input.ObstacleCount = 0;
+        for (int tick = 200; tick < 400; tick++) {
+            Step(world, tick, ref input);
+        }
+        (_, float resumedSpeed, _) = LeadState(world, car);
+        Check("resumes-after-clear", resumedSpeed > 3f, $"v={resumedSpeed:F3}");
+    }
+
+    // ------------------------------------------------------------------ incidents / stale events
+
+    private static void TestIncidentLatch() {
+        Console.WriteLine("[incident-latch]");
+        TrafficWorld world = new(SyntheticGraphs.Straight(2000f), NewSettings());
+        int a = SpawnAt(world, 0, 100f, 10f);
+        int b = SpawnAt(world, 0, 300f, 10f);
+        int c = SpawnAt(world, 0, 500f, 10f);
+        TrafficId incidentId = HandleOf(world, a);
+        IncidentRequest[] incidents = { new() { Id = incidentId, ImpactSpeed = 12.5f } };
+        TrafficTickInput input = TrafficTickInput.Create();
+        input.Incidents = incidents;
+        input.IncidentCount = 1;
+
+        TrafficTickOutput firstOutput = Step(world, 0, ref input);
+        int takeoverEvents = 0;
+        for (int e = 0; e < firstOutput.EventCount; e++) {
+            if (world.Events[e].Kind == TrafficEventKind.IncidentTakeover) {
+                takeoverEvents++;
+            }
+        }
+        if (!TrySlotOf(world, a, out int slotA)) {
+            Check("incident-entity-present", false, "entity vanished");
+            return;
+        }
+        float frozenFront = world.Vehicles.FrontS[slotA];
+        int generations = 1;
+        TrafficPoseFlags flags = world.Vehicles.Flags[slotA];
+
+        int staleRequests = 0;
+        for (int tick = 1; tick < 121; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            staleRequests += output.Stats.StaleRequests;
+            for (int e = 0; e < output.EventCount; e++) {
+                if (world.Events[e].Kind == TrafficEventKind.IncidentTakeover) {
+                    takeoverEvents++;
+                }
+            }
+            if (TrySlotOf(world, a, out slotA)) {
+                generations = world.Vehicles.Generation[slotA];
+            }
+        }
+
+        bool stillIncident = TrySlotOf(world, a, out slotA)
+                             && world.Vehicles.State[slotA] == TrafficEntityState.Incident;
+        float frozenAfter = stillIncident ? world.Vehicles.FrontS[slotA] : float.NaN;
+        float frozenSpeed = stillIncident ? world.Vehicles.Speed[slotA] : float.NaN;
+        Check("latched-incident", stillIncident, $"state={(stillIncident ? "Incident" : "changed")} gen={generations}");
+        Check("takeover-flag", (flags & TrafficPoseFlags.CollisionTakeover) != 0, $"flags={flags}");
+        Check("pose-frozen", MathF.Abs(frozenAfter - frozenFront) < 1e-4f && frozenSpeed == 0f,
+            $"frontS {frozenFront:F3} -> {frozenAfter:F3} speed={frozenSpeed:F3}");
+        Check("single-event", takeoverEvents == 1 && staleRequests == 0,
+            $"takeoverEvents={takeoverEvents} duplicateStale={staleRequests}");
+        Check("frozen-pose-has-flag", world.TryGetPose(incidentId, out PoseSnapshot pose)
+                                     && (pose.Flags & TrafficPoseFlags.CollisionTakeover) != 0, $"poseSpeed={pose.Speed:F3}");
+
+        (_, float bSpeed, _) = LeadState(world, b);
+        (_, float cSpeed, _) = LeadState(world, c);
+        Check("others-continue", bSpeed > 5f && cSpeed > 5f, $"vB={bSpeed:F2} vC={cSpeed:F2}");
+
+        Check("despawn-incident", world.RequestDespawn(incidentId), "RequestDespawn accepted");
+        Step(world, 121, ref input);
+        Check("retired-removed", world.VehicleCount == 2, $"count={world.VehicleCount}");
+        Check("stale-resolve", !world.TryGetId(a, out _), "old serial no longer resolves");
+    }
+
+    private static void TestStaleEventAfterSwapRemove() {
+        Console.WriteLine("[stale-event-swap-remove]");
+        TrafficWorld world = new(SyntheticGraphs.Straight(2000f), NewSettings());
+        int a = SpawnAt(world, 0, 100f, 10f);
+        int b = SpawnAt(world, 0, 400f, 12f);
+        int c = SpawnAt(world, 0, 700f, 14f);
+        TrafficTickInput input = TrafficTickInput.Create();
+        Step(world, 0, ref input);
+
+        TrafficId oldA = HandleOf(world, a);
+        int oldGeneration = oldA.Generation;
+        world.RequestDespawn(oldA);
+        TrafficTickOutput retireOutput = Step(world, 1, ref input);
+        bool retireEvent = false;
+        for (int e = 0; e < retireOutput.EventCount; e++) {
+            if (world.Events[e].Kind == TrafficEventKind.Retired
+                && world.Events[e].Id.Id == oldA.Id && world.Events[e].Id.Generation == oldA.Generation) {
+                retireEvent = true;
+            }
+        }
+        // New entity likely reuses the freed slot; its generation must differ.
+        int d = SpawnAt(world, 0, 100f, 10f);
+        TrafficId newD = HandleOf(world, d);
+        Check("retired-event-matches", retireEvent, "Retired event carried the exact old id+generation");
+        Check("generation-bumped", newD.Generation != oldGeneration,
+            $"oldGen={oldGeneration} newGen={newD.Generation} slotReuse={(newD.Generation != oldGeneration ? "yes" : "unknown")}");
+
+        // Stale incident request for the retired handle must not touch the replacement entity.
+        IncidentRequest[] stale = { new() { Id = oldA, ImpactSpeed = 30f } };
+        input.Incidents = stale;
+        input.IncidentCount = 1;
+        TrafficTickOutput staleOutput = Step(world, 2, ref input);
+        int takeoverEvents = 0;
+        for (int e = 0; e < staleOutput.EventCount; e++) {
+            if (world.Events[e].Kind == TrafficEventKind.IncidentTakeover) {
+                takeoverEvents++;
+            }
+        }
+        bool dActive = TrySlotOf(world, d, out int slotD) && world.Vehicles.State[slotD] == TrafficEntityState.Active;
+        Check("stale-dropped", staleOutput.Stats.StaleRequests > 0 && takeoverEvents == 0,
+            $"stale={staleOutput.Stats.StaleRequests} takeoverEvents={takeoverEvents}");
+        Check("new-entity-unaffected", dActive, "replacement entity stayed Active");
+
+        // Live neighbours must have survived the swap-remove intact and keep moving.
+        (_, float bSpeed, _) = LeadState(world, b);
+        (_, float cSpeed, _) = LeadState(world, c);
+        Check("neighbours-intact", bSpeed > 5f && cSpeed > 5f, $"vB={bSpeed:F2} vC={cSpeed:F2}");
+    }
+
+    // ------------------------------------------------------------------ soak
+
+    private static void TestLongRun500() {
+        Console.WriteLine("[long-run-500x20min]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 600;
+        const int vehicles = 500;
+        TrafficWorld world = new(SyntheticGraphs.Ring(60, 150f, 25f), settings);
+
+        int spawned = 0;
+        int spawnFailures = 0;
+        for (int i = 0; i < vehicles; i++) {
+            float g = 5f + i * 18f;
+            int lane = (int)(g / 150f);
+            float s = g - lane * 150f;
+            if (s > 145f) {
+                s = 145f;
+            }
+            SpawnRequest request = SpawnRequest.Create(lane, s, 8f);
+            request.SkipGapCheck = true;
+            if (world.Spawn(in request) >= 0) {
+                spawned++;
+            } else {
+                spawnFailures++;
+            }
+        }
+        Check("spawn-500", spawned == vehicles, $"spawned={spawned} failures={spawnFailures}");
+
+        TrafficTickInput input = TrafficTickInput.Create();
+        Stopwatch watch = Stopwatch.StartNew();
+        int violations = 0;
+        int corrections = 0;
+        int retired = 0;
+        float worstGap = float.PositiveInfinity;
+        float maxSpeed = 0f;
+        int minCount = int.MaxValue;
+        int maxCount = 0;
+        bool finite = true;
+        int auditTicks = 0;
+        for (int tick = 0; tick < 36000; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            corrections += output.Stats.SafetyCorrections;
+            retired += output.Stats.Retired;
+            if (output.Stats.MaxSpeed > maxSpeed) {
+                maxSpeed = output.Stats.MaxSpeed;
+            }
+            if (world.VehicleCount < minCount) {
+                minCount = world.VehicleCount;
+            }
+            if (world.VehicleCount > maxCount) {
+                maxCount = world.VehicleCount;
+            }
+            if ((tick % 15) == 0) {
+                auditTicks++;
+                violations += world.AuditOverlaps(out float minGap);
+                if (!float.IsPositiveInfinity(minGap) && minGap < worstGap) {
+                    worstGap = minGap;
+                }
+                for (int slot = 0; slot < world.Vehicles.Count; slot++) {
+                    float front = world.Vehicles.FrontS[slot];
+                    float speed = world.Vehicles.Speed[slot];
+                    if (!float.IsFinite(front) || !float.IsFinite(speed) || speed < 0f) {
+                        finite = false;
+                    }
+                }
+            }
+        }
+        watch.Stop();
+        ulong hash = world.ComputeStateHash();
+        double seconds = watch.Elapsed.TotalSeconds;
+        Check("no-overlap", violations == 0, $"violations={violations} audits={auditTicks} worstGap={worstGap:F2}");
+        Check("no-entity-leak", minCount == vehicles && maxCount == vehicles && retired == 0,
+            $"count=[{minCount},{maxCount}] retired={retired}");
+        Check("finite-state", finite, "all sampled positions/speeds finite and non-negative");
+        Check("corrections-low", corrections < 36000 * vehicles / 1000,
+            $"corrections={corrections} maxSpeed={maxSpeed:F2}");
+        Console.WriteLine($"  info 500 x 20 min: {seconds:F2} s wall, {36000 / seconds:F0} ticks/s, hash=0x{hash:X16}");
+    }
+}
