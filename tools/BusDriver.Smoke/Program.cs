@@ -129,6 +129,10 @@ internal static class Program {
             return MoverInfoProbe.Run(index);
         }
 
+        if (args.Length > 0 && args[0].StartsWith("--traffic-graph-", StringComparison.Ordinal)) {
+            return TrafficGraphCommands.Run(args);
+        }
+
         int smokeCode = FsSmokeRunner.Run(args);
         if (smokeCode != 0) {
             return smokeCode;

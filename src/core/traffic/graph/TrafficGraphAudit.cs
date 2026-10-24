@@ -1,0 +1,341 @@
+using System;
+using System.Collections.Generic;
+
+namespace BusDriver.Core.traffic.graph;
+
+/// <summary>Result of <see cref="TrafficGraphAudit"/> (impl-plan §3/§4 audit gate).</summary>
+public sealed class TrafficGraphAuditResult {
+    public bool Pass;
+    public int Lanes;
+    public int RoadLanes;
+    public int ConnectorLanes;
+    public int ForbiddenLanes;
+    public int WeakComponents;
+    public int EmptyComponents;
+    public int DeadEndLanes;
+    public int ConnectorLanesWithoutEdges;
+    public int BadSampleOrder;
+    public int NonFiniteSamples;
+    public int NonUnitForwards;
+    public int OutOfRangeEdges;
+    public int SelfLoops;
+    public int AsymmetricEdges;
+    public int UnfindableLanes;
+    public int AmbiguousOrUnmatchedEnabled;
+
+    // Coverage / usability evidence for P4 (impl-plan §3).
+    public int EnabledLanes;
+    public int LargestComponentLanes;
+    public int LargestNonEmptyComponentLanes;
+    public float LargestNonEmptyComponentShare;
+    public int ForbiddenDeadEndLanes;
+    public int SpawnableLanes;
+    public readonly int[] SpawnableLanesPerLook = new int[TrafficRoadProfiles.All.Length];
+    public readonly List<string> Failures = new();
+
+    public void Fail(string message) {
+        if (Failures.Count < 24) {
+            Failures.Add(message);
+        }
+
+        Pass = false;
+    }
+
+    public void Print() {
+        Console.WriteLine("-- audit --");
+        Console.WriteLine($"lanes={Lanes} road={RoadLanes} connector={ConnectorLanes} forbidden={ForbiddenLanes}");
+        Console.WriteLine($"weakComponents={WeakComponents} emptyComponents={EmptyComponents} deadEndLanes={DeadEndLanes} connectorsWithoutEdges={ConnectorLanesWithoutEdges}");
+        Console.WriteLine($"badSampleOrder={BadSampleOrder} nonFiniteSamples={NonFiniteSamples} nonUnitForwards={NonUnitForwards}");
+        Console.WriteLine($"outOfRangeEdges={OutOfRangeEdges} selfLoops={SelfLoops} asymmetricEdges={AsymmetricEdges} unfindableLanes={UnfindableLanes}");
+        Console.WriteLine($"ambiguousOrUnmatchedEnabled={AmbiguousOrUnmatchedEnabled}");
+        Console.WriteLine($"enabledLanes={EnabledLanes} largestComponent={LargestComponentLanes} " +
+                          $"largestNonEmptyComponent={LargestNonEmptyComponentLanes} ({LargestNonEmptyComponentShare:P1} of lanes) " +
+                          $"forbiddenDeadEnds={ForbiddenDeadEndLanes} spawnableLanes={SpawnableLanes}");
+        for (int i = 0; i < SpawnableLanesPerLook.Length; i++) {
+            if (SpawnableLanesPerLook[i] > 0) {
+                Console.WriteLine($"  spawnable look {i,2}: {SpawnableLanesPerLook[i]}");
+            }
+        }
+        for (int i = 0; i < Failures.Count; i++) {
+            Console.WriteLine("  ! " + Failures[i]);
+        }
+    }
+}
+
+/// <summary>
+/// Structural audit of a baked lane graph. Hard failures are exactly the invariants the P1 gate forbids:
+/// broken sample tables, broken CSR symmetry, edges out of range, lanes the spatial index cannot find,
+/// and connectors that lost their ports yet stayed AI-enabled (silent ambiguity).
+/// </summary>
+public static class TrafficGraphAudit {
+    /// <summary>P4 spawn rule: a lane shorter than this is not used as a random spawn point (m).</summary>
+    public const float SpawnMinLength = 30f;
+
+    public static TrafficGraphAuditResult Run(TrafficLaneGraph graph, TrafficGraphBuildReport report) {
+        ArgumentNullException.ThrowIfNull(graph);
+        var result = new TrafficGraphAuditResult { Pass = true, Lanes = graph.LaneCount };
+        ReadOnlySpan<Lane> lanes = graph.Lanes;
+        ReadOnlySpan<LaneSample> samples = graph.Samples;
+        ReadOnlySpan<int> successors = graph.Successors;
+        ReadOnlySpan<int> predecessors = graph.Predecessors;
+
+        for (int i = 0; i < lanes.Length; i++) {
+            ref readonly Lane lane = ref lanes[i];
+            if (lane.Kind == LaneKind.Road) {
+                result.RoadLanes++;
+            } else {
+                result.ConnectorLanes++;
+            }
+
+            if (lane.AiForbidden) {
+                result.ForbiddenLanes++;
+            } else {
+                result.EnabledLanes++;
+            }
+
+            if (!(lane.Length > 0f) || !float.IsFinite(lane.Length)) {
+                result.Fail($"lane {i}: invalid length {lane.Length}");
+            }
+
+            if (lane.SampleCount < 2 || lane.FirstSample < 0 || lane.FirstSample + lane.SampleCount > samples.Length) {
+                result.Fail($"lane {i}: sample range [{lane.FirstSample},{lane.SampleCount}] out of bounds");
+                continue;
+            }
+
+            float previousS = -1f;
+            for (int s = lane.FirstSample; s < lane.FirstSample + lane.SampleCount; s++) {
+                ref readonly LaneSample sample = ref samples[s];
+                if (!GraphMath.IsFinite(sample.Position) || !GraphMath.IsFinite(sample.Forward)) {
+                    result.NonFiniteSamples++;
+                }
+
+                float length = GraphMath.Length(sample.Forward);
+                if (MathF.Abs(length - 1f) > 1e-3f) {
+                    result.NonUnitForwards++;
+                }
+
+                if (s > lane.FirstSample && !(sample.S > previousS)) {
+                    result.BadSampleOrder++;
+                }
+
+                previousS = sample.S;
+            }
+
+            if (MathF.Abs(previousS - lane.Length) > 1e-3f) {
+                result.Fail($"lane {i}: last sample S {previousS:F3} != length {lane.Length:F3}");
+            }
+
+            if (lane.SuccessorStart < 0 || lane.SuccessorStart + lane.SuccessorCount > successors.Length
+                || lane.PredecessorStart < 0 || lane.PredecessorStart + lane.PredecessorCount > predecessors.Length) {
+                result.Fail($"lane {i}: CSR slice out of bounds");
+                continue;
+            }
+
+            for (int s = 0; s < lane.SuccessorCount; s++) {
+                int next = successors[lane.SuccessorStart + s];
+                if ((uint)next >= (uint)lanes.Length) {
+                    result.OutOfRangeEdges++;
+                } else if (next == i) {
+                    result.SelfLoops++;
+                }
+            }
+
+            for (int p = 0; p < lane.PredecessorCount; p++) {
+                int previous = predecessors[lane.PredecessorStart + p];
+                if ((uint)previous >= (uint)lanes.Length) {
+                    result.OutOfRangeEdges++;
+                }
+            }
+
+            if (lane.Kind == LaneKind.Connector && lane.SuccessorCount == 0 && lane.PredecessorCount == 0) {
+                result.ConnectorLanesWithoutEdges++;
+                if (!lane.AiForbidden) {
+                    result.AmbiguousOrUnmatchedEnabled++;
+                    result.Fail($"connector {i}: no edges but AI-enabled");
+                }
+            }
+        }
+
+        // CSR symmetry: every successor edge must be mirrored in the predecessor list.
+        for (int i = 0; i < lanes.Length; i++) {
+            ref readonly Lane lane = ref lanes[i];
+            for (int s = 0; s < lane.SuccessorCount; s++) {
+                int next = successors[lane.SuccessorStart + s];
+                if ((uint)next >= (uint)lanes.Length) {
+                    continue;
+                }
+
+                if (!Contains(predecessors, lanes[next], i)) {
+                    result.AsymmetricEdges++;
+                }
+            }
+        }
+
+        if (result.AsymmetricEdges > 0) {
+            result.Fail($"CSR asymmetry on {result.AsymmetricEdges} edges");
+        }
+
+        if (result.OutOfRangeEdges > 0) {
+            result.Fail($"{result.OutOfRangeEdges} successor edges out of range");
+        }
+
+        if (result.SelfLoops > 0) {
+            result.Fail($"{result.SelfLoops} self loops");
+        }
+
+        if (result.NonFiniteSamples > 0 || result.BadSampleOrder > 0 || result.NonUnitForwards > 0) {
+            result.Fail($"sample tables: nonFinite={result.NonFiniteSamples} order={result.BadSampleOrder} nonUnit={result.NonUnitForwards}");
+        }
+
+        // Weak components over undirected edges; count components without any AI-enabled lane.
+        int[] component = new int[lanes.Length];
+        for (int i = 0; i < component.Length; i++) {
+            component[i] = -1;
+        }
+
+        var queue = new Queue<int>();
+        int componentCount = 0;
+        var enabled = new bool[lanes.Length];
+        for (int i = 0; i < lanes.Length; i++) {
+            enabled[i] = !lanes[i].AiForbidden;
+        }
+
+        for (int i = 0; i < lanes.Length; i++) {
+            if (component[i] >= 0) {
+                continue;
+            }
+
+            bool hasEnabled = false;
+            queue.Enqueue(i);
+            component[i] = componentCount;
+            while (queue.Count > 0) {
+                int current = queue.Dequeue();
+                if (enabled[current]) {
+                    hasEnabled = true;
+                }
+
+                ref readonly Lane lane = ref lanes[current];
+                for (int s = 0; s < lane.SuccessorCount; s++) {
+                    int next = successors[lane.SuccessorStart + s];
+                    if ((uint)next < (uint)lanes.Length && component[next] < 0) {
+                        component[next] = componentCount;
+                        queue.Enqueue(next);
+                    }
+                }
+
+                for (int p = 0; p < lane.PredecessorCount; p++) {
+                    int previous = predecessors[lane.PredecessorStart + p];
+                    if ((uint)previous < (uint)lanes.Length && component[previous] < 0) {
+                        component[previous] = componentCount;
+                        queue.Enqueue(previous);
+                    }
+                }
+            }
+
+            componentCount++;
+            if (!hasEnabled) {
+                result.EmptyComponents++;
+            }
+        }
+
+        result.WeakComponents = componentCount;
+
+        var componentSizes = new int[componentCount];
+        var componentEnabled = new bool[componentCount];
+        for (int i = 0; i < lanes.Length; i++) {
+            int c = component[i];
+            componentSizes[c]++;
+            if (!lanes[i].AiForbidden) {
+                componentEnabled[c] = true;
+            }
+        }
+
+        for (int c = 0; c < componentCount; c++) {
+            if (componentSizes[c] > result.LargestComponentLanes) {
+                result.LargestComponentLanes = componentSizes[c];
+            }
+
+            if (componentEnabled[c] && componentSizes[c] > result.LargestNonEmptyComponentLanes) {
+                result.LargestNonEmptyComponentLanes = componentSizes[c];
+            }
+        }
+
+        result.LargestNonEmptyComponentShare = lanes.Length == 0
+            ? 0f
+            : result.LargestNonEmptyComponentLanes / (float)lanes.Length;
+
+        // Dead ends and P4 spawn candidates: an enabled lane with an enabled successor and >= 30 m length.
+        for (int i = 0; i < lanes.Length; i++) {
+            ref readonly Lane lane = ref lanes[i];
+            if (lane.SuccessorCount == 0) {
+                if (lane.AiForbidden) {
+                    result.ForbiddenDeadEndLanes++;
+                } else {
+                    result.DeadEndLanes++;
+                }
+
+                continue;
+            }
+
+            if (lane.AiForbidden || lane.Length < SpawnMinLength) {
+                continue;
+            }
+
+            bool hasEnabledSuccessor = false;
+            for (int s = 0; s < lane.SuccessorCount; s++) {
+                int next = successors[lane.SuccessorStart + s];
+                if ((uint)next < (uint)lanes.Length && !lanes[next].AiForbidden) {
+                    hasEnabledSuccessor = true;
+                    break;
+                }
+            }
+
+            if (!hasEnabledSuccessor) {
+                continue;
+            }
+
+            result.SpawnableLanes++;
+            if (lane.Kind == LaneKind.Road && lane.LookId < (uint)result.SpawnableLanesPerLook.Length) {
+                result.SpawnableLanesPerLook[lane.LookId]++;
+            }
+        }
+
+        // Spatial index coverage: every lane must be findable from its own middle sample.
+        for (int i = 0; i < lanes.Length; i++) {
+            ref readonly Lane lane = ref lanes[i];
+            if (lane.SampleCount == 0) {
+                continue;
+            }
+
+            LaneSample middle = samples[lane.FirstSample + lane.SampleCount / 2];
+            int found = graph.FindNearestLane(middle.Position, 2f);
+            if (found < 0) {
+                result.UnfindableLanes++;
+            }
+        }
+
+        if (result.UnfindableLanes > 0) {
+            result.Fail($"{result.UnfindableLanes} lanes not found by the spatial index");
+        }
+
+        if (result.AmbiguousOrUnmatchedEnabled > 0) {
+            result.Fail($"{result.AmbiguousOrUnmatchedEnabled} connectors without ports stayed AI-enabled");
+        }
+
+        if (report.AmbiguousPorts > 0 && result.Failures.Count > 0) {
+            result.Fail($"build reported {report.AmbiguousPorts} ambiguous ports");
+        }
+
+        return result;
+    }
+
+    static bool Contains(ReadOnlySpan<int> values, in Lane lane, int value) {
+        for (int i = 0; i < lane.PredecessorCount; i++) {
+            if (values[lane.PredecessorStart + i] == value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

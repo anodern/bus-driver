@@ -1,0 +1,389 @@
+using System;
+using System.Collections.Generic;
+using BusDriver.Core;
+using BusDriver.Core.fs;
+using BusDriver.Core.traffic.graph;
+using BusDriver.Core.traffic.simulation;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// P1 gate for the static lane graph (impl-plan §3): synthetic graph semantics plus real-map bake
+/// invariants. Prints <c>TrafficGraphTests PASS/FAIL</c> and returns exit code 0/1.
+/// </summary>
+static class TrafficGraphTests {
+    static int _checks;
+    static int _failures;
+    static int _skipped;
+
+    public static int Run(string[] args) {
+        _ = args;
+        Console.WriteLine("== TrafficGraphTests ==");
+        RunTest("synthetic/two-way-neighbours", TwoWayNeighbours);
+        RunTest("synthetic/one-way-chain", OneWayChain);
+        RunTest("synthetic/elevated-no-false-connect", ElevatedNoFalseConnect);
+        RunTest("synthetic/port-reversal", PortReversal);
+        RunTest("synthetic/missing-port-forbidden", MissingPortForbidden);
+        RunTest("synthetic/duplicate-lanes", DuplicateLanes);
+        RunTest("synthetic/zero-length-cycle", ZeroLengthCycle);
+        RunTest("synthetic/arc-length-lookup", ArcLengthLookup);
+        RunTest("synthetic/degenerate-frame-rejected", DegenerateFrameRejected);
+        RunTest("synthetic/find-nearest-lane", FindNearestLane);
+        RunTest("synthetic/version-stable", VersionStable);
+        RunTest("synthetic/audit-passes", SyntheticAuditPasses);
+        RunTest("synthetic/graph-source-adapter", GraphSourceAdapter);
+        RunTest("realmap/bake-and-audit", RealMapBakeAndAudit);
+        RunTest("realmap/forbidden-rules", RealMapForbiddenRules);
+        RunTest("realmap/no-silent-ambiguity", RealMapNoSilentAmbiguity);
+        RunTest("realmap/one-way-conclusive", RealMapOneWayConclusive);
+
+        Console.WriteLine($"checks={_checks} failures={_failures} skipped={_skipped}");
+        Console.WriteLine(_failures == 0 ? "TrafficGraphTests PASS" : "TrafficGraphTests FAIL");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    static void RunTest(string name, Action test) {
+        int before = _failures;
+        try {
+            test();
+        } catch (Exception e) {
+            _failures++;
+            Console.WriteLine($"  FAIL {name}: threw {e.GetType().Name}: {e.Message}");
+        }
+
+        if (_failures == before) {
+            Console.WriteLine($"  ok   {name}");
+        } else {
+            Console.WriteLine($"  FAIL {name}");
+        }
+    }
+
+    static void Check(bool condition, string what) {
+        _checks++;
+        if (!condition) {
+            _failures++;
+            Console.WriteLine("    check failed: " + what);
+        }
+    }
+
+    static void Skip(string what) {
+        _skipped++;
+        Console.WriteLine("    skip: " + what);
+    }
+
+    // ------------------------------------------------------------------ synthetic graph helpers
+
+    static int AddStraightLane(
+        TrafficLaneGraphBuilder builder,
+        LaneKind kind,
+        Vec3 start,
+        Vec3 direction,
+        float length,
+        float width = 4.5f,
+        float speed = 13.888889f,
+        int junctionId = -1,
+        bool aiForbidden = false,
+        uint lookId = Lane.NoLook,
+        sbyte lateralSide = 0) {
+        int sampleCount = Math.Max(2, (int)MathF.Ceiling(length) + 1);
+        var samples = new LaneSample[sampleCount];
+        for (int i = 0; i < sampleCount; i++) {
+            float s = length * i / (sampleCount - 1);
+            samples[i] = new LaneSample(GraphMath.Add(start, GraphMath.Mul(direction, s)), direction, s);
+        }
+
+        return builder.AddLane(kind, samples, width, speed, junctionId, aiForbidden, -1, -1, -1f, lookId, lateralSide);
+    }
+
+    static TrafficGraphBuildReport EmptyReport() => new();
+
+    // ------------------------------------------------------------------ synthetic tests
+
+    static void TwoWayNeighbours() {
+        var builder = new TrafficLaneGraphBuilder();
+        int left = AddStraightLane(builder, LaneKind.Road, new Vec3(6.75f, 0f, 0f), new Vec3(0f, 0f, 1f), 20f);
+        int right = AddStraightLane(builder, LaneKind.Road, new Vec3(2.25f, 0f, 0f), new Vec3(0f, 0f, 1f), 20f);
+        builder.SetNeighbours(left, -1, right);
+        builder.SetNeighbours(right, left, -1);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.LaneCount == 2, "two lanes baked");
+        Check(graph.TryGetLane(left, out Lane leftLane) && leftLane.RightLane == right, "left lane's right neighbour");
+        Check(graph.TryGetLane(right, out Lane rightLane) && rightLane.LeftLane == left, "right lane's left neighbour");
+        Check(graph.TryGetFrame(right, 10f, out LaneFrame frame) && MathF.Abs(frame.Position.x - 2.25f) < 1e-3f, "frame lateral offset");
+        Check(MathF.Abs(GraphMath.Length(frame.Forward) - 1f) < 1e-3f, "frame forward unit");
+        Check(MathF.Abs(GraphMath.Dot(frame.Forward, frame.Right)) < 1e-3f, "frame orthogonal");
+    }
+
+    static void OneWayChain() {
+        var builder = new TrafficLaneGraphBuilder();
+        int a = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 10f);
+        builder.AddSuccessor(a, b);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.TryGetSuccessors(a, out ReadOnlySpan<int> successors) && successors.Length == 1 && successors[0] == b, "a->b");
+        Check(graph.TryGetPredecessors(b, out ReadOnlySpan<int> predecessors) && predecessors.Length == 1 && predecessors[0] == a, "b<-a mirrored");
+        Check(graph.TryGetSuccessors(b, out ReadOnlySpan<int> none) && none.Length == 0, "b is a sink");
+    }
+
+    static void ElevatedNoFalseConnect() {
+        var builder = new TrafficLaneGraphBuilder();
+        int ground = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f), 20f);
+        int bridge = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 10f, 0f), new Vec3(0f, 0f, 1f), 20f);
+        TrafficLaneGraph graph = builder.Build();
+        Vec3 query = new(0f, 10.2f, 10f);
+        int nearest = graph.FindNearestLane(query, 5f);
+        Check(nearest == bridge, "nearest without filter is the bridge");
+        int filtered = graph.FindNearestLane(query, 5f, upAxisFilter: 2);
+        Check(filtered == bridge, "up-axis filter keeps same-level lane");
+        int fromGround = graph.FindNearestLane(new Vec3(0f, 0.2f, 10f), 5f, upAxisFilter: 2);
+        Check(fromGround == ground, "up-axis filter rejects the bridge from ground level");
+    }
+
+    static void PortReversal() {
+        var builder = new TrafficLaneGraphBuilder();
+        int road = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        int connector = AddStraightLane(builder, LaneKind.Connector, new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 5f, junctionId: 7);
+        builder.AddSuccessor(road, connector);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.TryGetLane(connector, out Lane connectorLane) && connectorLane.JunctionId == 7, "connector keeps junction id");
+        Check(graph.TryGetPredecessors(connector, out ReadOnlySpan<int> preds) && preds.Length == 1 && preds[0] == road, "reverse port direction linked");
+    }
+
+    static void MissingPortForbidden() {
+        var builder = new TrafficLaneGraphBuilder();
+        int connector = AddStraightLane(builder, LaneKind.Connector, Vec3.Zero, new Vec3(0f, 0f, 1f), 5f, junctionId: 3, aiForbidden: true);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.TryGetLane(connector, out Lane lane) && lane.AiForbidden, "missing-port connector is AI-forbidden");
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, EmptyReport());
+        Check(audit.Pass, "audit accepts explicitly forbidden orphan connector");
+        Check(audit.ConnectorLanesWithoutEdges == 1, "orphan connector counted");
+        Check(audit.AmbiguousOrUnmatchedEnabled == 0, "no silent ambiguity");
+    }
+
+    static void DuplicateLanes() {
+        var builder = new TrafficLaneGraphBuilder();
+        int first = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        int second = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        TrafficLaneGraph graph = builder.Build();
+        Check(first != second, "duplicate lanes keep distinct ids");
+        Check(graph.FindNearestLane(new Vec3(0f, 0f, 5f), 2f) == first, "nearest tie resolves to the smaller id");
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, EmptyReport());
+        Check(audit.Pass, "duplicate geometry alone is not a hard audit failure");
+    }
+
+    static void ZeroLengthCycle() {
+        var builder = new TrafficLaneGraphBuilder();
+        int a = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 5f);
+        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 5f), new Vec3(0f, 0f, 1f), 5f);
+        builder.AddSuccessor(a, b);
+        builder.AddSuccessor(b, a);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.TryGetSuccessors(a, out ReadOnlySpan<int> sa) && sa[0] == b, "cycle edge a->b");
+        Check(graph.TryGetSuccessors(b, out ReadOnlySpan<int> sb) && sb[0] == a, "cycle edge b->a");
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, EmptyReport());
+        Check(audit.Pass, "closed loop is legal (not an audit failure)");
+    }
+
+    static void ArcLengthLookup() {
+        var builder = new TrafficLaneGraphBuilder();
+        var samples = new[] {
+            new LaneSample(Vec3.Zero, new Vec3(0f, 0f, 1f), 0f),
+            new LaneSample(new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 10f),
+            new LaneSample(new Vec3(0f, 0f, 20f), new Vec3(0f, 0f, 1f), 20f),
+        };
+        int lane = builder.AddLane(LaneKind.Road, samples, 4.5f, 13.888889f);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.TryGetFrame(lane, 5f, out LaneFrame mid) && MathF.Abs(mid.Position.z - 5f) < 1e-3f, "s=5 midpoint");
+        Check(graph.TryGetFrame(lane, 15f, out LaneFrame later) && MathF.Abs(later.Position.z - 15f) < 1e-3f, "s=15 midpoint");
+        Check(graph.TryGetFrame(lane, -5f, out LaneFrame clampedStart) && MathF.Abs(clampedStart.Position.z) < 1e-3f, "negative s clamps to start");
+        Check(graph.TryGetFrame(lane, 100f, out LaneFrame clampedEnd) && MathF.Abs(clampedEnd.Position.z - 20f) < 1e-3f, "overflow s clamps to end");
+        Check(!graph.TryGetFrame(99, 0f, out _), "unknown lane rejected");
+        Check(!graph.TryGetFrame(lane, float.NaN, out _), "NaN s rejected");
+    }
+
+    static void DegenerateFrameRejected() {
+        var builder = new TrafficLaneGraphBuilder();
+        var samples = new[] {
+            new LaneSample(Vec3.Zero, new Vec3(0f, 1f, 0f), 0f),
+            new LaneSample(new Vec3(0f, 10f, 0f), new Vec3(0f, 1f, 0f), 10f),
+        };
+        int lane = builder.AddLane(LaneKind.Road, samples, 4.5f, 13.888889f);
+        TrafficLaneGraph graph = builder.Build();
+        Check(!graph.TryGetFrame(lane, 5f, out _), "near-vertical lane has no stable frame");
+        Check(graph.TryGetSamples(lane, out ReadOnlySpan<LaneSample> baked) && baked.Length == 2, "samples still readable");
+    }
+
+    static void FindNearestLane() {
+        var builder = new TrafficLaneGraphBuilder();
+        int lane = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 30f);
+        TrafficLaneGraph graph = builder.Build();
+        Check(graph.FindNearestLane(new Vec3(0.5f, 0f, 15f), 2f) == lane, "near query finds lane");
+        Check(graph.FindNearestLane(new Vec3(100f, 0f, 15f), 2f) == -1, "far query returns -1");
+        Check(graph.FindNearestLane(new Vec3(0f, 5f, 15f), 10f, upAxisFilter: 2) == -1, "up-axis filter rejects vertical offset");
+    }
+
+    static void VersionStable() {
+        TrafficLaneGraph Build() {
+            var builder = new TrafficLaneGraphBuilder();
+            AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+            AddStraightLane(builder, LaneKind.Road, new Vec3(2.25f, 0f, 0f), new Vec3(0f, 0f, 1f), 10f);
+            return builder.Build();
+        }
+
+        TrafficLaneGraph first = Build();
+        TrafficLaneGraph second = Build();
+        Check(first.Version == second.Version, "version deterministic");
+        Check(first.LaneCount == second.LaneCount, "lane count deterministic");
+        Check(first.Lanes[0].Id == 0 && second.Lanes[0].Id == 0, "lane ids stable");
+    }
+
+    static void SyntheticAuditPasses() {
+        var builder = new TrafficLaneGraphBuilder();
+        int a = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 10f);
+        builder.AddSuccessor(a, b);
+        TrafficLaneGraph graph = builder.Build();
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, EmptyReport());
+        Check(audit.Pass, "clean synthetic graph passes audit");
+        Check(audit.WeakComponents == 1, "one weak component");
+        Check(audit.EmptyComponents == 0, "no empty component");
+        Check(audit.DeadEndLanes == 1, "b is the only legal dead end");
+    }
+
+    static void GraphSourceAdapter() {
+        var builder = new TrafficLaneGraphBuilder();
+        int a = AddStraightLane(builder, LaneKind.Road, Vec3.Zero, new Vec3(0f, 0f, 1f), 10f);
+        int b = AddStraightLane(builder, LaneKind.Road, new Vec3(0f, 0f, 10f), new Vec3(0f, 0f, 1f), 10f);
+        builder.AddSuccessor(a, b);
+        TrafficLaneGraph graph = builder.Build();
+        var source = new TrafficGraphSource(graph);
+        Check(source.Version == graph.Version, "adapter version forwarded");
+        Check(source.LaneCount == graph.LaneCount, "adapter lane count forwarded");
+        source.GetLane(a, out SourceLane info);
+        Check(info.Id == a && info.Kind == TrafficLaneKind.Road, "adapter lane identity");
+        Check(MathF.Abs(info.Length - graph.Lanes[a].Length) < 1e-3f, "adapter lane length");
+        source.GetSamples(a, out ReadOnlySpan<Vec3> positions, out ReadOnlySpan<Vec3> forwards, out ReadOnlySpan<float> sValues);
+        Check(positions.Length == graph.Lanes[a].SampleCount && positions.Length >= 2, "adapter sample count");
+        Check(sValues.Length == positions.Length && MathF.Abs(sValues[0]) < 1e-4f, "adapter s values start at 0");
+        Check(MathF.Abs(GraphMath.Length(forwards[1]) - 1f) < 1e-3f, "adapter unit forwards");
+        source.GetSuccessors(a, out ReadOnlySpan<int> successors);
+        Check(successors.Length == 1 && successors[0] == b, "adapter successors");
+    }
+
+    // ------------------------------------------------------------------ real map tests
+
+    static MbdFile? _mbd;
+    static TrafficGraphBuildResult? _realGraph;
+
+    static TrafficGraphBuildResult? RealGraph() {
+        if (_realGraph != null) {
+            return _realGraph;
+        }
+
+        try {
+            GamePaths.MountGameData();
+            if (!GamePaths.ValidateBase(out string reason)) {
+                Console.WriteLine("    base not available: " + reason);
+                return null;
+            }
+
+            _mbd = new MbdFile("/map/bus1.mbd");
+            RoadDefLoader.EnsureLoaded();
+            Cache.PreLoadPrefabDef();
+            _realGraph = TrafficGraphBuilder.Build(_mbd);
+            return _realGraph;
+        } catch (Exception e) {
+            Console.WriteLine("    real map unavailable: " + e.Message);
+            return null;
+        }
+    }
+
+    static void RealMapBakeAndAudit() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        Check(result.Graph.LaneCount > 1000, "real map has >1000 lanes");
+        Check(result.Report.ConnectorLanes > 1000, "real map has >1000 connectors");
+        Check(result.Report.PrefabPlacements == result.Report.Prefabs, "every prefab placed");
+        Check(result.Report.MissingPdd == 0 && result.Report.InvalidMapping == 0, "PDD mapping clean");
+        Check(result.Report.ZeroLengthLanes == 0, "no zero-length lanes");
+        Check(result.Graph.Samples.Length == result.Report.TotalSamples, "sample count matches report");
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(result.Graph, result.Report);
+        Check(audit.Pass, "real map graph passes structural audit");
+        Check(audit.UnfindableLanes == 0, "spatial index finds every lane");
+        Check(audit.AsymmetricEdges == 0, "CSR symmetric");
+    }
+
+    static void RealMapForbiddenRules() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        TrafficLaneGraph graph = result.Graph;
+        Check(result.Report.ForbiddenRoadLanes > 0, "NoTraffic/terrain lanes are forbidden");
+        int forbiddenNoTraffic = 0;
+        for (int i = 0; i < graph.LaneCount; i++) {
+            Lane lane = graph.Lanes[i];
+            if (lane.Kind == LaneKind.Road && lane.AiForbidden && lane.SourceOrigin >= 0
+                && _mbd != null && _mbd.origins[lane.SourceOrigin] is MbdFile.Road road
+                && ((road.flag & (uint)MbdFile.Road.Flag.NoTraffic) != 0 || (road.flag & (uint)MbdFile.Road.Flag.Terrain) != 0)) {
+                forbiddenNoTraffic++;
+            }
+        }
+
+        Check(forbiddenNoTraffic > 0, "forbidden lanes include real NoTraffic/terrain roads");
+        Check(result.Report.OneWayForward > 0, "some one-way roads resolved forward");
+        Check(result.Report.OneWayUnverified <= result.Report.Roads, "unverified one-way count sane");
+    }
+
+    static void RealMapNoSilentAmbiguity() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        Check(result.Report.AmbiguousPorts == 0, "no ambiguous prefab ports on the real map");
+        Check(result.Report.UnmatchedPorts == 0, "no unmatched prefab ports on the real map");
+        Check(result.Report.AmbiguousContinuations == 0, "no ambiguous road continuations");
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(result.Graph, result.Report);
+        Check(audit.AmbiguousOrUnmatchedEnabled == 0, "zero silently enabled ambiguous connectors");
+    }
+
+    static void RealMapOneWayConclusive() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        // Every one-way lane must be either direction-resolved (AI-enabled or NoTraffic) or explicitly
+        // forbidden with a counted reason: the builder never guesses.
+        int oneWayLanes = 0;
+        int enabled = 0;
+        for (int i = 0; i < result.Graph.LaneCount; i++) {
+            Lane lane = result.Graph.Lanes[i];
+            if (lane.Kind != LaneKind.Road || _mbd == null) {
+                continue;
+            }
+
+            if (!TrafficRoadProfiles.TryGet(lane.LookId, out TrafficRoadProfile profile) || !profile.OneWay) {
+                continue;
+            }
+
+            oneWayLanes++;
+            if (!lane.AiForbidden) {
+                enabled++;
+            }
+        }
+
+        Check(oneWayLanes > 0, "one-way lanes baked");
+        Check(enabled > 0, "at least one one-way lane is drivable");
+        Console.WriteLine($"    oneWayLanes={oneWayLanes} enabled={enabled} forward={result.Report.OneWayForward} backward={result.Report.OneWayBackward} unverified={result.Report.OneWayUnverified}");
+    }
+}

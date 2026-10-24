@@ -1,0 +1,1061 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using BusDriver.Core.fs;
+
+namespace BusDriver.Core.traffic.graph;
+
+/// <summary>
+/// Bakes a <see cref="TrafficLaneGraph"/> from the MBD map (impl-plan §2.2/§4, design doc §4).
+/// <para>
+/// Evidence and tolerances are documented in docs/ai-traffic-p1-graph.md:
+/// road lane centres are <c>roadOffset + 4.5*(k+0.5)</c> per side (measured from 1099 PDD port
+/// attachments with 0.002 m longitudinal residual); two-way lanes follow right-hand traffic
+/// (+lateral = start→end); one-way roads get their travel direction inferred from port match counts and
+/// are AI-forbidden when no evidence exists. Connectors are PDD curves placed with the validated
+/// prefab transform; a connector port must match exactly one lane within 0.3 m lateral / 0.2 m height /
+/// 10° direction, otherwise the connector is AI-forbidden (never guessed).
+/// </para>
+/// </summary>
+public static class TrafficGraphBuilder {
+    /// <summary>Maximum chord error when flattening a Bezier lane centre (m).</summary>
+    public const float ChordTolerance = 0.05f;
+
+    /// <summary>Maximum spacing between two samples (m).</summary>
+    public const float MaxSegmentLength = 2f;
+
+    /// <summary>Port lateral match tolerance (m).</summary>
+    public const float PortLateralTolerance = 0.3f;
+
+    /// <summary>Port height match tolerance (m).</summary>
+    public const float PortHeightTolerance = 0.2f;
+
+    /// <summary>cos(10°) — minimum direction agreement between a port and a lane endpoint.</summary>
+    public const float PortDirectionCos = 0.98480775f;
+
+    /// <summary>Lanes shorter than this are rejected as zero length (m).</summary>
+    public const float MinLaneLength = 0.05f;
+
+    /// <summary>Two connectors whose start/end positions agree within this distance are duplicates (m).</summary>
+    public const float DuplicateTolerance = 0.05f;
+
+    // Forbidden reason codes (counted in TrafficGraphBuildReport; 0 = not forbidden).
+    const byte ForbiddenTerrain = 1;
+    const byte ForbiddenNoTraffic = 2;
+    const byte ForbiddenOneWayUnverified = 3;
+    const byte ForbiddenNoPort = 4;
+    const byte ForbiddenContinuationAmbiguous = 5;
+    const byte ForbiddenPropagated = 6;
+    const byte ForbiddenDuplicate = 7;
+    const byte ForbiddenOther = 8;
+
+    /// <summary>Bakes the graph using the frozen <see cref="TrafficRoadProfiles"/> table.</summary>
+    public static TrafficGraphBuildResult Build(MbdFile mbd) => Build(mbd, TrafficRoadProfiles.All);
+
+    /// <summary>Bakes the graph with an explicit look table (tests pass a synthetic table).</summary>
+    public static TrafficGraphBuildResult Build(MbdFile mbd, ReadOnlySpan<TrafficRoadProfile> profiles) {
+        ArgumentNullException.ThrowIfNull(mbd);
+        var report = new TrafficGraphBuildReport();
+        report.MapNodes = mbd.nodes.Length;
+        var builder = new TrafficLaneGraphBuilder();
+        var drafts = new List<LaneDraft>();
+        var portsAtNode = new Dictionary<uint, List<Port>>();
+        var placements = new List<Placement>();
+
+        // Phase 1: prefabs -> connector lanes + port evidence.
+        for (int i = 0; i < mbd.origins.Length; i++) {
+            if (mbd.origins[i] is MbdFile.Prefab prefab) {
+                report.Prefabs++;
+                BuildPrefab(mbd, prefab, i, builder, drafts, portsAtNode, placements, report);
+            }
+        }
+
+        // Phase 2: roads -> road lanes. Two-way roads are baked first because their travel direction is
+        // proven (right-hand traffic), so their lane endpoints become evidence for one-way inference.
+        var roadLanes = new List<RoadLaneInfo>();
+        var startingAt = new Dictionary<uint, List<int>>();
+        var endingAt = new Dictionary<uint, List<int>>();
+        for (int i = 0; i < mbd.origins.Length; i++) {
+            if (mbd.origins[i] is MbdFile.Road countedRoad) {
+                report.Roads++;
+                if (countedRoad.roadNum < report.RoadsPerLook.Length) {
+                    report.RoadsPerLook[countedRoad.roadNum]++;
+                }
+            }
+        }
+
+        for (int pass = 0; pass < 2; pass++) {
+            bool oneWayPass = pass == 1;
+            for (int i = 0; i < mbd.origins.Length; i++) {
+                if (mbd.origins[i] is not MbdFile.Road road) {
+                    continue;
+                }
+
+                bool isOneWay = TrafficRoadProfiles.TryGet(road.roadNum, out TrafficRoadProfile roadProfile)
+                    && roadProfile.Verified
+                    && roadProfile.OneWay;
+                if (isOneWay != oneWayPass) {
+                    continue;
+                }
+
+                BuildRoad(mbd, road, i, profiles, builder, drafts, portsAtNode, startingAt, endingAt, roadLanes, report);
+            }
+        }
+
+        // Phase 3: connect road lanes and connectors through the shared ports.
+        LinkPorts(drafts, portsAtNode, startingAt, endingAt, report);
+
+        // Phase 3b: direct road continuation where no prefab owns the node (road chains).
+        LinkContinuations(drafts, portsAtNode, startingAt, endingAt, report);
+
+        // Phase 4: PDD curve next/prve chains (turn-lane topology inside a prefab).
+        LinkCurveChains(drafts, placements);
+
+        // Phase 5: duplicate connectors and forbidden propagation.
+        MarkDuplicates(drafts, report);
+        PropagateForbidden(drafts);
+
+        // Phase 6: adjacent-lane links for road lanes.
+        AssignNeighbours(drafts, roadLanes);
+
+        // Phase 7: bake.
+        for (int i = 0; i < drafts.Count; i++) {
+            LaneDraft draft = drafts[i];
+            for (int s = 0; s < draft.Successors.Count; s++) {
+                builder.AddSuccessor(draft.LaneId, draft.Successors[s]);
+            }
+
+            for (int p = 0; p < draft.Predecessors.Count; p++) {
+                builder.AddSuccessor(draft.Predecessors[p], draft.LaneId);
+            }
+
+            if (draft.LeftLane >= 0 || draft.RightLane >= 0) {
+                builder.SetNeighbours(draft.LaneId, draft.LeftLane, draft.RightLane);
+            }
+
+            if (draft.AiForbidden) {
+                builder.SetAiForbidden(draft.LaneId, true);
+            }
+        }
+
+        TrafficLaneGraph graph = builder.Build();
+        report.TotalLanes = graph.LaneCount;
+        report.TotalSamples = graph.Samples.Length;
+        report.SpatialCells = graph.SpatialCellCount;
+        report.RoadLanes = 0;
+        report.ConnectorLanes = 0;
+        for (int i = 0; i < drafts.Count; i++) {
+            LaneDraft draft = drafts[i];
+            if (draft.Kind == LaneKind.Road) {
+                report.RoadLanes++;
+                if (draft.AiForbidden) {
+                    report.ForbiddenRoadLanes++;
+                    switch (draft.ForbiddenReason) {
+                        case ForbiddenTerrain:
+                            report.ForbiddenByTerrain++;
+                            break;
+                        case ForbiddenNoTraffic:
+                            report.ForbiddenByNoTraffic++;
+                            break;
+                        case ForbiddenOneWayUnverified:
+                            report.ForbiddenByOneWayUnverified++;
+                            break;
+                        default:
+                            report.ForbiddenByOther++;
+                            break;
+                    }
+
+                    if (draft.LookId < report.ForbiddenLanesPerLook.Length) {
+                        report.ForbiddenLanesPerLook[draft.LookId]++;
+                    }
+                } else if (draft.LookId < report.LanesPerLook.Length) {
+                    report.LanesPerLook[draft.LookId]++;
+                }
+            } else {
+                report.ConnectorLanes++;
+                if (draft.AiForbidden) {
+                    report.ForbiddenConnectorLanes++;
+                    switch (draft.ForbiddenReason) {
+                        case ForbiddenNoPort:
+                            report.ConnectorForbiddenNoPort++;
+                            break;
+                        case ForbiddenContinuationAmbiguous:
+                            report.ConnectorForbiddenContinuationAmbiguous++;
+                            break;
+                        case ForbiddenPropagated:
+                            report.ConnectorForbiddenPropagated++;
+                            break;
+                        case ForbiddenDuplicate:
+                            report.ConnectorForbiddenDuplicate++;
+                            break;
+                        default:
+                            report.ConnectorForbiddenOther++;
+                            break;
+                    }
+                }
+            }
+        }
+
+        return new TrafficGraphBuildResult(graph, report);
+    }
+
+    // ------------------------------------------------------------------ prefabs
+
+    static void BuildPrefab(
+        MbdFile mbd,
+        MbdFile.Prefab prefab,
+        int originIndex,
+        TrafficLaneGraphBuilder builder,
+        List<LaneDraft> drafts,
+        Dictionary<uint, List<Port>> portsAtNode,
+        List<Placement> placements,
+        TrafficGraphBuildReport report) {
+        if (prefab.prefabNum >= Cache.GetPddCount()) {
+            report.MissingPdd++;
+            return;
+        }
+
+        PddFile pdd = Cache.GetPdd(prefab.prefabNum);
+        int nodeCount = pdd.nodeCount;
+        if (pdd.curve == null || pdd.node == null || nodeCount <= 0) {
+            report.MissingPdd++;
+            return;
+        }
+
+        uint[] indexs = prefab.indexs;
+        if (indexs == null || indexs.Length < nodeCount) {
+            report.InvalidMapping++;
+            return;
+        }
+
+        int shift = prefab.nodeIndex % nodeCount;
+        if (shift < 0) {
+            shift += nodeCount;
+        }
+
+        var map = new int[nodeCount];
+        for (int j = 0; j < nodeCount; j++) {
+            uint raw = indexs[(j - shift + nodeCount) % nodeCount];
+            map[j] = raw < (uint)mbd.nodes.Length ? (int)raw : -1;
+        }
+
+        int anchor = shift;
+        if (map[anchor] < 0) {
+            anchor = -1;
+            for (int j = 0; j < nodeCount; j++) {
+                if (map[j] >= 0) {
+                    anchor = j;
+                    break;
+                }
+            }
+
+            if (anchor < 0) {
+                report.InvalidMapping++;
+                return;
+            }
+        }
+
+        // Rotation: R = Ry(-rotY) * Rz(-rotZ), validated with residual 0.000 m on all 117 placements.
+        float yaw = -prefab.rotY;
+        float roll = -prefab.rotZ;
+        float ca = MathF.Cos(yaw * (MathF.PI / 180f));
+        float sa = MathF.Sin(yaw * (MathF.PI / 180f));
+        float cb = MathF.Cos(roll * (MathF.PI / 180f));
+        float sb = MathF.Sin(roll * (MathF.PI / 180f));
+        float[] r = [
+            ca * cb, -ca * sb, sa,
+            sb, cb, 0f,
+            -sa * cb, sa * sb, ca,
+        ];
+
+        Vec3 localOrigin = pdd.node[anchor].pos;
+        Vec3 worldAnchor = mbd.nodes[map[anchor]].position;
+        Vec3 translation = GraphMath.Sub(worldAnchor, Apply(r, localOrigin));
+
+        placements.Add(new Placement {
+            OriginIndex = originIndex,
+            Pdd = pdd,
+            Map = map,
+            Rotation = r,
+            Translation = translation,
+            CurveDrafts = new int[pdd.curveCount],
+            CurveLaneIds = new int[pdd.curveCount],
+        });
+        Placement placement = placements[^1];
+        report.PrefabPlacements++;
+
+        for (int ci = 0; ci < pdd.curveCount; ci++) {
+            placement.CurveDrafts[ci] = -1;
+            placement.CurveLaneIds[ci] = -1;
+            PddFile.Curve curve = pdd.curve[ci];
+            Vec3 p0 = GraphMath.Add(Apply(r, curve.startPos), translation);
+            Vec3 p1 = GraphMath.Add(Apply(r, curve.endPos), translation);
+            Vec3 d0 = GraphMath.NormalizeOr(Apply(r, curve.startDir), new Vec3(0f, 0f, 1f));
+            Vec3 d1 = GraphMath.NormalizeOr(Apply(r, curve.endDir), d0);
+            float tangentLength = curve.length > 0.1f ? curve.length : GraphMath.Length(GraphMath.Sub(p1, p0));
+            Vec3 c1 = GraphMath.Add(p0, GraphMath.Mul(d0, tangentLength / 3f));
+            Vec3 c2 = GraphMath.Sub(p1, GraphMath.Mul(d1, tangentLength / 3f));
+
+            var draft = new LaneDraft {
+                Kind = LaneKind.Connector,
+                SourceOrigin = originIndex,
+                SpeedLimit = TrafficRoadProfiles.CitySpeedLimit,
+                JunctionId = -1,
+                SourcePddNode = -1,
+            };
+            if (!BuildSamples(c1, c2, p0, p1, 0f, 1, draft, out float length)) {
+                report.ZeroLengthLanes++;
+                continue;
+            }
+
+            draft.Length = length;
+            draft.LaneId = builder.AddLane(
+                LaneKind.Connector,
+                CollectionsMarshal.AsSpan(draft.Samples),
+                draft.Width,
+                draft.SpeedLimit,
+                draft.JunctionId,
+                false,
+                originIndex,
+                -1,
+                -1f);
+            report.ConnectorCurves++;
+            drafts.Add(draft);
+            placement.CurveDrafts[ci] = drafts.Count - 1;
+            placement.CurveLaneIds[ci] = draft.LaneId;
+        }
+
+        for (int j = 0; j < nodeCount; j++) {
+            if (map[j] < 0) {
+                continue;
+            }
+
+            Vec3 nodePosition = mbd.nodes[map[j]].position;
+            Vec3 nodeForward = GraphMath.NormalizeOr(mbd.nodes[map[j]].direction, new Vec3(0f, 0f, 1f));
+            Vec3 right = GraphMath.Right(nodeForward);
+            PddFile.PNode pnode = pdd.node[j];
+            for (int k = 0; k < pnode.inLane.Length; k++) {
+                int ci = pnode.inLane[k];
+                if (ci < 0 || ci >= pdd.curveCount) {
+                    continue;
+                }
+
+                int draftIndex = placement.CurveDrafts[ci];
+                if (draftIndex < 0) {
+                    continue;
+                }
+
+                LaneDraft draft = drafts[draftIndex];
+                Vec3 startWorld = GraphMath.Add(Apply(r, pdd.curve[ci].startPos), translation);
+                Vec3 direction = GraphMath.NormalizeOr(Apply(r, pdd.curve[ci].startDir), nodeForward);
+                float lateral = GraphMath.Dot(GraphMath.Sub(startWorld, nodePosition), right);
+                draft.StartNode = (uint)map[j];
+                draft.StartLateral = lateral;
+                draft.StartDirection = direction;
+                draft.StartHeight = MathF.Abs(startWorld.y - nodePosition.y);
+                draft.JunctionId = j;
+                draft.SourcePddNode = j;
+                AddPort(portsAtNode, (uint)map[j], new Port(draftIndex, true, lateral, direction, draft.StartHeight));
+            }
+
+            for (int k = 0; k < pnode.outLane.Length; k++) {
+                int ci = pnode.outLane[k];
+                if (ci < 0 || ci >= pdd.curveCount) {
+                    continue;
+                }
+
+                int draftIndex = placement.CurveDrafts[ci];
+                if (draftIndex < 0) {
+                    continue;
+                }
+
+                LaneDraft draft = drafts[draftIndex];
+                Vec3 endWorld = GraphMath.Add(Apply(r, pdd.curve[ci].endPos), translation);
+                Vec3 direction = GraphMath.NormalizeOr(Apply(r, pdd.curve[ci].endDir), nodeForward);
+                float lateral = GraphMath.Dot(GraphMath.Sub(endWorld, nodePosition), right);
+                draft.EndNode = (uint)map[j];
+                draft.EndLateral = lateral;
+                draft.EndDirection = direction;
+                draft.EndHeight = MathF.Abs(endWorld.y - nodePosition.y);
+                if (draft.JunctionId < 0) {
+                    draft.JunctionId = j;
+                    draft.SourcePddNode = j;
+                }
+
+                AddPort(portsAtNode, (uint)map[j], new Port(draftIndex, false, lateral, direction, draft.EndHeight));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ roads
+
+    static void BuildRoad(
+        MbdFile mbd,
+        MbdFile.Road road,
+        int originIndex,
+        ReadOnlySpan<TrafficRoadProfile> profiles,
+        TrafficLaneGraphBuilder builder,
+        List<LaneDraft> drafts,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        List<RoadLaneInfo> roadLanes,
+        TrafficGraphBuildReport report) {
+        if (!TrafficRoadProfiles.TryGet(road.roadNum, out TrafficRoadProfile profile)
+            || !profile.Verified
+            || profile.LanesPerSide <= 0
+            || road.roadNum >= profiles.Length) {
+            report.RoadsWithoutProfile++;
+            return;
+        }
+
+        if (road.startIndex >= (uint)mbd.nodes.Length || road.endIndex >= (uint)mbd.nodes.Length) {
+            report.DegenerateRoads++;
+            return;
+        }
+
+        Vec3 p0 = mbd.nodes[road.startIndex].position;
+        Vec3 p1 = mbd.nodes[road.endIndex].position;
+        Vec3 d0 = GraphMath.NormalizeOr(mbd.nodes[road.startIndex].direction, new Vec3(0f, 0f, 1f));
+        Vec3 d1 = GraphMath.NormalizeOr(mbd.nodes[road.endIndex].direction, d0);
+        float chordLength = GraphMath.Length(GraphMath.Sub(p1, p0));
+        if (chordLength < 0.5f || GraphMath.Dot(d0, GraphMath.Sub(p1, p0)) < 0f) {
+            report.DegenerateRoads++;
+            report.AddExample($"degenerate road origin={originIndex} look={road.roadNum} chord={chordLength:F2}");
+            return;
+        }
+
+        RoadLookData look = RoadDefLoader.GetLook(road.roadNum);
+        float roadOffset = look.roadOffset;
+        float tangentLength = road.tangent > 0.1f ? road.tangent : chordLength;
+        Vec3 c1 = GraphMath.Add(p0, GraphMath.Mul(d0, tangentLength / 3f));
+        Vec3 c2 = GraphMath.Sub(p1, GraphMath.Mul(d1, tangentLength / 3f));
+        bool terrainOnly = (road.flag & (uint)MbdFile.Road.Flag.Terrain) != 0;
+        bool noTrafficFlag = (road.flag & (uint)MbdFile.Road.Flag.NoTraffic) != 0;
+        bool noTraffic = terrainOnly || noTrafficFlag;
+
+        int travelSign = 1;
+        bool oneWayUnverified = false;
+        if (profile.OneWay) {
+            int forwardMatches = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, roadOffset, profile, 1);
+            int backwardMatches = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, roadOffset, profile, -1);
+            if (forwardMatches > backwardMatches) {
+                travelSign = 1;
+                report.OneWayForward++;
+            } else if (backwardMatches > forwardMatches) {
+                travelSign = -1;
+                report.OneWayBackward++;
+            } else {
+                travelSign = 1;
+                oneWayUnverified = true;
+                if (!noTraffic) {
+                    report.OneWayUnverified++;
+                    report.AddExample($"one-way direction unverified origin={originIndex} look={road.roadNum} fwd={forwardMatches} bwd={backwardMatches}");
+                }
+            }
+        }
+
+        report.RoadsWithProfile++;
+        for (int side = 0; side < 2; side++) {
+            int lateralSign = side == 0 ? 1 : -1;
+            int laneTravelSign = profile.OneWay ? travelSign : lateralSign;
+            for (int k = 0; k < profile.LanesPerSide; k++) {
+                float lateral = lateralSign * (roadOffset + profile.LaneWidth * (k + 0.5f));
+                var draft = new LaneDraft {
+                    Kind = LaneKind.Road,
+                    SourceOrigin = originIndex,
+                    SpeedLimit = profile.SpeedLimit,
+                    LookId = road.roadNum,
+                    LateralSide = (sbyte)lateralSign,
+                    Lateral = lateral,
+                    TravelSign = laneTravelSign,
+                    AiForbidden = noTraffic || oneWayUnverified,
+                    ForbiddenReason = terrainOnly ? ForbiddenTerrain
+                        : noTrafficFlag ? ForbiddenNoTraffic
+                        : oneWayUnverified ? ForbiddenOneWayUnverified
+                        : (byte)0,
+                    Width = profile.LaneWidth,
+                };
+                if (!BuildSamples(c1, c2, p0, p1, lateral, laneTravelSign, draft, out float length)) {
+                    report.ZeroLengthLanes++;
+                    continue;
+                }
+
+                draft.Length = length;
+                if (laneTravelSign > 0) {
+                    draft.StartNode = road.startIndex;
+                    draft.StartLateral = lateral;
+                    draft.StartDirection = d0;
+                    draft.EndNode = road.endIndex;
+                    draft.EndLateral = lateral;
+                    draft.EndDirection = d1;
+                } else {
+                    draft.StartNode = road.endIndex;
+                    draft.StartLateral = lateral;
+                    draft.StartDirection = GraphMath.Mul(d1, -1f);
+                    draft.EndNode = road.startIndex;
+                    draft.EndLateral = lateral;
+                    draft.EndDirection = GraphMath.Mul(d0, -1f);
+                }
+
+                draft.LaneId = builder.AddLane(
+                    LaneKind.Road,
+                    CollectionsMarshal.AsSpan(draft.Samples),
+                    draft.Width,
+                    draft.SpeedLimit,
+                    -1,
+                    draft.AiForbidden,
+                    originIndex,
+                    -1,
+                    -1f,
+                    road.roadNum,
+                    (sbyte)lateralSign);
+                drafts.Add(draft);
+                int draftIndex = drafts.Count - 1;
+                roadLanes.Add(new RoadLaneInfo(draftIndex, originIndex, laneTravelSign, lateral));
+                AddNodeLane(startingAt, draft.StartNode, draftIndex);
+                AddNodeLane(endingAt, draft.EndNode, draftIndex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Counts how many prefab ports and already-baked lane endpoints would match this one-way road under
+    /// a travel-direction hypothesis. A hypothesis with more matches wins; ties or zero leave the road
+    /// AI-forbidden (no guessing).
+    /// </summary>
+    static int CountOneWayMatches(
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        List<LaneDraft> drafts,
+        MbdFile.Road road,
+        Vec3 d0,
+        Vec3 d1,
+        float roadOffset,
+        TrafficRoadProfile profile,
+        int travelSign) {
+        int matches = 0;
+        uint startNode = travelSign > 0 ? road.startIndex : road.endIndex;
+        uint endNode = travelSign > 0 ? road.endIndex : road.startIndex;
+        Vec3 startDirection = travelSign > 0 ? d0 : GraphMath.Mul(d1, -1f);
+        Vec3 endDirection = travelSign > 0 ? d1 : GraphMath.Mul(d0, -1f);
+        for (int side = 0; side < 2; side++) {
+            int lateralSign = side == 0 ? 1 : -1;
+            for (int k = 0; k < profile.LanesPerSide; k++) {
+                float lateral = lateralSign * (roadOffset + profile.LaneWidth * (k + 0.5f));
+                if (portsAtNode.TryGetValue(startNode, out var startPorts)) {
+                    for (int i = 0; i < startPorts.Count; i++) {
+                        Port port = startPorts[i];
+                        if (!port.IsStart && Matches(port, lateral, startNode, out _)) {
+                            matches++;
+                        }
+                    }
+                }
+
+                if (portsAtNode.TryGetValue(endNode, out var endPorts)) {
+                    for (int i = 0; i < endPorts.Count; i++) {
+                        Port port = endPorts[i];
+                        if (port.IsStart && Matches(port, lateral, endNode, out _)) {
+                            matches++;
+                        }
+                    }
+                }
+
+                if (startingAt.TryGetValue(startNode, out List<int>? startLanes)) {
+                    for (int i = 0; i < startLanes.Count; i++) {
+                        LaneDraft other = drafts[startLanes[i]];
+                        if (MathF.Abs(other.StartLateral - lateral) <= PortLateralTolerance
+                            && GraphMath.Dot(other.StartDirection, startDirection) >= PortDirectionCos) {
+                            matches++;
+                        }
+                    }
+                }
+
+                if (endingAt.TryGetValue(endNode, out List<int>? endLanes)) {
+                    for (int i = 0; i < endLanes.Count; i++) {
+                        LaneDraft other = drafts[endLanes[i]];
+                        if (MathF.Abs(other.EndLateral - lateral) <= PortLateralTolerance
+                            && GraphMath.Dot(other.EndDirection, endDirection) >= PortDirectionCos) {
+                            matches++;
+                        }
+                    }
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    // ------------------------------------------------------------------ linking
+
+    static void LinkPorts(
+        List<LaneDraft> drafts,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        TrafficGraphBuildReport report) {
+        var nodes = new List<uint>(portsAtNode.Keys);
+        nodes.Sort();
+        for (int n = 0; n < nodes.Count; n++) {
+            uint node = nodes[n];
+            List<Port> ports = portsAtNode[node];
+            for (int p = 0; p < ports.Count; p++) {
+                Port port = ports[p];
+                LaneDraft draft = drafts[port.Draft];
+                Dictionary<uint, List<int>> candidates = port.IsStart ? endingAt : startingAt;
+                if (!candidates.TryGetValue(node, out List<int>? list)) {
+                    continue;
+                }
+
+                int matchCount = 0;
+                int match = -1;
+                for (int c = 0; c < list.Count; c++) {
+                    int otherIndex = list[c];
+                    if (otherIndex == port.Draft) {
+                        continue;
+                    }
+
+                    LaneDraft other = drafts[otherIndex];
+                    float lateral = port.IsStart ? other.EndLateral : other.StartLateral;
+                    Vec3 direction = port.IsStart ? other.EndDirection : other.StartDirection;
+                    float height = port.IsStart ? other.EndHeight : other.StartHeight;
+                    if (MathF.Abs(lateral - port.Lateral) > PortLateralTolerance
+                        || MathF.Abs(height - port.Height) > PortHeightTolerance
+                        || GraphMath.Dot(direction, port.Direction) < PortDirectionCos) {
+                        continue;
+                    }
+
+                    matchCount++;
+                    match = otherIndex;
+                }
+
+                if (matchCount == 1) {
+                    if (port.IsStart) {
+                        Link(drafts, match, port.Draft);
+                    } else {
+                        Link(drafts, port.Draft, match);
+                    }
+                } else if (matchCount > 1) {
+                    draft.AiForbidden = true;
+                    draft.ForbiddenReason = ForbiddenNoPort;
+                    report.AmbiguousPorts++;
+                    report.AddExample($"ambiguous port node={node} lane={draft.LaneId} matches={matchCount}");
+                } else {
+                    draft.AiForbidden = true;
+                    draft.ForbiddenReason = ForbiddenNoPort;
+                    report.UnmatchedPorts++;
+                    report.AddExample($"unmatched port node={node} lane={draft.LaneId} lateral={port.Lateral:F2}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Links road lanes straight through a node that no prefab owns (road chains). This is only applied
+    /// where the node has no prefab ports, so junction topology is never short-cut; the match uses the
+    /// same lateral/height/direction tolerances as prefab ports and any ambiguity disables the lane.
+    /// </summary>
+    static void LinkContinuations(
+        List<LaneDraft> drafts,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        TrafficGraphBuildReport report) {
+        var nodes = new List<uint>(endingAt.Keys);
+        nodes.Sort();
+        for (int n = 0; n < nodes.Count; n++) {
+            uint node = nodes[n];
+            if (portsAtNode.ContainsKey(node)) {
+                continue;
+            }
+
+            if (!startingAt.TryGetValue(node, out List<int>? starts)) {
+                continue;
+            }
+
+            List<int> ends = endingAt[node];
+            for (int e = 0; e < ends.Count; e++) {
+                LaneDraft ending = drafts[ends[e]];
+                if (ending.Kind != LaneKind.Road) {
+                    continue;
+                }
+
+                int matchCount = 0;
+                int match = -1;
+                for (int s = 0; s < starts.Count; s++) {
+                    LaneDraft starting = drafts[starts[s]];
+                    if (starting.Kind != LaneKind.Road || starts[s] == ends[e]) {
+                        continue;
+                    }
+
+                    if (MathF.Abs(starting.StartLateral - ending.EndLateral) > PortLateralTolerance
+                        || MathF.Abs(starting.StartHeight - ending.EndHeight) > PortHeightTolerance
+                        || GraphMath.Dot(starting.StartDirection, ending.EndDirection) < PortDirectionCos) {
+                        continue;
+                    }
+
+                    matchCount++;
+                    match = starts[s];
+                }
+
+                if (matchCount == 1) {
+                    Link(drafts, ends[e], match);
+                    report.ContinuationLinks++;
+                } else if (matchCount > 1) {
+                    ending.AiForbidden = true;
+                    ending.ForbiddenReason = ForbiddenContinuationAmbiguous;
+                    report.AmbiguousContinuations++;
+                    report.AddExample($"ambiguous continuation node={node} lane={ending.LaneId} matches={matchCount}");
+                }
+            }
+        }
+    }
+
+    static void LinkCurveChains(List<LaneDraft> drafts, List<Placement> placements) {        for (int i = 0; i < placements.Count; i++) {
+            Placement placement = placements[i];
+            int curveCount = placement.Pdd.curveCount;
+            for (int ci = 0; ci < curveCount; ci++) {
+                int fromDraft = placement.CurveDrafts[ci];
+                if (fromDraft < 0) {
+                    continue;
+                }
+
+                PddFile.Curve curve = placement.Pdd.curve[ci];
+                for (int k = 0; k < curve.next.Length; k++) {
+                    int next = curve.next[k];
+                    if (next < 0 || next >= curveCount) {
+                        continue;
+                    }
+
+                    int toDraft = placement.CurveDrafts[next];
+                    if (toDraft >= 0) {
+                        Link(drafts, fromDraft, toDraft);
+                    }
+                }
+            }
+        }
+    }
+
+    static void MarkDuplicates(List<LaneDraft> drafts, TrafficGraphBuildReport report) {
+        var seen = new Dictionary<(long, long, long, long, long, long), int>();
+        for (int i = 0; i < drafts.Count; i++) {
+            LaneDraft draft = drafts[i];
+            if (draft.Kind != LaneKind.Connector || draft.Samples.Count == 0) {
+                continue;
+            }
+
+            Vec3 start = draft.Samples[0].Position;
+            Vec3 end = draft.Samples[^1].Position;
+            var key = (
+                Quantize(start.x), Quantize(start.y), Quantize(start.z),
+                Quantize(end.x), Quantize(end.y), Quantize(end.z));
+            if (seen.TryGetValue(key, out int first)) {
+                draft.AiForbidden = true;
+                draft.ForbiddenReason = ForbiddenDuplicate;
+                report.DuplicateConnectors++;
+                report.AddExample($"duplicate connector lane={draft.LaneId} of lane={drafts[first].LaneId}");
+            } else {
+                seen[key] = i;
+            }
+        }
+    }
+
+    static long Quantize(float value) => (long)MathF.Round(value / DuplicateTolerance);
+
+    static void PropagateForbidden(List<LaneDraft> drafts) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < drafts.Count; i++) {
+                LaneDraft draft = drafts[i];
+                if (draft.Kind != LaneKind.Connector || draft.AiForbidden) {
+                    continue;
+                }
+
+                for (int s = 0; s < draft.Successors.Count; s++) {
+                    LaneDraft successor = drafts[draft.Successors[s]];
+                    if (successor.Kind == LaneKind.Road && successor.AiForbidden) {
+                        draft.AiForbidden = true;
+                        draft.ForbiddenReason = ForbiddenPropagated;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    static void AssignNeighbours(List<LaneDraft> drafts, List<RoadLaneInfo> roadLanes) {
+        roadLanes.Sort((a, b) => {
+            int byOrigin = a.OriginIndex.CompareTo(b.OriginIndex);
+            if (byOrigin != 0) {
+                return byOrigin;
+            }
+
+            int bySign = a.TravelSign.CompareTo(b.TravelSign);
+            return bySign != 0 ? bySign : a.Lateral.CompareTo(b.Lateral);
+        });
+
+        int i = 0;
+        while (i < roadLanes.Count) {
+            int j = i;
+            while (j < roadLanes.Count
+                   && roadLanes[j].OriginIndex == roadLanes[i].OriginIndex
+                   && roadLanes[j].TravelSign == roadLanes[i].TravelSign) {
+                j++;
+            }
+
+            int count = j - i;
+            for (int k = 0; k < count; k++) {
+                LaneDraft draft = drafts[roadLanes[i + k].Draft];
+                int previous = k > 0 ? roadLanes[i + k - 1].Draft : -1;
+                int next = k + 1 < count ? roadLanes[i + k + 1].Draft : -1;
+                if (roadLanes[i].TravelSign > 0) {
+                    draft.LeftLane = previous;
+                    draft.RightLane = next;
+                } else {
+                    draft.LeftLane = next;
+                    draft.RightLane = previous;
+                }
+            }
+
+            i = j;
+        }
+    }
+
+    static void Link(List<LaneDraft> drafts, int from, int to) {
+        if (from == to) {
+            return;
+        }
+
+        LaneDraft source = drafts[from];
+        if (!source.Successors.Contains(to)) {
+            source.Successors.Add(to);
+        }
+
+        LaneDraft target = drafts[to];
+        if (!target.Predecessors.Contains(from)) {
+            target.Predecessors.Add(from);
+        }
+    }
+
+    static void AddNodeLane(Dictionary<uint, List<int>> map, uint node, int draft) {
+        if (!map.TryGetValue(node, out List<int>? list)) {
+            list = new List<int>();
+            map[node] = list;
+        }
+
+        list.Add(draft);
+    }
+
+    static void AddPort(Dictionary<uint, List<Port>> map, uint node, Port port) {
+        if (!map.TryGetValue(node, out List<Port>? list)) {
+            list = new List<Port>();
+            map[node] = list;
+        }
+
+        list.Add(port);
+    }
+
+    static bool Matches(Port port, float lateral, uint node, out float lateralDifference) {
+        _ = node;
+        lateralDifference = MathF.Abs(port.Lateral - lateral);
+        return lateralDifference <= PortLateralTolerance && port.Height <= PortHeightTolerance;
+    }
+
+    // ------------------------------------------------------------------ geometry
+
+    /// <summary>
+    /// Flattens a cubic Bezier lane centre with adaptive chord error and inserts samples so that no
+    /// segment exceeds <see cref="MaxSegmentLength"/>. Forwards are unit tangents times
+    /// <paramref name="travelSign"/>.
+    /// </summary>
+    static bool BuildSamples(
+        Vec3 c1,
+        Vec3 c2,
+        Vec3 p0,
+        Vec3 p1,
+        float lateral,
+        int travelSign,
+        LaneDraft draft,
+        out float length) {
+        length = 0f;
+        var parameters = new List<float>(96) { 0f };
+        Flatten(c1, c2, p0, p1, 0f, 1f, ChordTolerance, 0, parameters);
+        draft.Samples.Clear();
+        Vec3 previousPosition = default;
+        Vec3 previousForward = default;
+        bool hasPrevious = false;
+        float s = 0f;
+        for (int i = 0; i < parameters.Count; i++) {
+            float t = parameters[i];
+            Vec3 position = OffsetPoint(c1, c2, p0, p1, t, lateral);
+            Vec3 tangent = BezierTangent(c1, c2, p0, p1, t);
+            Vec3 forward = GraphMath.NormalizeOr(tangent, new Vec3(0f, 0f, 1f));
+            if (travelSign < 0) {
+                forward = GraphMath.Mul(forward, -1f);
+            }
+
+            if (!GraphMath.IsFinite(position) || !GraphMath.IsFinite(forward)) {
+                return false;
+            }
+
+            if (!hasPrevious) {
+                draft.Samples.Add(new LaneSample(position, forward, 0f));
+                previousPosition = position;
+                previousForward = forward;
+                hasPrevious = true;
+                continue;
+            }
+
+            float distance = GraphMath.Length(GraphMath.Sub(position, previousPosition));
+            if (distance > MaxSegmentLength) {
+                int steps = (int)MathF.Ceiling(distance / MaxSegmentLength);
+                for (int k = 1; k <= steps; k++) {
+                    float fraction = (float)k / steps;
+                    Vec3 intermediate = GraphMath.Lerp(previousPosition, position, fraction);
+                    Vec3 intermediateForward = GraphMath.NormalizeOr(
+                        GraphMath.Lerp(previousForward, forward, fraction),
+                        forward);
+                    s += distance / steps;
+                    draft.Samples.Add(new LaneSample(intermediate, intermediateForward, s));
+                }
+            } else if (distance > GraphMath.Epsilon) {
+                s += distance;
+                draft.Samples.Add(new LaneSample(position, forward, s));
+            }
+
+            previousPosition = position;
+            previousForward = forward;
+        }
+
+        if (s < MinLaneLength || draft.Samples.Count < 2) {
+            draft.Samples.Clear();
+            return false;
+        }
+
+        length = s;
+        return true;
+    }
+
+    static void Flatten(Vec3 c1, Vec3 c2, Vec3 p0, Vec3 p1, float t0, float t1, float tolerance, int depth, List<float> parameters) {
+        Vec3 start = Bezier(c1, c2, p0, p1, t0);
+        Vec3 end = Bezier(c1, c2, p0, p1, t1);
+        Vec3 middle = Bezier(c1, c2, p0, p1, (t0 + t1) * 0.5f);
+        Vec3 chordMiddle = GraphMath.Lerp(start, end, 0.5f);
+        if (depth >= 10 || GraphMath.Length(GraphMath.Sub(middle, chordMiddle)) <= tolerance) {
+            parameters.Add(t1);
+            return;
+        }
+
+        float tm = (t0 + t1) * 0.5f;
+        Flatten(c1, c2, p0, p1, t0, tm, tolerance, depth + 1, parameters);
+        Flatten(c1, c2, p0, p1, tm, t1, tolerance, depth + 1, parameters);
+    }
+
+    static Vec3 OffsetPoint(Vec3 c1, Vec3 c2, Vec3 p0, Vec3 p1, float t, float lateral) {
+        Vec3 position = Bezier(c1, c2, p0, p1, t);
+        if (MathF.Abs(lateral) <= GraphMath.Epsilon) {
+            return position;
+        }
+
+        Vec3 tangent = BezierTangent(c1, c2, p0, p1, t);
+        Vec3 right = GraphMath.Right(GraphMath.NormalizeOr(tangent, new Vec3(0f, 0f, 1f)));
+        return GraphMath.Add(position, GraphMath.Mul(right, lateral));
+    }
+
+    static Vec3 Bezier(Vec3 c1, Vec3 c2, Vec3 p0, Vec3 p1, float t) {
+        float u = 1f - t;
+        float b0 = u * u * u;
+        float b1 = 3f * u * u * t;
+        float b2 = 3f * u * t * t;
+        float b3 = t * t * t;
+        return new Vec3(
+            b0 * p0.x + b1 * c1.x + b2 * c2.x + b3 * p1.x,
+            b0 * p0.y + b1 * c1.y + b2 * c2.y + b3 * p1.y,
+            b0 * p0.z + b1 * c1.z + b2 * c2.z + b3 * p1.z);
+    }
+
+    static Vec3 BezierTangent(Vec3 c1, Vec3 c2, Vec3 p0, Vec3 p1, float t) {
+        float u = 1f - t;
+        Vec3 a = GraphMath.Mul(GraphMath.Sub(c1, p0), 3f * u * u);
+        Vec3 b = GraphMath.Mul(GraphMath.Sub(c2, c1), 6f * u * t);
+        Vec3 c = GraphMath.Mul(GraphMath.Sub(p1, c2), 3f * t * t);
+        return GraphMath.Add(a, GraphMath.Add(b, c));
+    }
+
+    static Vec3 Apply(float[] rotation, Vec3 value) => new(
+        rotation[0] * value.x + rotation[1] * value.y + rotation[2] * value.z,
+        rotation[3] * value.x + rotation[4] * value.y + rotation[5] * value.z,
+        rotation[6] * value.x + rotation[7] * value.y + rotation[8] * value.z);
+
+    // ------------------------------------------------------------------ draft types
+
+    sealed class LaneDraft {
+        public LaneKind Kind;
+        public int LaneId = -1;
+        public float Width = TrafficRoadProfiles.LaneWidth;
+        public float SpeedLimit = TrafficRoadProfiles.CitySpeedLimit;
+        public bool AiForbidden;
+        public byte ForbiddenReason;
+        public int SourceOrigin = -1;
+        public int SourcePddNode = -1;
+        public int JunctionId = -1;
+        public uint LookId = Lane.NoLook;
+        public sbyte LateralSide;
+        public int TravelSign = 1;
+        public float Lateral;
+        public float Length;
+        public readonly List<LaneSample> Samples = new();
+        public uint StartNode = uint.MaxValue;
+        public uint EndNode = uint.MaxValue;
+        public Vec3 StartDirection;
+        public Vec3 EndDirection;
+        public float StartLateral;
+        public float EndLateral;
+        public float StartHeight;
+        public float EndHeight;
+        public int LeftLane = -1;
+        public int RightLane = -1;
+        public readonly List<int> Successors = new();
+        public readonly List<int> Predecessors = new();
+    }
+
+    readonly struct RoadLaneInfo {
+        public readonly int Draft;
+        public readonly int OriginIndex;
+        public readonly int TravelSign;
+        public readonly float Lateral;
+
+        public RoadLaneInfo(int draft, int originIndex, int travelSign, float lateral) {
+            Draft = draft;
+            OriginIndex = originIndex;
+            TravelSign = travelSign;
+            Lateral = lateral;
+        }
+    }
+
+    readonly struct Port {
+        public readonly int Draft;
+        public readonly bool IsStart;
+        public readonly float Lateral;
+        public readonly Vec3 Direction;
+        public readonly float Height;
+
+        public Port(int draft, bool isStart, float lateral, Vec3 direction, float height) {
+            Draft = draft;
+            IsStart = isStart;
+            Lateral = lateral;
+            Direction = direction;
+            Height = height;
+        }
+    }
+
+    sealed class Placement {
+        public int OriginIndex;
+        public PddFile Pdd = null!;
+        public int[] Map = [];
+        public float[] Rotation = [];
+        public Vec3 Translation;
+        public int[] CurveDrafts = [];
+        public int[] CurveLaneIds = [];
+    }
+}
