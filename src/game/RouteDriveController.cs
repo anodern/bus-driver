@@ -37,6 +37,21 @@ public partial class RouteDriveController : Node {
     /// <summary>Debriefing summary, available after the last stop.</summary>
     public RouteDebriefing? Debriefing { get; private set; }
 
+    /// <summary>Save file written with the mission result (temporary program-directory location), or null.</summary>
+    public string? SavePath { get; private set; }
+
+    /// <summary>High-score rank (0-based) the mission result was inserted at, or -1 when not inserted.</summary>
+    public int SaveRank { get; private set; } = -1;
+
+    /// <summary>
+    /// True after the mission debriefing when the final score can be saved and the player still has
+    /// to type a name for the high-score row (the original game asks for it on the result screen).
+    /// </summary>
+    public bool AwaitingPlayerName { get; private set; }
+
+    /// <summary>Final score waiting for the player-typed name, or -1 when nothing is pending.</summary>
+    public int PendingResultScore { get; private set; } = -1;
+
     /// <summary>Debug/self-test time multiplier applied to every tick (1 = real time).</summary>
     public float DebugTimeScale = 1f;
 
@@ -281,6 +296,54 @@ public partial class RouteDriveController : Node {
         foreach (string line in Debriefing.Lines) {
             GD.Print($"  {line}");
         }
+
+        // The original game asks the player to type a name for the new high-score row on the
+        // mission-result screen (empty input becomes "NoName"). Do not save yet: the HUD shows the
+        // name prompt and calls SubmitPlayerName() once the player confirms. The result is written
+        // exactly once, with the original mission_data+0x68 score (bonus points minus penalties).
+        int finalScore = Session.Score.FinalScore;
+        PendingResultScore = finalScore;
+        if (finalScore > 0) {
+            AwaitingPlayerName = true;
+            LastMessage = "Mission finished - type your name and press Enter to save the result";
+            GD.Print($"RouteDriveController: awaiting player name for the high-score row (score {finalScore})");
+        } else {
+            PendingResultScore = -1;
+            LastMessage = $"Mission finished - score {finalScore} is not recorded (original rule: only positive scores are saved)";
+            GD.Print($"RouteDriveController: mission result not saved (score {finalScore} <= 0)");
+        }
+    }
+
+    /// <summary>
+    /// Saves the pending mission result under the player-typed name (empty becomes <c>NoName</c>).
+    /// Called by the HUD result screen; returns false when there is nothing pending or the save fails.
+    /// </summary>
+    public bool SubmitPlayerName(string playerName) {
+        if (!AwaitingPlayerName || Debriefing == null) {
+            return false;
+        }
+
+        string name = MissionResultStore.NormalizePlayerName(playerName);
+        int score = PendingResultScore;
+        bool saved = MissionResultStore.TryRecordRouteResult(Debriefing.MissionId, name, score,
+            out string savePath, out int rank);
+        AwaitingPlayerName = false;
+        PendingResultScore = -1;
+        if (!saved) {
+            LastMessage = "Result could not be saved; see the log for the reason";
+            return false;
+        }
+
+        SavePath = rank >= 0 ? savePath : null;
+        SaveRank = rank;
+        LastMessage = rank >= 0
+            ? $"Result saved as '{name}' - rank #{rank + 1}, score {score}"
+            : $"Result not inserted (score {score} is below the six saved scores)";
+        GD.Print(rank >= 0
+            ? $"RouteDriveController: mission result saved to '{savePath}' " +
+              $"(high-score rank #{rank + 1}, score {score}, player '{name}')"
+            : $"RouteDriveController: mission result not inserted (score {score} below the six saved scores)");
+        return rank >= 0;
     }
 
     /// <summary>Label for a stop index, e.g. "490 (A_invisible-route-start)" (data-driven, never guessed).</summary>

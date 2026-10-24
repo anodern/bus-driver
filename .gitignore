@@ -107,3 +107,6 @@ sync.ffs_db
 
 base/*
 addons/godot-git-plugin
+
+# 任务结果存档（原版格式验证完成前临时放在工程目录）
+/save/

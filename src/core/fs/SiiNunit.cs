@@ -36,8 +36,29 @@ namespace BusDriver.Core.fs {
             UnitFactory = unitFactory ?? CoreUnitFactory.Instance;
             unitMap = new Dictionary<string, Unit>();
             var normalized = GamePaths.NormalizeRelativePath(path);
-            StreamReader sr = new((vfs ?? GamePaths.Vfs).OpenRead(normalized));
-            string temp = sr.ReadLine();
+            using StreamReader sr = new((vfs ?? GamePaths.Vfs).OpenRead(normalized));
+            Parse(sr);
+        }
+
+        SiiNunit(IUnitFactory unitFactory) {
+            UnitFactory = unitFactory ?? CoreUnitFactory.Instance;
+            unitMap = new Dictionary<string, Unit>();
+        }
+
+        /// <summary>
+        /// Parses an in-memory SII document. Save files (high scores) are user data outside the game
+        /// VFS, so they are read from text and parsed with the same SII grammar and unit factory as
+        /// game documents. The text must still start with a <c>SiiNunit</c> header.
+        /// </summary>
+        public static SiiNunit ParseText(string text, IUnitFactory unitFactory) {
+            var document = new SiiNunit(unitFactory);
+            using StringReader reader = new(text);
+            document.Parse(reader);
+            return document;
+        }
+
+        void Parse(TextReader sr) {
+            string temp = sr.ReadLine() ?? "";
             if (temp.Contains("SiiNunit")) {
                 if (!temp.Contains("{")) {
                     temp=sr.ReadLine();
@@ -50,12 +71,12 @@ namespace BusDriver.Core.fs {
             }
 
             bool exit = false;
-            while (!sr.EndOfStream) {
+            while (sr.Peek() >= 0) {
                 int t;
                 StringBuilder sbName = new StringBuilder();
 
                 while ((t = sr.Read()) != '{') {
-                    if (sr.EndOfStream) { 
+                    if (sr.Peek() < 0) { 
                         exit=true; 
                         break; 
                     }
@@ -72,7 +93,7 @@ namespace BusDriver.Core.fs {
                     //开始unit
                     StringBuilder sb = new();
                     while ((t = sr.Read()) != '}') {
-                        if (sr.EndOfStream) { 
+                        if (sr.Peek() < 0) { 
                             exit=true; 
                             break; 
                         }
@@ -94,7 +115,6 @@ namespace BusDriver.Core.fs {
                 unitMap.Add(a.UnitName, a);
             }
 
-            sr.Close();
             try {
                 LinkNodes();
             } catch (Exception e) { 

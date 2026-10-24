@@ -1,5 +1,6 @@
 using BusDriver.Core;
 using BusDriver.Core.Game;
+using BusDriver.Vehicle;
 using Godot;
 
 namespace BusDriver.Game;
@@ -25,6 +26,13 @@ public partial class RouteHud : CanvasLayer {
     Label _score = null!;
     Label _message = null!;
     Label _finish = null!;
+    VBoxContainer _namePrompt = null!;
+    LineEdit _nameInput = null!;
+    Button _nameConfirm = null!;
+    bool _namePromptFocused;
+    HighScoreTable? _resultBoard;
+    string? _resultBoardSavePath;
+    int _resultBoardRank = -1;
 
     public override void _Ready() {
         Layer = 10;
@@ -66,6 +74,59 @@ public partial class RouteHud : CanvasLayer {
         _finish.OffsetLeft = -400;
         _finish.OffsetRight = 400;
         AddChild(_finish);
+
+        // Mission-result screen: the original game asks the player to type a name for the new
+        // high-score row (empty input falls back to "NoName"). Shown only while the controller
+        // has a positive pending score and no result has been written yet.
+        _namePrompt = new VBoxContainer {
+            Name = "PlayerNamePrompt",
+            Visible = false,
+            Alignment = BoxContainer.AlignmentMode.Center,
+            CustomMinimumSize = new Vector2(420f, 0f),
+        };
+        _namePrompt.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterTop);
+        _namePrompt.OffsetTop = 330;
+        _namePrompt.OffsetBottom = 460;
+        _namePrompt.OffsetLeft = -210;
+        _namePrompt.OffsetRight = 210;
+
+        var hint = new Label {
+            Name = "Hint",
+            Text = "Enter your name for the high-score list",
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        hint.AddThemeFontSizeOverride("font_size", 16);
+        hint.AddThemeColorOverride("font_color", new Color(0.7f, 1f, 0.7f));
+        _namePrompt.AddChild(hint);
+
+        _nameInput = new LineEdit {
+            Name = "PlayerName",
+            PlaceholderText = "player name (default NoName)",
+            MaxLength = 24,
+            Alignment = HorizontalAlignment.Center,
+            CustomMinimumSize = new Vector2(420f, 36f),
+        };
+        _nameInput.TextSubmitted += _ => SubmitPlayerName();
+        _namePrompt.AddChild(_nameInput);
+
+        _nameConfirm = new Button {
+            Name = "SaveScore",
+            Text = "Save score",
+            CustomMinimumSize = new Vector2(420f, 36f),
+        };
+        _nameConfirm.Pressed += SubmitPlayerName;
+        _namePrompt.AddChild(_nameConfirm);
+        AddChild(_namePrompt);
+    }
+
+    void SubmitPlayerName() {
+        RouteDriveController? controller = Controller;
+        if (controller == null || !controller.AwaitingPlayerName) {
+            return;
+        }
+
+        controller.SubmitPlayerName(_nameInput.Text);
+        _nameInput.ReleaseFocus();
     }
 
     Label AddPanelLine(string name, float x, float y, float width = 420f) {
@@ -116,8 +177,55 @@ public partial class RouteHud : CanvasLayer {
         RouteDebriefing? debriefing = controller.Debriefing;
         if (debriefing != null) {
             _finish.Visible = true;
-            _finish.Text = "MISSION FINISHED\n" + string.Join("\n", debriefing.Lines);
+            string text = "MISSION FINISHED\n" + string.Join("\n", debriefing.Lines);
+            if (controller.SavePath != null) {
+                text += $"\nSaved: high-score rank #{controller.SaveRank + 1} (score {session.Score.FinalScore})";
+                HighScoreTable? board = GetResultBoard(controller);
+                if (board != null) {
+                    text += "\n\nHIGH SCORES\n" +
+                            string.Join("\n", HighScoreBoard.FormatRows(board, controller.SaveRank));
+                }
+            } else if (controller.Finished && !controller.AwaitingPlayerName) {
+                text += "\nScore not recorded (only positive scores are saved)";
+            } else if (controller.AwaitingPlayerName) {
+                text += "\nType a name below and press Enter to save your score";
+            }
+            _finish.Text = text;
         }
+
+        _namePrompt.Visible = controller.AwaitingPlayerName;
+        if (controller.AwaitingPlayerName) {
+            if (!_namePromptFocused) {
+                _nameInput.GrabFocus();
+                _namePromptFocused = true;
+            }
+        } else {
+            _namePromptFocused = false;
+        }
+    }
+
+    /// <summary>
+    /// Reads the saved mission's six-row high-score table once per save (the result overlay lists it
+    /// after the player submits the name). Uses the engine-independent <see cref="HighScoreBoard"/>.
+    /// </summary>
+    HighScoreTable? GetResultBoard(RouteDriveController controller) {
+        if (_resultBoard != null &&
+            _resultBoardSavePath == controller.SavePath &&
+            _resultBoardRank == controller.SaveRank) {
+            return _resultBoard;
+        }
+
+        try {
+            var store = new MissionSaveStore(MissionResultStore.ResolveSaveDirectory());
+            _resultBoard = store.Load(controller.Route.MissionId);
+            _resultBoardSavePath = controller.SavePath;
+            _resultBoardRank = controller.SaveRank;
+        } catch (SaveDataException exception) {
+            GD.PushWarning($"RouteHud: cannot read high scores: {exception.Message}");
+            _resultBoard = null;
+        }
+
+        return _resultBoard;
     }
 
     static string Ok(bool value) => value ? "[ok]" : "[--]";
@@ -128,7 +236,10 @@ public partial class RouteHud : CanvasLayer {
         }
 
         if (controller.Session.Phase != RouteSessionPhase.EnRoute) {
-            return $"Parking: serving stop   dwell {Mathf.Max(controller.DwellRemainingSeconds, 0f):0.0} s";
+            string closing = controller.Vehicle.Doors.State == DoorState.Closing ? "   closing doors" : "";
+            bool handbrake = controller.Vehicle.Aids.ParkingBrakeEngaged;
+            return $"Parking: serving stop   dwell {Mathf.Max(controller.DwellRemainingSeconds, 0f):0.0} s" +
+                   $"   handbrake {(handbrake ? "held" : "--")}{closing}";
         }
 
         float signed = controller.StopAngleSignedDegrees;
@@ -144,14 +255,22 @@ public partial class RouteHud : CanvasLayer {
             return "";
         }
 
+        if (controller.Session.Phase != RouteSessionPhase.EnRoute) {
+            // While serving (stop camera / boarding / door close) the parking metrics are reset;
+            // show the service state instead of failing distance/hold checks.
+            VehicleDoorSystem doors = controller.Vehicle.Doors;
+            bool handbrake = controller.Vehicle.Aids.ParkingBrakeEngaged;
+            return $"         serving stop   doors {doors.StatusLine}   " +
+                   $"brake {(handbrake ? "held" : "--")}   " +
+                   (doors.State == DoorState.Closing ? "closing doors" : "open to board / close to depart");
+        }
+
         float speed = Mathf.Abs(controller.Vehicle.ForwardSpeed);
         string state = controller.DockingReady
             ? "READY - open doors (door key)"
-            : controller.Session.Phase == RouteSessionPhase.AtStop
-                ? "serving stop"
-                : controller.DistanceToNextStop <= controller.ArrivalRadius
-                    ? "hold position, align and stop"
-                    : "approach";
+            : controller.DistanceToNextStop <= controller.ArrivalRadius
+                ? "hold position, align and stop"
+                : "approach";
         return $"         speed {speed:0.0} / {controller.StoppedSpeedMs:0.0} m/s " +
                $"{Ok(speed <= controller.StoppedSpeedMs)}   " +
                $"hold {controller.StopHoldSeconds:0.0} / {controller.StoppedSeconds:0.0} s " +

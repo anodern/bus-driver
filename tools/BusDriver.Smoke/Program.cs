@@ -71,6 +71,14 @@ internal static class Program {
             return RouteSessionTests.RunStandalone() == 0 ? 0 : 9;
         }
 
+        if (args.Length > 0 && args[0] == "--save-tests") {
+            return SaveDataTests.RunStandalone() == 0 ? 0 : 10;
+        }
+
+        if (args.Length > 0 && args[0] == "--dump-highscores") {
+            return HighScoreCommands.RunDumpHighScores(args);
+        }
+
         if (args.Length > 0 && args[0] == "--pma-probe") {
             return PmaProbe.Run();
         }
@@ -138,6 +146,7 @@ internal static class Program {
 
         int missionUnit = 0;
         int sessionUnit = 0;
+        int saveUnit = 0;
         try {
             GamePaths.MountGameData(args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null);
             if (GamePaths.ValidateBase(out _)) {
@@ -148,6 +157,7 @@ internal static class Program {
                 TerrainBoundaryValidator.Run(mbd);
                 missionUnit = MissionDataTests.Run();
                 sessionUnit = RouteSessionTests.Run();
+                saveUnit = SaveDataTests.Run();
             }
         } catch (Exception e) {
             Console.WriteLine($"Terrain research skipped: {e.Message}");

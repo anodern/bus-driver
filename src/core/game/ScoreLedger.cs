@@ -56,6 +56,14 @@ public sealed class ScoreLedger {
     public int PenaltyPoints { get; private set; }
     public int PenaltyCount { get; private set; }
 
+    /// <summary>
+    /// mission_data+0x68: the value the original stores in the save's high-score row, i.e. the sum
+    /// of all awarded bonus points minus all penalty points, clamped to [−9999, 100000]
+    /// (docs/busdriver-exe-recon.md §3.10/§3.11: <c>mission_data+0x68 = clamp(ftol(Σ奖+Σ罚), …)</c>,
+    /// where the penalty accumulator already stores penalties as negatives).
+    /// </summary>
+    public int FinalScore => Math.Clamp(BonusPoints - PenaltyPoints, -9999, 100000);
+
     public float DistanceMeters { get; private set; }
     public int MileageBonusCount { get; private set; }
     public int ArrivedStopCount { get; private set; }

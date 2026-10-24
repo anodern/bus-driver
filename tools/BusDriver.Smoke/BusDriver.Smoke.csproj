@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>BusDriver.Smoke</RootNamespace>
@@ -31,8 +31,10 @@
     <Compile Include="..\..\src\core\fs\units\Mission.cs" Link="core\fs\units\Mission.cs" />
     <Compile Include="..\..\src\core\fs\units\BusLineData.cs" Link="core\fs\units\BusLineData.cs" />
     <Compile Include="..\..\src\core\fs\units\BusLineDataTable.cs" Link="core\fs\units\BusLineDataTable.cs" />
+    <Compile Include="..\..\src\core\fs\units\HighScoreData.cs" Link="core\fs\units\HighScoreData.cs" />
+    <Compile Include="..\..\src\core\fs\units\HighScoreDataTable.cs" Link="core\fs\units\HighScoreDataTable.cs" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="10.0.0" />
   </ItemGroup>
 </Project>

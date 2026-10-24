@@ -3,7 +3,8 @@ namespace BusDriver.Core.fs.units {
     /// Engine-independent unit factory used by <see cref="SiiNunit"/> and by the
     /// <c>BusDriver.Core.Game</c> loaders that must also run in the headless smoke project.
     /// <para>
-    /// It only interprets the mission/timetable unit classes; every other class becomes an
+    /// It only interprets the unit classes the engine-independent layer needs: mission/timetable
+    /// data and the high-score save units. Every other class becomes an
     /// <see cref="UnknownClassUnit"/> so a structural scan does not depend on the Godot-coupled
     /// runtime units (whose <c>Init</c> resolves cameras and placements). Strict validation of the
     /// fields a loader needs is done by the loader itself, not by this factory.
@@ -17,6 +18,8 @@ namespace BusDriver.Core.fs.units {
                 "mission" => new Mission(),
                 "bus_line_data" => new BusLineData(),
                 "bus_line_data_table" => new BusLineDataTable(),
+                "high_score_data" => new HighScoreData(),
+                "high_score_data_table" => new HighScoreDataTable(),
                 _ => new UnknownClassUnit(className),
             };
         }
