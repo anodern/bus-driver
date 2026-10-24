@@ -47,6 +47,10 @@ static class TrafficGraphCommands {
             return RunGraphAudit(mbd);
         }
 
+        if (mode == "oneway") {
+            return RunOneWayEvidence(mbd);
+        }
+
         var probe = new M1Probe(mbd);
         switch (mode) {
             case "profile":
@@ -92,6 +96,29 @@ static class TrafficGraphCommands {
         TrafficGraphAuditResult audit = TrafficGraphAudit.Run(graph, result.Report);
         audit.Print();
 
+        // Junction identity distribution: P2 uses JunctionId as the whole-junction mutex key, so a small
+        // number of distinct ids with huge per-junction lane counts means the ids are not globally unique.
+        var junctionLaneCounts = new Dictionary<int, int>();
+        for (int i = 0; i < graph.LaneCount; i++) {
+            Lane lane = graph.Lanes[i];
+            if (lane.Kind != LaneKind.Connector || lane.JunctionId < 0) {
+                continue;
+            }
+
+            junctionLaneCounts.TryGetValue(lane.JunctionId, out int count);
+            junctionLaneCounts[lane.JunctionId] = count + 1;
+        }
+
+        var junctionTop = new List<KeyValuePair<int, int>>(junctionLaneCounts);
+        junctionTop.Sort((a, b) => b.Value != a.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+        string top = string.Empty;
+        for (int i = 0; i < junctionTop.Count && i < 5; i++) {
+            top += (i == 0 ? "j" : ", j") + junctionTop[i].Key + ":" + junctionTop[i].Value;
+        }
+
+        Console.WriteLine($"-- junction identity (connectors) distinct={junctionLaneCounts.Count} "
+                          + $"maxLanes={audit.MaxJunctionLanes} top5={top}");
+
         Console.WriteLine("-- road look coverage (expected = roads x lanesPerSide x sides, disabled lanes are AI-forbidden) --");
         int totalExpected = 0;
         int totalEnabled = 0;
@@ -134,6 +161,131 @@ static class TrafficGraphCommands {
 
         Console.WriteLine(audit.Pass ? "TrafficGraphAudit PASS" : "TrafficGraphAudit FAIL");
         return audit.Pass ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ one-way direction evidence (task-9)
+
+    static int RunOneWayEvidence(MbdFile mbd) {
+        TrafficGraphBuildResult result = TrafficGraphBuilder.Build(mbd);
+        Console.WriteLine("== ONE-WAY DIRECTION EVIDENCE (real map) ==");
+        Console.WriteLine($"oneWayForward={result.Report.OneWayForward} oneWayBackward={result.Report.OneWayBackward} oneWayUnverified={result.Report.OneWayUnverified}");
+        Console.WriteLine("legend: S/E = road start/end node; ports: [o|i]<lateral>/<dot(dir,nodeDir)>/d<distToNearestLaneCentre>; startLanes/endLanes = baked lanes starting/ending at that node");
+        for (int i = 0; i < result.Report.OneWayDiagnostics.Count; i++) {
+            Console.WriteLine("  " + result.Report.OneWayDiagnostics[i]);
+        }
+
+        Console.WriteLine("-- neighbour look analysis for one-way roads (anchor candidates at shared nodes) --");
+        var verdict = new Dictionary<int, string>();
+        for (int i = 0; i < result.Report.OneWayDiagnostics.Count; i++) {
+            string line = result.Report.OneWayDiagnostics[i];
+            string? originText = ReadValue(line, "origin=");
+            string? verdictText = ReadValue(line, "verdict=");
+            if (originText != null && verdictText != null) {
+                verdict[int.Parse(originText, CultureInfo.InvariantCulture)] = verdictText;
+            }
+        }
+
+        var nodeRoads = new Dictionary<uint, List<int>>();
+        var roadOrigins = new List<int>();
+        for (int i = 0; i < mbd.origins.Length; i++) {
+            if (mbd.origins[i] is not MbdFile.Road road) {
+                continue;
+            }
+
+            roadOrigins.Add(i);
+            AddNodeRoad(nodeRoads, road.startIndex, i);
+            AddNodeRoad(nodeRoads, road.endIndex, i);
+        }
+
+        int withTwoWayPeer = 0;
+        int withVerifiedOneWayPeer = 0;
+        int onlyUnverifiedPeers = 0;
+        int noPeers = 0;
+        int sharedPortNode = 0;
+        for (int i = 0; i < roadOrigins.Count; i++) {
+            int origin = roadOrigins[i];
+            if (mbd.origins[origin] is not MbdFile.Road road) {
+                continue;
+            }
+
+            if (!verdict.TryGetValue(origin, out string? v) || v != "unverified") {
+                continue;
+            }
+
+            var peers = new SortedSet<int>();
+            CollectPeers(nodeRoads, road.startIndex, origin, peers);
+            CollectPeers(nodeRoads, road.endIndex, origin, peers);
+            int twoWay = 0;
+            int verifiedOneWay = 0;
+            int unverifiedOneWay = 0;
+            var peerText = new System.Text.StringBuilder();
+            foreach (int peer in peers) {
+                if (mbd.origins[peer] is not MbdFile.Road peerRoad) {
+                    continue;
+                }
+
+                TrafficRoadProfiles.TryGet(peerRoad.roadNum, out TrafficRoadProfile peerProfile);
+                peerText.Append(peerRoad.roadNum).Append('/').Append(peerProfile.OneWay ? '1' : '0').Append('/');
+                if (!peerProfile.OneWay) {
+                    twoWay++;
+                } else if (verdict.TryGetValue(peer, out string? pv) && pv != "unverified") {
+                    verifiedOneWay++;
+                } else {
+                    unverifiedOneWay++;
+                }
+            }
+
+            if (peers.Count == 0) {
+                noPeers++;
+            } else if (twoWay > 0) {
+                withTwoWayPeer++;
+            } else if (verifiedOneWay > 0) {
+                withVerifiedOneWayPeer++;
+            } else {
+                onlyUnverifiedPeers++;
+            }
+
+            if (peers.Count > 0) {
+                sharedPortNode++;
+            }
+
+            Console.WriteLine($"  unverified origin={origin,5} look={road.roadNum,2} nodes={road.startIndex}/{road.endIndex} peers={peers.Count} twoWay={twoWay} verifiedOneWay={verifiedOneWay} unverifiedOneWay={unverifiedOneWay} peerLooks=[{peerText}]");
+        }
+
+        Console.WriteLine($"summary unverifiedWithTwoWayPeer={withTwoWayPeer} unverifiedWithVerifiedOneWayPeer={withVerifiedOneWayPeer} unverifiedOnlyUnverifiedPeers={onlyUnverifiedPeers} unverifiedNoPeers={noPeers} (roadsWithAnyPeer={sharedPortNode})");
+        return 0;
+    }
+
+    static string? ReadValue(string line, string key) {
+        int index = line.IndexOf(key, StringComparison.Ordinal);
+        if (index < 0) {
+            return null;
+        }
+
+        int start = index + key.Length;
+        int end = line.IndexOf(' ', start);
+        return (end < 0 ? line[start..] : line[start..end]).TrimEnd(']', ';');
+    }
+
+    static void AddNodeRoad(Dictionary<uint, List<int>> nodeRoads, uint node, int origin) {
+        if (!nodeRoads.TryGetValue(node, out List<int>? list)) {
+            list = new List<int>();
+            nodeRoads[node] = list;
+        }
+
+        list.Add(origin);
+    }
+
+    static void CollectPeers(Dictionary<uint, List<int>> nodeRoads, uint node, int origin, SortedSet<int> peers) {
+        if (!nodeRoads.TryGetValue(node, out List<int>? list)) {
+            return;
+        }
+
+        for (int i = 0; i < list.Count; i++) {
+            if (list[i] != origin) {
+                peers.Add(list[i]);
+            }
+        }
     }
 
     static void PrintLane(TrafficLaneGraph graph, in Lane lane) {

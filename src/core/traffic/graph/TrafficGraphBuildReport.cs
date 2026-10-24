@@ -30,6 +30,7 @@ public sealed class TrafficGraphBuildReport {
     public int OneWayForward;
     public int OneWayBackward;
     public int OneWayUnverified;
+    public int OneWayAmbiguous;
     public int SpatialCells;
 
     // Forbidden reason breakdown (impl-plan §4: every disabled lane must have a counted reason).
@@ -43,6 +44,15 @@ public sealed class TrafficGraphBuildReport {
     public int ConnectorForbiddenDuplicate;
     public int ConnectorForbiddenOther;
 
+    /// <summary>Distinct physical junctions (dense ids) carried by connector lanes.</summary>
+    public int Junctions;
+
+    /// <summary>Most connector lanes that share one junction id (whole-junction mutex contention bound).</summary>
+    public int MaxJunctionLanes;
+
+    /// <summary>Connector lanes that carry no junction id (interior prefab lanes: no port start node).</summary>
+    public int ConnectorsWithoutJunction;
+
     /// <summary>AI-enabled road lanes per road look id (index = look id).</summary>
     public readonly int[] LanesPerLook = new int[TrafficRoadProfiles.All.Length];
 
@@ -54,6 +64,18 @@ public sealed class TrafficGraphBuildReport {
 
     /// <summary>Human-readable examples for the audit command (bounded).</summary>
     public readonly List<string> Examples = new();
+
+    /// <summary>
+    /// One-way direction evidence lines (bounded): per one-way road the port laterals/directions seen at
+    /// each end node plus the two hypothesis scores. Printed by <c>--traffic-graph-audit oneway</c>.
+    /// </summary>
+    public readonly List<string> OneWayDiagnostics = new();
+
+    public void AddOneWayDiagnostic(string text) {
+        if (OneWayDiagnostics.Count < 400) {
+            OneWayDiagnostics.Add(text);
+        }
+    }
 
     public void AddExample(string text) {
         if (Examples.Count < 24) {
@@ -72,7 +94,8 @@ public sealed class TrafficGraphBuildReport {
                           $"continuationAmbiguous={ConnectorForbiddenContinuationAmbiguous} propagated={ConnectorForbiddenPropagated} " +
                           $"duplicate={ConnectorForbiddenDuplicate} other={ConnectorForbiddenOther}");
         Console.WriteLine($"ports unmatched={UnmatchedPorts} ambiguous={AmbiguousPorts} duplicateConnectors={DuplicateConnectors} continuations={ContinuationLinks} ambiguousContinuations={AmbiguousContinuations}");
-        Console.WriteLine($"oneWay forward={OneWayForward} backward={OneWayBackward} unverified={OneWayUnverified}");
+        Console.WriteLine($"oneWay forward={OneWayForward} backward={OneWayBackward} unverified={OneWayUnverified} ambiguous={OneWayAmbiguous}");
+        Console.WriteLine($"junctions={Junctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
         for (int i = 0; i < LanesPerLook.Length; i++) {
             if (RoadsPerLook[i] > 0 || LanesPerLook[i] > 0 || ForbiddenLanesPerLook[i] > 0) {
                 TrafficRoadProfiles.TryGet((uint)i, out var profile);

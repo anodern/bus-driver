@@ -9,7 +9,7 @@
 # 构建（0 error 是硬门槛）
 dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 
-# P1 门禁 1：合成图 + 真实图回归（69 checks）
+# P1 门禁 1：合成图 + 真实图回归（75 checks）
 dotnet run --project tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release -- --traffic-graph-tests
 #   → TrafficGraphTests PASS/FAIL，退出码 0/1
 
@@ -23,6 +23,7 @@ dotnet run --project tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release -- 
 ... -- --traffic-graph-audit offsets   # PDD 端口横向偏移（车道中心）
 ... -- --traffic-graph-audit pdd       # PDD node/curve 结构
 ... -- --traffic-graph-audit dirs2     # 端口方向/侧别统计
+... -- --traffic-graph-audit oneway    # 每条单向路的端口/延续证据与 fwd/bwd 打分 + 冲突清单
 ```
 
 Godot 可视化 + 无头自检：
@@ -93,10 +94,29 @@ Godot 可视化 + 无头自检：
 - 双向 look（2/4/5/9/15/18/20/24）呈现严格模式：`in@start` 只出现在 −lateral 侧、`in@end` 只在 +lateral 侧、`out@start` 只在 +lateral 侧、`out@end` 只在 −lateral 侧 ⇒ MBD 节点 `direction` 是 start→end 的前进切线（与 `RoadMeshGenerator` 的 C1/C2 一致），**+lateral 侧 = start→end（右侧通行，RHT）**。
 - 单向 look：1/22/23 在两侧都是 `in@end`+`out@start`（start→end）；look 14 两侧都是 `in@start`+`out@end`（end→start）；look 16 混合、look 10 只有一侧。⇒ **单向路的实际行车方向是逐 road 的，不能按 look 冻结**。
 
-实现：单向 road 在 bake 时用"端口匹配计数"对 forward/backward 两个假设打分，得分高者胜；打平/无证据 ⇒ 该 road 全部 lane `AiForbidden`（不猜）。这是 **road-local** 判断：
+实现：单向 road 在 bake 时用"端口匹配计数"对 forward/backward 两个假设打分，得分高者胜；打平/无证据 ⇒ 该 road 全部 lane `AiForbidden`（不猜）。证据有三个来源：
 
-- `oneWay forward=62 backward=6 unverified=70`（只计可通行 road；NoTraffic 的 270 条不计）。
-- 保守代价：70 条 road / 178 条 lane 进入禁用；后续可用"邻居链方向传播"减少，但 P1 不引入未经验证的传播。
+1. prefab 端口（`inLane`/`outLane` 在节点平面上的 lateral 与方向）；
+2. **road-chain 延续**：同节点上已烘焙的相邻 road lane，要求 lateral 重合（≤0.3 m）且方向一致（dot ≥ cos10°）；
+3. **fixpoint 传播**：每轮把新证实的 one-way road 烘焙，其 lane 立刻成为下一轮证据（单向路网是独立链/环，顺序无关，最多 8 轮收敛）。
+
+这是 **road-local** 判断：
+
+- `oneWay forward=105 backward=0 unverified=19 ambiguous=1`（只计可通行 road；NoTraffic 的 20 条 look14 不计）。
+- 未证 19 条集中在 look 10 的孤立尽头（18 条，两端都无端口/邻居）与 1 条 look 3 链中断（origin 5480）；1 条 look 3 端口与延续证据冲突（origin 316，fwd=4/bwd=3）⇒ 冲突即禁用，不取大者。
+- 保守代价：19 条 road / 44 条 lane 仍禁用（较上一版 70 条 road / 178 条 lane 大幅减少）。
+- look 14 的 10 条 road 全部是 NoTraffic（20 lane 全禁用，不进方向统计），因此全局 `backward=0`。
+
+#### 2.3.1 剩余无证据明细（`--traffic-graph-audit oneway` 可复现）
+
+| 类型 | road | 缺哪条证据 |
+|---|---|---|
+| look 10 孤立链/尽头 | 1693, 1694, 1695, 4526–4534, 4548–4551, 4552, 4885（18 条） | 两端节点 `ports=0` 且没有已证 lane 延续（多数 `startLanes=endLanes=0`；少数端点的 2 条 endLane 也全部是未证 look10，按 soundness 规则不能互证） |
+| look 3 链中断 | 5480 | 两端 `ports=0`，`startLanes=endLanes=0` |
+| look 3 证据冲突 | 316 | start 节点 3 个端口方向全部 `dot=-1`（支持 backward），end 节点 4 条 endLane（支持 forward）→ fwd=4/bwd=3，冲突不取大者 |
+
+这些都是地图边缘/断头小段，没有可判定的绝对方向证据；P1 不引入"按 look 名/整体网络假设"的传播。要恢复只能人工 override 或更完整的拓扑证据（例如 PDD `Light`/`lightTime` 或路口编号语义）。
+
 
 ### 2.4 prefab（PDD）世界变换（冻结）
 
@@ -108,7 +128,7 @@ Godot 可视化 + 无头自检：
 
 ## 3. 图规模与审计数字（真实地图 `/map/bus1.mbd`）
 
-一次 bake（单线程，load 时）：`buildMs≈120–150`，`version=1031688551`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
+一次 bake（单线程，load 时）：`buildMs≈120–150`，`version=1497123251`，`lanes=5779 (road 3918 + connector 1861)`，`samples=317362`，`spatialCells=3915`。
 
 构建报告：
 
@@ -116,20 +136,23 @@ Godot 可视化 + 无头自检：
 nodes=16547 roads=1216 roadsWithProfile=1216 roadsWithoutProfile=0 degenerateRoads=0
 prefabs=117 placements=117 missingPdd=0 invalidMapping=0 connectorCurves=1861
 lanes road=3918 connector=1861 total=5779 samples=317362 zeroLength=0 spatialCells=3915
-forbidden road=1852 connector=28
-  forbiddenReason road: terrain=1204 noTraffic=470 oneWayUnverified=178 other=0
-  forbiddenReason connector: noPort=0 continuationAmbiguous=0 propagated=28 duplicate=0 other=0
+forbidden road=1718 connector=24
+  forbiddenReason road: terrain=1204 noTraffic=470 oneWayUnverified=44 other=0
+  forbiddenReason connector: noPort=0 continuationAmbiguous=0 propagated=24 duplicate=0 other=0
 ports unmatched=0 ambiguous=0 duplicateConnectors=0 continuations=2914 ambiguousContinuations=0
+oneWay forward=105 backward=0 unverified=19 ambiguous=1
+junctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
 ```
 
 结构审计（全部为硬失败项，当前全 0）：
 
 ```
-weakComponents=450 emptyComponents=417 deadEndLanes=28 connectorsWithoutEdges=0
+weakComponents=446 emptyComponents=414 deadEndLanes=31 connectorsWithoutEdges=0
 badSampleOrder=0 nonFiniteSamples=0 nonUnitForwards=0
 outOfRangeEdges=0 selfLoops=0 asymmetricEdges=0 unfindableLanes=0
 ambiguousOrUnmatchedEnabled=0
-enabledLanes=3899 largestComponent=3769 (65.2% of lanes) forbiddenDeadEnds=419 spawnableLanes=2056
+distinctJunctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
+enabledLanes=4037 largestComponent=3765 (65.1% of lanes) forbiddenDeadEnds=412 spawnableLanes=2233
 ```
 
 ### 3.1 禁用原因分解（P4 问题 1）
@@ -138,49 +161,62 @@ enabledLanes=3899 largestComponent=3769 (65.2% of lanes) forbiddenDeadEnds=419 s
 |---|---|---|
 | road · terrain-only（`Road.Flag.Terrain`） | 1204 | 地形路，永不通行 |
 | road · NoTraffic | 470 | 作者标记禁行（含 city/hw 的 no_traffic 段） |
-| road · 单向方向未证 | 178 | 端口无证据，保守禁用（70 条 road） |
+| road · 单向方向未证 | 44 | 端口/延续无证据或证据冲突，保守禁用（19 条 road + 1 条冲突 road） |
 | road · 其他 | 0 | 无 |
-| **road 合计** | **1852** | 与 `forbidden road=1852` 一致 |
+| **road 合计** | **1718** | 与 `forbidden road=1718` 一致 |
 | connector · 端口无匹配/歧义 | 0 | 全部 1861 条曲线端口都唯一匹配 |
 | connector · 延续歧义 | 0 | |
-| connector · 继承禁用 | 28 | 后继指向禁用 road lane（propagated） |
+| connector · 继承禁用 | 24 | 后继指向禁用 road lane（propagated） |
 | connector · 重复 | 0 | |
-| **connector 合计** | **28** | |
+| **connector 合计** | **24** | |
 
-### 3.2 每 look 覆盖率（P4 问题 2）
+### 3.2 junction 身份（P2 整路口互斥键）
+
+`Lane.JunctionId` 必须**全图唯一**：旧实现直接用 prefab 内 PDD 节点下标（0..3），跨 117 个 prefab placement 复用，全图只有 4 个 distinct 值 → P2 `WholeJunctionMutex` 把全图当 4 个巨型路口（realmbench：denials 161814、16.1% 车长期停驶）。现按 `(prefab placement 的 originIndex, 该 placement 内的 PDD 节点下标)` 注册成**稠密 id**（`id = 注册顺序`，确定性，同一次 Build 内唯一），修后：
+
+```
+distinctJunctions=308 maxJunctionLanes=3 connectorsWithoutJunction=1304
+-- junction identity (connectors) distinct=308 maxLanes=3 top5=j0:3, j1:3, j2:3, j3:3, j4:3
+```
+
+- 携带 JunctionId 的 connector = **557** 条（每个 prefab 端口节点的出向曲线；308 个物理路口），`maxJunctionLanes=3`，远小于 1017。
+- `connectorsWithoutJunction=1304` 是 prefab **内部**曲线（起点不是端口节点）：没有"即将进入的路口"，按语义保持 −1，P2 视为普通 lane。`SourcePddNode` 仍保留原始 PDD 节点下标。
+- 语义（写死，与 P2 一致）：road lane = −1；connector 携带"该 lane **出发**节点对应物理路口"的 id。P2 在"接近非路口车道末端"时看目标后继的 `JunctionId` 登记请求，因此进入路口的第一条 connector 必须带 id —— 当前实现正好如此。
+
+### 3.3 每 look 覆盖率（P4 问题 2）
 
 口径：`expected = roads × lanesPerSide × 2`（单向路两侧都铺同向 lane，所以也是 ×2）；`enabled` = AI 可通行 lane；`forbidden` = 已烘焙但 `AiForbidden`。**差额不是统计漏计，全部是禁用 lane**（look 2 的 250 = 117 terrain + 8 NoTraffic roads × 2）。
 
 | look | roads | expected | enabled | forbidden | spawnable | verified |
 |---|---|---|---|---|---|---|
-| 1 | 49 | 98 | 12 | 86 | 6 | 是 |
+| 1 | 49 | 98 | 50 | 48 | 48 | 是 |
 | 2 | 346 | 692 | 442 | 250 | 434 | 是 |
-| 3 | 143 | 572 | 108 | 464 | 67 | 是 |
+| 3 | 143 | 572 | 176 | 396 | 156 | 是 |
 | 4 | 200 | 1200 | 684 | 516 | 666 | 是 |
 | 5 | 72 | 432 | 318 | 114 | 318 | 是 |
 | 9 | 126 | 252 | 138 | 114 | 135 | 是 |
-| 10 | 37 | 74 | 12 | 62 | 3 | 是（弱样本） |
+| 10 | 37 | 74 | 28 | 46 | 25 | 是（弱样本） |
 | 14 | 10 | 20 | 0 | 20 | 0 | 是 |
 | 15 | 24 | 48 | 0 | 48 | 0 | 是 |
-| 16 | 75 | 150 | 16 | 134 | 4 | 是（弱样本） |
+| 16 | 75 | 150 | 24 | 126 | 20 | 是（弱样本） |
 | 18 | 26 | 156 | 156 | 0 | 156 | 是 |
 | 19 | 1 | 2 | 2 | 0 | 2 | 是（弱样本） |
 | 20 | 23 | 46 | 36 | 10 | 36 | 是 |
-| 22 | 20 | 40 | 8 | 32 | 4 | 是 |
+| 22 | 20 | 40 | 12 | 28 | 12 | 是 |
 | 23 | 4 | 16 | 16 | 0 | 12 | 是（弱样本） |
 | 24 | 42 | 84 | 82 | 2 | 73 | 是 |
 | 25 | 18 | 36 | 36 | 0 | 24 | 是（弱样本） |
-| **合计** | 1216 | **3918** | **2066** | **1852** | 1940(+116 connector) | |
+| **合计** | 1216 | **3918** | **2200** | **1718** | 2117(+116 connector) | |
 
 look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少量 lane —— 这是地图内容，不是 profile 缺陷。
 
-### 3.3 可用网络结构（P4 问题 3）
+### 3.4 可用网络结构（P4 问题 3）
 
-- `weakComponents = 450`：把 lane 当无向节点求弱连通分量（CSR 后继+前驱都算边）。
-- `emptyComponents = 417`：分量内**没有任何 AI 可用 lane**（全是禁用 lane，典型是 terrain/NoTraffic 孤岛或单向未证的孤立段）。即 450 个分量里只有 **33 个**含有可通行 lane。
-- 最大非空分量：**3769 lane = 全部 lane 的 65.2%**（`largestComponent` 也是 3769 —— 最大的分量就是主路网）。其余 32 个非空分量是零散小片区（由 NoTraffic/terrain 或单向未证断开），P4 若要全图连通需要后续"单向链传播"或人工 override。
-- 死端：`deadEndLanes = 28` 是**启用的合法终点**（有前驱、无后继；按定义统计）；另有 `forbiddenDeadEnds = 419`（禁用 lane 的死端）。P1 不把死端当错误，SCC/环检测见 audit 的弱分量。
-- P4 随机出生点规则（`length ≥ 30 m`、至少一个启用后继、非禁用）：**2056 条 lane 可出生**，其中 road 1940（按 look：2→434、4→666、5→318、18→156、9→135、24→73、3→67、20→36、25→24、23→12、1→6、16→4、22→4、10→3、19→2）与 connector 116。规则常量 = `TrafficGraphAudit.SpawnMinLength`。
+- `weakComponents = 446`：把 lane 当无向节点求弱连通分量（CSR 后继+前驱都算边）。
+- `emptyComponents = 414`：分量内**没有任何 AI 可用 lane**（全是禁用 lane，典型是 terrain/NoTraffic 孤岛或单向未证的孤立段）。即 446 个分量里只有 **32 个**含有可通行 lane。
+- 最大非空分量：**3765 lane = 全部 lane 的 65.1%**（`largestComponent` 也是 3765 —— 最大的分量就是主路网）。其余 31 个非空分量是零散小片区（由 NoTraffic/terrain 或单向未证断开），P4 若要全图连通需要后续"单向链传播"或人工 override。
+- 死端：`deadEndLanes = 31` 是**启用的合法终点**（有前驱、无后继；按定义统计）；另有 `forbiddenDeadEnds = 412`（禁用 lane 的死端）。P1 不把死端当错误，SCC/环检测见 audit 的弱分量。
+- P4 随机出生点规则（`length ≥ 30 m`、至少一个启用后继、非禁用）：**2233 条 lane 可出生**，其中 road 2117（按 look：2→434、4→666、5→318、18→156、3→156、9→135、24→73、1→48、20→36、10→25、25→24、16→20、22→12、23→12、19→2）与 connector 116。规则常量 = `TrafficGraphAudit.SpawnMinLength`。
 
 ## 4. 公共 API（P2/P3/P4 使用）
 
@@ -190,7 +226,7 @@ look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少�
 - `struct Lane`：`Id, Kind, Length, Width, SpeedLimit, LeftLane, RightLane, FirstSample, SampleCount, AiForbidden, SourceOrigin, SourcePddNode, StopLineS, MaxAbsCurvature, SuccessorStart/Count, PredecessorStart/Count, JunctionId, LookId, LateralSide`。
 - `readonly struct LaneFrame { Position, Forward, Right, Up, S }`、`readonly struct LaneSample { Position, Forward, S }`。
 - `sealed class TrafficLaneGraph`：`Version`、`LaneCount`、`Lanes`、`Samples`、`Successors`、`Predecessors`（CSR，按 `Lane.SuccessorStart/Count` 切片）、`SpatialCellCount`、`TryGetLane`、`TryGetSamples`、`TryGetFrame(laneId, s, out frame)`（s 自动 clamp，退化/NaN 返回 false）、`TryGetSuccessors/TryGetPredecessors`、`FindNearestLane(Vec3, maxDistance, upAxisFilter=0)`（用全几何 bbox 的 64 m 网格；内部缓冲非线程安全；`upAxisFilter>0` 时过滤 |Δy|）。
-- `TrafficLaneGraphBuilder`（公开逐 lane 构建入口，供 P2 headless 测试造小图）：`AddLane(kind, samples, width, speedLimit, junctionId=-1, aiForbidden=false, sourceOrigin=-1, sourcePddNode=-1, stopLineS=-1, lookId=Lane.NoLook, lateralSide=0)`、`AddSuccessor/AddPredecessor/SetNeighbours/SetAiForbidden/SetJunctionId/Build()`；Build 后不可变。
+- `TrafficLaneGraphBuilder`（公开逐 lane 构建入口，供 P2 headless 测试造小图）：`AddLane(kind, samples, width, speedLimit, junctionId=-1, aiForbidden=false, sourceOrigin=-1, sourcePddNode=-1, stopLineS=-1, lookId=Lane.NoLook, lateralSide=0)`、`AddSuccessor/AddPredecessor/SetNeighbours/SetAiForbidden/SetJunctionId/SetSourcePddNode/Build()`；Build 后不可变。
 - `TrafficGraphBuilder.Build(MbdFile)` / `Build(MbdFile, ReadOnlySpan<TrafficRoadProfile>)` → `TrafficGraphBuildResult { Graph, Report }`。单线程、只读、可重复构建（同输入 → 同 `Lane.Id` 顺序）。
 - `TrafficRoadProfiles`：冻结表（28 行，`Verified` 标记），`TryGet/Get/All`，`LaneWidth=4.5`，速度只有类别默认值（city 13.888889 m/s = 50 km/h，hw 22.222223 m/s = 80 km/h）。
 - `TrafficGraphAudit.Run(graph, report)` → `TrafficGraphAuditResult`（含上文全部计数）。
@@ -198,7 +234,7 @@ look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少�
 
 语义约定：
 
-- `JunctionId`：road lane = −1；connector lane = **PDD 节点 id**（`ITrafficGraphSource` 注释指定，P2 arbiter 拿它当 junction 互斥键），不是 prefab origin。
+- `JunctionId`：road lane = −1；connector lane = 该 lane **出发**节点对应物理路口的**全局唯一稠密 id**（`(prefab placement originIndex, PDD node)` 注册，`id = 0..307`）。P2 arbiter 拿它当整路口互斥键（"接近非路口车道末端时看目标后继的 JunctionId"）。**绝不能用 PDD 文件内节点下标 0..n-1**（跨 prefab 复用，旧 bug 导致全图只剩 4 个巨型路口）。prefab 内部曲线（起点非端口节点）保持 −1。`SourcePddNode` 仍是原始 PDD 节点下标。
 - `LeftLane/RightLane`：仅对 road lane 计算（同一 origin+方向，按 lateral 排序；前进方向左=更小 lateral，反向左=更大 lateral）。connector 为 −1。
 - `StopLineS = -1`（数据里没有可靠停止线来源，不伪造）。
 - `MaxAbsCurvature` 由 bake 时采样切线计算（1/m）。
@@ -206,7 +242,7 @@ look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少�
 
 ## 5. 已知限制与缺口
 
-1. **单向链方向未传播**：70 条 road / 178 lane 因 road-local 无证据而禁用。可选的改进：沿 PDD 拓扑/相邻链传播已证方向；P1 不引入未验证传播，宁缺勿猜。
+1. **剩余单向链方向未证**：19 条 road / 44 lane 因 road-local 无证据（两端无端口/邻居）或证据冲突而禁用。这些是 look 10 的孤立尽头与 1 条 look 3 链中断；要恢复只能靠人工 override 或更强的拓扑证据（P1 宁缺勿猜）。
 2. **速度只有类别默认值**：MBD/road_look 无速度数据，`SpeedLimit` 是文档化默认值（city 50、hw 80 km/h），P2 需要按车辆/路段规则覆盖。
 3. **无停止线/信号绑定**：`StopLineS=-1`；PDD `Light` 数组已解析但未建立 lane↔signal group 关系（P3 任务）。
 4. **冲突区（conflict-area）未建**：connector 的交叉冲突集合留给 P2 arbiter（目前用 `JunctionId` 做整节点互斥）。
@@ -217,6 +253,6 @@ look 14/15 全禁用（NoTraffic+terrain），satellite look 10/16 只启用少�
 ## 6. 下一步（P2/P4 衔接）
 
 - P2：直接用 `TrafficGraphSource` 建列；`AiForbidden` 的 lane 仍可在列里，但不要 spawn；出生点用 `TrafficGraphAudit` 的规则（≥30 m、有启用后继、非禁用）。
-- P2 arbiter：`JunctionId` = PDD 节点 id，整节点互斥；冲突区细化是 P2 自有工作。
+- P2 arbiter：`JunctionId` = 物理路口的全局唯一稠密 id（308 个，`maxJunctionLanes=3`），整节点互斥；冲突区细化是 P2 自有工作。
 - P4 场景集成：`scenes/dev/TrafficGraphTest.tscn` 可作调试叠加层；`BUSDRIVER_TRAFFIC_GRAPH_ORIGINS` 聚焦单区域。
 - 可选 P1.1：单向链传播 + 停止线/信号绑定 + 冲突区候选（需要 PDD `Light`/`lightTime` 语义解码）。

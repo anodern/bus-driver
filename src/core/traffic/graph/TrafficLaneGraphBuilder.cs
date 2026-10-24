@@ -163,6 +163,14 @@ public sealed class TrafficLaneGraphBuilder {
         _lanes[lane] = current;
     }
 
+    /// <summary>Replaces the source PDD node of a lane (connectors learn it after port attachment).</summary>
+    public void SetSourcePddNode(int lane, int sourcePddNode) {
+        ValidateLane(lane);
+        Lane current = _lanes[lane];
+        current.SourcePddNode = sourcePddNode;
+        _lanes[lane] = current;
+    }
+
     /// <summary>Bakes the immutable graph (spatial index included).</summary>
     public TrafficLaneGraph Build() {
         var lanes = new Lane[_lanes.Count];

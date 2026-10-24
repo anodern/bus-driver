@@ -63,10 +63,21 @@ public static class TrafficGraphBuilder {
         var placements = new List<Placement>();
 
         // Phase 1: prefabs -> connector lanes + port evidence.
+        var junctionIds = new Dictionary<long, int>();
         for (int i = 0; i < mbd.origins.Length; i++) {
             if (mbd.origins[i] is MbdFile.Prefab prefab) {
                 report.Prefabs++;
-                BuildPrefab(mbd, prefab, i, builder, drafts, portsAtNode, placements, report);
+                BuildPrefab(mbd, prefab, i, builder, drafts, portsAtNode, junctionIds, placements, report);
+            }
+        }
+
+        // Phase 1b: the junction identity (PDD node) is only known after the port attachment, which runs
+        // after AddLane; write it back so the baked lanes carry it (P2 arbitration keys on JunctionId).
+        for (int d = 0; d < drafts.Count; d++) {
+            LaneDraft draft = drafts[d];
+            if (draft.LaneId >= 0 && draft.JunctionId >= 0) {
+                builder.SetJunctionId(draft.LaneId, draft.JunctionId);
+                builder.SetSourcePddNode(draft.LaneId, draft.SourcePddNode);
             }
         }
 
@@ -84,22 +95,75 @@ public static class TrafficGraphBuilder {
             }
         }
 
-        for (int pass = 0; pass < 2; pass++) {
-            bool oneWayPass = pass == 1;
-            for (int i = 0; i < mbd.origins.Length; i++) {
-                if (mbd.origins[i] is not MbdFile.Road road) {
-                    continue;
-                }
-
-                bool isOneWay = TrafficRoadProfiles.TryGet(road.roadNum, out TrafficRoadProfile roadProfile)
-                    && roadProfile.Verified
-                    && roadProfile.OneWay;
-                if (isOneWay != oneWayPass) {
-                    continue;
-                }
-
-                BuildRoad(mbd, road, i, profiles, builder, drafts, portsAtNode, startingAt, endingAt, roadLanes, report);
+        // Phase 2a: two-way roads -> lanes. Their travel direction is proven by right-hand traffic, so
+        // their lane endpoints are valid absolute evidence for one-way direction inference.
+        for (int i = 0; i < mbd.origins.Length; i++) {
+            if (mbd.origins[i] is not MbdFile.Road twoWayRoad) {
+                continue;
             }
+
+            if (!TrafficRoadProfiles.TryGet(twoWayRoad.roadNum, out TrafficRoadProfile twoWayProfile)
+                || !twoWayProfile.Verified
+                || twoWayProfile.OneWay) {
+                continue;
+            }
+
+            BuildRoad(mbd, twoWayRoad, i, profiles, builder, drafts, portsAtNode, startingAt, endingAt, roadLanes, report, 0);
+        }
+
+        // Phase 2b: one-way roads. A direction is only accepted when exactly one hypothesis has evidence
+        // (prefab ports or lanes whose direction is already proven); unproven lanes never feed evidence.
+        // Iterate to a fixpoint so roads verified in round k anchor their neighbours in round k+1.
+        var oneWayPending = new List<(int Origin, MbdFile.Road Road)>();
+        var oneWayNoTraffic = new List<(int Origin, MbdFile.Road Road)>();
+        for (int i = 0; i < mbd.origins.Length; i++) {
+            if (mbd.origins[i] is not MbdFile.Road oneWayRoad) {
+                continue;
+            }
+
+            if (!TrafficRoadProfiles.TryGet(oneWayRoad.roadNum, out TrafficRoadProfile oneWayProfile)
+                || !oneWayProfile.Verified
+                || !oneWayProfile.OneWay) {
+                continue;
+            }
+
+            bool roadNoTraffic = (oneWayRoad.flag & ((uint)MbdFile.Road.Flag.Terrain | (uint)MbdFile.Road.Flag.NoTraffic)) != 0;
+            if (roadNoTraffic) {
+                oneWayNoTraffic.Add((i, oneWayRoad));
+            } else {
+                oneWayPending.Add((i, oneWayRoad));
+            }
+        }
+
+        // Terrain/NoTraffic one-way lanes are forbidden anyway; bake them without a direction claim.
+        for (int i = 0; i < oneWayNoTraffic.Count; i++) {
+            BuildRoad(mbd, oneWayNoTraffic[i].Road, oneWayNoTraffic[i].Origin, profiles, builder, drafts,
+                portsAtNode, startingAt, endingAt, roadLanes, report, 0);
+        }
+
+        for (int round = 0; round < 256 && oneWayPending.Count > 0; round++) {
+            bool progressed = false;
+            for (int j = oneWayPending.Count - 1; j >= 0; j--) {
+                (int origin, MbdFile.Road road) = oneWayPending[j];
+                int sign = ResolveOneWayDirection(mbd, road, portsAtNode, startingAt, endingAt, drafts);
+                if (sign == 0) {
+                    continue;
+                }
+
+                oneWayPending.RemoveAt(j);
+                BuildRoad(mbd, road, origin, profiles, builder, drafts, portsAtNode, startingAt, endingAt, roadLanes, report, sign);
+                progressed = true;
+            }
+
+            if (!progressed) {
+                break;
+            }
+        }
+
+        // Remaining one-way roads: no usable evidence -> forbidden, never guessed.
+        for (int i = 0; i < oneWayPending.Count; i++) {
+            BuildRoad(mbd, oneWayPending[i].Road, oneWayPending[i].Origin, profiles, builder, drafts,
+                portsAtNode, startingAt, endingAt, roadLanes, report, 0);
         }
 
         // Phase 3: connect road lanes and connectors through the shared ports.
@@ -144,6 +208,7 @@ public static class TrafficGraphBuilder {
         report.SpatialCells = graph.SpatialCellCount;
         report.RoadLanes = 0;
         report.ConnectorLanes = 0;
+        var junctionLaneCounts = new Dictionary<int, int>();
         for (int i = 0; i < drafts.Count; i++) {
             LaneDraft draft = drafts[i];
             if (draft.Kind == LaneKind.Road) {
@@ -173,6 +238,12 @@ public static class TrafficGraphBuilder {
                 }
             } else {
                 report.ConnectorLanes++;
+                if (draft.JunctionId >= 0) {
+                    junctionLaneCounts.TryGetValue(draft.JunctionId, out int laneCount);
+                    junctionLaneCounts[draft.JunctionId] = laneCount + 1;
+                } else {
+                    report.ConnectorsWithoutJunction++;
+                }
                 if (draft.AiForbidden) {
                     report.ForbiddenConnectorLanes++;
                     switch (draft.ForbiddenReason) {
@@ -196,6 +267,13 @@ public static class TrafficGraphBuilder {
             }
         }
 
+        report.Junctions = junctionLaneCounts.Count;
+        foreach (int laneCount in junctionLaneCounts.Values) {
+            if (laneCount > report.MaxJunctionLanes) {
+                report.MaxJunctionLanes = laneCount;
+            }
+        }
+
         return new TrafficGraphBuildResult(graph, report);
     }
 
@@ -208,6 +286,7 @@ public static class TrafficGraphBuilder {
         TrafficLaneGraphBuilder builder,
         List<LaneDraft> drafts,
         Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<long, int> junctionIds,
         List<Placement> placements,
         TrafficGraphBuildReport report) {
         if (prefab.prefabNum >= Cache.GetPddCount()) {
@@ -353,7 +432,10 @@ public static class TrafficGraphBuilder {
                 draft.StartLateral = lateral;
                 draft.StartDirection = direction;
                 draft.StartHeight = MathF.Abs(startWorld.y - nodePosition.y);
-                draft.JunctionId = j;
+                // A connector carries the junction it departs from: the physical junction is the
+                // (prefab placement, PDD port node) pair, so the id must be globally unique per placement
+                // (never the raw PDD node index, which repeats in every prefab).
+                draft.JunctionId = RegisterJunction(junctionIds, originIndex, j);
                 draft.SourcePddNode = j;
                 AddPort(portsAtNode, (uint)map[j], new Port(draftIndex, true, lateral, direction, draft.StartHeight));
             }
@@ -377,14 +459,25 @@ public static class TrafficGraphBuilder {
                 draft.EndLateral = lateral;
                 draft.EndDirection = direction;
                 draft.EndHeight = MathF.Abs(endWorld.y - nodePosition.y);
-                if (draft.JunctionId < 0) {
-                    draft.JunctionId = j;
-                    draft.SourcePddNode = j;
-                }
 
                 AddPort(portsAtNode, (uint)map[j], new Port(draftIndex, false, lateral, direction, draft.EndHeight));
             }
         }
+    }
+
+    /// <summary>
+    /// Dense, globally unique junction id for one physical junction: a (prefab placement origin,
+    /// PDD port node) pair. Deterministic because placements are visited in origin order.
+    /// </summary>
+    static int RegisterJunction(Dictionary<long, int> junctionIds, int originIndex, int pddNode) {
+        long key = ((long)originIndex << 32) | (uint)pddNode;
+        if (junctionIds.TryGetValue(key, out int existing)) {
+            return existing;
+        }
+
+        int id = junctionIds.Count;
+        junctionIds[key] = id;
+        return id;
     }
 
     // ------------------------------------------------------------------ roads
@@ -400,7 +493,8 @@ public static class TrafficGraphBuilder {
         Dictionary<uint, List<int>> startingAt,
         Dictionary<uint, List<int>> endingAt,
         List<RoadLaneInfo> roadLanes,
-        TrafficGraphBuildReport report) {
+        TrafficGraphBuildReport report,
+        int travelSignOverride) {
         if (!TrafficRoadProfiles.TryGet(road.roadNum, out TrafficRoadProfile profile)
             || !profile.Verified
             || profile.LanesPerSide <= 0
@@ -439,19 +533,32 @@ public static class TrafficGraphBuilder {
         if (profile.OneWay) {
             int forwardMatches = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, roadOffset, profile, 1);
             int backwardMatches = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, roadOffset, profile, -1);
-            if (forwardMatches > backwardMatches) {
-                travelSign = 1;
-                report.OneWayForward++;
-            } else if (backwardMatches > forwardMatches) {
-                travelSign = -1;
-                report.OneWayBackward++;
+            if (travelSignOverride != 0) {
+                travelSign = travelSignOverride > 0 ? 1 : -1;
+                if (travelSign > 0) {
+                    report.OneWayForward++;
+                } else {
+                    report.OneWayBackward++;
+                }
             } else {
+                // No proven direction: keep the road's own sign at the neutral value and disable its lanes.
                 travelSign = 1;
                 oneWayUnverified = true;
                 if (!noTraffic) {
-                    report.OneWayUnverified++;
-                    report.AddExample($"one-way direction unverified origin={originIndex} look={road.roadNum} fwd={forwardMatches} bwd={backwardMatches}");
+                    if (forwardMatches > 0 && backwardMatches > 0) {
+                        report.OneWayAmbiguous++;
+                        report.AddExample($"one-way evidence conflict (kept disabled) origin={originIndex} look={road.roadNum} fwd={forwardMatches} bwd={backwardMatches}");
+                    } else {
+                        report.OneWayUnverified++;
+                        report.AddExample($"one-way direction unverified origin={originIndex} look={road.roadNum} fwd={forwardMatches} bwd={backwardMatches}");
+                    }
                 }
+            }
+
+            if (!noTraffic) {
+                DescribeOneWayEvidence(
+                    mbd, road, originIndex, portsAtNode, startingAt, endingAt, d0, d1, roadOffset, profile,
+                    forwardMatches, backwardMatches, travelSign, oneWayUnverified, report);
             }
         }
 
@@ -470,6 +577,7 @@ public static class TrafficGraphBuilder {
                     Lateral = lateral,
                     TravelSign = laneTravelSign,
                     AiForbidden = noTraffic || oneWayUnverified,
+                    DirectionUnverified = profile.OneWay && oneWayUnverified,
                     ForbiddenReason = terrainOnly ? ForbiddenTerrain
                         : noTrafficFlag ? ForbiddenNoTraffic
                         : oneWayUnverified ? ForbiddenOneWayUnverified
@@ -524,6 +632,50 @@ public static class TrafficGraphBuilder {
     /// a travel-direction hypothesis. A hypothesis with more matches wins; ties or zero leave the road
     /// AI-forbidden (no guessing).
     /// </summary>
+    /// <summary>
+    /// Direction proof for one one-way road: +1 / -1 only when exactly one hypothesis has evidence
+    /// (prefab ports or lanes whose direction is already proven); 0 = no proof or contradictory
+    /// evidence, in which case the road stays forbidden. Never guesses.
+    /// </summary>
+    static int ResolveOneWayDirection(
+        MbdFile mbd,
+        MbdFile.Road road,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        List<LaneDraft> drafts) {
+        if (!TrafficRoadProfiles.TryGet(road.roadNum, out TrafficRoadProfile profile)
+            || !profile.Verified
+            || !profile.OneWay) {
+            return 0;
+        }
+
+        if (road.startIndex >= (uint)mbd.nodes.Length || road.endIndex >= (uint)mbd.nodes.Length) {
+            return 0;
+        }
+
+        Vec3 p0 = mbd.nodes[road.startIndex].position;
+        Vec3 p1 = mbd.nodes[road.endIndex].position;
+        Vec3 d0 = GraphMath.NormalizeOr(mbd.nodes[road.startIndex].direction, new Vec3(0f, 0f, 1f));
+        Vec3 d1 = GraphMath.NormalizeOr(mbd.nodes[road.endIndex].direction, d0);
+        if (GraphMath.Length(GraphMath.Sub(p1, p0)) < 0.5f || GraphMath.Dot(d0, GraphMath.Sub(p1, p0)) < 0f) {
+            return 0;
+        }
+
+        RoadLookData look = RoadDefLoader.GetLook(road.roadNum);
+        int forward = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, look.roadOffset, profile, 1);
+        int backward = CountOneWayMatches(portsAtNode, startingAt, endingAt, drafts, road, d0, d1, look.roadOffset, profile, -1);
+        if (forward > 0 && backward == 0) {
+            return 1;
+        }
+
+        if (backward > 0 && forward == 0) {
+            return -1;
+        }
+
+        return 0;
+    }
+
     static int CountOneWayMatches(
         Dictionary<uint, List<Port>> portsAtNode,
         Dictionary<uint, List<int>> startingAt,
@@ -565,7 +717,8 @@ public static class TrafficGraphBuilder {
                 if (startingAt.TryGetValue(startNode, out List<int>? startLanes)) {
                     for (int i = 0; i < startLanes.Count; i++) {
                         LaneDraft other = drafts[startLanes[i]];
-                        if (MathF.Abs(other.StartLateral - lateral) <= PortLateralTolerance
+                        if (!other.DirectionUnverified
+                            && MathF.Abs(other.StartLateral - lateral) <= PortLateralTolerance
                             && GraphMath.Dot(other.StartDirection, startDirection) >= PortDirectionCos) {
                             matches++;
                         }
@@ -575,8 +728,33 @@ public static class TrafficGraphBuilder {
                 if (endingAt.TryGetValue(endNode, out List<int>? endLanes)) {
                     for (int i = 0; i < endLanes.Count; i++) {
                         LaneDraft other = drafts[endLanes[i]];
-                        if (MathF.Abs(other.EndLateral - lateral) <= PortLateralTolerance
+                        if (!other.DirectionUnverified
+                            && MathF.Abs(other.EndLateral - lateral) <= PortLateralTolerance
                             && GraphMath.Dot(other.EndDirection, endDirection) >= PortDirectionCos) {
+                            matches++;
+                        }
+                    }
+                }
+
+                // Road-chain continuation: a proven lane arriving at this lane's start node.
+                if (endingAt.TryGetValue(startNode, out List<int>? startIncoming)) {
+                    for (int i = 0; i < startIncoming.Count; i++) {
+                        LaneDraft other = drafts[startIncoming[i]];
+                        if (!other.DirectionUnverified
+                            && MathF.Abs(other.EndLateral - lateral) <= PortLateralTolerance
+                            && GraphMath.Dot(other.EndDirection, startDirection) >= PortDirectionCos) {
+                            matches++;
+                        }
+                    }
+                }
+
+                // Road-chain continuation: a proven lane leaving this lane's end node.
+                if (startingAt.TryGetValue(endNode, out List<int>? endOutgoing)) {
+                    for (int i = 0; i < endOutgoing.Count; i++) {
+                        LaneDraft other = drafts[endOutgoing[i]];
+                        if (!other.DirectionUnverified
+                            && MathF.Abs(other.StartLateral - lateral) <= PortLateralTolerance
+                            && GraphMath.Dot(other.StartDirection, endDirection) >= PortDirectionCos) {
                             matches++;
                         }
                     }
@@ -585,6 +763,78 @@ public static class TrafficGraphBuilder {
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// Evidence dump for one-way direction inference (task-9): per end node the prefab ports with their
+    /// lateral offset, direction agreement against the node direction, and distance to the nearest lane
+    /// centre, plus how many already-baked lanes start/end there. Pure diagnostics; never changes baking.
+    /// </summary>
+    static void DescribeOneWayEvidence(
+        MbdFile mbd,
+        MbdFile.Road road,
+        int originIndex,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        Vec3 d0,
+        Vec3 d1,
+        float roadOffset,
+        TrafficRoadProfile profile,
+        int forwardMatches,
+        int backwardMatches,
+        int travelSign,
+        bool unverified,
+        TrafficGraphBuildReport report) {
+        var sb = new System.Text.StringBuilder();
+        sb.Append("oneway origin=").Append(originIndex).Append(" look=").Append(road.roadNum);
+        sb.Append(" nodes=").Append(road.startIndex).Append('/').Append(road.endIndex);
+        sb.Append(" fwd=").Append(forwardMatches).Append(" bwd=").Append(backwardMatches);
+        sb.Append(" verdict=").Append(unverified ? "unverified" : travelSign > 0 ? "fwd" : "bwd");
+        AppendNodeEvidence(sb, " S", road.startIndex, d0, portsAtNode, startingAt, endingAt, roadOffset, profile);
+        AppendNodeEvidence(sb, " E", road.endIndex, d1, portsAtNode, startingAt, endingAt, roadOffset, profile);
+        report.AddOneWayDiagnostic(sb.ToString());
+    }
+
+    static void AppendNodeEvidence(
+        System.Text.StringBuilder sb,
+        string label,
+        uint node,
+        Vec3 nodeDirection,
+        Dictionary<uint, List<Port>> portsAtNode,
+        Dictionary<uint, List<int>> startingAt,
+        Dictionary<uint, List<int>> endingAt,
+        float roadOffset,
+        TrafficRoadProfile profile) {
+        sb.Append(label).Append("[node=").Append(node);
+        sb.Append(" dir=").Append(nodeDirection.x.ToString("F2")).Append(',')
+            .Append(nodeDirection.z.ToString("F2"));
+        if (portsAtNode.TryGetValue(node, out List<Port>? ports) && ports.Count > 0) {
+            sb.Append(" ports=").Append(ports.Count).Append(':');
+            for (int i = 0; i < ports.Count; i++) {
+                Port port = ports[i];
+                float nearest = float.MaxValue;
+                for (int side = 0; side < 2; side++) {
+                    int lateralSign = side == 0 ? 1 : -1;
+                    for (int k = 0; k < profile.LanesPerSide; k++) {
+                        float centre = lateralSign * (roadOffset + profile.LaneWidth * (k + 0.5f));
+                        nearest = MathF.Min(nearest, MathF.Abs(port.Lateral - centre));
+                    }
+                }
+
+                float dot = GraphMath.Dot(port.Direction, nodeDirection);
+                sb.Append(port.IsStart ? 'o' : 'i')
+                    .Append(port.Lateral.ToString("F2")).Append('/')
+                    .Append(dot.ToString("F2")).Append("/d")
+                    .Append(nearest.ToString("F2")).Append(';');
+            }
+        } else {
+            sb.Append(" ports=0");
+        }
+
+        sb.Append(" startLanes=").Append(startingAt.TryGetValue(node, out List<int>? starts) ? starts.Count : 0);
+        sb.Append(" endLanes=").Append(endingAt.TryGetValue(node, out List<int>? ends) ? ends.Count : 0);
+        sb.Append(']');
     }
 
     // ------------------------------------------------------------------ linking
@@ -996,6 +1246,9 @@ public static class TrafficGraphBuilder {
         public float SpeedLimit = TrafficRoadProfiles.CitySpeedLimit;
         public bool AiForbidden;
         public byte ForbiddenReason;
+        /// <summary>True when this is a one-way road lane whose travel direction could not be proven from
+        /// prefab/verified-lane evidence; such lanes must never be used as direction evidence for other roads.</summary>
+        public bool DirectionUnverified;
         public int SourceOrigin = -1;
         public int SourcePddNode = -1;
         public int JunctionId = -1;

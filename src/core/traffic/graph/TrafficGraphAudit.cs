@@ -23,6 +23,12 @@ public sealed class TrafficGraphAuditResult {
     public int UnfindableLanes;
     public int AmbiguousOrUnmatchedEnabled;
 
+    // Junction identity (P2 whole-junction mutex key): road lanes must be -1, connectors carry the dense
+    // id of the physical junction they depart from.
+    public int DistinctJunctions;
+    public int MaxJunctionLanes;
+    public int ConnectorsWithoutJunction;
+
     // Coverage / usability evidence for P4 (impl-plan §3).
     public int EnabledLanes;
     public int LargestComponentLanes;
@@ -48,6 +54,7 @@ public sealed class TrafficGraphAuditResult {
         Console.WriteLine($"badSampleOrder={BadSampleOrder} nonFiniteSamples={NonFiniteSamples} nonUnitForwards={NonUnitForwards}");
         Console.WriteLine($"outOfRangeEdges={OutOfRangeEdges} selfLoops={SelfLoops} asymmetricEdges={AsymmetricEdges} unfindableLanes={UnfindableLanes}");
         Console.WriteLine($"ambiguousOrUnmatchedEnabled={AmbiguousOrUnmatchedEnabled}");
+        Console.WriteLine($"distinctJunctions={DistinctJunctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
         Console.WriteLine($"enabledLanes={EnabledLanes} largestComponent={LargestComponentLanes} " +
                           $"largestNonEmptyComponent={LargestNonEmptyComponentLanes} ({LargestNonEmptyComponentShare:P1} of lanes) " +
                           $"forbiddenDeadEnds={ForbiddenDeadEndLanes} spawnableLanes={SpawnableLanes}");
@@ -74,6 +81,7 @@ public static class TrafficGraphAudit {
     public static TrafficGraphAuditResult Run(TrafficLaneGraph graph, TrafficGraphBuildReport report) {
         ArgumentNullException.ThrowIfNull(graph);
         var result = new TrafficGraphAuditResult { Pass = true, Lanes = graph.LaneCount };
+        var junctionLaneCounts = new Dictionary<int, int>();
         ReadOnlySpan<Lane> lanes = graph.Lanes;
         ReadOnlySpan<LaneSample> samples = graph.Samples;
         ReadOnlySpan<int> successors = graph.Successors;
@@ -91,6 +99,17 @@ public static class TrafficGraphAudit {
                 result.ForbiddenLanes++;
             } else {
                 result.EnabledLanes++;
+            }
+
+            if (lane.Kind == LaneKind.Connector) {
+                if (lane.JunctionId >= 0) {
+                    junctionLaneCounts.TryGetValue(lane.JunctionId, out int junctionLaneCount);
+                    junctionLaneCounts[lane.JunctionId] = junctionLaneCount + 1;
+                } else {
+                    result.ConnectorsWithoutJunction++;
+                }
+            } else if (lane.JunctionId >= 0) {
+                result.Fail($"road lane {i}: JunctionId {lane.JunctionId} must be -1");
             }
 
             if (!(lane.Length > 0f) || !float.IsFinite(lane.Length)) {
@@ -324,6 +343,17 @@ public static class TrafficGraphAudit {
 
         if (report.AmbiguousPorts > 0 && result.Failures.Count > 0) {
             result.Fail($"build reported {report.AmbiguousPorts} ambiguous ports");
+        }
+
+        result.DistinctJunctions = junctionLaneCounts.Count;
+        foreach (int junctionLaneCount in junctionLaneCounts.Values) {
+            if (junctionLaneCount > result.MaxJunctionLanes) {
+                result.MaxJunctionLanes = junctionLaneCount;
+            }
+        }
+
+        if (report.Junctions > 0 && report.Junctions != result.DistinctJunctions) {
+            result.Fail($"build report junctions={report.Junctions} != graph distinct junctions={result.DistinctJunctions}");
         }
 
         return result;

@@ -33,6 +33,7 @@ static class TrafficGraphTests {
         RunTest("synthetic/audit-passes", SyntheticAuditPasses);
         RunTest("synthetic/graph-source-adapter", GraphSourceAdapter);
         RunTest("realmap/bake-and-audit", RealMapBakeAndAudit);
+        RunTest("realmap/junction-identity", RealMapJunctionIdentity);
         RunTest("realmap/forbidden-rules", RealMapForbiddenRules);
         RunTest("realmap/no-silent-ambiguity", RealMapNoSilentAmbiguity);
         RunTest("realmap/one-way-conclusive", RealMapOneWayConclusive);
@@ -315,6 +316,39 @@ static class TrafficGraphTests {
         Check(audit.Pass, "real map graph passes structural audit");
         Check(audit.UnfindableLanes == 0, "spatial index finds every lane");
         Check(audit.AsymmetricEdges == 0, "CSR symmetric");
+    }
+
+    static void RealMapJunctionIdentity() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        TrafficGraphAuditResult audit = TrafficGraphAudit.Run(result.Graph, result.Report);
+        var counts = new Dictionary<int, int>();
+        int roadWithJunction = 0;
+        int connectorWithJunction = 0;
+        for (int i = 0; i < result.Graph.LaneCount; i++) {
+            Lane lane = result.Graph.Lanes[i];
+            if (lane.Kind == LaneKind.Road) {
+                if (lane.JunctionId >= 0) {
+                    roadWithJunction++;
+                }
+            } else if (lane.JunctionId >= 0) {
+                connectorWithJunction++;
+                counts.TryGetValue(lane.JunctionId, out int count);
+                counts[lane.JunctionId] = count + 1;
+            }
+        }
+
+        Check(roadWithJunction == 0, "road lanes carry junction id -1");
+        Check(connectorWithJunction > 400, "port connectors carry a junction id");
+        Check(audit.DistinctJunctions > 100, "junction ids are globally unique (distinct > 100)");
+        Check(audit.MaxJunctionLanes <= 32, "no whole-map megajunction (max lanes per junction <= 32)");
+        Check(audit.DistinctJunctions == result.Report.Junctions, "audit and report agree on junction count");
+        Check(result.Report.ConnectorsWithoutJunction
+              == result.Report.ConnectorLanes - connectorWithJunction, "interior connectors stay junction-free");
     }
 
     static void RealMapForbiddenRules() {
