@@ -1,6 +1,6 @@
 # AI 交通系统：状态板
 
-最后更新：2026-10-24（Lead）。
+最后更新：2026-10-24（Lead，P0–P4 全部交付）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
 
 ## 阶段状态
