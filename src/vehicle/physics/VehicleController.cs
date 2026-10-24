@@ -170,7 +170,10 @@ public partial class VehicleController : RigidBody3D {
     private void ConfigureBody() {
         Mass = Preset.Mass;
         CollisionLayer = WorldPhysicsLayers.Vehicle;
-        CollisionMask = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain | WorldPhysicsLayers.Trigger;
+        // Traffic is a separate layer (16) so AI collision shells never collide with each other through
+        // the Vehicle layer (or with the player's own trailer); the player must still see them.
+        CollisionMask = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain | WorldPhysicsLayers.Trigger
+                        | WorldPhysicsLayers.Traffic;
         CenterOfMassMode = CenterOfMassModeEnum.Custom;
         CenterOfMass = Preset.CenterOfMass;
         CanSleep = false;

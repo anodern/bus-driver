@@ -1,0 +1,1108 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using BusDriver.Core.traffic.simulation;
+using BusDriver.World;
+using Godot;
+using Vec3 = BusDriver.Core.Vec3;
+
+namespace BusDriver.Traffic.Dev.P4.Director;
+
+/// <summary>
+/// P4 生产集成无头回归：真实地图车道图（或合成图）上的 <see cref="TrafficDirector"/> +
+/// <see cref="TrafficRenderPool"/> + <see cref="TrafficPhysicsBridge"/> 端到端自检。
+///
+/// <para>断言（打印具体数值）：</para>
+/// <list type="number">
+/// <item>真实图能烘焙（lanes &gt; 0，build ms 打印），或合成图模式。</item>
+/// <item>生成：若干 tick 后 <c>vehicles &gt; 0</c>、<c>spawned &gt;= 1</c>、渲染池视觉节点数 == 车辆数。</item>
+/// <item>回收：玩家瞬移后旧车进入回收（<c>retired &gt;= 1</c>），消失的车视觉节点也被释放。</item>
+/// <item>接管：探针刚体撞上某辆车的壳 → <c>ShellLatched</c> → Director 记为 Incident；
+/// 锁存后旧的位姿命令全部返回 false（<c>RejectedOwnedCommandCount</c> 增长），
+/// <c>CommandsAfterLatch == 0</c>；事故车在玩家附近保留。</item>
+/// <item>性能：核 tick p95 &lt; 8 ms（32 辆）、渲染池 update p95 打印。</item>
+/// <item>收尾：<c>DespawnAllVehicles</c> 后 <c>VehicleCount == 0</c>、<c>LiveRigidBodyCount == 0</c>、
+/// 渲染池 active == 0。</item>
+/// </list>
+///
+/// <para>命令：<c>godot --headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn</c>。
+/// 环境变量：<c>BUSDRIVER_TRAFFIC_TEST_GRAPH=real|synthetic</c>（默认 real）、
+/// <c>BUSDRIVER_TRAFFIC_TEST_MAX</c>（默认 32）。输出 <c>TrafficIntegrationTest PASS/FAIL</c>，退出码 0/1。</para>
+///
+/// <para>退出必须用 <see cref="SceneTree.Quit(int)"/>：<c>System.Environment.Exit</c> 在 Godot 帧内会
+/// 触发 CLR 断言且 shell 只看到 127。</para>
+/// </summary>
+public partial class TrafficIntegrationTestScene : Node3D {
+    [Export] public string GraphMode = "real";
+    [Export] public int MaxVehicles = 32;
+    [Export] public float TickRate = 30f;
+    [Export] public int TimeoutFrames = 3600;
+
+    private readonly List<string> _failures = [];
+    private int _checks;
+
+    private Node3D _player = null!;
+    private TrafficDirector _director = null!;
+    private RigidBody3D? _probe;
+    private WorldChunkManager? _chunks;
+    private Node3D? _mapRoot;
+    private Camera3D? _camera;
+    private Vector3 _anchor;
+    private Vector3 _anchorForward = Vector3.Forward;
+    private bool _useSynthetic;
+
+    private int _peakVehicles;
+    private int _peakVisuals;
+    private int _popRejectsBaseline;
+    private int _popSpawnedBaseline;
+    private int _popTicksBaseline;
+    private string? _capturePath;
+    private bool _groundDebug;
+    private bool SuppressChunkCamera;
+
+    public override async void _Ready() {
+        int exitCode;
+        try {
+            exitCode = await RunAsync();
+        } catch (Exception e) {
+            GD.PrintErr("TrafficIntegrationTest: unhandled exception: " + e);
+            _failures.Add("unhandled exception: " + e.Message);
+            exitCode = 1;
+        }
+
+        GD.Print(_failures.Count == 0
+            ? $"TrafficIntegrationTest PASS checks={_checks}"
+            : $"TrafficIntegrationTest FAIL checks={_checks} failures={_failures.Count}");
+        for (int i = 0; i < _failures.Count; i++) {
+            GD.PrintErr("  failure: " + _failures[i]);
+        }
+        GetTree().Quit(exitCode);
+    }
+
+    private async Task<int> RunAsync() {
+        ParseEnvironment();
+        GD.Print($"TrafficIntegrationTest: start graphMode={GraphMode} synthetic={_useSynthetic} " +
+                 $"max={MaxVehicles} tickRate={TickRate}");
+
+        _player = new Node3D { Name = "Player" };
+        AddChild(_player);
+
+        _director = new TrafficDirector {
+            Name = "TrafficDirector",
+            Enabled = true,
+            UseSyntheticGraph = _useSynthetic,
+            SyntheticSegments = 40,
+            SyntheticSegmentLength = 100f,
+            SyntheticSpeedLimit = 20f,
+            MaxVehicles = MaxVehicles,
+            TickRate = TickRate,
+            SpawnsPerTick = 6,
+            // 人口政策取 sim-core task-14 推荐值（与 Director 默认值一致，这里显式写出便于断言对照）。
+            SpawnMinDistance = 170f,
+            SpawnMaxDistance = 220f,
+            DespawnDistance = 300f,
+            CellSizeMeters = 200f,
+            CellLimit = 8,
+            PlayerVisibilityDistance = 150f,
+            ShellEnterRadius = 60f,
+            ShellExitRadius = 90f,
+            // 比区块卸载半径（768 m）更大：测试要区分"区块该卸载"与"事故车还该保留"。
+            IncidentDespawnDistance = 3000f,
+            CreatePhysicsShells = true,
+            Seed = 20251024,
+        };
+        AddChild(_director);
+        Check(_director.Initialized, $"director initialized (lanes={_director.GraphLaneCount} " +
+                                     $"build={_director.GraphBuildMs:F1}ms world={_director.WorldBuildMs:F1}ms)");
+        if (!_director.Initialized) {
+            return 1;
+        }
+        Check(_director.GraphLaneCount > 0, $"lane graph has lanes (count={_director.GraphLaneCount}, " +
+                                            $"samples={_director.GraphSampleCount})");
+        Check(_director.RenderPool is not null, "render pool created");
+        Check(_director.PhysicsBridge is not null, "physics bridge created");
+
+        PickAnchor();
+        _player.GlobalPosition = _anchor;
+        _director.SetPlayer(_player);
+        GD.Print($"TrafficIntegrationTest: anchor=({_anchor.X:F1},{_anchor.Y:F2},{_anchor.Z:F1}) " +
+                 $"forward=({_anchorForward.X:F2},{_anchorForward.Y:F2},{_anchorForward.Z:F2})");
+
+        BuildChunkManager();
+        await PrepareChunksAsync();
+
+        // ---------------------------------------------------------------- 1) 生成
+        await WaitFramesAsync(900, () => _director.VehicleCount >= Math.Min(8, MaxVehicles), "vehicles spawned");
+        Check(_director.VehicleCount > 0, $"vehicles > 0 (count={_director.VehicleCount})");
+        Check(_director.SpawnedTotal >= 1, $"spawned >= 1 (total={_director.SpawnedTotal})");
+        Check(_director.RenderPool!.ActiveVisualCount == _director.VehicleCount,
+            $"render visuals == vehicles (visuals={_director.RenderPool.ActiveVisualCount}, " +
+            $"vehicles={_director.VehicleCount})");
+
+        int badPose = CountBadPoses();
+        Check(badPose == 0, $"all car poses finite and on-map (bad={badPose})");
+        CheckPopulation("spawn");
+
+        // 渲染贴合：车道采样点的 y 来自 MBD/PDD 曲线，不一定等于道路网格实际路面 y。
+        await WaitForRoadSurfaceAsync();
+        CheckGroundFit("spawn");
+        CheckLaneAlignment("spawn");
+        await CaptureTrafficAsync();
+        await CaptureTrafficCloseUpAsync();
+
+        // ---------------------------------------------------------------- 2) 性能采样
+        await WaitFramesAsync(300, () => _director.TickCount >= 60, "tick warmup");
+        float tickP95 = _director.GetTickP95Ms();
+        float tickMean = _director.GetTickMeanMs();
+        Check(tickP95 < 8f, $"traffic tick p95 < 8 ms (p95={tickP95:F3}ms mean={tickMean:F3}ms " +
+                            $"ticks={_director.TickCount} vehicles={_director.VehicleCount})");
+        _peakVehicles = Math.Max(_peakVehicles, _director.VehicleCount);
+        _peakVisuals = Math.Max(_peakVisuals, _director.RenderPool.ActiveVisualCount);
+
+        // ---------------------------------------------------------------- 3) 回收 + 重生：玩家瞬移
+        int spawnedBefore = _director.SpawnedTotal;
+        int retiredBefore = _director.RetiredTotal;
+        _player.GlobalPosition = _anchor + _anchorForward * 1200f;
+        await WaitFramesAsync(420, () => _director.RetiredTotal > retiredBefore, "recycle after teleport");
+        Check(_director.RetiredTotal > retiredBefore,
+            $"recycled cars after teleport (retired {retiredBefore}->{_director.RetiredTotal})");
+        Check(_director.VehicleCount < _peakVehicles,
+            $"vehicle count dropped after teleport (count={_director.VehicleCount} peak={_peakVehicles})");
+
+        // 回到锚点街区重生（保证重生方向一定有车道，避免把测试耦合到地图边角）。
+        _player.GlobalPosition = _anchor;
+        await WaitFramesAsync(900, () => _director.SpawnedTotal > spawnedBefore, "respawn after teleport");
+        Check(_director.SpawnedTotal > spawnedBefore,
+            $"respawned after teleport (spawned {spawnedBefore}->{_director.SpawnedTotal})");
+        Check(_director.RenderPool!.ActiveVisualCount == _director.VehicleCount,
+            $"visuals track vehicles after churn (visuals={_director.RenderPool.ActiveVisualCount}, " +
+            $"vehicles={_director.VehicleCount})");
+        _peakVehicles = Math.Max(_peakVehicles, _director.VehicleCount);
+        _peakVisuals = Math.Max(_peakVisuals, _director.RenderPool.ActiveVisualCount);
+        CheckPopulation("respawn");
+
+        // ---------------------------------------------------------------- 3a) 重生后的贴合复检
+        // 瞬移回来的头几帧车流还在重新铺开（旧车先按距离回收、新车逐 tick 生成），
+        // 等凑够若干辆再做贴合断言，否则会采样到空集。
+        await WaitFramesAsync(1200, () => _director.VehicleCount >= 6, "respawned cars before ground fit");
+        await WaitForRoadSurfaceAsync();
+        CheckGroundFit("respawn");
+        CheckLaneAlignment("respawn");
+
+        // ---------------------------------------------------------------- 4) 物理接管
+        // 壳只在玩家 60 m 内生成：先把玩家移到最近一辆车的车顶附近，让它的壳出现，再用探针撞。
+        int nearest = -1;
+        float nearestDistance = float.MaxValue;
+        var ids = new List<int>();
+        // 重生后车流逐 tick 铺开，允许等一小段时间再挑目标车（否则会挑到空集而误报）。
+        for (int attempt = 0; attempt < 120 && nearest < 0; attempt++) {
+            _director.FillLiveCarIds(ids);
+            for (int i = 0; i < ids.Count; i++) {
+                if (!_director.TryGetCarPose(ids[i], out Vector3 position, out _)) {
+                    continue;
+                }
+                float distance = XzDistance(position, _player.GlobalPosition);
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearest = ids[i];
+                }
+            }
+            if (nearest < 0) {
+                await WaitFramesAsync(10, () => false, "waiting for a live car", quiet: true);
+            }
+        }
+        Check(nearest >= 0, $"found a car to approach (nearest={nearest} distance={nearestDistance:F1}m)");
+        if (nearest < 0) {
+            return 1;
+        }
+        _director.TryGetCarPose(nearest, out Vector3 targetPosition, out _);
+        _player.GlobalPosition = targetPosition;
+        await WaitFramesAsync(300, () => _director.PhysicsBridge!.ActiveShellCount > 0,
+            "shells spawned near player");
+        Check(_director.PhysicsBridge!.ActiveShellCount > 0,
+            $"physics shells active ({_director.PhysicsBridge.ActiveShellCount} shells for " +
+            $"{_director.VehicleCount} cars)");
+
+        int target = -1;
+        float targetDistance = float.MaxValue;
+        _director.FillLiveCarIds(ids);
+        for (int i = 0; i < ids.Count; i++) {
+            if (_director.PhysicsBridge.GetShellBody(ids[i]) is null) {
+                continue;
+            }
+            _director.TryGetCarPose(ids[i], out Vector3 position, out _);
+            float distance = XzDistance(position, _player.GlobalPosition);
+            if (distance < targetDistance) {
+                targetDistance = distance;
+                target = ids[i];
+            }
+        }
+        Check(target >= 0, $"found a car with a physics shell (target={target}, candidates={ids.Count})");
+        // 出生三步（p0-collision API）：位姿解算 → 不重叠检查 → 建壳；被拒的位姿不得留下刚体。
+        GD.Print($"TrafficIntegrationTest: shellSpawn resolve={_director.ShellResolveCount} " +
+                 $"resolveFail={_director.ShellResolveFailures} unclear={_director.ShellUnclearRejects} " +
+                 $"ok={_director.ShellSpawnTotal} bridgeSpawned={_director.PhysicsBridge!.SpawnedShellCount}");
+        Check(_director.ShellResolveCount >= 1,
+            $"spawn pose resolved at least once (resolve={_director.ShellResolveCount} " +
+            $"resolveFail={_director.ShellResolveFailures})");
+        Check(_director.ShellSpawnTotal >= 1 && _director.PhysicsBridge.SpawnedShellCount ==
+              _director.ShellSpawnTotal + _director.PhysicsBridge.RecycledShellCount,
+            $"shell spawns go through the resolve+clear pipeline (ok={_director.ShellSpawnTotal} " +
+            $"bridgeSpawned={_director.PhysicsBridge.SpawnedShellCount} " +
+            $"recycled={_director.PhysicsBridge.RecycledShellCount})");
+        if (target >= 0) {
+            await RunTakeoverAsync(target);
+        }
+
+        // ---------------------------------------------------------------- 5) 收尾
+        if (_probe is not null && IsInstanceValid(_probe)) {
+            _probe.QueueFree();
+            _probe = null;
+        }
+        _director.SpawnEnabled = false;
+        _director.DespawnAllVehicles();
+        await WaitFramesAsync(180, () => _director.VehicleCount == 0, "despawn all vehicles");
+        Check(_director.VehicleCount == 0, $"all vehicles despawned (count={_director.VehicleCount})");
+        await WaitFramesAsync(120, () => _director.PhysicsBridge!.LiveRigidBodyCount == 0, "shells released");
+        Check(_director.PhysicsBridge!.LiveRigidBodyCount == 0,
+            $"LiveRigidBodyCount == 0 after cleanup (live={_director.PhysicsBridge.LiveRigidBodyCount})");
+        Check(_director.RenderPool.ActiveVisualCount == 0,
+            $"render pool empty after cleanup (visuals={_director.RenderPool.ActiveVisualCount})");
+        Check(_director.ActiveIncidentLeaseCount == 0 &&
+              _director.IncidentLeasesReleased == _director.IncidentLeasesAcquired,
+            $"incident leases all released (acquired={_director.IncidentLeasesAcquired} " +
+            $"released={_director.IncidentLeasesReleased} active={_director.ActiveIncidentLeaseCount})");
+        if (_chunks is not null) {
+            await WaitFramesAsync(240, () => _chunks.PhysicsRegionLeaseCount == 0, "chunk leases released");
+            Check(_chunks.PhysicsRegionLeaseCount == 0 && _chunks.RetainedChunkCount == 0,
+                $"chunk manager has no leftover retention (leases={_chunks.PhysicsRegionLeaseCount} " +
+                $"retainedChunks={_chunks.RetainedChunkCount})");
+        }
+
+        GD.Print($"TrafficIntegrationTest: peakVehicles={_peakVehicles} peakVisuals={_peakVisuals} " +
+                 $"tick(mean/p95)={_director.GetTickMeanMs():F3}/{_director.GetTickP95Ms():F3}ms " +
+                 $"pool(update p95)={_director.RenderPool.GetUpdateP95Ms():F3}ms");
+        GD.Print("TrafficIntegrationTest: " + _director.Describe());
+        _director.Shutdown();
+        return _failures.Count == 0 ? 0 : 1;
+    }
+
+    private async Task RunTakeoverAsync(int target) {
+        TrafficPhysicsBridge bridge = _director.PhysicsBridge!;
+        TrafficPhysicsShell? shell = bridge.GetShellBody(target);
+        if (shell is null) {
+            Check(false, "target shell vanished");
+            return;
+        }
+        int generation = shell.Generation;
+        Vector3 shellPosition = shell.GlobalPosition;
+        _director.TryGetCarInfo(target, out string vehicleName, out bool incident, out bool hasShell);
+        Check(hasShell && !incident, $"target is kinematic before takeover (name={vehicleName} gen={generation} " +
+                                     $"pos=({shellPosition.X:F1},{shellPosition.Y:F1},{shellPosition.Z:F1}))");
+
+        // 探针：位于壳正上方并带向下速度，几帧内制造真实接触（Layer=Vehicle，Mask=Traffic）。
+        // 注意必须先 AddChild 再写 GlobalPosition，否则 Node3D 不在树内时全局变换查询返回零，
+        // 探针会掉在地图原点而永远撞不到壳。
+        _probe = new RigidBody3D {
+            Name = "TakeoverProbe",
+            Mass = 1500f,
+            CanSleep = false,
+            ContactMonitor = true,
+            MaxContactsReported = 8,
+            ContinuousCd = true,
+            CollisionLayer = WorldPhysicsLayers.Vehicle,
+            CollisionMask = WorldPhysicsLayers.Traffic,
+        };
+        _probe.AddChild(new CollisionShape3D {
+            Name = "ProbeShape",
+            Shape = new BoxShape3D { Size = new Vector3(2f, 1f, 2f) },
+        });
+        AddChild(_probe);
+        float dropHeight = Mathf.Max(shell.ShellHalfExtents.Y * 2f + 0.8f, 1.2f);
+        _probe.GlobalPosition = shellPosition + new Vector3(0f, dropHeight, 0f);
+        _probe.LinearVelocity = new Vector3(0f, -12f, 0f);
+
+        int takeoverBefore = _director.TakeoverTotal;
+        await WaitFramesAsync(600, () => _director.TakeoverTotal > takeoverBefore, "shell latched by probe contact");
+        Check(_director.TakeoverTotal > takeoverBefore,
+            $"takeover latched (takeovers {takeoverBefore}->{_director.TakeoverTotal})");
+        Check(bridge.IsPhysicsOwned(target), $"bridge reports shell#{target} physics-owned");
+        Check(_director.IncidentCarCount >= 1, $"director tracks incident cars (count={_director.IncidentCarCount})");
+        Check(_director.CommandsAfterLatch == 0,
+            $"no pose commands written after latch (CommandsAfterLatch={_director.CommandsAfterLatch})");
+
+        // 旧命令必须全部被拒（契约：锁存后同一 generation 的命令永久失效）。
+        int rejectedBefore = bridge.RejectedOwnedCommandCount;
+        var stale = new TrafficPoseSnapshot(shellPosition, Quaternion.Identity, Vector3.Zero, Vector3.Zero);
+        bool accepted = bridge.TryApplyPoseCommand(target, generation, stale);
+        bool owned = bridge.IsPhysicsOwned(target);
+        Check(!accepted && owned, $"stale pose command after latch is rejected (accepted={accepted} " +
+                                  $"rejected {rejectedBefore}->{bridge.RejectedOwnedCommandCount})");
+        Check(bridge.RejectedOwnedCommandCount > rejectedBefore,
+            $"bridge rejected-owned counter increased ({bridge.RejectedOwnedCommandCount})");
+
+        // 事故车保留（核侧已永久移出积分，只有 RequestDespawn 才回收）。
+        int vehiclesBefore = _director.VehicleCount;
+        await WaitFramesAsync(120, () => false, "incident retention window", quiet: true);
+        _director.TryGetCarInfo(target, out _, out bool stillIncident, out _);
+        Check(stillIncident && _director.VehicleCount >= Math.Min(vehiclesBefore, 1),
+            $"incident car retained (stillIncident={stillIncident} vehicles={_director.VehicleCount})");
+        if (bridge.TryGetState(target, out TrafficShellState state)) {
+            Check(state.WritesAfterLatch == 0,
+                $"shell wrote no pose after latch (writesAfterLatch={state.WritesAfterLatch} " +
+                $"contactFrames={state.ContactFrames} latchFrame={state.LatchFrame})");
+        } else {
+            Check(false, "shell state unreadable after takeover");
+        }
+
+        // 事故车保留租约：壳下方区块必须留在流式加载里，玩家/相机离开后也不能被卸载。
+        if (_chunks is not null) {
+            Check(_director.ActiveIncidentLeaseCount >= 1,
+                $"incident car holds a physics-region lease (active={_director.ActiveIncidentLeaseCount} " +
+                $"acquired={_director.IncidentLeasesAcquired})");
+            Check(_chunks.PhysicsRegionLeaseCount >= 1 && _chunks.RetainedChunkCount >= 1,
+                $"chunk manager retains the incident region (leases={_chunks.PhysicsRegionLeaseCount} " +
+                $"retainedChunks={_chunks.RetainedChunkCount})");
+            // 把玩家拉开 >UnloadRadius(768 m) 但 <IncidentDespawnDistance(3000 m)：
+            // 普通区块照常卸载，但租约区块必须留下。
+            Vector3 away = _player.GlobalPosition + new Vector3(1100f, 0f, 0f);
+            _player.GlobalPosition = away;
+            await WaitFramesAsync(300, () => false, "away from incident region", quiet: true);
+            Check(_chunks.RetainedChunkCount >= 1,
+                $"retained chunk survives camera leaving (retainedChunks={_chunks.RetainedChunkCount} " +
+                $"leases={_chunks.PhysicsRegionLeaseCount} loadedChunks={_chunks.LoadedChunkCount})");
+            _player.GlobalPosition = away - new Vector3(1100f, 0f, 0f);
+            await WaitFramesAsync(120, () => false, "back near incident region", quiet: true);
+        }
+    }
+
+    /// <summary>
+    /// 等玩家附近真的出现道路碰撞（F3 射线能打到 Road 层）：<see cref="WorldChunkManager"/> 的
+    /// 区块是逐帧生成的，metadata ready ≠ 碰撞体已就绪。
+    /// </summary>
+    private async Task WaitForRoadSurfaceAsync() {
+        int frames = 0;
+        while (frames < 900) {
+            PumpChunks();
+            if (TryRaycastGround(_anchor, out _, out _)) {
+                break;
+            }
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+        }
+        GD.Print($"TrafficIntegrationTest: road collision ready under anchor after {frames} frames");
+    }
+
+    /// <summary>
+    /// 渲染贴合断言：每辆可见 AI 车从车顶向下打射线到 Road（退化到 Terrain）层。
+    /// <list type="bullet">
+    /// <item>接地面贴合：根节点 y（模型原点 = 接地平面，轮心在 +轮半径处）与路面命中点的偏差
+    /// |Δy| ≤ 0.35 m（P4 门禁），且不允许沉入路面 &gt; 0.1 m。</item>
+    /// <item>车体-路面间隙：车身 PMG 不含轮子，其最低顶点本应在"轮腔"里；间隙超过轮半径 + 0.25 m
+    /// 说明轮子/贴地没把空隙撑满（视觉上会飘）。</item>
+    /// </list>
+    /// </summary>
+    private void CheckGroundFit(string phase) {
+        var ids = new List<int>();
+        _director.FillLiveCarIds(ids);
+        int sampled = 0;
+        int missing = 0;
+        int sunk = 0;
+        int terrainHits = 0;
+        int gapTooLarge = 0;
+        float maxAbs = 0f;
+        float sumAbs = 0f;
+        float maxDelta = float.MinValue;
+        float minDelta = float.MaxValue;
+        float maxBodyGap = float.MinValue;
+        float minBodyGap = float.MaxValue;
+        string worst = "-";
+        for (int i = 0; i < ids.Count; i++) {
+            int id = ids[i];
+            if (!_director.TryGetCarPose(id, out Vector3 position, out _) || !IsFinite(position)) {
+                continue;
+            }
+            if (!TryRaycastGround(position, out Vector3 hit, out bool onTerrain)) {
+                missing++;
+                continue;
+            }
+            if (onTerrain) {
+                terrainHits++;
+            }
+            float poseDelta = position.Y - hit.Y;
+            float bodyGap = position.Y + CarBottomOffset(id) - hit.Y;
+            float radius = CarWheelRadius(id);
+            float absolute = Mathf.Abs(poseDelta);
+            if (_groundDebug) {
+                _director.TryGetCarInfo(id, out string debugName, out _, out _);
+                GD.Print($"TrafficGround: #{id} {debugName} poseY={position.Y:F3} modelMinY={CarBottomOffset(id):F3} " +
+                         $"roadY={hit.Y:F3} terrain={onTerrain} poseDy={poseDelta:F3} bodyGap={bodyGap:F3} " +
+                         $"wheelR={radius:F3}");
+            }
+            sampled++;
+            sumAbs += absolute;
+            if (absolute > maxAbs) {
+                maxAbs = absolute;
+                _director.TryGetCarInfo(id, out string name, out _, out _);
+                worst = $"#{id} {name} poseY={position.Y:F2} road={hit.Y:F2} bodyGap={bodyGap:F2}";
+            }
+            maxDelta = Mathf.Max(maxDelta, poseDelta);
+            minDelta = Mathf.Min(minDelta, poseDelta);
+            if (poseDelta < -0.1f) {
+                sunk++;
+            }
+            maxBodyGap = Mathf.Max(maxBodyGap, bodyGap);
+            minBodyGap = Mathf.Min(minBodyGap, bodyGap);
+            if (bodyGap > radius + 0.25f) {
+                gapTooLarge++;
+            }
+        }
+        float meanAbs = sampled > 0 ? sumAbs / sampled : 0f;
+        Check(sampled >= 3, $"ground fit sampled >= 3 cars ({phase}: sampled={sampled} missing={missing} " +
+                            $"terrain={terrainHits})");
+        Check(maxAbs <= 0.35f, $"ground fit max |pose dy| <= 0.35 m ({phase}: max={maxAbs:F3}m " +
+                               $"mean={meanAbs:F3}m sampled={sampled} worst={worst})");
+        Check(sunk == 0, $"no car sunk below road (poseDy < -0.1 m) ({phase}: sunk={sunk} min={minDelta:F3}m)");
+        Check(gapTooLarge == 0, $"body-to-road gap filled by wheels ({phase}: tooLarge={gapTooLarge} " +
+                                $"bodyGap=[{minBodyGap:F3},{maxBodyGap:F3}]m)");
+        GD.Print($"TrafficIntegrationTest: groundFit {phase} sampled={sampled} missing={missing} " +
+                 $"terrainHits={terrainHits} poseDy(max|mean|range)=[{maxAbs:F3}|{meanAbs:F3}|" +
+                 $"{minDelta:F3},{maxDelta:F3}]m bodyGap=[{minBodyGap:F3},{maxBodyGap:F3}]m " +
+                 $"wheelNodes={_director.RenderPool!.WheelNodeCount}");
+    }
+
+    private float CarWheelRadius(int serialId) {
+        if (_director.TryGetCarInfo(serialId, out string name, out _, out _) &&
+            _director.RenderPool is not null &&
+            _director.RenderPool.Models.TryGetValue(name, out TrafficModelInfo? asset)) {
+            float radius = asset.FrontWheel.ModelExists ? asset.FrontWheel.Radius : 0f;
+            return radius > 0.05f ? radius : TrafficAssetLibrary.DefaultWheelRadius;
+        }
+        return TrafficAssetLibrary.DefaultWheelRadius;
+    }
+
+    private float CarBottomOffset(int serialId) {
+        if (_director.TryGetCarInfo(serialId, out string name, out _, out _) &&
+            _director.RenderPool is not null &&
+            _director.RenderPool.Models.TryGetValue(name, out TrafficModelInfo? asset)) {
+            return asset.BoundingBox.Position.Y;
+        }
+        return 0f;
+    }
+
+    /// <summary>从 <paramref name="point"/> 上方竖直向下打射线，命中 Road 层（退化 Terrain 层）。</summary>
+    private bool TryRaycastGround(Vector3 point, out Vector3 hit, out bool onTerrain) {
+        hit = default;
+        onTerrain = false;
+        World3D? world = GetWorld3D();
+        if (world is null) {
+            return false;
+        }
+        PhysicsDirectSpaceState3D space = world.DirectSpaceState;
+        if (space is null) {
+            return false;
+        }
+        Vector3 from = new(point.X, point.Y + 12f, point.Z);
+        Vector3 to = new(point.X, point.Y - 12f, point.Z);
+        if (TryIntersectRay(space, from, to, WorldPhysicsLayers.Road, out hit)) {
+            return true;
+        }
+        if (TryIntersectRay(space, from, to, WorldPhysicsLayers.Terrain, out hit)) {
+            onTerrain = true;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryIntersectRay(PhysicsDirectSpaceState3D space, Vector3 from, Vector3 to,
+        uint mask, out Vector3 hit) {
+        hit = default;
+        PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(from, to, mask);
+        query.CollideWithAreas = false;
+        query.CollideWithBodies = true;
+        Godot.Collections.Dictionary result = space.IntersectRay(query);
+        if (result.Count == 0) {
+            return false;
+        }
+        hit = (Vector3)result["position"];
+        return true;
+    }
+
+    /// <summary>
+    /// 可选取证截图（非 headless）：<c>BUSDRIVER_TRAFFIC_CAPTURE=&lt;png&gt;</c>。
+    /// 相机架在"最近若干辆 AI 车的质心"斜上方俯视，保证画面里有多辆车贴在路面上。
+    /// </summary>
+    private async Task CaptureTrafficAsync() {
+        _capturePath = OS.GetEnvironment("BUSDRIVER_TRAFFIC_CAPTURE");
+        if (string.IsNullOrWhiteSpace(_capturePath)) {
+            return;
+        }
+        if (DisplayServer.GetName() == "headless") {
+            GD.PrintErr("TrafficIntegrationTest: BUSDRIVER_TRAFFIC_CAPTURE is set but the run is headless; " +
+                        "drop --headless to render the screenshot");
+            return;
+        }
+        var ids = new List<int>();
+        _director.FillLiveCarIds(ids);
+        // 选"邻居最多"的车作种子（同一条路上成串的车），再用其 80 m 内邻居质心构图，
+        // 避免相机架在空路口只拍到一辆车。
+        var poses = new List<(int Id, Vector3 Position)>();
+        for (int i = 0; i < ids.Count; i++) {
+            if (_director.TryGetCarPose(ids[i], out Vector3 position, out _) && IsFinite(position)) {
+                poses.Add((ids[i], position));
+            }
+        }
+        int seed = -1;
+        int bestNeighbours = 0;
+        for (int i = 0; i < poses.Count; i++) {
+            int neighbours = 0;
+            for (int j = 0; j < poses.Count; j++) {
+                if (i != j && XzDistance(poses[i].Position, poses[j].Position) <= 80f) {
+                    neighbours++;
+                }
+            }
+            if (neighbours > bestNeighbours) {
+                bestNeighbours = neighbours;
+                seed = i;
+            }
+        }
+        if (seed < 0) {
+            GD.PrintErr("TrafficIntegrationTest: capture skipped (no cars to frame)");
+            return;
+        }
+        Vector3 centroid = Vector3.Zero;
+        int counted = 0;
+        for (int j = 0; j < poses.Count; j++) {
+            if (XzDistance(poses[seed].Position, poses[j].Position) <= 80f) {
+                centroid += poses[j].Position;
+                counted++;
+            }
+        }
+        centroid /= counted;
+        var sun = new DirectionalLight3D {
+            Name = "CaptureSun",
+            RotationDegrees = new Vector3(-50f, 30f, 0f),
+            ShadowEnabled = false,
+        };
+        AddChild(sun);
+        AddChild(new WorldEnvironment {
+            Name = "CaptureEnvironment",
+            Environment = new Godot.Environment {
+                BackgroundMode = Godot.Environment.BGMode.Sky,
+                Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
+                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                AmbientLightEnergy = 0.9f,
+            },
+        });
+        Camera3D? camera = _camera ?? new Camera3D { Name = "CaptureCamera" };
+        if (camera.GetParent() is null) {
+            AddChild(camera);
+        }
+        Vector3 back = (_player.GlobalPosition - centroid);
+        back.Y = 0f;
+        if (back.LengthSquared() < 1f) {
+            back = new Vector3(0f, 0f, 1f);
+        }
+        back = back.Normalized();
+        SuppressChunkCamera = true;
+        camera.GlobalPosition = centroid + back * 20f + new Vector3(0f, 12f, 0f);
+        camera.Fov = 60f;
+        camera.Current = true;
+        camera.LookAt(centroid + new Vector3(0f, 1.0f, 0f));
+        // 让插值/材质稳定几帧再存图（fixed-fps 下 40 帧 = 0.67 s）。
+        await WaitFramesAsync(40, () => false, "capture warmup", quiet: true);
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(_capturePath);
+        GD.Print($"TRAFFIC_CAPTURE path={_capturePath} error={error} cars={_director.VehicleCount} " +
+                 $"framed={counted} camera=({camera.GlobalPosition.X:F1},{camera.GlobalPosition.Y:F1}," +
+                 $"{camera.GlobalPosition.Z:F1}) centroid=({centroid.X:F1},{centroid.Y:F1},{centroid.Z:F1})");
+        SuppressChunkCamera = false;
+    }
+
+    /// <summary>
+    /// 低角度近景取证（非 headless）：<c>BUSDRIVER_TRAFFIC_CAPTURE_CLOSEUP=&lt;png&gt;</c>（缺省 = 主截图的 -closeup 变体）。
+    /// 相机贴近路面、正对车流，能看清车头朝向（配合 <see cref="CheckLaneAlignment"/> 的数值断言）。
+    /// </summary>
+    private async Task CaptureTrafficCloseUpAsync() {
+        string path = OS.GetEnvironment("BUSDRIVER_TRAFFIC_CAPTURE_CLOSEUP");
+        if (string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(_capturePath)) {
+            path = _capturePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                ? _capturePath[..^4] + "-closeup.png"
+                : _capturePath + "-closeup.png";
+        }
+        if (string.IsNullOrWhiteSpace(path)) {
+            return;
+        }
+        if (DisplayServer.GetName() == "headless") {
+            GD.PrintErr("TrafficIntegrationTest: close-up capture is set but the run is headless; drop --headless");
+            return;
+        }
+        var ids = new List<int>();
+        var poses = new List<(int Id, Vector3 Position, Vector3 Forward)>();
+        _director.FillLiveCarIds(ids);
+        for (int i = 0; i < ids.Count; i++) {
+            if (_director.TryGetCarPose(ids[i], out Vector3 position, out Vector3 forward) && IsFinite(position)) {
+                poses.Add((ids[i], position, forward));
+            }
+        }
+        if (poses.Count == 0) {
+            GD.PrintErr("TrafficIntegrationTest: close-up capture skipped (no cars)");
+            return;
+        }
+        // 选前后有车可拍的那辆（沿车辆前向 40 m 内有邻居），相机顺着它的车头方向看过去。
+        int seed = 0;
+        int best = -1;
+        for (int i = 0; i < poses.Count; i++) {
+            int neighbours = 0;
+            for (int j = 0; j < poses.Count; j++) {
+                if (i == j) {
+                    continue;
+                }
+                Vector3 delta = poses[j].Position - poses[i].Position;
+                if (delta.LengthSquared() <= 40f * 40f) {
+                    neighbours++;
+                }
+            }
+            if (neighbours > best) {
+                best = neighbours;
+                seed = i;
+            }
+        }
+        Vector3 focus = poses[seed].Position;
+        Vector3 heading = poses[seed].Forward;
+        heading.Y = 0f;
+        if (heading.LengthSquared() < 0.01f) {
+            heading = Vector3.Forward;
+        }
+        heading = heading.Normalized();
+        Vector3 side = heading.Cross(Vector3.Up).Normalized();
+        if (side.LengthSquared() < 0.01f) {
+            side = Vector3.Right;
+        }
+        // 站在车头左前方 11 m、离地 1.7 m，视线略高于车顶 → 低角度、看得清车头/车牌朝向。
+        Vector3 cameraPosition = focus + heading * 11f - side * 3.5f + new Vector3(0f, 1.7f, 0f);
+        EnsureCaptureLighting();
+        Camera3D? camera = _camera ?? new Camera3D { Name = "CaptureCamera" };
+        if (camera.GetParent() is null) {
+            AddChild(camera);
+        }
+        SuppressChunkCamera = true;
+        camera.GlobalPosition = cameraPosition;
+        camera.Fov = 55f;
+        camera.Current = true;
+        camera.LookAt(focus + new Vector3(0f, 0.9f, 0f));
+        await WaitFramesAsync(40, () => false, "close-up warmup", quiet: true);
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(path);
+        GD.Print($"TRAFFIC_CAPTURE_CLOSEUP path={path} error={error} cars={_director.VehicleCount} " +
+                 $"neighbours={best} focus=({focus.X:F1},{focus.Y:F2},{focus.Z:F1}) " +
+                 $"heading=({heading.X:F2},{heading.Y:F2},{heading.Z:F2}) " +
+                 $"camera=({camera.GlobalPosition.X:F1},{camera.GlobalPosition.Y:F2},{camera.GlobalPosition.Z:F1})");
+        SuppressChunkCamera = false;
+    }
+
+    private void EnsureCaptureLighting() {
+        if (GetNodeOrNull("CaptureSun") is null) {
+            AddChild(new DirectionalLight3D {
+                Name = "CaptureSun",
+                RotationDegrees = new Vector3(-50f, 30f, 0f),
+                ShadowEnabled = false,
+            });
+        }
+        if (GetNodeOrNull("CaptureEnvironment") is null) {
+            AddChild(new WorldEnvironment {
+                Name = "CaptureEnvironment",
+                Environment = new Godot.Environment {
+                    BackgroundMode = Godot.Environment.BGMode.Sky,
+                    Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
+                    AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                    AmbientLightEnergy = 0.9f,
+                },
+            });
+        }
+    }
+
+    /// <summary>
+    /// 人口政策断言（sim-core task-14）：视野内必须有车、壳体不得滞留在交互域外、生成拒绝计数不得失控。
+    /// 数字口径：视野 = <see cref="TrafficDirector.SpawnMaxDistance"/>（policy 220 m）；交互域 = <see cref="TrafficDirector.ShellExitRadius"/>（90 m）。
+    /// </summary>
+    private void CheckPopulation(string phase) {
+        var ids = new List<int>();
+        _director.FillLiveCarIds(ids);
+        Vector3 player = _player.GlobalPosition;
+        int inView = 0;
+        int inBand = 0;
+        foreach (int id in ids) {
+            if (!_director.TryGetCarLanePose(id, out Vector3 position, out _, out _, out _, out _)) {
+                continue;
+            }
+            float distance = XzDistance(position, player);
+            if (distance <= _director.SpawnMaxDistance) {
+                inView++;
+            }
+            if (distance >= _director.SpawnMinDistance - 40f && distance <= _director.SpawnMaxDistance + 40f) {
+                inBand++;
+            }
+        }
+        Check(inView > 0, $"population {phase}: cars inside view radius ({phase}: inView={inView} " +
+                          $"vehicles={ids.Count} viewRadius={_director.SpawnMaxDistance:F0}m)");
+
+        // 壳体只应存在于交互域附近（进入 60 m / 退出 90 m），不能挂在生成带外沿之外。
+        int strayShells = 0;
+        int shells = 0;
+        float worstShellDistance = 0f;
+        foreach (int id in _director.PhysicsBridge!.ShellIds) {
+            TrafficPhysicsShell? shell = _director.PhysicsBridge.GetShell(id);
+            if (shell is null || !IsInstanceValid(shell)) {
+                continue;
+            }
+            shells++;
+            float distance = XzDistance(shell.GlobalPosition, player);
+            worstShellDistance = Math.Max(worstShellDistance, distance);
+            if (distance > _director.ShellExitRadius + 20f) {
+                strayShells++;
+            }
+        }
+        Check(strayShells == 0, $"population {phase}: no shell outside interaction domain ({phase}: stray={strayShells} " +
+                                $"shells={shells} worst={worstShellDistance:F1}m exitRadius={_director.ShellExitRadius:F0}m)");
+
+        // 拒绝计数：SpawnMinDistance(170) > PlayerVisibilityDistance(150)，"视野内生成"应严格为 0。
+        Check(_director.SpawnRejectsVisible == 0,
+            $"population {phase}: no visible-range spawn rejections (visible={_director.SpawnRejectsVisible}, " +
+            $"minDistance={_director.SpawnMinDistance:F0}m > visibility={_director.PlayerVisibilityDistance:F0}m)");
+        // 拒绝速率：窗口内 delta / tick 必须有界（lane 已占、cell 已满是"饱和"的正常拒绝，但不能失控）。
+        int rejects = _director.SpawnRejectsNoSpace + _director.SpawnRejectsSpacing
+                      + _director.SpawnRejectsLaneOccupied + _director.SpawnRejectsCellLimit;
+        int spawned = _director.SpawnedTotal;
+        int ticks = _director.TickCount;
+        int rejectsDelta = rejects - _popRejectsBaseline;
+        int spawnedDelta = spawned - _popSpawnedBaseline;
+        int ticksDelta = ticks - _popTicksBaseline;
+        _popRejectsBaseline = rejects;
+        _popSpawnedBaseline = spawned;
+        _popTicksBaseline = ticks;
+        float rejectsPerTick = ticksDelta > 0 ? (float)rejectsDelta / ticksDelta : 0f;
+        Check(rejectsPerTick < 500f,
+            $"population {phase}: spawn reject rate bounded (rejects/tick={rejectsPerTick:F1} " +
+            $"delta={rejectsDelta} ticks={ticksDelta} spawnedDelta={spawnedDelta} " +
+            $"laneOccupied={_director.SpawnRejectsLaneOccupied} cellLimit={_director.SpawnRejectsCellLimit})");
+        Check(_director.SpawnRejectsNoSpace == 0,
+            $"population {phase}: no core geometry spawn rejections (noSpace={_director.SpawnRejectsNoSpace})");
+        GD.Print($"population {phase}: inView={inView} inBand={inBand} vehicles={ids.Count} " +
+                 $"shells={shells} strayShells={strayShells}");
+    }
+
+    /// <summary>
+    /// 朝向硬断言（比截图硬）：把"渲染出来的车身"前向（模型节点 +Z）与核心侧 lane Forward 对比。
+    /// 同时统计同路段对向车的 yaw 差（应≈180°），以及车与车之间的纵向/横向间距（运动学壳不得重叠）。
+    /// </summary>
+    private void CheckLaneAlignment(string phase) {
+        var ids = new List<int>();
+        _director.FillLiveCarIds(ids);
+        int sampled = 0;
+        int missingLane = 0;
+        int missingVisual = 0;
+        float worstAngle = 0f;
+        float worstRootAngle = 0f;
+        int worstId = -1;
+        int opposingPairs = 0;
+        float worstOpposingDeviation = 0f;
+        int spacingViolations = 0;
+        float minLongitudinal = float.MaxValue;
+        float minLateral = float.MaxValue;
+        var samples = new List<(Vector3 Position, Vector3 Forward, int Lane)>(ids.Count);
+        for (int i = 0; i < ids.Count; i++) {
+            if (!_director.TryGetCarLanePose(ids[i], out Vector3 position, out Vector3 forward, out _,
+                    out int laneId, out _)) {
+                missingLane++;
+                continue;
+            }
+            if (!IsFinite(position) || forward.LengthSquared() < 0.5f) {
+                missingLane++;
+                continue;
+            }
+            forward = forward.Normalized();
+            samples.Add((position, forward, laneId));
+            if (!_director.TryGetCarVisualBases(ids[i], out Basis rootBasis, out Basis bodyBasis)) {
+                // 视觉节点尚未按档位创建（远处 Hidden 档），不是朝向错误，单独计数不算失败。
+                missingVisual++;
+                continue;
+            }
+            // 车体节点带 ModelYawDegrees=180：模型 +Z 是车头，必须与 lane Forward 同向。
+            Vector3 visualForward = bodyBasis.Z.Normalized();
+            float visualAngle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(visualForward.Dot(forward), -1f, 1f)));
+            // 根节点 -Z 才是 Director 下发的世界前向（对照用，判断朝向是不是只有车体翻转错了）。
+            Vector3 rootForward = (-rootBasis.Z).Normalized();
+            float rootAngle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(rootForward.Dot(forward), -1f, 1f)));
+            sampled++;
+            if (visualAngle > worstAngle) {
+                worstAngle = visualAngle;
+                worstId = ids[i];
+            }
+            worstRootAngle = Mathf.Max(worstRootAngle, rootAngle);
+        }
+
+        // 对向车：XZ 距离 < 30 m 且双方 lane 前向近乎相反 → yaw 差应≈180°（dot≈-1）。
+        for (int i = 0; i < samples.Count; i++) {
+            for (int j = i + 1; j < samples.Count; j++) {
+                if (samples[i].Lane == samples[j].Lane) {
+                    continue;
+                }
+                float distance = XzDistance(samples[i].Position, samples[j].Position);
+                if (distance > 30f) {
+                    continue;
+                }
+                float dot = samples[i].Forward.Dot(samples[j].Forward);
+                if (dot > -0.85f) {
+                    continue;
+                }
+                opposingPairs++;
+                float deviation = Mathf.Abs(180f - Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(dot, -1f, 1f))));
+                worstOpposingDeviation = Mathf.Max(worstOpposingDeviation, deviation);
+            }
+        }
+
+        // 间距：同路相邻车的纵向/横向间距（运动学壳互不重叠的最低要求 6.5 m / 2.4 m）。
+        for (int i = 0; i < samples.Count; i++) {
+            for (int j = i + 1; j < samples.Count; j++) {
+                if (XzDistance(samples[i].Position, samples[j].Position) > 40f) {
+                    continue;
+                }
+                Vector3 delta = samples[j].Position - samples[i].Position;
+                Vector3 forward = samples[i].Forward;
+                float along = Mathf.Abs(delta.Dot(forward));
+                float lateral = (delta - forward * delta.Dot(forward)).Length();
+                minLongitudinal = Mathf.Min(minLongitudinal, along);
+                minLateral = Mathf.Min(minLateral, lateral);
+                if (along < MinSpawnLongitudinalGapTest && lateral < MinSpawnLateralGapTest) {
+                    spacingViolations++;
+                }
+            }
+        }
+
+        if (sampled > 0) {
+            GD.Print($"laneAlign {phase} sampled={sampled} missingLane={missingLane} missingVisual={missingVisual} " +
+                     $"visualYaw(max={worstAngle:F3}deg worst=#{worstId}) rootYaw(max={worstRootAngle:F3}deg) " +
+                     $"opposingPairs={opposingPairs} opposingYawDeviation(max={worstOpposingDeviation:F3}deg) " +
+                     $"spacingViolations={spacingViolations} minAlong={(minLongitudinal == float.MaxValue ? -1f : minLongitudinal):F2}m " +
+                     $"minLateral={(minLateral == float.MaxValue ? -1f : minLateral):F2}m");
+        } else {
+            GD.Print($"laneAlign {phase} sampled=0 missingLane={missingLane} missingVisual={missingVisual} " +
+                     "(no live cars)");
+        }
+
+        Check(sampled >= 3, $"lane alignment sampled >= 3 cars ({phase}: sampled={sampled} " +
+                            $"missingLane={missingLane} missingVisual={missingVisual} cars={ids.Count})");
+        Check(worstAngle <= 8f, $"rendered car heading matches lane forward ({phase}: maxYaw={worstAngle:F3}deg " +
+                                $"worst=#{worstId} rootYaw={worstRootAngle:F3}deg)");
+        if (opposingPairs > 0) {
+            Check(worstOpposingDeviation <= 20f,
+                $"opposing lanes differ by ~180deg ({phase}: pairs={opposingPairs} " +
+                $"maxDeviation={worstOpposingDeviation:F3}deg)");
+        }
+        // 只在有同路近邻时才断言间距（刚生成/刚回收的车流可能整段只有 1–2 辆）。
+        if (minLongitudinal != float.MaxValue) {
+            Check(spacingViolations == 0,
+                $"kinematic car spacing kept ({phase}: violations={spacingViolations} " +
+                $"minAlong={minLongitudinal:F2}m minLateral={minLateral:F2}m)");
+        }
+    }
+
+    private const float MinSpawnLongitudinalGapTest = 6.5f;
+    private const float MinSpawnLateralGapTest = 2.4f;
+
+    private int CountBadPoses() {
+        int bad = 0;
+        var ids = new List<int>();
+        _director.FillLiveCarIds(ids);
+        for (int i = 0; i < ids.Count; i++) {
+            Vector3 p = _director.RenderPool!.GetVisualPosition(ids[i]);
+            if (!IsFinite(p) || Mathf.Abs(p.Y) > 5000f) {
+                bad++;
+            }
+        }
+        return bad;
+    }
+
+    private void PickAnchor() {
+        LaneTable lanes = _director.World!.Lanes;
+        // 真实图：取"车道中点离地图车道质心最近"的可用车道，保证向任意方向瞬移仍在图内。
+        Vector3 centroid = Vector3.Zero;
+        int samples = 0;
+        for (int lane = 0; lane < lanes.LaneCount; lane += 37) {
+            if (!lanes.LaneUsable[lane]) {
+                continue;
+            }
+            float mid = lanes.LaneLength[lane] * 0.5f;
+            if (lanes.TryGetFrame(lane, mid, out Vec3 p, out _)) {
+                centroid += new Vector3(p.x, p.y, p.z);
+                samples++;
+            }
+        }
+        if (samples > 0) {
+            centroid /= samples;
+        }
+
+        int best = -1;
+        float bestDistance = float.MaxValue;
+        for (int lane = 0; lane < lanes.LaneCount; lane++) {
+            if (!lanes.LaneUsable[lane] || lanes.LaneAiForbidden[lane]) {
+                continue;
+            }
+            if (lanes.LaneLength[lane] < 150f || lanes.SuccCount[lane] == 0) {
+                continue;
+            }
+            float mid = lanes.LaneLength[lane] * 0.5f;
+            if (!lanes.TryGetFrame(lane, mid, out Vec3 p, out _)) {
+                continue;
+            }
+            var point = new Vector3(p.x, p.y, p.z);
+            float distance = (point - centroid).LengthSquared();
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = lane;
+            }
+        }
+        if (best < 0) {
+            _anchor = centroid;
+            _anchorForward = Vector3.Forward;
+            return;
+        }
+        float s = lanes.LaneLength[best] * 0.5f;
+        if (!lanes.TryGetFrame(best, s, out Vec3 position, out Vec3 forward)) {
+            _anchor = centroid;
+            _anchorForward = Vector3.Forward;
+            return;
+        }
+        _anchor = new Vector3(position.x, position.y, position.z);
+        _anchorForward = new Vector3(forward.x, forward.y, forward.z).Normalized();
+        if (_anchorForward.LengthSquared() < 0.5f) {
+            _anchorForward = Vector3.Forward;
+        }
+    }
+
+    /// <summary>
+    /// 建一个只做区块状态（不生成 origin 几何）的 <see cref="WorldChunkManager"/> 并接到 Director 上：
+    /// 生成候选点要先过 <c>IsCollisionReady</c>，事故车还要靠 <c>AcquirePhysicsRegion</c> 租约保住脚下区块。
+    /// 合成图没有地图区块，跳过。
+    /// </summary>
+    private void BuildChunkManager() {
+        if (_useSynthetic) {
+            return;
+        }
+        _mapRoot = new Node3D { Name = "MapRoot" };
+        AddChild(_mapRoot);
+        _camera = new Camera3D { Name = "Camera3D", Current = true, GlobalPosition = _anchor + new Vector3(0f, 40f, 0f) };
+        AddChild(_camera);
+        _chunks = new WorldChunkManager {
+            Name = "WorldChunkManager",
+            MapPath = "/map/bus1.mbd",
+            MapRootPath = new NodePath(),
+            CameraPath = new NodePath(),
+            ChunkSize = 256,
+            LoadRadius = 420f,
+            UnloadRadius = 700f,
+            OriginsPerFrame = 256,
+            // 路面/地形碰撞要真实生成，渲染贴合断言用射线打到 Road 层。
+            SpawnPrefabs = true,
+            SpawnModels = true,
+            SpawnBuildings = false,
+            SpawnMovers = false,
+            SpawnSigns = false,
+            StreamingEnabled = false,
+            PreloadMetadataOnReady = true,
+        };
+        AddChild(_chunks);
+        _chunks.SetStreamingCamera(_camera);
+        _director.SetChunkManager(_chunks);
+        GD.Print($"TrafficIntegrationTest: chunk manager attached (metadataChunks={_chunks.TotalChunkCount} " +
+                 $"origins={_chunks.TotalOriginCount})");
+    }
+
+    /// <summary>手动推进区块流（StreamingEnabled=false 便于确定性），直到玩家附近区块就绪。</summary>
+    private async Task PrepareChunksAsync() {
+        if (_chunks is null) {
+            return;
+        }
+        var bounds = new Aabb(_anchor - new Vector3(24f, 12f, 24f), new Vector3(48f, 24f, 48f));
+        int frames = 0;
+        while (frames < 600) {
+            PumpChunks();
+            if (_chunks.IsCollisionReady(bounds)) {
+                break;
+            }
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+        }
+        Check(_chunks.IsCollisionReady(bounds),
+            $"anchor chunks collision-ready after {frames} frames (loadedChunks={_chunks.LoadedChunkCount})");
+    }
+
+    /// <summary>
+    /// 把相机放到玩家上方并推进一次区块流（<see cref="WaitFramesAsync"/> 每帧调用）。
+    /// 取证截图期间用 <see cref="SuppressChunkCamera"/> 暂停搬相机，否则相机会被逐帧覆盖回玩家上方。
+    /// </summary>
+    private void PumpChunks() {
+        if (_chunks is null || _camera is null) {
+            return;
+        }
+        if (!SuppressChunkCamera) {
+            _camera.GlobalPosition = _player.GlobalPosition + new Vector3(0f, 40f, 0f);
+        }
+        _chunks.UpdateStreaming(_player.GlobalPosition);
+    }
+
+    private void ParseEnvironment() {
+        _groundDebug = OS.GetEnvironment("BUSDRIVER_TRAFFIC_GROUND_DEBUG") == "1";
+        string mode = OS.GetEnvironment("BUSDRIVER_TRAFFIC_TEST_GRAPH");
+        if (!string.IsNullOrWhiteSpace(mode)) {
+            GraphMode = mode.Trim().ToLowerInvariant();
+        }
+        _useSynthetic = GraphMode == "synthetic";
+        string max = OS.GetEnvironment("BUSDRIVER_TRAFFIC_TEST_MAX");
+        if (!string.IsNullOrWhiteSpace(max) && int.TryParse(max, out int parsed) && parsed > 0) {
+            MaxVehicles = parsed;
+        }
+        string timeout = OS.GetEnvironment("BUSDRIVER_TRAFFIC_TEST_TIMEOUT");
+        if (!string.IsNullOrWhiteSpace(timeout) && int.TryParse(timeout, out int frames) && frames > 0) {
+            TimeoutFrames = frames;
+        }
+    }
+
+    private async Task WaitFramesAsync(int maxFrames, Func<bool> predicate, string label, bool quiet = false) {
+        int frames = 0;
+        int limit = Math.Min(maxFrames, TimeoutFrames);
+        while (!predicate() && frames < limit) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            PumpChunks();
+            frames++;
+        }
+        if (quiet) {
+            return;
+        }
+        if (predicate()) {
+            GD.Print($"  ..   {label}: ok after {frames} frames");
+        } else {
+            GD.PrintErr($"  ..   {label}: TIMEOUT after {frames} frames");
+        }
+    }
+
+    private void Check(bool condition, string message) {
+        _checks++;
+        if (condition) {
+            GD.Print("  ok   " + message);
+        } else {
+            _failures.Add(message);
+            GD.PrintErr("  FAIL " + message);
+        }
+    }
+
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static float XzDistance(Vector3 a, Vector3 b) {
+        float dx = a.X - b.X;
+        float dz = a.Z - b.Z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+}

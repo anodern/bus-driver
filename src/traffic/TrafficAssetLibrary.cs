@@ -534,10 +534,13 @@ public static class TrafficAssetLibrary {
             info.RearWheel.Radius = radius;
         }
 
+        // 模型原点落在接地平面：车体 PMG 不含轮子（轮子是 /vehicle/wheel/<idx> 的独立模型），
+        // 车身最低顶点比原点高出一个"轮腔"（实测 0.12–0.37 m）。所以轮心高度 = 轮半径。
+        // 早前按"AABB 对称于原点"算出的 groundY 是负值，轮子会陷进地面。
         Vector3 center = info.High.IsValid ? info.High.Center : Vector3.Zero;
         float halfTrack = width * TrackWidthFraction * 0.5f;
         float axleOffset = length * AxleOffsetLengthFraction;
-        float groundY = -center.Y + (info.High.IsValid ? info.High.VehicleAabb.Position.Y : -height * 0.5f) + radius;
+        float groundY = radius;
         // Vehicle space: +Z front, -X is physical right; "Left"/"Right" keep the physics naming used by
         // AxlePreset (naming is mirrored vs. physics, see AGENTS.md), so L sits at -X.
         float frontZ = center.Z + axleOffset;

@@ -1,0 +1,497 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using BusDriver.Core.traffic.simulation;
+using Godot;
+
+namespace BusDriver.Traffic;
+
+/// <summary>
+/// P4 交通渲染池：把 <see cref="TrafficWorld"/> 发布的 <see cref="PoseSnapshot"/> 双缓冲
+/// 映射成场景节点，并按距离做三级 LOD（设计稿 §8.3）。
+///
+/// <list type="bullet">
+/// <item>近（≤ <see cref="NearDistance"/>，默认 70 m）：真实 mesh（<see cref="TrafficModelInfo.HighModelPath"/>）。</item>
+/// <item>中（≤ <see cref="FarDistance"/>，默认 220 m）：低模（<see cref="TrafficModelInfo.LowModelPath"/>）。</item>
+/// <item>远：隐藏两个 mesh，保留根节点（O(1) 复位，不销毁节点）。</item>
+/// </list>
+///
+/// <para><b>节点复用</b>：车回收时根节点按车款进空闲栈（上限 <see cref="MaxFreePerModel"/>），
+/// 下次同款车生成直接复用，重命名/复位而不是重新构建 mesh。mesh 只在首次进入对应档位时懒构建。</para>
+///
+/// <para><b>插值</b>：核 30 Hz 发布目标位姿，渲染在 <see cref="_Process"/> 里按"上一帧→本帧"插值，
+/// 插值系数 = 距上次发布的时长 / tick 间隔，上限 <see cref="MaxExtrapolationSeconds"/>（默认 2 tick），
+/// 避免停顿后瞬移。</para>
+///
+/// <para><b>事故车</b>：锁存后位姿由物理壳决定，Director 调 <see cref="ApplyShellTransform"/> 直写，
+/// 本类不再插值（避免与 Jolt 结果抖动/撕裂）。</para>
+///
+/// <para><b>线程</b>：全部主线程。</para>
+/// </summary>
+public partial class TrafficRenderPool : Node3D {
+    /// <summary>近档距离（真实 mesh）。</summary>
+    [Export] public float NearDistance = 70f;
+    /// <summary>中档距离（低模）；超过即隐藏 mesh。</summary>
+    [Export] public float FarDistance = 220f;
+    /// <summary>每个车款最多缓存多少个空闲根节点。</summary>
+    [Export] public int MaxFreePerModel = 8;
+    /// <summary>插值外推上限（秒）；超过就停在最后目标。</summary>
+    [Export] public float MaxExtrapolationSeconds = 0.15f;
+    /// <summary>
+    /// 模型朝向修正（度，绕 Y）。SCS 模型空间 +Z 是车头，而渲染根节点的局部 -Z 才是前向
+    /// （<see cref="TrafficDirector.BasisFrom"/> 的约定），因此默认 180°。
+    /// </summary>
+    [Export] public float ModelYawDegrees = 180f;
+    [Export] public bool BuildHighDetail = true;
+    [Export] public bool BuildLowDetail = true;
+    /// <summary>
+    /// 是否给 AI 车挂轮子。车体 PMG 不含轮子（轮子是 /vehicle/wheel/&lt;idx&gt; 的独立模型），
+    /// 不挂轮子车会"浮"在路面上方一个轮腔的高度（实测 0.12–0.37 m）。
+    /// </summary>
+    [Export] public bool BuildWheels = true;
+
+    // ------------------------------------------------------------------ public counters
+
+    public int ActiveVisualCount => _visuals.Count;
+    public int NearCount { get; private set; }
+    public int MidCount { get; private set; }
+    public int HiddenCount { get; private set; }
+    /// <summary>创建的根节点数（不含复用）。</summary>
+    public int CreatedNodeCount { get; private set; }
+    public int ReusedNodeCount { get; private set; }
+    public int ReleasedNodeCount { get; private set; }
+    public int HighMeshBuildCount { get; private set; }
+    public int LowMeshBuildCount { get; private set; }
+    public int MeshBuildErrors { get; private set; }
+    /// <summary>已挂到车上的轮子节点总数。</summary>
+    public int WheelNodeCount { get; private set; }
+    /// <summary>轮子 PMD 原型构建次数（按 轮模型+左右 缓存）。</summary>
+    public int WheelPrototypeBuildCount { get; private set; }
+    public int WheelBuildErrors { get; private set; }
+    public float LastUpdateMs { get; private set; }
+
+    public IReadOnlyDictionary<string, TrafficModelInfo> Models => _modelByName;
+
+    // ------------------------------------------------------------------ internals
+
+    private enum Tier : byte {
+        Hidden = 0,
+        Mid = 1,
+        Near = 2,
+    }
+
+    private sealed class CarVisual {
+        public int SerialId;
+        public string ModelName = "";
+        public Node3D Root = null!;
+        public Node3D? HighNode;
+        public Node3D? LowNode;
+        public Node3D? WheelsRoot;
+        public Tier Tier;
+        public bool DrivenByPhysics;
+        public bool HasPose;
+        public Vector3 PrevPosition;
+        public Vector3 TargetPosition;
+        public Quaternion PrevRotation;
+        public Quaternion TargetRotation;
+        public float PoseAge;
+        public float TickInterval = 1f / 30f;
+    }
+
+    private readonly Dictionary<int, CarVisual> _visuals = new();
+    private readonly Dictionary<string, Stack<CarVisual>> _freeByModel = new();
+    private readonly Dictionary<string, TrafficModelInfo> _modelByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Node3D> _wheelPrototypes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _wheelPrototypeFailures = new(StringComparer.Ordinal);
+    private readonly List<CarVisual> _updateScratch = new();
+    private readonly float[] _updateMsRing = new float[256];
+    private int _updateMsCount;
+    private int _updateMsNext;
+    private bool _configured;
+
+    public void Configure(IReadOnlyList<TrafficModelInfo> models) {
+        _modelByName.Clear();
+        for (int i = 0; i < models.Count; i++) {
+            TrafficModelInfo info = models[i];
+            if (!string.IsNullOrEmpty(info.VehicleName)) {
+                _modelByName[info.VehicleName] = info;
+            }
+        }
+        _configured = true;
+    }
+
+    // ------------------------------------------------------------------ acquire / release
+
+    /// <summary>车生成时调用：取/复用根节点并放到初始位姿。</summary>
+    public void Acquire(int serialId, TrafficModelInfo asset, Transform3D transform) {
+        if (!_configured) {
+            GD.PushWarning("TrafficRenderPool.Acquire: pool not configured");
+            return;
+        }
+        if (_visuals.ContainsKey(serialId)) {
+            GD.PushWarning($"TrafficRenderPool.Acquire: visual#{serialId} already exists");
+            return;
+        }
+        CarVisual visual = TakeFromFreePool(asset.VehicleName) ?? CreateVisual(asset.VehicleName);
+        visual.SerialId = serialId;
+        visual.ModelName = asset.VehicleName;
+        visual.Root.Name = $"Traffic_{serialId}_{asset.VehicleName}";
+        visual.Root.Visible = true;
+        visual.Root.Transform = transform;
+        visual.HasPose = false;
+        visual.DrivenByPhysics = false;
+        visual.PrevPosition = transform.Origin;
+        visual.TargetPosition = transform.Origin;
+        visual.PrevRotation = transform.Basis.GetRotationQuaternion();
+        visual.TargetRotation = visual.PrevRotation;
+        visual.PoseAge = 0f;
+        EnsureWheels(visual, asset);
+        SetTier(visual, Tier.Hidden);
+        _visuals[serialId] = visual;
+    }
+
+    /// <summary>车回收时调用：节点进空闲栈（同款复用）。</summary>
+    public void Release(int serialId) {
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
+            return;
+        }
+        _visuals.Remove(serialId);
+        visual.DrivenByPhysics = false;
+        visual.Root.Visible = false;
+        ReleasedNodeCount++;
+        Stack<CarVisual> stack = GetFreeStack(visual.ModelName);
+        if (stack.Count >= Math.Max(0, MaxFreePerModel)) {
+            visual.Root.QueueFree();
+            return;
+        }
+        stack.Push(visual);
+    }
+
+    public void Clear() {
+        foreach (CarVisual visual in _visuals.Values) {
+            visual.Root.QueueFree();
+        }
+        _visuals.Clear();
+        foreach (Stack<CarVisual> stack in _freeByModel.Values) {
+            while (stack.Count > 0) {
+                stack.Pop().Root.QueueFree();
+            }
+        }
+        _freeByModel.Clear();
+        foreach (Node3D prototype in _wheelPrototypes.Values) {
+            prototype.QueueFree();
+        }
+        _wheelPrototypes.Clear();
+        _wheelPrototypeFailures.Clear();
+        WheelNodeCount = 0;
+        NearCount = 0;
+        MidCount = 0;
+        HiddenCount = 0;
+    }
+
+    private Stack<CarVisual> GetFreeStack(string modelName) {
+        if (!_freeByModel.TryGetValue(modelName, out Stack<CarVisual>? stack)) {
+            stack = new Stack<CarVisual>();
+            _freeByModel[modelName] = stack;
+        }
+        return stack;
+    }
+
+    private CarVisual? TakeFromFreePool(string modelName) {
+        if (!_freeByModel.TryGetValue(modelName, out Stack<CarVisual>? stack) || stack.Count == 0) {
+            return null;
+        }
+        CarVisual visual = stack.Pop();
+        ReusedNodeCount++;
+        return visual;
+    }
+
+    private CarVisual CreateVisual(string modelName) {
+        var root = new Node3D { Name = $"Traffic_{modelName}" };
+        AddChild(root);
+        CreatedNodeCount++;
+        return new CarVisual { ModelName = modelName, Root = root };
+    }
+
+    // ------------------------------------------------------------------ per-tick sync
+
+    /// <summary>每 tick 由 Director 对活动车调用一次。只登记目标位姿，插值发生在 <see cref="_Process"/>。</summary>
+    public void SyncPose(in PoseSnapshot pose, TrafficModelInfo asset, float distanceToPlayer) {
+        if (!_visuals.TryGetValue(pose.Id, out CarVisual? visual)) {
+            return;
+        }
+        if (visual.DrivenByPhysics) {
+            // 已锁存：位姿由物理壳决定，别再插值覆盖。
+            return;
+        }
+        Vector3 position = new(pose.Position.x, pose.Position.y, pose.Position.z);
+        Quaternion rotation = TrafficDirector.BasisFrom(
+            new Vector3(pose.Forward.x, pose.Forward.y, pose.Forward.z),
+            new Vector3(pose.Up.x, pose.Up.y, pose.Up.z)).GetRotationQuaternion();
+        visual.PrevPosition = visual.HasPose ? visual.TargetPosition : position;
+        visual.PrevRotation = visual.HasPose ? visual.TargetRotation : rotation;
+        visual.TargetPosition = position;
+        visual.TargetRotation = rotation;
+        visual.HasPose = true;
+        visual.PoseAge = 0f;
+        UpdateTierByDistance(visual, asset, distanceToPlayer);
+    }
+
+    /// <summary>事故锁存后由物理壳位姿直写（不做插值）。</summary>
+    public void ApplyShellTransform(int serialId, Transform3D transform) {
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
+            return;
+        }
+        visual.DrivenByPhysics = true;
+        visual.Root.Transform = transform;
+        if (visual.Tier == Tier.Hidden) {
+            SetTier(visual, Tier.Near);
+        }
+    }
+
+    public Vector3 GetVisualPosition(int serialId) {
+        return _visuals.TryGetValue(serialId, out CarVisual? visual) ? visual.Root.GlobalPosition : Vector3.Zero;
+    }
+
+    public Transform3D? GetVisualTransform(int serialId) {
+        return _visuals.TryGetValue(serialId, out CarVisual? visual) ? visual.Root.GlobalTransform : null;
+    }
+
+    /// <summary>
+    /// 取"渲染出的车身朝向"（model +Z = 车头）与根节点基。
+    /// 根节点 -Z 是 Director 下发的世界前向；车体子节点带 <see cref="ModelYawDegrees"/> 修正，
+    /// 所以车头世界方向 = 模型节点 global basis 的 +Z，硬断言必须用这个值而不是根节点。
+    /// </summary>
+    public bool TryGetVisualBases(int serialId, out Basis rootBasis, out Basis bodyBasis) {
+        rootBasis = Basis.Identity;
+        bodyBasis = Basis.Identity;
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
+            return false;
+        }
+        rootBasis = visual.Root.GlobalBasis;
+        Node3D? body = visual.Tier == Tier.Mid ? visual.LowNode : visual.HighNode;
+        body ??= visual.HighNode ?? visual.LowNode;
+        if (body is null) {
+            return false;
+        }
+        bodyBasis = body.GlobalBasis;
+        return true;
+    }
+
+    public int GetTierIndex(int serialId) {
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
+            return -1;
+        }
+        return (int)visual.Tier;
+    }
+
+    private void UpdateTierByDistance(CarVisual visual, TrafficModelInfo asset, float distance) {
+        Tier wanted = distance <= NearDistance ? Tier.Near : distance <= FarDistance ? Tier.Mid : Tier.Hidden;
+        if (wanted == visual.Tier) {
+            return;
+        }
+        SetTier(visual, wanted, asset);
+    }
+
+    private void SetTier(CarVisual visual, Tier tier, TrafficModelInfo? asset = null) {
+        if (visual.Tier == Tier.Near) {
+            NearCount = Math.Max(0, NearCount - 1);
+        } else if (visual.Tier == Tier.Mid) {
+            MidCount = Math.Max(0, MidCount - 1);
+        } else if (visual.Tier == Tier.Hidden) {
+            HiddenCount = Math.Max(0, HiddenCount - 1);
+        }
+        visual.Tier = tier;
+        if (tier == Tier.Near) {
+            NearCount++;
+        } else if (tier == Tier.Mid) {
+            MidCount++;
+        } else {
+            HiddenCount++;
+        }
+
+        if (tier == Tier.Near && BuildHighDetail) {
+            visual.HighNode ??= BuildMesh(visual, asset, high: true);
+        }
+        if (tier == Tier.Mid && BuildLowDetail) {
+            visual.LowNode ??= BuildMesh(visual, asset, high: false);
+        }
+        bool showHigh = tier == Tier.Near && visual.HighNode is not null;
+        bool showLow = tier == Tier.Mid && visual.LowNode is not null;
+        if (visual.HighNode is not null) {
+            visual.HighNode.Visible = showHigh;
+        }
+        if (visual.LowNode is not null) {
+            visual.LowNode.Visible = showLow;
+        }
+        // 临时降级：近档但还没有高模节点时先显示低模，避免空车。
+        if (tier == Tier.Near && visual.HighNode is null && visual.LowNode is not null) {
+            visual.LowNode.Visible = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ wheels
+
+    /// <summary>
+    /// 给一辆车挂 4 个轮子（前/后 × 左/右）。轮子模型按 <c>轮模型索引+左右</c> 缓存原型，
+    /// 每辆车只做 <see cref="Node.Duplicate"/>（共享 Mesh 资源）。
+    /// 轮位来自 <see cref="TrafficModelInfo"/> 的四轮挂点（车辆空间：+Z 前、+Y 上、-X 左）。
+    /// </summary>
+    private void EnsureWheels(CarVisual visual, TrafficModelInfo asset) {
+        if (!BuildWheels || !asset.FrontWheel.ModelExists || !asset.RearWheel.ModelExists) {
+            return;
+        }
+        if (visual.WheelsRoot is not null) {
+            return;
+        }
+        var root = new Node3D { Name = "Wheels" };
+        visual.Root.AddChild(root);
+        visual.WheelsRoot = root;
+        AddWheel(visual, root, asset.FrontWheel.ModelPath, asset.FrontAxleLeft, isLeft: true);
+        AddWheel(visual, root, asset.FrontWheel.ModelPath, asset.FrontAxleRight, isLeft: false);
+        AddWheel(visual, root, asset.RearWheel.ModelPath, asset.RearAxleLeft, isLeft: true);
+        AddWheel(visual, root, asset.RearWheel.ModelPath, asset.RearAxleRight, isLeft: false);
+    }
+
+    private void AddWheel(CarVisual visual, Node3D parent, string modelPath, Vector3 axlePosition, bool isLeft) {
+        Node3D? prototype = GetWheelPrototype(modelPath, isLeft);
+        if (prototype is null) {
+            return;
+        }
+        Node3D wheel = (Node3D)prototype.Duplicate();
+        wheel.Name = isLeft ? "Wheel_L" : "Wheel_R";
+        // 挂点坐标已经是渲染根节点局部空间（车体已按 ModelYawDegrees 转到同一空间）。
+        wheel.Position = axlePosition;
+        parent.AddChild(wheel);
+        WheelNodeCount++;
+    }
+
+    private Node3D? GetWheelPrototype(string modelPath, bool isLeft) {
+        if (string.IsNullOrWhiteSpace(modelPath)) {
+            return null;
+        }
+        string key = isLeft ? modelPath + "|L" : modelPath + "|R";
+        if (_wheelPrototypes.TryGetValue(key, out Node3D? cached)) {
+            return cached;
+        }
+        if (_wheelPrototypeFailures.Contains(key)) {
+            return null;
+        }
+        try {
+            Node3D prototype = PmgMeshBuilder.BuildWithReport(modelPath, false, out PmgMeshBuilder.BuildReport report, 0, false);
+            if (prototype is null || report.VisualMeshInstances == 0) {
+                _wheelPrototypeFailures.Add(key);
+                WheelBuildErrors++;
+                return null;
+            }
+            if (!isLeft) {
+                // 右侧轮子镜像：与 VehicleWheelVisualBuilder 的既有约定一致（Y π）。
+                prototype.RotationDegrees = new Vector3(0f, 180f, 0f);
+            }
+            prototype.Name = key;
+            prototype.Visible = false;
+            AddChild(prototype);
+            _wheelPrototypes[key] = prototype;
+            WheelPrototypeBuildCount++;
+            return prototype;
+        } catch (Exception e) {
+            _wheelPrototypeFailures.Add(key);
+            WheelBuildErrors++;
+            GD.PushWarning($"TrafficRenderPool: wheel build failed {modelPath}: {e.Message}");
+            return null;
+        }
+    }
+
+    private Node3D? BuildMesh(CarVisual visual, TrafficModelInfo? asset, bool high) {
+        TrafficModelInfo? info = asset ?? (_modelByName.TryGetValue(visual.ModelName, out TrafficModelInfo? byName) ? byName : null);
+        if (info is null) {
+            return null;
+        }
+        string path = high
+            ? (info.HighModelPath.Length > 0 ? info.HighModelPath : info.LowModelPath)
+            : (info.LowModelPath.Length > 0 ? info.LowModelPath : info.HighModelPath);
+        if (string.IsNullOrEmpty(path)) {
+            return null;
+        }
+        try {
+            Node3D node = PmgMeshBuilder.BuildWithReport(path, false, out PmgMeshBuilder.BuildReport report, 0, false);
+            if (node is null) {
+                MeshBuildErrors++;
+                return null;
+            }
+            if (report.MeshBuildErrors > 0) {
+                MeshBuildErrors += report.MeshBuildErrors;
+            }
+            node.Name = high ? "High" : "Low";
+            node.RotationDegrees = new Vector3(0f, ModelYawDegrees, 0f);
+            visual.Root.AddChild(node);
+            if (high) {
+                HighMeshBuildCount++;
+            } else {
+                LowMeshBuildCount++;
+            }
+            return node;
+        } catch (Exception e) {
+            MeshBuildErrors++;
+            GD.PushWarning($"TrafficRenderPool: mesh build failed {path}: {e.Message}");
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ interpolation
+
+    public override void _Process(double delta) {
+        if (_visuals.Count == 0) {
+            return;
+        }
+        var watch = Stopwatch.StartNew();
+        float dt = (float)delta;
+        _updateScratch.Clear();
+        foreach (CarVisual visual in _visuals.Values) {
+            _updateScratch.Add(visual);
+        }
+        for (int i = 0; i < _updateScratch.Count; i++) {
+            CarVisual visual = _updateScratch[i];
+            if (!visual.HasPose || visual.DrivenByPhysics) {
+                continue;
+            }
+            visual.PoseAge += dt;
+            float interval = Mathf.Max(0.005f, visual.TickInterval);
+            float alpha = Mathf.Clamp(visual.PoseAge / interval, 0f, 1f);
+            float maxAlpha = Mathf.Clamp(MaxExtrapolationSeconds / interval + 1f, 1f, 2f);
+            if (alpha > maxAlpha) {
+                alpha = maxAlpha;
+            }
+            Vector3 position = visual.PrevPosition.Lerp(visual.TargetPosition, alpha);
+            Quaternion rotation = visual.PrevRotation.Slerp(visual.TargetRotation, alpha);
+            visual.Root.GlobalTransform = new Transform3D(new Basis(rotation), position);
+        }
+        watch.Stop();
+        LastUpdateMs = (float)watch.Elapsed.TotalMilliseconds;
+        _updateMsRing[_updateMsNext] = LastUpdateMs;
+        _updateMsNext = (_updateMsNext + 1) % _updateMsRing.Length;
+        if (_updateMsCount < _updateMsRing.Length) {
+            _updateMsCount++;
+        }
+    }
+
+    /// <summary>渲染池更新耗时的 p95（毫秒，非 headless 有意义）。</summary>
+    public float GetUpdateP95Ms() {
+        if (_updateMsCount == 0) {
+            return 0f;
+        }
+        var copy = new float[_updateMsCount];
+        Array.Copy(_updateMsRing, copy, _updateMsCount);
+        Array.Sort(copy);
+        int index = Mathf.Clamp(Mathf.CeilToInt(copy.Length * 0.95f) - 1, 0, copy.Length - 1);
+        return copy[index];
+    }
+
+    public string Describe() {
+        return $"render(active={ActiveVisualCount} near={NearCount} mid={MidCount} hidden={HiddenCount} " +
+               $"created={CreatedNodeCount} reused={ReusedNodeCount} released={ReleasedNodeCount} " +
+               $"meshes=h{HighMeshBuildCount}/l{LowMeshBuildCount} errors={MeshBuildErrors} " +
+               $"wheels(nodes={WheelNodeCount} protos={WheelPrototypeBuildCount} errors={WheelBuildErrors}) " +
+               $"updateMs(p95/last)={GetUpdateP95Ms():F3}/{LastUpdateMs:F3})";
+    }
+}

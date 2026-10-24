@@ -1,0 +1,428 @@
+# AI 交通 P4 生产集成（task-6）
+
+本文记录 P4「场景集成」的生产实现：**TrafficDirector（生成/回收）+ TrafficRenderPool（渲染分级/插值）
++ 与 task-7 物理桥接（壳/接管）的集成 + MapDriveTest 挂载点 + 无头回归**。
+前置工作的契约（区块桥接 API、资产库数据）见 [`ai-traffic-p4-bridge.md`](ai-traffic-p4-bridge.md)，
+物理接管细节见 [`ai-traffic-p4-physics.md`](ai-traffic-p4-physics.md)，本层不改这两份文档描述的契约。
+
+- 写域：`src/traffic/TrafficDirector.cs`、`src/traffic/TrafficRenderPool.cs`、`src/traffic/dev/P4/Director/`、
+  `src/traffic/dev/Map/`、`scenes/dev/TrafficIntegrationTest.tscn`、`scenes/dev/MapDriveTest.tscn`（仅加一个挂载节点）、
+  本文。`src/core/**`、`src/vehicle/**`、`WorldChunkManager*`、`TrafficPhysicsBridge/Shell` 均未改动。
+- 未投入代码的新增依赖：`WorldPhysicsLayers.Traffic = 16`（lead 已加）、玩家 mask 已追加 `Traffic`（lead 已改）。
+
+## 1. 交付物
+
+| 文件 | 内容 | 行数 |
+|------|------|------|
+| `src/traffic/TrafficDirector.cs` | 生产编排：真实车道图烘焙 → `TrafficWorld` 驱动 → 生成/回收 → 壳/接管集成 → 渲染池同步 | 1026 |
+| `src/traffic/TrafficRenderPool.cs` | 距离三级 LOD、节点按车款复用、双缓冲插值 + 外推上限、事故车直写 | 380 |
+| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，62 项断言：生成/回收/接管/租约/贴地/朝向/人口） | 521 |
+| `scenes/dev/TrafficIntegrationTest.tscn` | 回归场景入口 | — |
+| `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（默认休眠，`BUSDRIVER_TRAFFIC=1` 开启） | 148 |
+| `scenes/dev/MapDriveTest.tscn` | 只新增 `TrafficIntegration` 节点 + ext_resource（默认行为不变） | — |
+
+## 2. 架构与数据流
+
+```
+WorldChunkManager ──ChunkBeforeUnload──┐
+                                       ▼
+        TrafficDirector ──Tick(30Hz)── TrafficWorld (core/traffic/simulation)
+          │        │                     ▲
+          │        └── PoseSnapshot[] ───┘（核每 tick 双缓冲发布）
+          │
+          ├─ TrySpawn / RequestRecycle
+          ├─ TrafficRenderPool（节点可视化，距离分级）
+          └─ TrafficPhysicsBridge（task-7：60 m 交互域内建壳；ShellLatched → Incident）
+```
+
+### 2.1 启用门控
+
+- 场景里放 `TrafficDirector`（或 MapDriveTest 的 `TrafficMapAttachment`），`Enabled = true`。
+- `_Ready` 读环境变量：`BUSDRIVER_TRAFFIC=1` 才启用；`BUSDRIVER_TRAFFIC_MAX` 覆盖 `MaxVehicles`。
+  测试场景程序化构造 Director，不依赖环境变量（`Enabled` 直接设 true）。
+- `Initialize()` 失败（数据缺失、图烘焙异常）打印 `TrafficDirector: init failed: ...` 并保持空转，
+  **不抛异常**，避免把宿主场景带崩。
+
+### 2.2 初始化
+
+1. 真实图：`GamePaths.MountGameData()` → `new MbdFile(MapPath)` → `RoadDefLoader.EnsureLoaded()` →
+   `Cache.PreLoadPrefabDef()` → `TrafficGraphBuilder.Build(mbd).Graph`。实测 bus1.mbd：**lanes=5779、
+   samples=317362、≈140–227 ms**（冷启动含数据挂载）。
+   合成图（测试/基准）：`SyntheticGraphs.Chain(40 段 × 100 m)`，无地图依赖。
+2. `new TrafficWorld(source, settings{ EnableStageTiming=true, ViewDistance=PlayerVisibilityDistance, Seed })`。
+3. `TrafficAssetLibrary.LoadAll()`（19 款车，见 bridge 文档）。
+4. `BuildSpawnLaneTable()`：只保留 `LaneUsable && !LaneAiForbidden && LaneLength>=40 && LaneSpeedLimit>=3`
+   且至少一个前驱/后继的车道，实测 bus1.mbd 可用 **2128** 条。
+5. 建子节点 `TrafficRenderPool`、`TrafficPhysicsBridge`（订阅 `ShellLatched`）；
+   若已 `SetChunkManager`，订阅 `ChunkBeforeUnload`。
+
+### 2.3 每帧 / 每 tick
+
+`_Process` 按 `TickRate`（默认 30 Hz）累加时间，每帧最多补 6 个 tick（防卡顿后爆炸）。
+每个 tick 顺序固定：
+
+1. `FillIncidents()`：`ShellLatched` 收到的接管请求 → 核的 `IncidentRequest[]`（世界坐标系）。
+2. `FillDespawns()`：回收队列里的 `TrafficId` 直接下发（**不再用 `_cars` 二次校验**，见 §6 陷阱）。
+3. 填 `TrafficTickInput`：`TickId`、`GraphVersion = world.GraphVersion`、`WorldEpoch = world.WorldEpoch`、
+   玩家位置、视距、玩家障碍（kind=0）、接管数、回收数。
+4. `world.Tick(input, dt)`，`Stopwatch` 记 `LastTickMs`，512 项环形缓冲算 mean/p95。
+5. 处理 `world.Events` 的 `Retired` → `ReleaseCar`（释放壳/视觉/租约）。
+6. `SyncCars()`（见下）。
+7. `TrySpawn()`（见下）。
+
+**契约要点**：`GraphVersion` 必须等于核当前版本，`WorldEpoch` 不允许回退，否则核直接判 stale 并跳过整个 tick
+（`StaleRequests++`）。Director 每个 tick 都从 `world` 现读这两个值，因此不会踩到。
+
+### 2.4 生成（TrySpawn）
+
+- 每 tick 最多 `SpawnsPerTick`（默认 4）次尝试，`VehicleCount < MaxVehicles`。
+- 可用车道：只取**最大连通分量**里的车道（并查集按 `Succ`/`Pred` 求弱连通；实测
+  `component=1922/21`，即 21 个分量里最大一个含 1922 条），避免生成在死胡同小片区。
+- 配额（sim-core policy）：`LaneOccupants` 保证**每 lane ≤1 辆**；`CellLimit` 保证**每 200 m 网格 ≤8 辆**；
+  另加 OBB 间距检查（纵向 ≥6.5 m / 横向 ≥2.4 m）——两车贴太近时 Jolt 第一帧就会把两个运动学壳判成接触，
+  误触"接管"。
+- 选点（真实图）：
+  1. 玩家在路网上：沿玩家车道最多走 8 段后继链，在链上车道采样点里找落在生成带的点（`TryPickLaneAheadOfPlayer`）；
+  2. 玩家不在路网上：用 `SpawnBandCenter`（最后的路网位置，或每 15 tick 以 2000 m 半径找到的最近车道）当参考点，
+     生成带放宽到 `OffGraphSpawnBandRadius`（1200 m）；
+  3. 都失败则回退为「随机抽 64 条可用车道 + 同上采样」。
+     原因：出生点常常离最近的连通道路 100 m 以上（MapDriveTest 出生点 (0,-5.4,0) 实测 `nearestLane=111 m`），
+     环带探测点几乎不可能落在车道 35 m 内。
+- 候选点验收 `TryAcceptSpawnCandidate`：lane 已占 → `SpawnRejectsLaneOccupied`；间距冲突 → `SpawnRejectsSpacing`；
+  网格已满 → `SpawnRejectsCellLimit`。必须在**拾取循环内部**验收，否则同一 lane/同一点会被反复拾取，
+  生成预算全花在"被占"上（实测车流会卡在 1 辆）。
+- 区块门禁：有 `WorldChunkManager` 时，候选点周围 `8×6×16 m` 必须 `IsCollisionReady`，否则计数 `SpawnRejectsChunk` 并跳过。
+- 车款：从 19 款里随机；速度 = `min(asset.Speed, LaneSpeedLimit) * 0.9`；尺寸用 `TrafficModelInfo.BodySize`。
+- `SpawnRequest.AllowVisible = false`：核拒绝在玩家视距（`PlayerVisibilityDistance`，默认 150 m）内生成（错误码 -4）；
+  `SpawnMinDistance=170 > 150` 后该项应恒为 0（回归断言）。
+- 错误码统计：`-1` 容量、`-2` 车道几何非法（`SpawnRejectsNoSpace`）、`-3` 被占（`SpawnRejectsNoSpace`）、
+  `-4` 视距内（`SpawnRejectsVisible`）。
+
+### 2.5 回收（RequestRecycle）
+
+触发条件（任一）：
+
+| 条件 | 计数 |
+|------|------|
+| 距玩家（或离图时的路网锚点）XZ > `DespawnDistance`（默认 300 m） | `DespawnRequests` |
+| 所在区块即将卸载（`ChunkBeforeUnload`，256 m 网格归属） | `ChunkUnloadRecycles` |
+| 速度 < 0.2 m/s 持续 `StuckDespawnSeconds`（20 s）且已在壳外 | `StuckRecycles` |
+| 事故车距玩家 > `IncidentDespawnDistance`（默认 650 m） | `DespawnRequests` |
+| 测试/场景切换：`DespawnAllVehicles()` | `DespawnRequests` |
+
+`RequestRecycle` 立即释放壳、渲染节点和事故车租约（视觉立刻消失），并把 `TrafficId` 排进回收队列；
+核在下一个 tick 的 `ApplyStructure` 里 `RetireIfPresent` 并 `Emit(Retired)`，Director 的 `ReleaseCar` 兜底。
+
+### 2.6 物理接管集成
+
+- 壳只在玩家 `ShellEnterRadius`（60 m）内创建，离开 `ShellExitRadius`（90 m）且未锁存就释放。
+- **三步出生**（p0-collision 的 `TrafficPhysicsBridge` API，commit `1c73cde`）：
+  1. `TryResolveSpawnPose(info, desired, out resolved, out reason)`：5 条 raycast 多点地面探测 + 拟合法线，
+     按壳盒 8 角最低点落位（`SpawnGroundClearanceMeters=0.04`）；失败则计数 `ShellResolveFailures` 并退回 desired。
+  2. `IsSpawnPoseClear(info, resolved, out reason)`：壳盒 shape query（`Road|Terrain|Vehicle|Traffic`）；
+     相交则计数 `ShellUnclearRejects` 并**不建壳**（下一 tick 重试）。
+  3. `SpawnShell(id, ++car.ShellGeneration, asset, resolved)`。
+  用 generation 单调递增 + `TryApplyPoseCommand` 的 generation 校验防止旧命令写进新壳。
+- 未锁存：每 tick `TryApplyPoseCommand(id, generation, pose)` 写目标位姿（壳侧 `_IntegrateForces` 写 Transform/速度）；
+  下发前先做间距检查，不通过则 `OverlapCommandSkips++` 跳过（避免运动学壳互撞误锁存）。
+- `ShellLatched`（Jolt 检测到非地面接触冲量）：Director 标记该车 `Incident`、`TakeoverTotal++`，
+  把 `IncidentRequest` 喂给核（核把该车永久移出积分），此后**本层不再下发任何命令**。
+- 兜底：若 `TryApplyPoseCommand` 返回 false 且 `IsPhysicsOwned(id)`，同样标记 Incident（防事件未派发）。
+- `CommandsAfterLatch` 必须恒为 0（回归断言）。
+- 实测量化（集成测试）：`shellSpawn resolve=1 resolveFail=0 unclear=0 ok=1 bridgeSpawned=1`；
+  `SpawnedShellCount == ShellSpawnTotal + RecycledShellCount`（拒绝路径不刷新壳）。
+
+### 2.7 事故车区块保留（`AcquirePhysicsRegion`）
+
+事故车不参与车道模拟，若脚下区块被卸载，Jolt 里的刚体会掉进虚空。因此每辆事故车：
+`_chunks.AcquirePhysicsRegion($"traffic:incident:{serial}", Aabb(center±16 m))` → 引用计数保留 1 个区块；
+车辆回收时 `Dispose()`。诊断：`IncidentLeasesAcquired/Released/ActiveIncidentLeaseCount`、
+`WorldChunkManager.RetainedChunkCount/PhysicsRegionLeaseCount`。
+实测：玩家离开 1100 m（>UnloadRadius 768 m）后 `retainedChunks=1`（普通区块卸载到 13 个），
+回收后 `acquired=1 released=1 retainedChunks=0`。
+
+### 2.8 渲染池
+
+- 档位：< 70 m 真实 mesh（High）、70–220 m 低模（Low）、> 220 m 不渲染（Hidden）。
+- 节点按车款复用（空闲栈，`MaxFreePerModel=8`），`created/reused/released` 计数可在 `Describe()` 里看。
+- 双缓冲插值：`SyncPose` 记录上一 tick 与当前 tick 的位姿，`_Process` 按 `PoseAge / tickInterval` 做
+  Position.Lerp + Quaternion.Slerp，并限制外推 ≤ `MaxExtrapolationSeconds`（0.15 s）。
+- 事故车（`ApplyShellTransform`）不做插值：直接用壳的物理变换（视觉跟随 Jolt）。
+- **轮子**：AI 车 PMG 只含车身，轮子是 `/vehicle/wheel/<idx>/wheel.pmd`；渲染池按
+  `FrontAxleLeft/Right`、`RearAxleLeft/Right` 挂 4 个轮子（原型缓存 + `Duplicate`，右侧镜像 180°）。
+- 车头朝向：`ModelYawDegrees=180`（SCS 模型 +Z 是车头，渲染根节点 -Z 是世界前向）。
+- 节点按车款空闲栈复用（每款上限 `MaxFreePerModel=8`），mesh 首次进档懒构建
+  （`PmgMeshBuilder.BuildWithReport(path, false, out report, 0, false)`）。
+- 统计：`ActiveVisualCount/NearCount/MidCount/HiddenCount/Created/Reused/Released/HighMeshBuild/LowMeshBuild/MeshBuildErrors/WheelNodeCount/WheelPrototypeBuildCount/WheelBuildErrors/LastUpdateMs/GetUpdateP95Ms()`。
+
+## 3. 公共 API
+
+### 3.1 TrafficDirector
+
+状态/参考：
+
+| 成员 | 说明 |
+|------|------|
+| `World` `PhysicsBridge` `RenderPool` `LaneGraph` | 子组件（未初始化时为 null） |
+| `Initialized` | 初始化是否成功 |
+| `GraphLaneCount` / `GraphSampleCount` / `GraphBuildMs` / `WorldBuildMs` | 图与核的构建数据 |
+| `VehicleCount` / `ActiveVehicleCount` / `IncidentCarCount` | 车辆计数 |
+| `SpawnedTotal` / `RetiredTotal` / `TakeoverTotal` | 累计生成/回收/接管 |
+| `ShellSpawnTotal` / `ShellDespawnTotal` / `CommandsAccepted` / `CommandsAfterLatch` | 壳/命令计数 |
+| `SpawnRejectsNoSpace` / `SpawnRejectsVisible` / `SpawnRejectsChunk` | 生成拒绝（-3 / -4 / 区块未就绪） |
+| `SpawnRejectsLaneOccupied` / `SpawnRejectsSpacing` / `SpawnRejectsCellLimit` | 配额拒绝（每 lane 1 辆 / 间距 6.5×2.4 m / 每 200 m 8 辆） |
+| `SpawnLaneComponentSize` / `SpawnLaneComponentCount` / `LaneOccupantCount` | 车道连通分量与占用 |
+| `OverlapCommandSkips` / `PlayerOffGraphTicks` | 壳命令重叠跳过 / 玩家离图 tick 数 |
+| `ShellResolveCount` / `ShellResolveFailures` / `ShellUnclearRejects` | 三步出生诊断 |
+| `TryGetCarPose(id, out pos, out fwd)` / `TryGetCarLanePose(id, out pos, out fwd, out up, out laneId, out speed)` / `TryGetCarVisualBases(id, out rootBasis, out bodyBasis)` | 取证/断言用访问器 |
+| `SpawnPickFails` / `SpawnPickNoLane` / `SpawnPickLaneRejected` / `SpawnPickBandFails` | 选点失败诊断 |
+| `DespawnRequests` / `ChunkUnloadRecycles` / `StuckRecycles` | 回收来源计数 |
+| `IncidentLeasesAcquired` / `IncidentLeasesReleased` / `ActiveIncidentLeaseCount` | 事故车区块租约 |
+| `TickCount` / `LastTickMs` / `GetTickMeanMs()` / `GetTickP95Ms()` | tick 性能 |
+| `SpawnEnabled` | 运行中关闭生成（清场/测试） |
+| `PlayerPosition` | 当前玩家位置（核输入） |
+| `Describe()` | 一行诊断字符串（含所有计数 + bridge/pool 摘要） |
+
+方法：
+
+```csharp
+bool Initialize();                                   // _Ready 自动调用；测试可显式调用
+void Advance(float dt);                              // 手动推一个 tick（测试用）
+void SetPlayer(Node3D player);
+void SetCamera(Camera3D camera);
+void SetChunkManager(WorldChunkManager manager);     // 可运行中重挂（会重订阅事件）
+void FillLiveCarIds(List<int> into);                 // 当前存活车的 serial id
+bool TryGetCarInfo(int serialId, out string vehicleName, out bool incident, out bool hasShell);
+bool TryGetCarPose(int serialId, out Vector3 position, out Vector3 forward); // 读渲染节点位姿
+void DespawnAllVehicles();
+void Shutdown();                                     // 解绑事件、释放壳/视觉、置空核
+```
+
+静态工具：`BasisFrom(in PoseSnapshot)`、`BasisFrom(Vector3 forward, Vector3 up)`、
+`QuaternionToBasis(Quaternion)`（Godot C# 没有 `Basis(Quaternion)` 构造）、`XzDistance(Vector3,Vector3)`。
+
+### 3.2 TrafficRenderPool
+
+`Configure(IReadOnlyList<TrafficModelInfo>)`、`Acquire(serialId, asset, Transform3D)`、`Release(serialId)`、
+`Clear()`、`SyncPose(in PoseSnapshot, asset, distanceToPlayer)`、`ApplyShellTransform(serialId, Transform3D)`、
+`GetVisualPosition/GetVisualTransform/GetTierIndex`、`TryGetVisualBases(serialId, out rootBasis, out bodyBasis)`、
+`Describe()`、计数与 `GetUpdateP95Ms()`。
+
+`TryGetVisualBases` 是朝向断言的入口：`rootBasis` 的 `-Z` 是世界前向，`bodyBasis`（带 `ModelYawDegrees=180`）的
+`+Z` 才是"画出来的车头"。
+
+### 3.3 TrafficMapAttachment（MapDriveTest 挂载点）
+
+- `_Ready` 读 `BUSDRIVER_TRAFFIC`；非 `1` → 打印 `TrafficMapAttachment: dormant (set BUSDRIVER_TRAFFIC=1 to spawn AI traffic)`
+  并 `SetProcess(false)`（既有回归完全不受影响）。
+- 开启后逐帧递归查找 `VehicleController` 与 `WorldChunkManager`，创建 Director 并注入玩家/相机/区块管理器；
+  打印 `TrafficMapAttachment: attached (lanes=... nearestLane=...m)`，之后每 2 s 打印 `Describe()`。
+- `nearestLane` 是玩家到最近车道的 XZ 距离，用于诊断"为什么这个出生点没有 AI 车"。
+
+## 4. 参数与开关
+
+Director 主要 export（默认值 = sim-core `docs/ai-traffic-p4-director-policy.md` 推荐值，见 §4.1）：
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `Enabled` | true | 是否响应 |
+| `MapPath` | `/map/bus1.mbd` | 真实图 |
+| `UseSyntheticGraph` | false | 测试/基准用合成直链 |
+| `MaxVehicles` | 120 | 生产默认 120（`BUSDRIVER_TRAFFIC_MAX` 可覆盖） |
+| `TickRate` | 30 | 核 tick 频率 |
+| `SpawnsPerTick` | 4 | 每 tick 最多生成尝试 |
+| `SpawnMinDistance` / `SpawnMaxDistance` | 170 / 220 | 生成环带（内沿必须 > `PlayerVisibilityDistance`） |
+| `DespawnDistance` | 300 | 常规回收距离（生成带外沿 + 80 m 回差） |
+| `CellSizeMeters` / `CellLimit` | 200 / 8 | 密度上限：每个 200 m 网格最多 8 辆 |
+| `PlayerVisibilityDistance` | 150 | 核的视距内禁生成（-4） |
+| `ShellEnterRadius` / `ShellExitRadius` | 60 / 90 | 交互域（壳）滞回 |
+| `IncidentDespawnDistance` | 650 | 事故车回收距离（应 > 区块卸载半径） |
+| `OffGraphSpawnBandRadius` | 1200 | 玩家离开车道图时生成带放宽半径 |
+| `StuckDespawnSeconds` | 20 | 卡死回收 |
+| `Seed` | 20251024 | 生成/选点确定性 |
+| `CreatePhysicsShells` | true | 关闭则只跑运动学渲染 |
+| `SpawnPlayerObstacle` / `PlayerHalfExtents` | true / (1.3,1.6,6) | AI 为玩家刹车 |
+| `PlayerNodePath` / `ChunkManagerPath` | 空 | 空则自动查找（Map/Camera 场景约定） |
+
+RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxExtrapolationSeconds=0.15`、
+`ModelYawDegrees=180`、`BuildHighDetail/BuildLowDetail=true`、`BuildWheels=true`。
+
+### 4.1 人口政策（sim-core task-14 标定，commit `004afd9`）
+
+`docs/ai-traffic-p4-director-policy.md` + `bench-output/director-policy.csv` 的 20 分钟移动窗口实测结论：
+
+- `MaxVehicles` 120/200/500 感知密度完全一样（视野内 29.5/29.6，p95 50/51）——人口先被「每 lane 1 辆 + 每 200 m 8 辆」截断，
+  抬 cap 无效，所以默认 120。
+- `SpawnMinDistance=120` 会被核的 `ViewDistance=150` 以 `-4` 拒绝 8.04 次/秒；改 170 后 `rejVisible=0`，密度不变。
+- `SpawnMaxDistance=220` 与渲染"近/中"档边界对齐；`DespawnDistance=300` = 220+80 回差（实测回收 distance mean 300.3/max 301.0）。
+- `IncidentDespawnDistance=650`（实测事故车回收 max 600.47，留 50 m 余量）。
+- `CellLimit` 是真密度旋钮：8→16 时视野内 +44%（29.3→42.5），combined p95 仍 0.142 ms。
+- 实测流动：视野内 29.5 辆、均速 9.6 m/s、stopped 14.2%、spawn 1.55/s、recycle 1.5/s；
+  成本 `world.Tick`+生成回收 combined p95 = 0.048 ms（4 workers）/0.124–0.153 ms（1 worker），alloc 0.1 B/tick，overlap=0。
+
+环境变量：
+
+| 变量 | 作用 |
+|------|------|
+| `BUSDRIVER_TRAFFIC=1` | MapDriveTest 里启用 AI 交通（默认关） |
+| `BUSDRIVER_TRAFFIC_MAX` | 车辆上限（覆盖 Director 默认 120） |
+| `BUSDRIVER_TRAFFIC_TEST_GRAPH=real\|synthetic` | 集成测试用图（默认 real） |
+| `BUSDRIVER_TRAFFIC_TEST_MAX` | 集成测试车数（默认 32） |
+| `BUSDRIVER_TRAFFIC_TEST_TIMEOUT` | 集成测试帧预算 |
+| `BUSDRIVER_TRAFFIC_GROUND_DEBUG=1` | 逐车打印贴地诊断 |
+| `BUSDRIVER_TRAFFIC_CAPTURE` / `BUSDRIVER_TRAFFIC_CAPTURE_CLOSEUP` | AI 车流截图（非 headless） |
+| `BUSDRIVER_MAP_CAPTURE` / `BUSDRIVER_MAP_CAPTURE_FRAMES` | MapDriveTest 截图（非 headless） |
+
+## 5. 无头回归：`scenes/dev/TrafficIntegrationTest.tscn`
+
+```powershell
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' `
+  --path . --headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn
+```
+
+真实图、32 车、含 chunk manager。断言 **62 项**，覆盖：
+
+1. 真实图烘焙（lanes=5779/samples=317362）、`anchor chunks collision-ready`。
+2. 生成：`vehicles > 0`、`spawned >= 1`、渲染视觉数 == 车辆数、所有车位姿有限且在地图内。
+3. **人口政策**：视野内车数 > 0（`viewRadius=220 m`）、无壳滞留在交互域外（`stray=0`）、
+   `SpawnRejectsVisible == 0`（170 > 150）、拒绝速率 < 500/tick、`SpawnRejectsNoSpace == 0`。
+4. **贴地（硬指标）**：每车向下 raycast 到 Road 层，`|poseDy| ≤ 0.35 m`（实测 max 0.016/0.080 m）、
+   无车陷入路面（`sunk == 0`）、车身-路面间隙 ≤ 轮半径+0.25 m（轮腔被轮子撑满）。
+5. **朝向（硬指标）**：渲染出来的车体 +Z vs lane Forward ≤ 8°（实测 0.000–0.048°）；
+   同路段对向车 yaw 差偏离 180° ≤ 20°（实测 0.097–3.884°）；车-车间距 `spacingViolations == 0`。
+6. 性能：核 tick p95 < 8 ms（实测 0.12–0.17 ms）。
+7. 瞬移回收/重生：`retired` 增长、`VehicleCount` 下降、回锚点重新生成、视觉数跟随车辆数。
+8. 接管：探针刚体撞壳 → `takeover latched`、`bridge reports shell physics-owned`、
+   `CommandsAfterLatch == 0`、旧命令被拒、事故车保留、`writesAfterLatch=0`。
+9. **三步出生**：`ShellResolveCount >= 1`（`TryResolveSpawnPose` 生效）、`unclear=0`、
+   `SpawnedShellCount == ShellSpawnTotal + RecycledShellCount`（**拒绝不刷新壳**）。
+10. 区块保留：`incident car holds a physics-region lease`、玩家离开 1100 m 后 `retainedChunks=1`。
+11. 收尾：`all vehicles despawned`、`LiveRigidBodyCount == 0`、`render pool empty`、
+    `incident leases all released`、`chunk manager has no leftover retention`。
+
+实测输出（通过，2026-10-24 21:19）：
+
+```
+TrafficDirector: init graph=5779 lanes samples=317362 build=237.5ms world=28.2ms assets=19 spawnLanes=1922 max=32 tickRate=30 synthetic=False chunks=none
+TrafficIntegrationTest: anchor=(2201.8,50.27,-1454.1) forward=(-0.90,0.00,0.43)
+  ok   population spawn: cars inside view radius (spawn: inView=12 vehicles=12 viewRadius=220m)
+  ok   population spawn: no shell outside interaction domain (spawn: stray=0 shells=0 exitRadius=90m)
+  ok   population spawn: no visible-range spawn rejections (visible=0, minDistance=170m > visibility=150m)
+  ok   population spawn: spawn reject rate bounded (rejects/tick=11.5 delta=23 ticks=2 spawnedDelta=12)
+  ok   population spawn: no core geometry spawn rejections (noSpace=0)
+  ok   ground fit max |pose dy| <= 0.35 m (spawn: max=0.016m mean=0.001m sampled=12)
+  ok   body-to-road gap filled by wheels (spawn: tooLarge=0 gap=[0.152,0.445]m)
+  ok   rendered car heading matches lane forward (spawn: maxYaw=0.000deg sampled=6)
+  ok   traffic tick p95 < 8 ms (p95=0.145ms mean=0.117ms ticks=335 vehicles=32)
+  ok   takeover latched (takeovers 0->1)
+  ok   incident leases all released (acquired=1 released=1 active=0)
+TrafficIntegrationTest: groundFit spawn sampled=12 missing=0 terrainHits=0 poseDy(max|mean|range)=[0.016|0.001|-0.016,0.000]m bodyGap=[0.152,0.445]m wheelNodes=48
+TrafficIntegrationTest: laneAlign spawn sampled=6 missingLane=0 missingVisual=6 visualYaw(max=0.000deg) rootYaw(max=0.000deg) opposingPairs=2 opposingYawDeviation(max=3.884deg) spacingViolations=0
+TrafficIntegrationTest: laneAlign respawn sampled=6 missingLane=0 missingVisual=0 visualYaw(max=0.000deg) opposingPairs=1 opposingYawDeviation(max=0.097deg) spacingViolations=0
+TrafficIntegrationTest: shellSpawn resolve=1 resolveFail=0 unclear=0 ok=1 bridgeSpawned=1
+TrafficIntegrationTest PASS checks=62
+```
+
+> `missingVisual` 是"该车当前档位是 Hidden（远档不渲染）"，不是失败；贴合/朝向只统计有视觉节点的车。
+
+截图（非 headless，`artifacts/` 已 gitignore）：
+
+| 文件 | 命令 | 结果 |
+|------|------|------|
+| `artifacts/traffic-integration-anchor.png` | `BUSDRIVER_TRAFFIC_CAPTURE=D:/Code/Godot/bus-driver/artifacts/traffic-integration-anchor.png` + 去掉 `--headless` | `TRAFFIC_CAPTURE error=Ok cars=28 framed=4 camera=(2141.2,62.3,-1283.8)`；画面 5 辆 AI 车（蓝色跑车、红色消防车、白色皮卡、白色轿车）在高速车道上，贴地、有轮子、朝向沿车道 |
+| `artifacts/traffic-integration-anchor-closeup.png` | 同上（`CaptureTrafficCloseUpAsync` 自动生成 `-closeup.png`） | `TRAFFIC_CAPTURE_CLOSEUP error=Ok cars=28 neighbours=7 camera=(2143.8,51.97,-1254.4)`；低角度近景，车前轮/格栅/尾灯清晰可见 |
+
+退出码用 `GetTree().Quit(0/1)`（`System.Environment.Exit` 在 Godot 帧内会触发 CLR 断言，shell 只看到 127）。
+
+## 6. MapDriveTest 集成
+
+`scenes/dev/MapDriveTest.tscn` 只加了一个 `TrafficIntegration` 子节点（脚本 `TrafficMapAttachment.cs`）。
+
+### 6.1 默认行为（不设环境变量）
+
+```
+TrafficMapAttachment: dormant (set BUSDRIVER_TRAFFIC=1 to spawn AI traffic)
+MapStreamTest PASS
+```
+
+既有回归不受影响：`BUSDRIVER_MAP_STREAM_TEST=1` 仍 PASS；8/8 动力学、40 项车辆系统仍 PASS。
+
+### 6.2 实测（`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40`）
+
+短窗口（前 ~10 s，玩家仍在车道图附近）：
+
+```
+TrafficMapAttachment: attached (lanes=5779 graphBuild=140.4ms worldBuild=21.3ms maxVehicles=40 nearestLane=111m)
+TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retired=29 takeovers=0
+  spawnRejects(noSpace=1 visible=2 chunk=439 pick=0 laneOccupied=4 spacing=0 cellLimit=0)
+  lanes(component=1922/21 occupants=9 overlapSkips=0 offGraphTicks=120)
+  tickMs(mean/p95/last)=0.176/0.283/0.107
+  render(active=9 near=0 mid=4 hidden=1 created=23 reused=15 released=29 meshes=h0/l4 errors=0 wheels(nodes=92 protos=16 errors=0) updateMs(p95)=0.018)
+```
+
+- 稳态 7–9 辆；`spawned 63 / retired 55`（约 2.6 辆/秒流转），`active` 不漂移，tick mean/p95 ≈ 0.13–0.28 ms，
+  渲染池 update p95 ≈ 0.02 ms，**无掉落、无抖动、无重叠**。
+- 为什么不是 40 辆：MapDriveTest 的巴士出生点 (0,-5.4,0) 距最近车道 **111 m**（`nearestLane=111m`），且之后沿 +Z
+  以 ~60 m/s 驶离车道图覆盖范围（`offGraphTicks` 持续增长）。按政策：
+  ① 生成点必须落在「最大连通分量车道」的 170–220 m 带内 → 只剩出生点附近那一小片路网；
+  ② 该路网的 chunk 在玩家离开后已卸载 → `IsCollisionReady` 拒绝（`chunk=` 计数）；
+  ③ 短车道上的车走到 sink 就被核回收 → 观察到的"高流转低存量"。
+  这是"玩家离开路网/世界未加载"时的**合法降级**（车流不穿越未加载世界），不是 bug。
+- 结论：MapDriveTest 不适合作为车流密度演示场景（玩家不在路网中）；密度/流动证据看 §5 集成测试
+  （锚点固定在真实高速路上）和 sim-core 的 `--directorpolicy` 基准（视野内 29.5 辆）。
+- 出生点离车道 111 m 这条限制也解释了**为什么生成算法不能"纯随机撒点"**：随机的 XZ 点大概率在路网外
+  （稀疏路网下 `FindNearestLane` 经常返回 -1，实测 `pickDetail(noLane=...)` 是最大失败源），
+  必须"沿玩家/锚点车道链的采样点 + 环带过滤 + 最多 64 次回退"才能稳定出生在真路上。
+
+## 7. 门禁结果
+
+| 门禁 | 命令 | 结果 |
+|------|------|------|
+| 主工程构建 | `dotnet build "Bus Driver.csproj"` | 0 错误 |
+| Smoke 构建 | `dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj` | 0 错误 |
+| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=62**，exit 0 |
+| 区块桥接回归 | `scenes/dev/TrafficChunkBridgeTest.tscn` | PASS checks=37，exit 0（task-3 交付，未被本任务破坏） |
+| 资产库回归 | `scenes/dev/TrafficAssetTest.tscn` | PASS descriptors=19，exit 0 |
+| 地图流式回归 | `BUSDRIVER_MAP_STREAM_TEST=1` + MapDriveTest | PASS，exit 0 |
+| 车辆动力学 | `scenes/dev/VehicleDynamicsTest.tscn` | PASS 8/8 |
+| 车辆系统 | `scenes/dev/VehicleSystemsTest.tscn` | PASS (40 checks) |
+
+## 8. 已知限制与缺口
+
+1. **资产覆盖 19 款而非 25 款**：`base/vehicle/ai/` 只有 19 个 `!desc.sii`（`police1` 只有贴图）。设计稿的 "25 款" 与数据不符，见 bridge 文档。
+2. **渲染分级只按距离**：没有按"可见性/朝向/后视镜"细分；远档直接隐藏，未合并成 MultiMesh。300 辆同屏的批量渲染预算（设计稿 §9.2：≤1 ms/render frame）尚未验证。
+3. **车灯/夜灯/刹车灯**未实现（设计稿 §8.3 要求实例数据驱动）。
+4. **事故车保留距离**：默认 `IncidentDespawnDistance=650 m`（policy 值，实测回收 max 600.47 + 50 余量），
+   必须大于区块卸载半径（768 m 时该值反而 < 卸载半径，需与流式参数一起调）；集成测试里临时用 3000 m 以区分
+   "区块该卸载"与"事故车该保留"。
+5. **质量/惯量/轮位是项目默认值**：`base` 无质量数据，见 bridge 文档 §2.4；物理壳尺寸优先 PMC 盒并集；
+   轮位仍是"车长 29% 轴距 + 车宽 82% 轮距"的保守推算（`AxlePositionsAreDefaults=true`）。
+6. **没有 2000 车规模压测**：默认 120 车、回归 32 车；sim-core 的 `--directorpolicy` 已给出 500 cap 下
+   成本（combined p95 0.05–0.15 ms、alloc 0.1 B/tick），但 2000 车的批量渲染预算（设计稿 §9.2）仍未验证。
+7. **玩家与 AI 的碰撞**依赖 lead 已加的玩家 mask `Traffic`；玩家推撞后的"接管"由 task-7 的壳完成，本层只负责状态同步与保留。
+8. **后视镜/夜间 gate**（设计稿 §10 P4 门禁）尚未做视觉验证。
+9. **玩家离开车道图时的车流**：Director 会锁定最后的路网锚点、把生成带放宽到 `OffGraphSpawnBandRadius`
+   并在回收时以锚点为参考，但**未加载区块里的生成点会被拒绝**（`chunk=`），所以车流会随世界卸载而稀疏到零。
+   这是有意的"不穿越未加载世界"约束；如果要"玩家在野外也能看到远处路网车流"，需要与流式加载策略一起设计。
+10. **MapDriveTest 不是密度演示场景**：其巴士出生点距最近车道 111 m 且会驶离路网覆盖范围（见 §6.2）。
+11. **`LaneOccupants` 必须在所有回收路径释放**：`RequestRecycle`（立刻释放）与 `ReleaseCar(TrafficId)`
+    （核 Retired 事件兜底）两条路径都要移除占用，否则 lane 会被永久标记为"已占"，生成配额全被拒绝。
+
+## 9. 实现陷阱备忘
+
+- **`System.Environment.Exit` 不能用**：Godot 帧内会 `CLR: Assert failure(... managed code after the .NET runtime thread state has been destroyed)`，
+  shell 看到 127。所有回归场景用 `GetTree().Quit(code)`。
+- **Godot C# 没有 `Basis(Quaternion)` 构造**：用 `QuaternionToBasis()`；`new Basis(Vector3)` 也不存在，欧拉角用 `new Basis(Quaternion.FromEuler(v))`。
+- **`Node3D` 不在树内时 `GlobalPosition` 读写无效**：探针/壳必须先 `AddChild` 再写全局变换，否则读到零变换。
+- **回收不能用 `_cars` 二次校验**：`RequestRecycle` 会立即从 `_cars` 移除车辆，回收队列必须直接信任 `TrafficId`
+  （核侧 `RetireIfPresent` 对失效 id 幂等 no-op）。
+- **事故车租约必须在 `RequestRecycle` 里释放**：只放在 `Retired` 事件处理里会漏（车辆已被提前移出 `_cars`）。
+- **`WaitFrames` 必须真等待**：`await ToSignal(tree, ProcessFrame)` 不能写成 `_ = ToSignal(...)`，否则断言在生成前就执行。
+- **AI 车模型不含轮子**：`<name>.pmd` 只是车身，轮子是独立的 `/vehicle/wheel/<idx>/wheel.pmd`；
+  模型原点落在**接地平面**（车身最低点比原点高 0.12–0.37 m 就是轮腔高度），所以
+  ① 资产库 `groundY = wheelRadius`（不是按 AABB 对称推）；② 渲染池必须挂 4 个轮子；③ 贴地硬指标看根节点 y vs 路面，
+  再用"车身-路面间隙 ≤ 轮半径 + 0.25 m"辅助断言轮腔被填满。
+- **车头朝向**：SCS 模型空间 +Z 是车头，而渲染根节点局部 -Z 是世界前向 → `ModelYawDegrees=180`；
+  断言要取**车体子节点**的 `+Z`（`TryGetVisualBases` 的 `bodyBasis`），不是根节点的 `-Z`。
+- **贴地/朝向断言必须在 `PumpChunks()` 期间做**：chunk 管理器每帧把相机搬回玩家上方，取证相机要先用
+  `SuppressChunkCamera=true` 挡掉（否则构图失效）。

@@ -1,6 +1,10 @@
-[gd_scene format=3 uid="uid://cmapdrive001"]
+[gd_scene load_steps=3 format=3 uid="uid://cmapdrive001"]
 
 [ext_resource type="Script" path="res://src/vehicle/physics/dev/MapDriveTestScene.cs" id="1_scene"]
+[ext_resource type="Script" path="res://src/traffic/dev/Map/TrafficMapAttachment.cs" id="2_traffic"]
 
 [node name="MapDriveTest" type="Node3D"]
 script = ExtResource("1_scene")
+
+[node name="TrafficIntegration" type="Node" parent="."]
+script = ExtResource("2_traffic")
