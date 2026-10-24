@@ -27,6 +27,10 @@ internal static class Program {
     private const float Dt = 1f / 30f;
 
     private static int Main(string[] args) {
+        // P4 director population policy: moving-window population bench (own option set; see DirectorPolicyOptions).
+        if (args.Length > 0 && (args[0] == "--directorpolicy" || args[0] == "--director-policy")) {
+            return DirectorPolicyBench.Run(args[1..]);
+        }
         // P4 gate: real baked map soak/benchmark (own option set; see RealMapBenchOptions).
         if (args.Length > 0 && (args[0] == "--realmabench" || args[0] == "--real-map-bench")) {
             return RealMapBench.Run(args[1..]);
