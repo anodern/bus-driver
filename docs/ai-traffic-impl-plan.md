@@ -121,8 +121,11 @@ public interface ITrafficGraphSource {
 }
 ```
 
-P1 必须在 `src/core/traffic/graph/` 提供 `TrafficGraphSource` 适配器实现该接口（纯 core、只读）。
-`Vec3` 用 `src/core/traffic/simulation/TrafficMath.cs`；图侧不得自定义重复向量类型。
+P1 在 `src/core/traffic/graph/` 提供不可变烘焙图 `TrafficLaneGraph`（public `TrafficLaneGraphBuilder` /
+`TrafficGraphBuilder.Build(MbdFile)`）；P2 侧适配器为 `src/core/traffic/simulation/TrafficLaneGraphSource.cs`
+（`TrafficWorld(TrafficLaneGraph, settings, executor)` 便捷构造）。纯 core、只读、无逐帧分配。
+**最终 API 以 `docs/ai-traffic-p2-sim.md` §2 与 `docs/ai-traffic-p3-parallel.md` 为准**（本节的
+`TrafficGraphSource` 命名已作废；下文 `Vec3` 即 `TrafficVec`）。
 无法从 MBD/PDD/road.def 直接得到的列（StopLineS / MaxAbsCurvature / lane 级 SpeedLimit）允许用有依据的默认值，
 但必须写进 P1 文档的"来源/默认合法性"表。
 
@@ -154,6 +157,9 @@ P1 必须在 `src/core/traffic/graph/` 提供 `TrafficGraphSource` 适配器实�
      锁存同时把该 body 的 `CustomIntegrator=false`（恢复默认重力/阻尼，实测 CI=true 时 drop=0）。
    - **禁止**"`_PhysicsProcess` 写目标 + `body_entered` 锁存"：实测首次冲量被回写破坏 15%（settled −18.07 vs 理论 −21.33 m/s）。
    - 质量取车款参数；同一 body/shape 锁存期间不重建，不重新接管（锁存不回写图）。
+   - **物理层**：AI 碰撞壳用新增的 `WorldPhysicsLayers.Traffic = 16`（不是 Vehicle 层），壳 mask =
+     `Road|Terrain|Traffic|Vehicle`（接管后要落地、互撞、并能撞玩家）；玩家 `CollisionMask` 追加 `Traffic`（M6）。
+     这样玩家追加 traffic 层后不会与自己/挂车互撞。
 5. **删除线**：`NoTraffic` 路段、断头路、过短（<2 m）车道不生成 AI。
 6. **线程安全**：图不可变；模拟线程只读图；UI/Godot 线程只消费 `PoseSnapshot` 快照数组。
 7. **无头优先**：所有门禁通过 Godot `--headless --fixed-fps 60` + 退出码；Smoke 侧命令用于纯 core 校验。

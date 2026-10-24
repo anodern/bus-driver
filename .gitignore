@@ -25,6 +25,7 @@ x86/
 [Aa][Rr][Mm]64/
 bld/
 artifacts/
+bench-output/
 *.dll
 *.exe
 *.pdb

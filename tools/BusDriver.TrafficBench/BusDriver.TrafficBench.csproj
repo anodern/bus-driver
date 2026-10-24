@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>BusDriver.TrafficBench</RootNamespace>
+    <AssemblyName>BusDriver.TrafficBench</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The benchmark links the engine-free core exactly like BusDriver.Smoke does: same include
+         list, same Godot-coupled removals, no Godot reference. Only the traffic subsystem and VecMath
+         are exercised, but compiling the whole core keeps the link set identical to the shipped
+         headless tooling. -->
+    <Compile Include="..\..\src\core\**\*.cs" LinkBase="core" />
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSON.cs" Link="third_party\SimpleJSON\SimpleJSON.cs" />
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSONBinary.cs" Link="third_party\SimpleJSON\SimpleJSONBinary.cs" />
+    <Compile Include="..\..\src\third_party\SimpleJSON\SimpleJSONDotNetTypes.cs" Link="third_party\SimpleJSON\SimpleJSONDotNetTypes.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiPlacementParser.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiVehicleCoordinates.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiCameraUnitResolver.cs" />
+    <Compile Remove="..\..\src\core\fs\units\**\*.cs" />
+    <Compile Include="..\..\src\core\fs\units\IUnit.cs" Link="core\fs\units\IUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\Unit.cs" Link="core\fs\units\Unit.cs" />
+    <Compile Include="..\..\src\core\fs\units\IUnitFactory.cs" Link="core\fs\units\IUnitFactory.cs" />
+    <Compile Include="..\..\src\core\fs\units\CoreUnitFactory.cs" Link="core\fs\units\CoreUnitFactory.cs" />
+    <Compile Include="..\..\src\core\fs\units\UnknownClassUnit.cs" Link="core\fs\units\UnknownClassUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\CommonUnit.cs" Link="core\fs\units\CommonUnit.cs" />
+    <Compile Include="..\..\src\core\fs\units\Mission.cs" Link="core\fs\units\Mission.cs" />
+    <Compile Include="..\..\src\core\fs\units\BusLineData.cs" Link="core\fs\units\BusLineData.cs" />
+    <Compile Include="..\..\src\core\fs\units\BusLineDataTable.cs" Link="core\fs\units\BusLineDataTable.cs" />
+    <Compile Include="..\..\src\core\fs\units\HighScoreData.cs" Link="core\fs\units\HighScoreData.cs" />
+    <Compile Include="..\..\src\core\fs\units\HighScoreDataTable.cs" Link="core\fs\units\HighScoreDataTable.cs" />
+    <Compile Include="..\..\src\core\fs\units\TrafficModelUnit.cs" Link="core\fs\units\TrafficModelUnit.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="10.0.0" />
+  </ItemGroup>
+</Project>
