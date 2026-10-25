@@ -1,0 +1,347 @@
+using System;
+using BusDriver.Audio;
+using BusDriver.Core.Audio;
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// 玩家车辆的步末只读声学输入采集器：订阅 <see cref="VehicleController.PhysicsStepCompleted"/>，
+/// 在物理步结束、遥测已发布之后把权威字段复制成 <see cref="VehicleAudioFrame"/>，并生成有序的离散
+/// 事件（门开始开/关、挡位变化、喇叭按下/松开、传送/跳步 discontinuity）。
+///
+/// <para><b>时序</b>：该通知在 <c>UpdateTelemetry()</c> 之后、清边沿命令之前触发，因此门状态/挡位/
+/// 喇叭保持态都属于同一步的最终状态；采集器绝不回写车辆或输入。</para>
+///
+/// <para><b>基准</b>：第一帧只建立基准，不伪造“门刚开/发动机刚启动”事件；重生/传送/序列跳变会
+/// 清空待播瞬态并重新建立基准，避免旧事件在传送后补播。</para>
+///
+/// <para>所有字段都带 <see cref="AudioValueOrigin"/>：缺失模块（无动力总成）记为 Unavailable，
+/// 而不是 0。事件队列有界，溢出计数可查。</para>
+/// </summary>
+public sealed class PlayerVehicleAudioSource : IDisposable {
+    private readonly VehicleController _vehicle;
+    private readonly VehicleAudioEventQueue _events = new(32);
+    private readonly AudioEntityKey _key;
+
+    private VehicleAudioFrame _current;
+    private ulong _captureCount;
+    private ulong _lastSequence;
+    private bool _hasBaseline;
+    private bool _disposed;
+    private bool _skipTransitionsNextStep;
+    private DoorState _lastDoorState;
+    private int _lastGear;
+    private bool _lastHorn;
+    private bool _hasLastPosition;
+    private Vector3 _lastPosition;
+    private string _lastDiscontinuityReason = "";
+    private ulong _discontinuityCount;
+
+    public PlayerVehicleAudioSource(VehicleController vehicle, AudioEntityKey key) {
+        _vehicle = vehicle ?? throw new ArgumentNullException(nameof(vehicle));
+        _key = key.IsValid ? key : DeriveKey(vehicle, key);
+        _vehicle.PhysicsStepCompleted += OnPhysicsStep;
+    }
+
+    /// <summary>本车稳定声音实体键（无效输入会在构造时派生一个合法键）。</summary>
+    public AudioEntityKey Key => _key;
+
+    /// <summary>最近一次成功采集的帧（未采集前 <see cref="VehicleAudioFrame.IsValid"/> = false）。</summary>
+    public VehicleAudioFrame Current => _current;
+
+    /// <summary>已采集的物理步数（含 discontinuity 步）。</summary>
+    public ulong CaptureCount => _captureCount;
+
+    /// <summary>是否已建立事件基准。</summary>
+    public bool HasBaseline => _hasBaseline;
+
+    /// <summary>当前队列中的事件数。</summary>
+    public int PendingEventCount => _events.Count;
+
+    /// <summary>事件队列溢出次数（持续态仍会由快照校正）。</summary>
+    public long EventOverflowCount => _events.OverflowCount;
+
+    /// <summary>最近一次 discontinuity 的原因（空 = 从未发生）。</summary>
+    public string LastDiscontinuityReason => _lastDiscontinuityReason;
+
+    /// <summary>累计 discontinuity 次数。</summary>
+    public ulong DiscontinuityCount => _discontinuityCount;
+
+    /// <summary>把当前帧复制到调用方存储；尚未采集到有效物理步时返回 false。</summary>
+    public bool TryCapture(ref VehicleAudioFrame destination) {
+        if (!_hasBaseline || !_current.IsValid) {
+            return false;
+        }
+        destination = _current;
+        return true;
+    }
+
+    /// <summary>把队列中的事件按产生顺序复制到 <paramref name="destination"/>，返回条数。</summary>
+    public int DrainEvents(Span<VehicleAudioEvent> destination) {
+        int written = 0;
+        while (written < destination.Length && _events.TryDequeue(out VehicleAudioEvent item)) {
+            destination[written++] = item;
+        }
+        return written;
+    }
+
+    /// <summary>事件出队（单条）；无事件返回 false。</summary>
+    public bool TryDequeueEvent(out VehicleAudioEvent item) => _events.TryDequeue(out item);
+
+    /// <summary>
+    /// 标记不连续（传送/重生/世界重建/序列跳变）。清空待播瞬态，入队一条
+    /// <see cref="VehicleAudioEventKind.Discontinuity"/>；下一步只重建基准、不补发门/挡/喇叭事件。
+    /// 可在任意线程/时刻调用（实际由主线程使用）。
+    /// </summary>
+    public void MarkDiscontinuity(string reason) {
+        if (_disposed) {
+            return;
+        }
+        _events.Clear();
+        _skipTransitionsNextStep = true;
+        // Rebase the teleport detector so the same jump is not reported twice (once by the explicit
+        // call, once by the next step's position check).
+        try {
+            if (_vehicle != null && GodotObject.IsInstanceValid(_vehicle)) {
+                _lastPosition = _vehicle.GlobalPosition;
+                _hasLastPosition = true;
+            }
+        } catch {
+            // Vehicle may already be freed; the detector simply re-baselines on the next capture.
+        }
+        _lastDiscontinuityReason = string.IsNullOrWhiteSpace(reason) ? "unspecified" : reason;
+        _discontinuityCount++;
+        _events.TryEnqueue(new VehicleAudioEvent {
+            Key = _key,
+            Sequence = _lastSequence,
+            TimeSeconds = _current.SimulationTimeSeconds,
+            Kind = VehicleAudioEventKind.Discontinuity,
+            IntPayload = 0,
+            FloatPayload = 0f,
+        });
+        AudioWorld.LogOnce("source-disc:" + _key + _lastDiscontinuityReason,
+            $"audio source discontinuity {_key}: {_lastDiscontinuityReason}");
+    }
+
+    public void Dispose() {
+        if (_disposed) {
+            return;
+        }
+        _disposed = true;
+        try {
+            _vehicle.PhysicsStepCompleted -= OnPhysicsStep;
+        } catch {
+            // The vehicle may already be freed; the subscription dies with it.
+        }
+        _events.Clear();
+    }
+
+    // ---------------------------------------------------------------- capture
+
+    private void OnPhysicsStep(VehicleController vehicle) {
+        if (_disposed || vehicle == null) {
+            return;
+        }
+
+        ulong sequence = vehicle.PhysicsStepSequence;
+        bool skippedSteps = _hasBaseline
+                            && (sequence <= _lastSequence || sequence > _lastSequence + 1);
+
+        // Teleport/respawn detection: a step that moves much farther than the current speed allows.
+        Vector3 position = vehicle.GlobalPosition;
+        float movedMeters = _hasLastPosition ? position.DistanceTo(_lastPosition) : 0f;
+        bool teleported = _hasBaseline && _hasLastPosition && IsTeleport(movedMeters, vehicle.ForwardSpeed);
+        _lastPosition = position;
+        _hasLastPosition = true;
+
+        bool discontinuity = skippedSteps || teleported;
+        string gapReason = skippedSteps
+            ? $"physics sequence {_lastSequence} -> {sequence}"
+            : teleported
+                ? $"position jump ({movedMeters:0.0} m in one step)"
+                : "";
+
+        FillFrame(vehicle, sequence);
+
+        if (discontinuity) {
+            MarkDiscontinuityThenCapture(gapReason);
+        } else if (!_hasBaseline) {
+            // Establish the baseline from the *current* state without fake transition events.
+            _hasBaseline = true;
+            RecordStates(vehicle);
+        } else if (_skipTransitionsNextStep) {
+            _skipTransitionsNextStep = false;
+            RecordStates(vehicle);
+        } else {
+            EmitTransitionEvents(vehicle);
+            RecordStates(vehicle);
+        }
+
+        _lastSequence = sequence;
+        _captureCount++;
+    }
+
+    private void MarkDiscontinuityThenCapture(string reason) {
+        _events.Clear();
+        _lastDiscontinuityReason = reason;
+        _discontinuityCount++;
+        _events.TryEnqueue(new VehicleAudioEvent {
+            Key = _key,
+            Sequence = _lastSequence,
+            TimeSeconds = _current.SimulationTimeSeconds,
+            Kind = VehicleAudioEventKind.Discontinuity,
+        });
+        // Treat this step as the new baseline: no door/horn/gear edges from the gap.
+        RecordStates(_vehicle);
+    }
+
+    private void FillFrame(VehicleController vehicle, ulong sequence) {
+        _current = default;
+        _current.Key = _key;
+        _current.PhysicsSequence = sequence;
+        // Simulation time, not wall clock: derived from the monotonic physics-step counter and the
+        // engine's physics tick rate so headless/fixed-fps runs are deterministic.
+        _current.SimulationTimeSeconds = PhysicsTimeSeconds(sequence);
+
+        _current.ForwardSpeedMs = AudioValue.Simulated(vehicle.ForwardSpeed);
+        _current.SpeedKmh = AudioValue.Simulated(vehicle.SpeedKmh);
+        _current.LongitudinalAccelMs2 = AudioValue.Simulated(vehicle.LongitudinalAcceleration);
+        _current.EffectiveThrottle01 = AudioValue.Simulated(Clamp01(vehicle.Input.Throttle));
+        _current.ServiceBrake01 = AudioValue.Simulated(Clamp01(vehicle.Input.Brake));
+
+        Powertrain? powertrain = vehicle.Powertrain;
+        _current.Gear = powertrain?.Gear ?? 0;
+        _current.GearRatio = powertrain != null
+            ? AudioValue.Simulated(powertrain.Transmission.CurrentRatio)
+            : AudioValue.Unavailable;
+        _current.IsShifting = powertrain?.Transmission.IsShifting ?? false;
+        _current.Engine = BuildEngineFrame(vehicle, powertrain);
+
+        if (vehicle.Doors != null) {
+            _current.DoorState = MapDoorState(vehicle.Doors.State);
+            _current.DoorOpenFraction = AudioValue.Simulated(Clamp01(vehicle.Doors.OpenFraction));
+        } else {
+            _current.DoorState = ServiceDoorState.Unknown;
+            _current.DoorOpenFraction = AudioValue.Unavailable;
+        }
+
+        _current.HornHeld = vehicle.Commands != null && vehicle.Commands.Horn;
+    }
+
+    private static EngineAudioFrame BuildEngineFrame(VehicleController vehicle, Powertrain? powertrain) {
+        EngineComponent? engine = powertrain?.Engine;
+        if (engine == null || vehicle.Preset?.Engine == null) {
+            return default; // State = Unknown, all AudioValue = Unavailable.
+        }
+
+        float rpm = engine.Rpm;
+        var frame = new EngineAudioFrame {
+            State = EngineOperatingState.Running,
+            Rpm = AudioValue.Simulated(rpm),
+            DriveTorqueNm = AudioValue.Simulated(engine.DriveTorque),
+            GovernorTorqueNm = AudioValue.Simulated(engine.GovernorTorque),
+            OutputTorqueNm = AudioValue.Simulated(engine.OutputTorque),
+            DragTorqueNm = AudioValue.Simulated(engine.DragTorque),
+            ExhaustBrakeTorqueNm = AudioValue.Simulated(engine.ExhaustBrakeTorque),
+            AvailableTorqueNm = AudioValue.Derived(vehicle.Preset.Engine.GetTorqueAtRpm(rpm)),
+            IdleRpm = AudioValue.Simulated(engine.IdleRpm),
+            MaxRpm = AudioValue.Simulated(engine.MaxRpm),
+            Throttle01 = AudioValue.Simulated(Clamp01(vehicle.Input.Throttle)),
+            ServiceBrake01 = AudioValue.Simulated(Clamp01(vehicle.Input.Brake)),
+        };
+        return frame;
+    }
+
+    // ---------------------------------------------------------------- events
+
+    private void EmitTransitionEvents(VehicleController vehicle) {
+        DoorState doorState = vehicle.Doors?.State ?? DoorState.Closed;
+        if (doorState != _lastDoorState) {
+            if (doorState == DoorState.Opening) {
+                Enqueue(VehicleAudioEventKind.DoorOpening, (int)doorState, vehicle.Doors?.OpenFraction ?? 0f);
+            } else if (doorState == DoorState.Closing) {
+                Enqueue(VehicleAudioEventKind.DoorClosing, (int)doorState, vehicle.Doors?.OpenFraction ?? 0f);
+            }
+        }
+
+        int gear = vehicle.Powertrain?.Gear ?? 0;
+        if (gear != _lastGear) {
+            Enqueue(VehicleAudioEventKind.GearChanged, gear);
+        }
+
+        bool horn = vehicle.Commands?.Horn ?? false;
+        if (horn && !_lastHorn) {
+            Enqueue(VehicleAudioEventKind.HornStart);
+        } else if (!horn && _lastHorn) {
+            Enqueue(VehicleAudioEventKind.HornEnd);
+        }
+    }
+
+    private void RecordStates(VehicleController vehicle) {
+        _lastDoorState = vehicle.Doors?.State ?? DoorState.Closed;
+        _lastGear = vehicle.Powertrain?.Gear ?? 0;
+        _lastHorn = vehicle.Commands?.Horn ?? false;
+    }
+
+    private void Enqueue(VehicleAudioEventKind kind, int intPayload = 0, float floatPayload = 0f) {
+        _events.TryEnqueue(new VehicleAudioEvent {
+            Key = _key,
+            Sequence = _current.PhysicsSequence,
+            TimeSeconds = _current.SimulationTimeSeconds,
+            Kind = kind,
+            IntPayload = intPayload,
+            FloatPayload = floatPayload,
+        });
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static ServiceDoorState MapDoorState(DoorState state) => state switch {
+        DoorState.Closed => ServiceDoorState.Closed,
+        DoorState.Opening => ServiceDoorState.Opening,
+        DoorState.Open => ServiceDoorState.Open,
+        DoorState.Closing => ServiceDoorState.Closing,
+        _ => ServiceDoorState.Unknown,
+    };
+
+    private static float Clamp01(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 0f;
+
+    /// <summary>物理步序号 → 仿真时间（秒），用于帧与事件的一致时间基准。</summary>
+    private static double PhysicsTimeSeconds(ulong sequence) {
+        double ticksPerSecond = Engine.PhysicsTicksPerSecond;
+        if (!double.IsFinite(ticksPerSecond) || ticksPerSecond <= 0.0) {
+            ticksPerSecond = 60.0;
+        }
+        return sequence / ticksPerSecond;
+    }
+
+    /// <summary>
+    /// 单步位移是否属于传送：允许 1 个物理步按当前车速应有的位移的 4 倍，再加 1 m 余量；
+    /// 这样正常高速/腾空/悬挂抖动不会误报，而瞬移（几十米）会稳定触发 discontinuity。
+    /// </summary>
+    private static bool IsTeleport(float movedMeters, float forwardSpeed) {
+        double ticksPerSecond = Engine.PhysicsTicksPerSecond;
+        if (!double.IsFinite(ticksPerSecond) || ticksPerSecond <= 0.0) {
+            ticksPerSecond = 60.0;
+        }
+        float speed = float.IsFinite(forwardSpeed) ? MathF.Abs(forwardSpeed) : 0f;
+        float expected = (float)(speed / ticksPerSecond);
+        float threshold = MathF.Max(1.5f, expected * 4f + 1f);
+        return movedMeters > threshold;
+    }
+
+    private static AudioEntityKey DeriveKey(VehicleController vehicle, AudioEntityKey requested) {
+        int id = (int)(vehicle.GetInstanceId() & 0x3FFFFFFF);
+        if (id <= 0) {
+            id = 1;
+        }
+        return new AudioEntityKey(
+            requested.Kind == VehicleAudioSourceKind.TrafficVehicle
+                ? VehicleAudioSourceKind.TrafficVehicle
+                : VehicleAudioSourceKind.PlayerVehicle,
+            Math.Max(requested.WorldEpoch, 1),
+            id,
+            requested.Generation);
+    }
+}

@@ -77,6 +77,17 @@ public static class VehicleLoader {
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);
         vehicle.CameraProfile = VehicleCameraProfile.FromSii(data);
         VehicleCameraProfile.LogFromSii(data, vehicle.CameraProfile);
+
+        // Optional vehicle audio (P0). Wrapped defensively: audio must never break vehicle loading,
+        // and a failure leaves the vehicle completely silent instead of aborting the load.
+        if (!preset.IsTrailer && preset.Engine != null) {
+            try {
+                VehicleAudioController.Attach(vehicle);
+                VehicleLoadLog.Info("Vehicle audio controller attached.");
+            } catch (Exception e) {
+                VehicleLoadLog.Warn($"Vehicle audio attach failed (audio disabled for this vehicle): {e.Message}");
+            }
+        }
         VehicleLoadLog.Info(
             $"Spawned at Y={vehicle.Position.Y:F3} (groundY={groundY}), wheels={vehicle.GetWheels().Count}");
         VehicleLoadLog.Section("Done");

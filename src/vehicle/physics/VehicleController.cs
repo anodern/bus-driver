@@ -95,6 +95,20 @@ public partial class VehicleController : RigidBody3D {
     public VehicleCameraProfile CameraProfile { get; set; }
 
     /// <summary>
+    /// Read-only end-of-step notification: raised after <see cref="UpdateTelemetry"/> has published
+    /// this step's authoritative state and before the edge-triggered inputs are cleared. Audio (and
+    /// future telemetry sinks) capture the same physics step from here. Subscribers must not modify
+    /// the vehicle or its inputs.
+    /// </summary>
+    public event System.Action<VehicleController>? PhysicsStepCompleted;
+
+    /// <summary>
+    /// Monotonic physics-step counter, published together with <see cref="PhysicsStepCompleted"/>.
+    /// Used by observers to detect skipped/coalesced steps (discontinuity handling).
+    /// </summary>
+    public ulong PhysicsStepSequence { get; private set; }
+
+    /// <summary>
     /// The vehicle's bound <c>.pma</c> animations (<c>door_open</c> / <c>door_close</c> /
     /// <c>wipers</c>), or null when the SII unit declares none. Gameplay triggers playback through
     /// <see cref="BusDriver.VehicleAnimationSet.Play"/> (or the <c>OpenDoors</c>/<c>CloseDoors</c>/
@@ -365,6 +379,11 @@ public partial class VehicleController : RigidBody3D {
         Wipers?.Update(Commands, dt);
         Lights?.Update(Input, Commands, Aids, dt);
         UpdateTelemetry(bodyState, linVel, angVel, forward, dt);
+
+        // End-of-step read-only publish (audio capture). Raised before the input edges are cleared so
+        // observers see the final state of the step; subscribers must treat the vehicle as read-only.
+        PhysicsStepSequence++;
+        PhysicsStepCompleted?.Invoke(this);
 
         // Consume edge-triggered inputs.
         Input.ShiftUp = false;

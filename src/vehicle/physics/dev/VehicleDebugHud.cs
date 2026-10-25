@@ -59,6 +59,12 @@ public partial class VehicleDebugHud : CanvasLayer {
             sb.AppendLine($"Camera: {Camera.GetModeLabel()} [1-7,0=Free]");
             sb.AppendLine(Camera.GetProfileStatusLine());
         }
+        VehicleAudioController audio = VehicleAudioController.Find(Target);
+        if (audio != null) {
+            sb.AppendLine($"Audio: {audio.StateName} | voices {audio.ActiveVoiceCount} | " +
+                          $"rpm {audio.EngineRpm:0} | gain {audio.LastEngineGain:0.000} | " +
+                          $"pitch {audio.LastEnginePitch:0.00} | horn {(audio.IsHornPlaying ? "on" : "off")}");
+        }
         sb.AppendLine("--- Wheels (G=ground | load N | cmp% | fSlip | sSlip) ---");
         foreach (VehicleAxle axle in Target.Axles) {
             sb.AppendLine(
