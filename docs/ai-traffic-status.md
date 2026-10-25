@@ -62,6 +62,7 @@
 | `77f51c1` | feat(traffic): 轮位改读 PMG 内的 wheel locator 标记点（匿名 locator，模型空间车头 -Z → 车辆空间 x/z 取反；19/19 款车；默认"29%/82%"仅作 mod 兜底）；集成测试 76→78 checks |
 | `e9ba1e6` | fix(traffic): 轮子内外侧修正（共享轮模型轮辋朝模型 +X；`Wheels` 父节点已翻 X，root +X 侧轮子再转 180° 才轮辋朝外；新增 `wrongFacing=0` 断言，78→80 checks） |
 | `654266c` | feat(traffic): 车轮随车速滚动（θ=本帧位移/半径，前/后轴各自半径；方向由位移符号决定，前进=holder-X 正转角；只算近档可见轮子、零分配；新增转角/方向/角速度轴断言，80→86 checks） |
+| `6438055` | feat(traffic): 路口红绿灯（prefab PDD 灯记录 + 入口 `lightTime` 相位组 → 70 信号计划 / 222 信号路口 / 222 灯头；20/2/1 s 周期；模拟按组 Stop/Allow、场景 on/off 灯头切换；图测试 115、集成 93 checks） |
 
 未提交的业务改动（路线停站/存档/高分，34 文件）始终留在工作区。
 
