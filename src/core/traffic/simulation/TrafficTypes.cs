@@ -119,7 +119,16 @@ public struct TrafficTickStats {
     public int StoppedVehicles;
     public int JunctionGrants;
     public int JunctionDenials;
+    /// <summary>Junctions that hold at least one permitted vehicle.</summary>
     public int JunctionsHeld;
+    /// <summary>Total permitted holders across all junctions (>= <see cref="JunctionsHeld"/>).</summary>
+    public int JunctionHolders;
+    /// <summary>Largest number of concurrent holders inside one junction during the tick.</summary>
+    public int JunctionMaxConcurrentHolders;
+    /// <summary>Grants that joined a junction already holding another vehicle in the same tick.</summary>
+    public int JunctionConcurrentGrants;
+    /// <summary>Denials caused by a movement conflict (crossing / merging paths), not by exit capacity.</summary>
+    public int JunctionConflictDenials;
     public int ObstacleBlocks;
     /// <summary>Vehicles whose body already overlaps an obstacle interval (never clipped backwards).</summary>
     public int ObstacleOverlaps;
@@ -332,8 +341,16 @@ public sealed class TrafficSimSettings {
     public float WheelBase = 2.8f;
     public float InitialOdometer = 0f;
 
-    // Junction policy (P2: conservative whole-junction mutex; P5 relaxes to conflict zones).
-    public bool WholeJunctionMutex = true;
+    // Junction policy. The baked map carries no signal-phase data (lightTime semantics were never
+    // established, so TrafficTickInput.Signals is empty on the real map), so a one-vehicle-per-junction
+    // holder made every intersection behave like an all-way stop. Default: several conflict-free
+    // movements may be granted at the same time (see JunctionConflicts); only crossing / merging paths
+    // serialise.
+    /// <summary>Restores the old one-vehicle-per-junction mutex (A/B switch and regression diagnostics).</summary>
+    public bool WholeJunctionMutex = false;
+
+    /// <summary>Upper bound of concurrent holders inside a single junction (ignored by the mutex mode).</summary>
+    public int JunctionMaxHolders = 8;
 
     // Parallelism (P3). Workers = 0 means auto: min(4, max(1, ProcessorCount - 2)), the impl-plan
     // §4.6 default (16 logical cores -> 4). A value <= 1 pins the sequential reference executor,

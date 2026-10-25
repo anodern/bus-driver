@@ -316,11 +316,24 @@ internal static partial class TrafficSimulationTests {
         int divergences = 0;
         int eventMismatches = 0;
         int grantTotal = 0;
+        int maxConcurrent = 0;
+        int concurrentGrants = 0;
+        int[] concurrencyPerWorker = new int[worlds.Length];
+        for (int i = 0; i < worlds.Length; i++) {
+            concurrencyPerWorker[i] = 0;
+        }
         for (int tick = 1; tick <= 900; tick++) {
             for (int i = 0; i < worlds.Length; i++) {
-                Step(worlds[i], tick, ref inputs[i]);
+                TrafficTickOutput output = Step(worlds[i], tick, ref inputs[i]);
+                if (output.Stats.JunctionMaxConcurrentHolders > concurrencyPerWorker[i]) {
+                    concurrencyPerWorker[i] = output.Stats.JunctionMaxConcurrentHolders;
+                }
             }
             grantTotal = worlds[0].LastStats.JunctionGrants;
+            if (worlds[0].LastStats.JunctionMaxConcurrentHolders > maxConcurrent) {
+                maxConcurrent = worlds[0].LastStats.JunctionMaxConcurrentHolders;
+            }
+            concurrentGrants += worlds[0].LastStats.JunctionConcurrentGrants;
             bool compare = tick % 25 == 0 || tick == 900;
             if (!compare) {
                 continue;
@@ -348,8 +361,12 @@ internal static partial class TrafficSimulationTests {
             $"divergences={divergences} ticks=900 vehicles=80");
         Check("junction-workers-1-4-events-identical", eventMismatches == 0,
             $"eventOrderMismatches={eventMismatches}");
-        Check("junction-single-holder-1-4", worlds[1].LastStats.JunctionsHeld <= 1,
-            $"held={worlds[1].LastStats.JunctionsHeld} lastGrants={grantTotal}");
+        Check("junction-concurrency-active", maxConcurrent >= 2,
+            $"maxConcurrentHolders={maxConcurrent} concurrentGrants={concurrentGrants} held={worlds[1].LastStats.JunctionsHeld} lastGrants={grantTotal}");
+        Check("junction-concurrency-worker-stable", concurrencyPerWorker[0] == concurrencyPerWorker[1],
+            $"maxConcurrent per workers=[{concurrencyPerWorker[0]},{concurrencyPerWorker[1]}]");
+        Check("junction-HoldersWithinCap", worlds[1].LastStats.JunctionHolders <= worlds[1].LastStats.JunctionMaxConcurrentHolders + worlds[1].Lanes.JunctionCount,
+            $"holders={worlds[1].LastStats.JunctionHolders} junctions={worlds[1].Lanes.JunctionCount}");
         Check("junction-overlap-free", worlds[1].AuditOverlaps(out float minGap) == 0,
             $"violations=0 minGap={minGap:F3}m maxLane={worlds[0].Lanes.LaneCount}");
     }

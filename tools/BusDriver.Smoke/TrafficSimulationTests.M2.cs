@@ -14,7 +14,9 @@ internal static partial class TrafficSimulationTests {
     private static void RunIntegrationTests() {
         TestCrossLaneSpan();
         TestRedLightGate();
-        TestJunctionMutex();
+        TestJunctionConcurrency();
+        TestCrossingJunctionConflict();
+        TestJunctionNoStopAb();
         TestExitBlocked();
         TestSuddenObstacle();
         TestIncidentLatch();
@@ -131,45 +133,159 @@ internal static partial class TrafficSimulationTests {
         Check("green-passes-junction", maxLane >= 2, $"maxLane={maxLane} (0=approach,1=connector,2=exit)");
     }
 
-    private static void TestJunctionMutex() {
-        Console.WriteLine("[junction-mutex]");
+    /// <summary>
+    /// Four parallel connector lanes (40 m apart, one junction id) must be granted concurrently: their
+    /// paths never cross, so a vehicle on one approach should not be forced to stop because another
+    /// approach is inside the junction. This is the regression for "no-signal junction with no conflict
+    /// still queues" (the old whole-junction mutex).
+    /// </summary>
+    private static void TestJunctionConcurrency() {
+        Console.WriteLine("[junction-concurrency]");
         TrafficSimSettings settings = NewSettings();
         settings.MaxVehicles = 32;
         TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
-        int carA = SpawnAt(world, 0, 80f, 14f);
-        int carB = SpawnAt(world, 3, 80f, 14f);
+        int[] cars = {
+            SpawnAt(world, 0, 80f, 12f),
+            SpawnAt(world, 3, 80f, 12f),
+            SpawnAt(world, 6, 80f, 12f),
+            SpawnAt(world, 9, 80f, 12f),
+        };
         TrafficTickInput input = TrafficTickInput.Create();
-
-        int maxHolders = 0;
+        float[] minSpeed = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+        int[] maxLane = new int[cars.Length];
+        int maxConcurrent = 0;
+        int concurrentGrants = 0;
         int grants = 0;
-        int denials = 0;
         int violations = 0;
-        int laneA = 0;
-        int laneB = 0;
-        for (int tick = 0; tick < 900; tick++) {
+        for (int tick = 0; tick < 600; tick++) {
             TrafficTickOutput output = Step(world, tick, ref input);
             grants += output.Stats.JunctionGrants;
-            denials += output.Stats.JunctionDenials;
-            int holders = 0;
-            for (int slot = 0; slot < world.Vehicles.Count; slot++) {
-                if (world.Vehicles.State[slot] == TrafficEntityState.Active && world.Vehicles.JunctionHeld[slot] >= 0) {
-                    holders++;
-                }
-            }
-            if (holders > maxHolders) {
-                maxHolders = holders;
+            concurrentGrants += output.Stats.JunctionConcurrentGrants;
+            if (output.Stats.JunctionMaxConcurrentHolders > maxConcurrent) {
+                maxConcurrent = output.Stats.JunctionMaxConcurrentHolders;
             }
             violations += world.AuditOverlaps(out _);
-            // Both leave through sink exit lanes and get recycled, so the furthest lane has to be
-            // sampled while they are still alive.
-            laneA = Math.Max(laneA, MaxLaneReached(world, carA));
-            laneB = Math.Max(laneB, MaxLaneReached(world, carB));
+            for (int i = 0; i < cars.Length; i++) {
+                if (world.TryGetId(cars[i], out TrafficId id) && world.Vehicles.TryFind(id, out int slot)
+                    && world.Vehicles.State[slot] == TrafficEntityState.Active) {
+                    float speed = world.Vehicles.Speed[slot];
+                    if (speed < minSpeed[i]) {
+                        minSpeed[i] = speed;
+                    }
+                    int lane = world.Vehicles.FrontLane[slot];
+                    if (lane > maxLane[i]) {
+                        maxLane[i] = lane;
+                    }
+                }
+            }
         }
+        float worstMin = MathF.Min(MathF.Min(minSpeed[0], minSpeed[1]), MathF.Min(minSpeed[2], minSpeed[3]));
+        int cleared = 0;
+        for (int i = 0; i < cars.Length; i++) {
+            if (maxLane[i] >= 2) {
+                cleared++;
+            }
+        }
+        Check("nonconflicting-concurrent", maxConcurrent >= 2,
+            $"maxConcurrentHolders={maxConcurrent} concurrentGrants={concurrentGrants} grants={grants}");
+        Check("nonconflicting-all-granted", grants >= cars.Length, $"grants={grants}");
+        Check("nonconflicting-no-stop", worstMin > 2f,
+            $"worstMinSpeed={worstMin:F2} m/s perCar=[{minSpeed[0]:F2},{minSpeed[1]:F2},{minSpeed[2]:F2},{minSpeed[3]:F2}]");
+        Check("nonconflicting-all-cleared", cleared == cars.Length, $"cleared={cleared}/{cars.Length}");
+        Check("nonconflicting-no-overlap", violations == 0, $"violations={violations}");
+    }
 
-        Check("single-holder", maxHolders <= 1, $"maxConcurrentHolders={maxHolders}");
-        Check("both-granted", grants >= 2, $"grants={grants} denials={denials}");
-        Check("both-passed", laneA >= 2 && laneB >= 5, $"laneA={laneA} laneB={laneB} (3..5 = second approach)");
-        Check("no-overlap", violations == 0, $"violations={violations}");
+    /// <summary>
+    /// Two perpendicular connectors crossing at the origin must stay mutually exclusive: the conflict
+    /// table has to deny the second movement until the first holder clears, even though both use the same
+    /// junction id.
+    /// </summary>
+    private static void TestCrossingJunctionConflict() {
+        Console.WriteLine("[junction-crossing-conflict]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        TrafficWorld world = new(SyntheticGraphs.CrossingJunction(120f, 14f, 200f), settings);
+        int carSouth = SpawnAt(world, 0, 80f, 12f);
+        int carWest = SpawnAt(world, 3, 80f, 12f);
+        TrafficTickInput input = TrafficTickInput.Create();
+        int maxConcurrent = 0;
+        int grants = 0;
+        int conflictDenials = 0;
+        int violations = 0;
+        int laneSouth = 0;
+        int laneWest = 0;
+        for (int tick = 0; tick < 600; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            grants += output.Stats.JunctionGrants;
+            conflictDenials += output.Stats.JunctionConflictDenials;
+            if (output.Stats.JunctionMaxConcurrentHolders > maxConcurrent) {
+                maxConcurrent = output.Stats.JunctionMaxConcurrentHolders;
+            }
+            violations += world.AuditOverlaps(out _);
+            laneSouth = Math.Max(laneSouth, MaxLaneReached(world, carSouth));
+            laneWest = Math.Max(laneWest, MaxLaneReached(world, carWest));
+        }
+        Check("crossing-never-concurrent", maxConcurrent <= 1,
+            $"maxConcurrentHolders={maxConcurrent} grants={grants}");
+        Check("crossing-both-granted", grants >= 2, $"grants={grants}");
+        Check("crossing-conflict-denials", conflictDenials > 0, $"conflictDenials={conflictDenials}");
+        Check("crossing-both-passed", laneSouth >= 2 && laneWest >= 5,
+            $"laneSouth={laneSouth} laneWest={laneWest} (2 = north exit, 5 = east exit)");
+        Check("crossing-no-overlap", violations == 0, $"violations={violations}");
+    }
+
+    /// <summary>
+    /// A/B regression for "no-signal junction must not stop traffic that does not conflict":
+    /// the same four parallel approaches are run with the conflict-aware arbiter (default) and with the
+    /// old whole-junction mutex. The mutex forces the followers to stop at the stop line; the default
+    /// keeps them rolling.
+    /// </summary>
+    private static void TestJunctionNoStopAb() {
+        Console.WriteLine("[junction-no-stop-ab]");
+        (int concurrentMulti, float worstMulti, int grantsMulti) = RunFourApproachJunction(wholeMutex: false);
+        (int concurrentMutex, float worstMutex, int grantsMutex) = RunFourApproachJunction(wholeMutex: true);
+        Check("ab-multi-concurrent", concurrentMulti >= 2,
+            $"maxConcurrentHolders={concurrentMulti} (mutex={concurrentMutex})");
+        Check("ab-mutex-serial", concurrentMutex <= 1, $"maxConcurrentHolders={concurrentMutex}");
+        Check("ab-no-stop-with-conflict-table", worstMulti > 2f,
+            $"worstMinSpeed multi={worstMulti:F2} m/s mutex={worstMutex:F2} m/s grants={grantsMulti}");
+        Check("ab-mutex-does-stop", worstMutex < 0.5f && grantsMutex >= 4,
+            $"worstMinSpeed mutex={worstMutex:F2} grants={grantsMutex}");
+    }
+
+    private static (int MaxConcurrent, float WorstMinSpeed, int Grants) RunFourApproachJunction(bool wholeMutex) {
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        settings.WholeJunctionMutex = wholeMutex;
+        TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
+        int[] cars = {
+            SpawnAt(world, 0, 80f, 12f),
+            SpawnAt(world, 3, 80f, 12f),
+            SpawnAt(world, 6, 80f, 12f),
+            SpawnAt(world, 9, 80f, 12f),
+        };
+        TrafficTickInput input = TrafficTickInput.Create();
+        float[] minSpeed = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+        int maxConcurrent = 0;
+        int grants = 0;
+        for (int tick = 0; tick < 600; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            grants += output.Stats.JunctionGrants;
+            if (output.Stats.JunctionMaxConcurrentHolders > maxConcurrent) {
+                maxConcurrent = output.Stats.JunctionMaxConcurrentHolders;
+            }
+            for (int i = 0; i < cars.Length; i++) {
+                if (world.TryGetId(cars[i], out TrafficId id) && world.Vehicles.TryFind(id, out int slot)
+                    && world.Vehicles.State[slot] == TrafficEntityState.Active) {
+                    float speed = world.Vehicles.Speed[slot];
+                    if (speed < minSpeed[i]) {
+                        minSpeed[i] = speed;
+                    }
+                }
+            }
+        }
+        float worst = MathF.Min(MathF.Min(minSpeed[0], minSpeed[1]), MathF.Min(minSpeed[2], minSpeed[3]));
+        return (maxConcurrent, worst, grants);
     }
 
     private static void TestExitBlocked() {

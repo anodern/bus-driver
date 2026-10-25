@@ -227,4 +227,35 @@ public static class SyntheticGraphs {
         }
         return builder.Build();
     }
+
+    /// <summary>
+    /// Four-way crossing with two perpendicular approaches whose connector lanes cross at the origin
+    /// (south approach joins the +Z connector, west approach joins the +X connector). Both connectors share
+    /// one junction id, so the conflict table has to serialise those two movements while the parallel
+    /// <see cref="CrossJunction"/> graph must stay concurrent.
+    /// Lane map: 0 = south approach, 1 = south connector (+Z), 2 = north exit, 3 = west approach,
+    /// 4 = west connector (+X), 5 = east exit.
+    /// </summary>
+    public static ITrafficGraphSource CrossingJunction(float approachLength = 120f, float connectorLength = 14f,
+        float exitLength = 200f, float speedLimit = 20f, int junctionId = 900) {
+        SyntheticGraphBuilder builder = new();
+        int southApproach = builder.AddStraightLane(new Vec3(0f, 0f, -approachLength), new Vec3(0f, 0f, 1f),
+            approachLength, 3.5f, speedLimit);
+        int southConnector = builder.AddStraightLane(new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f), connectorLength,
+            3.5f, speedLimit, TrafficLaneKind.Connector, junctionId, 0f);
+        int northExit = builder.AddStraightLane(new Vec3(0f, 0f, connectorLength), new Vec3(0f, 0f, 1f),
+            exitLength, 3.5f, speedLimit);
+        builder.AddSuccessor(southApproach, southConnector);
+        builder.AddSuccessor(southConnector, northExit);
+
+        int westApproach = builder.AddStraightLane(new Vec3(-approachLength, 0f, 0f), new Vec3(1f, 0f, 0f),
+            approachLength, 3.5f, speedLimit);
+        int westConnector = builder.AddStraightLane(new Vec3(0f, 0f, 0f), new Vec3(1f, 0f, 0f), connectorLength,
+            3.5f, speedLimit, TrafficLaneKind.Connector, junctionId, 0f);
+        int eastExit = builder.AddStraightLane(new Vec3(connectorLength, 0f, 0f), new Vec3(1f, 0f, 0f),
+            exitLength, 3.5f, speedLimit);
+        builder.AddSuccessor(westApproach, westConnector);
+        builder.AddSuccessor(westConnector, eastExit);
+        return builder.Build();
+    }
 }

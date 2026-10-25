@@ -1,7 +1,8 @@
 # AI 交通系统：状态板
 
-最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest 默认开启调试车流）。
+最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest / MapTest 默认开启调试车流）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
+**在途 WIP（明天继续）**：`docs/ai-traffic-wip-2026-10-25.md` —— 用户实测两个 bug（AI 车头朝后、无信号路口无故停车）的根因、task-15/task-16 状态、未提交改动与复核命令。
 
 ## 阶段状态
 

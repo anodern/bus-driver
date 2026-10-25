@@ -995,6 +995,10 @@ public sealed class TrafficWorld {
         _stats.JunctionGrants = _arbiter.GrantCount;
         _stats.JunctionDenials = _arbiter.DenialCount;
         _stats.JunctionsHeld = _arbiter.HeldCount;
+        _stats.JunctionHolders = _arbiter.HolderTotal;
+        _stats.JunctionMaxConcurrentHolders = _arbiter.MaxConcurrentHolders;
+        _stats.JunctionConcurrentGrants = _arbiter.ConcurrentGrants;
+        _stats.JunctionConflictDenials = _arbiter.ConflictDenials;
     }
 
     private void PublishPoses() {
