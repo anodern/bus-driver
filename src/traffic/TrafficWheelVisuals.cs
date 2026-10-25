@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace BusDriver.Traffic;
+
+/// <summary>
+/// Builds the four shared wheel visuals of an AI car (<c>/vehicle/wheel/&lt;idx&gt;/wheel.pmd</c>, where the
+/// index comes from <c>wheel_f</c>/<c>wheel_r</c> in <c>!desc.sii</c>) and attaches them to a rendered car.
+///
+/// <para><b>Why wheels must be loaded at all</b>: the high-detail car model (<c>&lt;name&gt;.pmd</c>) carries
+/// no wheel geometry — its lowest vertex sits 0.12–0.45 m above the ground plane, i.e. the wheel wells are
+/// empty. The low/LOD model (<c>lod.pmd</c>) has the wheels baked in for 18 of the 19 shipped cars (measured
+/// in <see cref="TrafficAssetLibrary"/>: its lowest vertex drops to the ground plane), so the extra wheels
+/// must only be shown while the high model is on screen — see <see cref="TrafficModelInfo.LowIncludesWheels"/>.</para>
+///
+/// <para><b>Prototypes</b> are built once per (wheel model path, side) and duplicated per car, so all cars
+/// share the wheel Mesh resources. The prototype itself is hidden; but <see cref="Node.Duplicate"/> copies
+/// <c>Visible</c>, so every duplicate is explicitly made visible. (Before 2026-10-25 the duplicates inherited
+/// <c>Visible = false</c>, which made every AI car render wheel-less while the node counters still looked
+/// healthy.)</para>
+///
+/// <para><b>Frames</b>: the asset library gives axle positions in vehicle space (+Z front, +Y up, -X physical
+/// right). <see cref="Attach"/> inserts a holder rotated 180° about Y so its children land in the render
+/// root's space (root -Z = forward, +X = physical right); without that rotation the front wheels end up at
+/// the tail. The right-hand wheels additionally use a Y-180° mirrored prototype (same convention as
+/// <c>VehicleWheelVisualBuilder</c>).</para>
+/// </summary>
+public sealed class TrafficWheelVisuals {
+    /// <summary>One wheel node attached to a car, with the radius the asset library measured.</summary>
+    public readonly record struct MountedWheel(Node3D Node, float Radius, bool IsLeft, bool IsFront);
+
+    private readonly Node _prototypeOwner;
+    private readonly Dictionary<string, Node3D> _prototypes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _failures = new(StringComparer.Ordinal);
+
+    /// <summary>Wheel PMD prototypes built (cache misses, per wheel model + side).</summary>
+    public int PrototypeBuildCount { get; private set; }
+    /// <summary>Wheel models that could not be built (visual only: the car still renders without that wheel).</summary>
+    public int BuildErrors { get; private set; }
+
+    public TrafficWheelVisuals(Node prototypeOwner) {
+        _prototypeOwner = prototypeOwner;
+    }
+
+    /// <summary>True when the <c>!desc.sii</c> wheel models resolved to real files (wheels can be attached).</summary>
+    public static bool CanAttach(TrafficModelInfo asset) =>
+        asset.FrontWheel.ModelExists && asset.RearWheel.ModelExists;
+
+    /// <summary>
+    /// Builds (or reuses) the four wheel visuals under <paramref name="carRoot"/>. Returns the holder node
+    /// (rotate/toggle it as a whole) or <c>null</c> when the car's wheel models are missing.
+    /// </summary>
+    public Node3D? Attach(Node3D carRoot, TrafficModelInfo asset, List<MountedWheel>? mounted = null) {
+        if (!CanAttach(asset)) {
+            return null;
+        }
+        var holder = new Node3D {
+            Name = "Wheels",
+            // Vehicle space (+Z front) → render-root space (-Z forward): (x, z) flip.
+            RotationDegrees = new Vector3(0f, 180f, 0f),
+        };
+        carRoot.AddChild(holder);
+        AddWheel(holder, asset.FrontWheel, asset.FrontAxleLeft, isLeft: true, isFront: true, mounted);
+        AddWheel(holder, asset.FrontWheel, asset.FrontAxleRight, isLeft: false, isFront: true, mounted);
+        AddWheel(holder, asset.RearWheel, asset.RearAxleLeft, isLeft: true, isFront: false, mounted);
+        AddWheel(holder, asset.RearWheel, asset.RearAxleRight, isLeft: false, isFront: false, mounted);
+        return holder;
+    }
+
+    public void Clear() {
+        foreach (Node3D prototype in _prototypes.Values) {
+            prototype.QueueFree();
+        }
+        _prototypes.Clear();
+        _failures.Clear();
+    }
+
+    private void AddWheel(Node3D holder, TrafficWheelInfo wheel, Vector3 axlePosition, bool isLeft, bool isFront,
+        List<MountedWheel>? mounted) {
+        Node3D? prototype = GetPrototype(wheel.ModelPath, isLeft);
+        if (prototype is null) {
+            return;
+        }
+        var node = (Node3D)prototype.Duplicate();
+        node.Name = isFront ? (isLeft ? "Wheel_FL" : "Wheel_FR") : (isLeft ? "Wheel_RL" : "Wheel_RR");
+        // The prototype is hidden; Duplicate() copies Visible, so re-enable it explicitly.
+        node.Visible = true;
+        // Axle positions are vehicle space; the holder's Y-180° rotation moves them into root space.
+        node.Position = axlePosition;
+        holder.AddChild(node);
+        mounted?.Add(new MountedWheel(node, wheel.Radius, isLeft, isFront));
+    }
+
+    private Node3D? GetPrototype(string modelPath, bool isLeft) {
+        if (string.IsNullOrWhiteSpace(modelPath)) {
+            return null;
+        }
+        string key = isLeft ? modelPath + "|L" : modelPath + "|R";
+        if (_prototypes.TryGetValue(key, out Node3D? cached)) {
+            return cached;
+        }
+        if (_failures.Contains(key)) {
+            return null;
+        }
+        try {
+            Node3D prototype = PmgMeshBuilder.BuildWithReport(modelPath, false, out PmgMeshBuilder.BuildReport report, 0, false);
+            if (prototype is null || report.VisualMeshInstances == 0) {
+                _failures.Add(key);
+                BuildErrors++;
+                return null;
+            }
+            if (!isLeft) {
+                // Right-hand wheel: mirror the shared model (same convention as VehicleWheelVisualBuilder).
+                prototype.RotationDegrees = new Vector3(0f, 180f, 0f);
+            }
+            prototype.Name = key;
+            prototype.Visible = false;
+            _prototypeOwner.AddChild(prototype);
+            _prototypes[key] = prototype;
+            PrototypeBuildCount++;
+            return prototype;
+        } catch (Exception e) {
+            _failures.Add(key);
+            BuildErrors++;
+            GD.PushWarning($"TrafficWheelVisuals: wheel build failed {modelPath}: {e.Message}");
+            return null;
+        }
+    }
+}

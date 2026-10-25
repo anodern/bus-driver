@@ -17,7 +17,11 @@ namespace BusDriver.Traffic.Dev.Asset;
 ///
 /// <para>Run headless: <c>godot --headless --fixed-fps 60 scenes/dev/TrafficAssetTest.tscn</c>.
 /// Set <c>BUSDRIVER_CAPTURE=&lt;png&gt;</c> and drop <c>--headless</c> for a side-by-side render of every
-/// car (the cars are laid out in a grid; the image is saved at frame ~150 and the scene exits).</para>
+/// car (the cars are laid out in a grid; the image is saved at frame ~150 and the scene exits).
+/// The preview attaches the wheels named by <c>wheel_f</c>/<c>wheel_r</c> through the same
+/// <see cref="TrafficWheelVisuals"/> path the game uses (the high model has no wheel geometry).
+/// <c>BUSDRIVER_ASSET_FOCUS=&lt;index&gt;</c> frames one car, and <c>BUSDRIVER_ASSET_SIDE=1</c> takes a
+/// side view of it — useful to check that the wheels sit in the wheel arches.</para>
 /// </summary>
 public partial class TrafficAssetTestScene : Node3D {
     [Export] public int CaptureFrame = 150;
@@ -27,6 +31,8 @@ public partial class TrafficAssetTestScene : Node3D {
 
     readonly List<string> _failures = [];
     readonly List<TrafficModelInfo> _models = [];
+    readonly List<Node3D> _anchors = [];
+    TrafficWheelVisuals _wheels = null!;
     Node3D _carRoot = null!;
     Camera3D _camera = null!;
     string _capturePath = "";
@@ -34,6 +40,7 @@ public partial class TrafficAssetTestScene : Node3D {
 
     public override async void _Ready() {
         try {
+            _wheels = new TrafficWheelVisuals(this);
             RunChecks();
             BuildPreview();
             if (SetupCapture()) {
@@ -65,6 +72,18 @@ public partial class TrafficAssetTestScene : Node3D {
         foreach (TrafficModelInfo model in _models) {
             CheckModel(model);
         }
+
+        int lowWithBakedWheels = 0;
+        foreach (TrafficModelInfo model in _models) {
+            if (model.LowIncludesWheels) {
+                lowWithBakedWheels++;
+            }
+        }
+        GD.Print($"TrafficAssetTest: low/LOD models with baked wheels = {lowWithBakedWheels}/{_models.Count}");
+        Check(lowWithBakedWheels == 18, $"18 of 19 shipped LOD models bake their wheels ({lowWithBakedWheels})");
+        TrafficModelInfo? mustang = _models.Find(m => m.VehicleName == "mustang");
+        Check(mustang is not null && !mustang.LowIncludesWheels,
+            "mustang lod.pmd is a wheel-less body (like its high model)");
 
         GD.Print("TrafficAssetTest: model table");
         GD.Print(TrafficAssetLibrary.Describe(_models));
@@ -104,6 +123,14 @@ public partial class TrafficAssetTestScene : Node3D {
         Check(model.InertiaKgM2.X > 100f && model.InertiaKgM2.Y > 100f && model.InertiaKgM2.Z > 100f,
             $"{tag}: inertia=({model.InertiaKgM2.X:F0},{model.InertiaKgM2.Y:F0},{model.InertiaKgM2.Z:F0}) kg·m² > 100");
         Check(model.AxlePositionsAreDefaults, $"{tag}: axle positions flagged as defaults (SII has no axle data)");
+
+        // 高模车体不含轮子：最低顶点比原点高出一个轮腔（0.12–0.45 m），轮子必须按 !desc.sii 单独加载。
+        Check(model.High.VehicleAabb.Position.Y > 0.06f,
+            $"{tag}: high model has no baked wheels (body bottom Y={model.High.VehicleAabb.Position.Y:F3} m above ground)");
+        // 共享轮子模型的轴心在原点：轮心高度 = 轮半径，轮底才落在地面（否则挂上去会陷地/悬空）。
+        float hubCenterY = model.FrontWheel.MeshAabb.Position.Y + model.FrontWheel.MeshAabb.Size.Y * 0.5f;
+        Check(Mathf.Abs(hubCenterY) < 0.02f,
+            $"{tag}: wheel model origin is the hub centre (Y={hubCenterY:F3} m)");
 
         // P4 bridge contract: mass / bounding box / collision shell must be readable as public
         // properties (MassKg, BoundingBox, CollisionShellCenter/Size/HalfExtents, CreateCollisionShellShape).
@@ -172,6 +199,7 @@ public partial class TrafficAssetTestScene : Node3D {
                 RotationDegrees = new Vector3(0f, 180f, 0f),
             };
             _carRoot.AddChild(anchor);
+            _anchors.Add(anchor);
 
             string path = model.HighModelPath;
             if (!model.High.Exists) {
@@ -180,6 +208,10 @@ public partial class TrafficAssetTestScene : Node3D {
 
             Node3D node = PmgMeshBuilder.BuildWithReport(path, false, out PmgMeshBuilder.BuildReport report);
             anchor.AddChild(node);
+            // 高模车体不含轮子：按 !desc.sii 的 wheel_f/wheel_r 挂 4 个轮子（与游戏内同一条加载路径）。
+            Node3D? wheels = _wheels.Attach(anchor, model);
+            Check(wheels is not null,
+                $"{model.VehicleName}: preview wheels attached (wheel_f/r = {model.FrontWheel.ModelIndex}/{model.RearWheel.ModelIndex})");
             Check(report.PmdFileExists && report.PmgFileExists,
                 $"{model.VehicleName}: built node from {path} (pmd={report.PmdFileExists} pmg={report.PmgFileExists})");
             Check(report.VisualMeshInstances > 0,
@@ -202,6 +234,8 @@ public partial class TrafficAssetTestScene : Node3D {
             }
         }
 
+        GD.Print($"TrafficAssetTest: preview wheel prototypes={_wheels.PrototypeBuildCount} " +
+                 $"errors={_wheels.BuildErrors} (4 wheels per car from !desc.sii wheel_f/wheel_r)");
         FrameCamera();
     }
 
@@ -222,6 +256,22 @@ public partial class TrafficAssetTestScene : Node3D {
     }
 
     void FrameCamera() {
+        // 取证聚焦：BUSDRIVER_ASSET_FOCUS=<index> 把相机拉到某一辆车旁；BUSDRIVER_ASSET_SIDE=1 取侧视，
+        // 用来检查"高模 + !desc.sii 轮子"的轮位是否落在轮拱里（默认是全场斜俯视网格）。
+        string focusEnv = OS.GetEnvironment("BUSDRIVER_ASSET_FOCUS");
+        if (int.TryParse(focusEnv, out int focusIndex) && focusIndex >= 0 && focusIndex < _anchors.Count) {
+            Node3D anchor = _anchors[focusIndex];
+            Vector3 center = anchor.GlobalPosition + new Vector3(0f, 0.8f, 0f);
+            bool side = OS.GetEnvironment("BUSDRIVER_ASSET_SIDE") == "1";
+            Vector3 offset = side ? new Vector3(7f, 1.2f, 2.5f) : new Vector3(4f, 1.8f, 6.5f);
+            _camera.Fov = 50f;
+            _camera.Position = center + offset;
+            _camera.LookAt(center + new Vector3(0f, 0.1f, 0f), Vector3.Up);
+            GD.Print($"TrafficAssetTest: focus camera car#{focusIndex} {_models[focusIndex].VehicleName} " +
+                     $"side={side} pos={_camera.Position}");
+            return;
+        }
+
         int rows = (_models.Count + Columns - 1) / Columns;
         float width = Columns * GridSpacing;
         float depth = Mathf.Max(1, rows - 1) * RowSpacing;

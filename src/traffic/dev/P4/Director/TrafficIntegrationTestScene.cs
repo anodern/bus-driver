@@ -152,6 +152,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         // 渲染贴合：车道采样点的 y 来自 MBD/PDD 曲线，不一定等于道路网格实际路面 y。
         await WaitForRoadSurfaceAsync();
         CheckGroundFit("spawn");
+        await CheckWheelVisualsAsync("spawn");
         await SampleMotionAsync(90);
         CheckLaneAlignment("spawn");
         await CaptureTrafficAsync();
@@ -194,6 +195,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         await WaitFramesAsync(1200, () => _director.VehicleCount >= 6, "respawned cars before ground fit");
         await WaitForRoadSurfaceAsync();
         CheckGroundFit("respawn");
+        await CheckWheelVisualsAsync("respawn");
         await SampleMotionAsync(90);
         CheckLaneAlignment("respawn");
 
@@ -479,6 +481,125 @@ public partial class TrafficIntegrationTestScene : Node3D {
                  $"wheelNodes={_director.RenderPool!.WheelNodeCount}");
     }
 
+    /// <summary>
+    /// 车轮回归：高模车体不含轮子，必须按 <c>!desc.sii</c> 的 <c>wheel_f</c>/<c>wheel_r</c> 加载并挂上；
+    /// 低模（18/19 款）自带轮子，此时额外轮子必须隐藏。断言：近档车 4 个轮子可见、轮底贴地、
+    /// 前轮在车头侧（不是前后反装）、轮距与车身宽一致；中档 LOD 车不得出现第二套轮子。
+    /// </summary>
+    private async Task CheckWheelVisualsAsync(string phase) {
+        TrafficRenderPool pool = _director.RenderPool!;
+        var ids = new List<int>();
+
+        // A) 正常分级：低模自带轮子的车在中档必须隐藏额外轮子（否则一辆车 8 个轮子）。
+        int midLodCars = 0;
+        int midDoubleWheels = 0;
+        _director.FillLiveCarIds(ids);
+        for (int i = 0; i < ids.Count; i++) {
+            int id = ids[i];
+            if (pool.GetTierIndex(id) != TrafficRenderPool.TierMid) {
+                continue;
+            }
+            if (!_director.TryGetCarInfo(id, out string name, out _, out _)
+                || !pool.Models.TryGetValue(name, out TrafficModelInfo? asset)
+                || !asset.LowIncludesWheels) {
+                continue;
+            }
+            midLodCars++;
+            if (pool.TryGetWheelDebug(id, out bool visible, out int count, out _, out _) && visible && count > 0) {
+                midDoubleWheels++;
+            }
+        }
+        Check(midDoubleWheels == 0, $"LOD cars hide the extra wheels ({phase}: midLod={midLodCars} " +
+                                    $"doubleWheels={midDoubleWheels})");
+
+        // B) 近档（高模）必须显示 4 个由 wheel_f/wheel_r 加载的轮子，且位置正确。
+        // 车流正常生成在玩家 170–220 m 外（中档），所以临时强制近档来覆盖这一段代码路径。
+        bool previousForce = pool.ForceNearTier;
+        pool.ForceNearTier = true;
+        int CountLiveNear() {
+            var live = new List<int>();
+            _director.FillLiveCarIds(live);
+            int count = 0;
+            foreach (int carId in live) {
+                if (pool.GetTierIndex(carId) == TrafficRenderPool.TierNear) {
+                    count++;
+                }
+            }
+            return count;
+        }
+        await WaitFramesAsync(600, () => CountLiveNear() >= 3, "forcing near tier", quiet: true);
+        _director.FillLiveCarIds(ids);
+        int sampled = 0, missing = 0, hidden = 0, wrongCount = 0, offGround = 0, wrongEnd = 0, wrongTrack = 0;
+        float worstBottom = 0f;
+        string worst = "-";
+        for (int i = 0; i < ids.Count; i++) {
+            int id = ids[i];
+            if (pool.GetTierIndex(id) != TrafficRenderPool.TierNear) {
+                continue;
+            }
+            if (!_director.TryGetCarInfo(id, out string name, out _, out _)
+                || !pool.Models.TryGetValue(name, out TrafficModelInfo? asset)
+                || !_director.TryGetCarPose(id, out Vector3 position, out Vector3 forward)) {
+                continue;
+            }
+            if (!pool.TryGetWheelDebug(id, out bool visible, out int count, out Vector3[] centers, out float minBottom)) {
+                missing++;
+                continue;
+            }
+            sampled++;
+            if (!visible) {
+                hidden++;
+            }
+            if (count != 4) {
+                wrongCount++;
+            }
+            float bottomDelta = Mathf.Abs(minBottom - position.Y);
+            if (bottomDelta > 0.06f) {
+                offGround++;
+                if (bottomDelta > worstBottom) {
+                    worstBottom = bottomDelta;
+                    worst = $"#{id} {name}";
+                }
+            }
+            if (centers.Length == 4) {
+                float track = centers[0].DistanceTo(centers[1]);
+                float expectedTrack = asset.BodySize.X * TrafficAssetLibrary.TrackWidthFraction;
+                if (Mathf.Abs(track - expectedTrack) > 0.15f) {
+                    wrongTrack++;
+                }
+                // 左前轮应沿行驶方向在左后轮之前（防止前/后轮装反）。
+                float wheelbase = (centers[0] - centers[2]).Dot(forward);
+                float expectedBase = asset.BodySize.Z * TrafficAssetLibrary.AxleOffsetLengthFraction * 2f;
+                if (Mathf.Abs(wheelbase - expectedBase) > 0.3f) {
+                    wrongEnd++;
+                }
+            }
+        }
+        pool.ForceNearTier = previousForce;
+        await WaitFramesAsync(120, () => false, "restoring tiers", quiet: true);
+        if (sampled < 3) {
+            var detail = new System.Text.StringBuilder();
+            _director.FillLiveCarIds(ids);
+            foreach (int carId in ids) {
+                _director.TryGetCarInfo(carId, out string debugName, out bool incident, out _);
+                detail.Append($"#{carId}:{debugName}:tier={pool.GetTierIndex(carId)}:incident={incident} ");
+            }
+            GD.PrintErr($"TrafficIntegrationTest: wheel near sampling short ({phase}) live={ids.Count} " +
+                        $"detail=[{detail}]");
+        }
+        Check(sampled >= 3, $"near-tier cars sampled for wheels ({phase}: sampled={sampled} missing={missing})");
+        Check(hidden == 0 && wrongCount == 0, $"near cars show 4 loaded wheels ({phase}: hidden={hidden} " +
+                                              $"wrongCount={wrongCount} visible={sampled - hidden})");
+        Check(offGround == 0, $"wheel bottoms touch the road ({phase}: offGround={offGround} " +
+                              $"worst={worstBottom:F3}m {worst})");
+        Check(wrongEnd == 0 && wrongTrack == 0, $"wheels mounted at the right end/track ({phase}: " +
+                                                $"wrongEnd={wrongEnd} wrongTrack={wrongTrack})");
+        GD.Print($"TrafficIntegrationTest: wheels {phase} near={sampled} missing={missing} hidden={hidden} " +
+                 $"wrongCount={wrongCount} offGround={offGround} worstBottom={worstBottom:F3}m " +
+                 $"wrongEnd={wrongEnd} wrongTrack={wrongTrack} protos={pool.WheelPrototypeBuildCount} " +
+                 $"errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
+    }
+
     private float CarWheelRadius(int serialId) {
         if (_director.TryGetCarInfo(serialId, out string name, out _, out _) &&
             _director.RenderPool is not null &&
@@ -617,10 +738,18 @@ public partial class TrafficIntegrationTestScene : Node3D {
         camera.Fov = 60f;
         camera.Current = true;
         camera.LookAt(centroid + new Vector3(0f, 1.0f, 0f));
+        // 取证模式：强制近档，拍"高模 + 由 !desc.sii 加载的轮子"（默认车流在 170–220 m 处只显示 LOD）。
+        bool forceNear = OS.GetEnvironment("BUSDRIVER_TRAFFIC_CAPTURE_NEAR") == "1";
+        if (forceNear && _director.RenderPool is not null) {
+            _director.RenderPool.ForceNearTier = true;
+        }
         // 让插值/材质稳定几帧再存图（fixed-fps 下 40 帧 = 0.67 s）。
         await WaitFramesAsync(40, () => false, "capture warmup", quiet: true);
         Image image = GetViewport().GetTexture().GetImage();
         Error error = image.SavePng(_capturePath);
+        if (forceNear && _director.RenderPool is not null) {
+            _director.RenderPool.ForceNearTier = false;
+        }
         GD.Print($"TRAFFIC_CAPTURE path={_capturePath} error={error} cars={_director.VehicleCount} " +
                  $"framed={counted} camera=({camera.GlobalPosition.X:F1},{camera.GlobalPosition.Y:F1}," +
                  $"{camera.GlobalPosition.Z:F1}) centroid=({centroid.X:F1},{centroid.Y:F1},{centroid.Z:F1})");
@@ -699,9 +828,16 @@ public partial class TrafficIntegrationTestScene : Node3D {
         camera.Fov = 55f;
         camera.Current = true;
         camera.LookAt(focus + new Vector3(0f, 0.9f, 0f));
+        bool forceNear = OS.GetEnvironment("BUSDRIVER_TRAFFIC_CAPTURE_NEAR") == "1";
+        if (forceNear && _director.RenderPool is not null) {
+            _director.RenderPool.ForceNearTier = true;
+        }
         await WaitFramesAsync(40, () => false, "close-up warmup", quiet: true);
         Image image = GetViewport().GetTexture().GetImage();
         Error error = image.SavePng(path);
+        if (forceNear && _director.RenderPool is not null) {
+            _director.RenderPool.ForceNearTier = false;
+        }
         GD.Print($"TRAFFIC_CAPTURE_CLOSEUP path={path} error={error} cars={_director.VehicleCount} " +
                  $"neighbours={best} focus=({focus.X:F1},{focus.Y:F2},{focus.Z:F1}) " +
                  $"heading=({heading.X:F2},{heading.Y:F2},{heading.Z:F2}) " +

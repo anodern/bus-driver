@@ -118,6 +118,16 @@ public sealed class TrafficModelInfo {
     public TrafficWheelInfo FrontWheel = new();
     public TrafficWheelInfo RearWheel = new();
 
+    /// <summary>
+    /// True when the low/LOD model (<c>lod.pmd</c>) has the wheels baked into its mesh. Measured, not authored:
+    /// the high model's lowest vertex sits one wheel-well above the ground plane (0.12–0.45 m on the shipped
+    /// cars), so if the low model's lowest vertex drops to (near) the ground plane it contains the wheels.
+    /// 18 of the 19 shipped cars are true; <c>mustang</c>'s <c>lod.pmd</c> is a wheel-less low-poly body just
+    /// like its high model. The render pool uses this to decide whether the extra wheel nodes stay visible
+    /// while the LOD is on screen (otherwise a LOD car would show eight wheels).
+    /// </summary>
+    public bool LowIncludesWheels;
+
     /// <summary>Conservative axle/wheel placement defaults in vehicle space (SII has no axle positions).</summary>
     public Vector3 FrontAxleLeft;
     public Vector3 FrontAxleRight;
@@ -323,6 +333,7 @@ public static class TrafficAssetLibrary {
         FillAuthoredFields(info, unit, directory);
         FillModelData(info, directory);
         FillPhysicsDefaults(info);
+        info.LowIncludesWheels = ComputeLowIncludesWheels(info);
 
         info.UnknownFields.Add("axle positions / wheelbase (SII stores only wheel model indices)");
         info.UnknownFields.Add("mass and inertia (not in base data; project defaults)");
@@ -491,6 +502,21 @@ public static class TrafficAssetLibrary {
         }
 
         return new Aabb(new Vector3(minX, minY, minZ), new Vector3(maxX - minX, maxY - minY, maxZ - minZ));
+    }
+
+    /// <summary>
+    /// Detects whether the low model carries baked wheels: its lowest vertex must reach the ground plane
+    /// instead of stopping at the high model's wheel-well height. The tolerance (5 cm) is well below the
+    /// 0.12–0.45 m well height of the shipped cars and well above the sub-millimetre wobble between the
+    /// high and low body shells (mustang: 4 mm difference, no baked wheels).
+    /// </summary>
+    static bool ComputeLowIncludesWheels(TrafficModelInfo info) {
+        if (!info.High.IsValid || !info.Low.IsValid) {
+            return false;
+        }
+        float highBottom = info.High.VehicleAabb.Position.Y;
+        float lowBottom = info.Low.VehicleAabb.Position.Y;
+        return lowBottom <= highBottom - 0.05f;
     }
 
     /// <summary>Fills mass/inertia/axle defaults from the measured high model (low model as fallback).</summary>

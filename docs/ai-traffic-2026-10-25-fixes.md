@@ -1,11 +1,13 @@
-# AI 交通：2026-10-25 用户实测两个 bug 的修复记录（已完成）
+# AI 交通：2026-10-25 用户实测 bug 的修复记录（已完成）
 
-状态：**已完成并提交**（2026-10-25 收尾）。用户实测的两个问题——①AI 车全部"头朝后"行驶、②没有红绿灯控制的
-路口也会停下来等——均已修复，并通过 sim/bench/Godot 无头全量门禁。
+状态：**已完成并提交**（2026-10-25 收尾）。用户实测的三个问题——①AI 车全部"头朝后"行驶、②没有红绿灯控制的
+路口也会停下来等、③AI 车高模没有轮子（轮子须按 `!desc.sii` 的 `wheel_f`/`wheel_r` 加载）——均已修复，
+并通过 sim/bench/Godot 无头全量门禁。
 
 相关提交：`4c99fa6`（冲突感知仲裁起点）、`e11ee8d`（车头朝向）、`30ef554`（冲突净距调优 + denial 拆分）、
-`cbe18c4`（director 生成政策 + 净距按车队宽）。三份阶段文档同步更新：`ai-traffic-p2-sim.md`、
-`ai-traffic-p4-realmbench.md`（§5.4 A/B）、`ai-traffic-p4-director-policy.md`。
+`cbe18c4`（director 生成政策 + 净距按车队宽）；车轮修复见 §3（同日追加提交）。三份阶段文档同步更新：
+`ai-traffic-p2-sim.md`、`ai-traffic-p4-realmbench.md`（§5.4 A/B）、`ai-traffic-p4-director-policy.md`、
+`ai-traffic-p4-integration.md`（车轮/LOD）。
 
 ## 1. AI 车头朝后
 
@@ -63,7 +65,42 @@ SCS 的 PMD/PMG 原始模型车头朝 **-Z**（`src/vehicle/VehicleCoordinateFix
   的应有行为。
 - 全部配置跨 worker（1/2/4）hash 逐 N 全等；build+SoA 180.3 ms；tick p95 有 15× 余量。
 
-## 3. 已知限制 / 后续
+## 3. AI 车高模没有车轮（同日追加）
+
+### 3.1 现象与根因
+
+高模（`<name>.pmd`）**只含车身**（最低顶点比原点高 0.12–0.45 m，即轮腔是空的），轮子是独立的
+`/vehicle/wheel/<idx>/wheel.pmd`，由 `!desc.sii` 的 `wheel_f`/`wheel_r` 指定。资产库与渲染池其实一直在
+按 desc 加载轮子，但渲染池把轮子原型设为 `Visible=false`（只当模板用），而 `Node.Duplicate()` **会复制
+Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数、贴地/朝向断言都正常，只有肉眼看才会发现
+"高模车没有轮子"。此外 LOD `lod.pmd` 在 **18/19 款**车里把轮子烘进了网格（`mustang` 例外），
+修好可见性后若不分档位显示，中档 LOD 车会变成 8 个轮子。
+
+### 3.2 修复
+
+- 新增 `src/traffic/TrafficWheelVisuals.cs`：按（轮模型 + 左右）缓存原型，每车 `Duplicate` 4 个
+  （左前/右前/左后/右后），**显式 `Visible=true`**，右侧镜像 180°；挂点取资产库车辆空间坐标，
+  经绕 Y 180° 的 `Wheels` 父节点换到渲染根空间（根 -Z 前）。
+- 资产库新增 `TrafficModelInfo.LowIncludesWheels`：由高/低模最低顶点差判定（低模落到地面 = 自带轮子）。
+- 渲染池：轮子改为**进入近档时懒挂载**；显示高模时显示轮子，显示自带轮子的 LOD 时隐藏
+  （`ForceNearTier` 仅供取证截图强制近档）。顺带修 `Release` 归零档位计数（`Near/Mid/Hidden` 会滞留）。
+- 资产预览 `TrafficAssetTest` 走同一条车轮加载路径（预览图不再是无轮车），并新增断言：
+  高模最低点 >0.06 m、轮模型原点 = 轮毂中心、18/19 LOD 自带轮子、每车预览挂上轮子；
+  `BUSDRIVER_ASSET_FOCUS=<n>` + `BUSDRIVER_ASSET_SIDE=1` 可拍单车侧视检查轮位。
+- 集成测试新增车轮硬指标（总 **76 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
+  轮距 = 车宽×0.82、轴距 = 车长×0.58、LOD 车隐藏额外轮子；`BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1`
+  强制近档截图（默认车流在 170–220 m 只显示 LOD）。
+
+### 3.3 验证
+
+- `TrafficAssetTest` PASS（19 款；LOD 自带轮子 18/19；预览轮子原型 16、错误 0）。
+- `TrafficIntegrationTest` PASS **76 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
+  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0`；重生成 6 辆同样通过）。
+- 截图更新：`artifacts/traffic-assets-preview.png`（19 款高模带轮）、
+  `artifacts/traffic-integration-anchor.png` / `-closeup.png`（强制近档实机取景）。
+- 限制：轴距/轮距仍是项目默认值（SII 无轴位数据），轮半径取共享轮模型实测（0.30–0.50 m）。
+
+## 4. 已知限制 / 后续
 
 - **无信号相位数据**：冲突表按"入场运动的整条可达集"判冲突（保守）；有真实信号数据后应改为相位 + 冲突矩阵
   联合判定，并做 lane 级通行权细化。
@@ -71,7 +108,7 @@ SCS 的 PMD/PMG 原始模型车头朝 **-Z**（`src/vehicle/VehicleCoordinateFix
 - MapTest / MapDriveTest 默认带调试车流（`BUSDRIVER_TRAFFIC=0` 关、`BUSDRIVER_TRAFFIC_MAX=<n>` 限车、
   `BUSDRIVER_TRAFFIC_NEAR=1` 近距生成、`BUSDRIVER_BENCH=1` 休眠）。
 
-## 4. 收尾验证（2026-10-25，Lead 复跑，全部 PASS）
+## 5. 收尾验证（2026-10-25，Lead 复跑，全部 PASS）
 
 | 门禁 | 结果 |
 |---|---|
@@ -80,13 +117,13 @@ SCS 的 PMD/PMG 原始模型车头朝 **-Z**（`src/vehicle/VehicleCoordinateFix
 | `--traffic-graph-tests` | 93/93 checks |
 | `--realmabench`（N=200/500/1000 × w=1/2/4） | 四门禁 PASS：build+SoA 180.3 ms、N=500 w4 p95 0.131 ms、overlap 0、hash 全等 |
 | `--directorpolicy`（cap 120/200/500 × w=1/4） | combined p95 最差 0.113 ms，视窗 stopped 7.3–7.6% |
-| `TrafficIntegrationTest`（headless） | PASS，66 checks（含朝向/行进方向断言） |
+| `TrafficIntegrationTest`（headless） | PASS，76 checks（含朝向/行进方向/车轮断言） |
 | `TrafficPhysicsBridgeTest` / `TrafficPhysicsRealMapTest` | PASS，55 / 36 checks |
-| `TrafficChunkBridgeTest` / `TrafficAssetTest` | PASS，37 checks / PASS |
+| `TrafficChunkBridgeTest` / `TrafficAssetTest` | PASS，37 checks / PASS（19 款；LOD 自带轮子 18/19） |
 | `VehicleDynamicsTest` / `VehicleSystemsTest` | PASS 8/8；PASS 40 项 |
 | `BUSDRIVER_MAP_STREAM_TEST=1 MapDriveTest` | MapStreamTest PASS |
 
-## 5. 复现命令
+## 6. 复现命令
 
 ```powershell
 cd D:\Code\Godot\bus-driver

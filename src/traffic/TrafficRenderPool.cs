@@ -47,10 +47,14 @@ public partial class TrafficRenderPool : Node3D {
     [Export] public bool BuildHighDetail = true;
     [Export] public bool BuildLowDetail = true;
     /// <summary>
-    /// 是否给 AI 车挂轮子。车体 PMG 不含轮子（轮子是 /vehicle/wheel/&lt;idx&gt; 的独立模型），
-    /// 不挂轮子车会"浮"在路面上方一个轮腔的高度（实测 0.12–0.37 m）。
+    /// 是否给 AI 车挂轮子。车体 PMG 不含轮子（轮子是 /vehicle/wheel/&lt;idx&gt; 的独立模型，
+    /// 由 <c>!desc.sii</c> 的 <c>wheel_f</c>/<c>wheel_r</c> 指定），不挂轮子车会"浮"在路面上方一个
+    /// 轮腔的高度（实测 0.12–0.45 m）。轮子只在**高模**（近档）显示；低模（LOD）自带烘进网格的轮子，
+    /// 见 <see cref="TrafficModelInfo.LowIncludesWheels"/>，否则会出现八个轮子。
     /// </summary>
     [Export] public bool BuildWheels = true;
+    /// <summary>调试：所有车强制显示近档高模（忽略距离分级），供取证截图拍摄"正常模型 + 车轮"。</summary>
+    [Export] public bool ForceNearTier;
 
     // ------------------------------------------------------------------ public counters
 
@@ -68,11 +72,18 @@ public partial class TrafficRenderPool : Node3D {
     /// <summary>已挂到车上的轮子节点总数。</summary>
     public int WheelNodeCount { get; private set; }
     /// <summary>轮子 PMD 原型构建次数（按 轮模型+左右 缓存）。</summary>
-    public int WheelPrototypeBuildCount { get; private set; }
-    public int WheelBuildErrors { get; private set; }
+    public int WheelPrototypeBuildCount => _wheels.PrototypeBuildCount;
+    public int WheelBuildErrors => _wheels.BuildErrors;
     public float LastUpdateMs { get; private set; }
 
     public IReadOnlyDictionary<string, TrafficModelInfo> Models => _modelByName;
+
+    /// <summary>LOD 档位序号（与 <see cref="GetTierIndex"/> 一致）：隐藏。</summary>
+    public const int TierHidden = 0;
+    /// <summary>LOD 档位序号：低模（自带轮子）。</summary>
+    public const int TierMid = 1;
+    /// <summary>LOD 档位序号：高模（车体不含轮子，轮子由 <c>!desc.sii</c> 单独加载）。</summary>
+    public const int TierNear = 2;
 
     // ------------------------------------------------------------------ internals
 
@@ -89,6 +100,7 @@ public partial class TrafficRenderPool : Node3D {
         public Node3D? HighNode;
         public Node3D? LowNode;
         public Node3D? WheelsRoot;
+        public readonly List<TrafficWheelVisuals.MountedWheel> Wheels = [];
         public Tier Tier;
         public bool DrivenByPhysics;
         public bool HasPose;
@@ -103,13 +115,16 @@ public partial class TrafficRenderPool : Node3D {
     private readonly Dictionary<int, CarVisual> _visuals = new();
     private readonly Dictionary<string, Stack<CarVisual>> _freeByModel = new();
     private readonly Dictionary<string, TrafficModelInfo> _modelByName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Node3D> _wheelPrototypes = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _wheelPrototypeFailures = new(StringComparer.Ordinal);
+    private readonly TrafficWheelVisuals _wheels;
     private readonly List<CarVisual> _updateScratch = new();
     private readonly float[] _updateMsRing = new float[256];
     private int _updateMsCount;
     private int _updateMsNext;
     private bool _configured;
+
+    public TrafficRenderPool() {
+        _wheels = new TrafficWheelVisuals(this);
+    }
 
     public void Configure(IReadOnlyList<TrafficModelInfo> models) {
         _modelByName.Clear();
@@ -147,8 +162,9 @@ public partial class TrafficRenderPool : Node3D {
         visual.PrevRotation = transform.Basis.GetRotationQuaternion();
         visual.TargetRotation = visual.PrevRotation;
         visual.PoseAge = 0f;
-        EnsureWheels(visual, asset);
-        SetTier(visual, Tier.Hidden);
+        // Wheels are attached lazily when the car first enters the near tier (see SetTier): only near cars
+        // show the high model, and only the high model needs the separately loaded wheel visuals.
+        SetTier(visual, Tier.Hidden, asset);
         _visuals[serialId] = visual;
     }
 
@@ -160,6 +176,8 @@ public partial class TrafficRenderPool : Node3D {
         _visuals.Remove(serialId);
         visual.DrivenByPhysics = false;
         visual.Root.Visible = false;
+        // 回收到空闲栈前先归零档位，否则 Near/Mid/Hidden 计数会滞留（Describe()/调试统计失真）。
+        SetTier(visual, Tier.Hidden);
         ReleasedNodeCount++;
         Stack<CarVisual> stack = GetFreeStack(visual.ModelName);
         if (stack.Count >= Math.Max(0, MaxFreePerModel)) {
@@ -180,11 +198,7 @@ public partial class TrafficRenderPool : Node3D {
             }
         }
         _freeByModel.Clear();
-        foreach (Node3D prototype in _wheelPrototypes.Values) {
-            prototype.QueueFree();
-        }
-        _wheelPrototypes.Clear();
-        _wheelPrototypeFailures.Clear();
+        _wheels.Clear();
         WheelNodeCount = 0;
         NearCount = 0;
         MidCount = 0;
@@ -288,7 +302,9 @@ public partial class TrafficRenderPool : Node3D {
     }
 
     private void UpdateTierByDistance(CarVisual visual, TrafficModelInfo asset, float distance) {
-        Tier wanted = distance <= NearDistance ? Tier.Near : distance <= FarDistance ? Tier.Mid : Tier.Hidden;
+        Tier wanted = ForceNearTier
+            ? Tier.Near
+            : distance <= NearDistance ? Tier.Near : distance <= FarDistance ? Tier.Mid : Tier.Hidden;
         if (wanted == visual.Tier) {
             return;
         }
@@ -330,84 +346,66 @@ public partial class TrafficRenderPool : Node3D {
         if (tier == Tier.Near && visual.HighNode is null && visual.LowNode is not null) {
             visual.LowNode.Visible = true;
         }
+
+        // 轮子：高模车体不含轮子，必须用 !desc.sii 的 wheel_f/wheel_r 单独加载；高模显示时挂并显示。
+        // 低模（LOD）自带烘进网格的轮子（18/19 款），此时必须隐藏额外轮子，否则一辆车八个轮子。
+        TrafficModelInfo? info = asset ?? ResolveModel(visual.ModelName);
+        bool showWheels = BuildWheels && info is not null && (tier == Tier.Near || (tier == Tier.Mid && !info.LowIncludesWheels));
+        if (showWheels) {
+            EnsureWheels(visual, info!);
+        }
+        if (visual.WheelsRoot is not null) {
+            visual.WheelsRoot.Visible = showWheels;
+        }
     }
+
+    private TrafficModelInfo? ResolveModel(string modelName) =>
+        _modelByName.TryGetValue(modelName, out TrafficModelInfo? info) ? info : null;
 
     // ------------------------------------------------------------------ wheels
 
     /// <summary>
-    /// 给一辆车挂 4 个轮子（前/后 × 左/右）。轮子模型按 <c>轮模型索引+左右</c> 缓存原型，
-    /// 每辆车只做 <see cref="Node.Duplicate"/>（共享 Mesh 资源）。
-    /// 轮位来自 <see cref="TrafficModelInfo"/> 的四轮挂点（先按车辆空间：+Z 前、+Y 上、-X 物理右），
-    /// 挂到绕 Y 旋转 180° 的 <c>Wheels</c> 节点下即换到渲染根空间（根空间 -Z 前、+X 物理右），
-    /// 等价于 (x,z) 取反；否则前轮会挂到车尾。
+    /// 懒挂载 4 个轮子（前/后 × 左/右，见 <see cref="TrafficWheelVisuals"/>）。只在车第一次进入
+    /// **近档（高模）** 或低模本身不带轮子时调用——高模车体不含轮子，而低模（18/19 款）自带轮子。
     /// </summary>
     private void EnsureWheels(CarVisual visual, TrafficModelInfo asset) {
-        if (!BuildWheels || !asset.FrontWheel.ModelExists || !asset.RearWheel.ModelExists) {
+        if (visual.WheelsRoot is not null || !TrafficWheelVisuals.CanAttach(asset)) {
             return;
         }
-        if (visual.WheelsRoot is not null) {
+        Node3D? holder = _wheels.Attach(visual.Root, asset, visual.Wheels);
+        if (holder is null) {
             return;
         }
-        var root = new Node3D {
-            Name = "Wheels",
-            RotationDegrees = new Vector3(0f, 180f, 0f),
-        };
-        visual.Root.AddChild(root);
-        visual.WheelsRoot = root;
-        AddWheel(visual, root, asset.FrontWheel.ModelPath, asset.FrontAxleLeft, isLeft: true);
-        AddWheel(visual, root, asset.FrontWheel.ModelPath, asset.FrontAxleRight, isLeft: false);
-        AddWheel(visual, root, asset.RearWheel.ModelPath, asset.RearAxleLeft, isLeft: true);
-        AddWheel(visual, root, asset.RearWheel.ModelPath, asset.RearAxleRight, isLeft: false);
+        visual.WheelsRoot = holder;
+        WheelNodeCount += visual.Wheels.Count;
     }
 
-    private void AddWheel(CarVisual visual, Node3D parent, string modelPath, Vector3 axlePosition, bool isLeft) {
-        Node3D? prototype = GetWheelPrototype(modelPath, isLeft);
-        if (prototype is null) {
-            return;
+    /// <summary>
+    /// 轮子诊断（回归测试用）：挂点可见性、轮子数量、各轮心世界坐标、最低轮底世界 Y。
+    /// <c>centers</c> 顺序固定为 左前、右前、左后、右后。
+    /// </summary>
+    public bool TryGetWheelDebug(int serialId, out bool visible, out int count, out Vector3[] centers, out float minBottomY) {
+        visible = false;
+        count = 0;
+        centers = [];
+        minBottomY = 0f;
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual) || visual.WheelsRoot is null) {
+            return false;
         }
-        Node3D wheel = (Node3D)prototype.Duplicate();
-        wheel.Name = isLeft ? "Wheel_L" : "Wheel_R";
-        // 挂点坐标是车辆空间（+Z 前、-X 物理右）；父节点 Wheels 已绕 Y 转 180°，
-        // 自动换到渲染根空间（根 -Z 前、+X 物理右）。
-        wheel.Position = axlePosition;
-        parent.AddChild(wheel);
-        WheelNodeCount++;
-    }
-
-    private Node3D? GetWheelPrototype(string modelPath, bool isLeft) {
-        if (string.IsNullOrWhiteSpace(modelPath)) {
-            return null;
+        visible = visual.WheelsRoot.Visible;
+        count = visual.Wheels.Count;
+        centers = new Vector3[count];
+        float bottom = float.MaxValue;
+        for (int i = 0; i < count; i++) {
+            TrafficWheelVisuals.MountedWheel wheel = visual.Wheels[i];
+            Vector3 position = wheel.Node.GlobalPosition;
+            centers[i] = position;
+            bottom = Mathf.Min(bottom, position.Y - wheel.Radius);
         }
-        string key = isLeft ? modelPath + "|L" : modelPath + "|R";
-        if (_wheelPrototypes.TryGetValue(key, out Node3D? cached)) {
-            return cached;
+        if (count > 0) {
+            minBottomY = bottom;
         }
-        if (_wheelPrototypeFailures.Contains(key)) {
-            return null;
-        }
-        try {
-            Node3D prototype = PmgMeshBuilder.BuildWithReport(modelPath, false, out PmgMeshBuilder.BuildReport report, 0, false);
-            if (prototype is null || report.VisualMeshInstances == 0) {
-                _wheelPrototypeFailures.Add(key);
-                WheelBuildErrors++;
-                return null;
-            }
-            if (!isLeft) {
-                // 右侧轮子镜像：与 VehicleWheelVisualBuilder 的既有约定一致（Y π）。
-                prototype.RotationDegrees = new Vector3(0f, 180f, 0f);
-            }
-            prototype.Name = key;
-            prototype.Visible = false;
-            AddChild(prototype);
-            _wheelPrototypes[key] = prototype;
-            WheelPrototypeBuildCount++;
-            return prototype;
-        } catch (Exception e) {
-            _wheelPrototypeFailures.Add(key);
-            WheelBuildErrors++;
-            GD.PushWarning($"TrafficRenderPool: wheel build failed {modelPath}: {e.Message}");
-            return null;
-        }
+        return true;
     }
 
     private Node3D? BuildMesh(CarVisual visual, TrafficModelInfo? asset, bool high) {
