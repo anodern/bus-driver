@@ -53,6 +53,14 @@ public partial class VehiclePreset : Resource {
     [Export] public EnginePreset Engine;
     [Export] public TransmissionPreset Transmission;
 
+    /// <summary>
+    /// Optional electrified powertrain profile (BEV now, parallel hybrid in P2). When set the vehicle
+    /// runs the electric adapter instead of the diesel chain: <see cref="Engine"/> and
+    /// <see cref="Transmission"/> must be null for a battery-electric profile. A profile that is
+    /// present but invalid is a configuration error — never a silent fallback to diesel.
+    /// </summary>
+    [Export] public ElectrifiedPowertrainPreset Electrified;
+
     [ExportGroup("Steering")]
     /// <summary>Keyboard = ETS2 sim (hold, no centering at standstill). Direct = follow analog axis.</summary>
     [Export] public SteeringInputMode SteeringMode = SteeringInputMode.KeyboardSimulation;

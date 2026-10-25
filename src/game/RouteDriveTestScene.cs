@@ -52,6 +52,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     RouteDriveController _controller = null!;
     VehicleDashboardHud? _dashboard;
     string _vehicleSiiPath = "";
+    /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
+    ElectrifiedPowertrainPreset? _electrifiedProfile;
     int _appliedSunIndex;
     int _appliedSkyIndex;
     readonly List<MeshInstance3D> _beacons = new();
@@ -129,11 +131,13 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         await WaitForSpawnAreaAsync(spawnPosition);
 
         float groundY = ResolveGroundY(spawnPosition);
+        _electrifiedProfile = VehiclePresetFactory.ResolveDevElectrifiedProfile();
         _vehicle = VehicleLoader.LoadFromSii(
             "/" + _route.VehicleSiiPath,
             this,
             groundY: groundY,
-            readPlayerInput: !selfTest);
+            readPlayerInput: !selfTest,
+            electrified: _electrifiedProfile);
         _vehicle.Position = new Vector3(spawnPosition.X, _vehicle.Position.Y, spawnPosition.Z);
         _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(_route.Spawn.HeadingDegrees), 0f);
         _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(_route.VehicleSiiPath);
@@ -294,7 +298,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         VehicleController newVehicle;
         try {
-            newVehicle = VehicleLoader.LoadFromSii("/" + path, this, groundY: oldPosition.Y, readPlayerInput: true);
+            newVehicle = VehicleLoader.LoadFromSii(
+                "/" + path,
+                this,
+                groundY: oldPosition.Y,
+                readPlayerInput: true,
+                electrified: _electrifiedProfile);
         } catch (Exception e) {
             message = $"vehicle: failed to load '{path}': {e.Message}";
             return false;

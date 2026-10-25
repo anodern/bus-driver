@@ -17,6 +17,14 @@ public partial class VehiclePhysicsBridge : Node {
     /// <summary>Pick the trailer default when no base preset is assigned.</summary>
     [Export] public bool IsTrailer;
 
+    /// <summary>
+    /// Optional electrified powertrain profile (BEV; the parallel hybrid arrives in P2). Bound
+    /// explicitly after the SII/legacy merge on both the LoadFromSii and BuildPreset paths; null
+    /// keeps the legacy diesel chain. A self-contained BEV <see cref="BasePreset"/> also carries its
+    /// profile, so this field is only needed when a *diesel* base preset is overridden.
+    /// </summary>
+    [Export] public ElectrifiedPowertrainPreset ElectrifiedProfile;
+
     /// <summary>Spawn a fully loaded <see cref="VehicleController"/> (model + physics) on ready.</summary>
     [Export] public bool SpawnVehicle;
 
@@ -29,7 +37,12 @@ public partial class VehiclePhysicsBridge : Node {
         LoadSiiData();
 
         if (SpawnVehicle && !string.IsNullOrWhiteSpace(VehicleSiiPath)) {
-            VehicleLoader.LoadFromSii(VehicleSiiPath, this, GroundY, readPlayerInput: !IsTrailer);
+            VehicleLoader.LoadFromSii(
+                VehicleSiiPath,
+                this,
+                GroundY,
+                readPlayerInput: !IsTrailer,
+                electrified: ResolveElectrifiedProfile());
             return;
         }
 
@@ -61,10 +74,31 @@ public partial class VehiclePhysicsBridge : Node {
 
     /// <summary>Builds the merged preset: base defaults with SII overrides applied where present.</summary>
     public VehiclePreset BuildPreset() {
-        return VehiclePresetBuilder.BuildFromSii(
+        VehiclePreset preset = VehiclePresetBuilder.BuildFromSii(
             VehicleData,
             System.Array.Empty<AxleGeometry>(),
             IsTrailer,
             BasePreset);
+
+        ElectrifiedPowertrainPreset profile = ResolveElectrifiedProfile();
+        if (profile != null) {
+            if (!profile.Validate(out string error)) {
+                string message = $"Invalid electrified profile '{profile.ProfileId}': {error}";
+                GD.PushError($"VehiclePhysicsBridge: {message}");
+                throw new System.InvalidOperationException(message);
+            }
+            VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
+            if (!preset.DisplayName.Contains("[BEV]", System.StringComparison.Ordinal)) {
+                preset.DisplayName = $"{preset.DisplayName} [BEV]";
+            }
+            GD.Print($"VehiclePhysicsBridge: electrified profile '{profile.ProfileId}' " +
+                     $"({profile.Kind}) bound, mass={preset.Mass:0} kg.");
+        }
+
+        return preset;
     }
+
+    /// <summary>Explicit profile override, or the profile already carried by the base preset.</summary>
+    private ElectrifiedPowertrainPreset ResolveElectrifiedProfile() =>
+        ElectrifiedProfile ?? BasePreset?.Electrified;
 }

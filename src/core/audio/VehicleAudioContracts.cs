@@ -62,13 +62,26 @@ public readonly record struct AudioEntityKey(
 
 /// <summary>
 /// 发动机运行状态。当前物理层没有 Off/Cranking/Stalled 状态（点火即怠速运行的简化柴油机），
-/// 因此 P0 只区分“有权威运行状态”和“未知”，不虚构起停事件。
+/// 因此柴油车只区分“有权威运行状态”和“未知”，不虚构起停事件。
+///
+/// <para>新能源适配器会报告真实的启停状态（<c>BusDriver.Core.Vehicle.Powertrain.EngineRunState</c>）：
+/// 并联混动在 Off/Cranking/Running/Stopping 之间切换；纯电没有发动机，始终是
+/// <see cref="Unknown"/>。新增枚举值只追加在末尾，<see cref="Running"/> = 1 保持不变，旧柴油路径行为不变。</para>
 /// </summary>
 public enum EngineOperatingState : byte {
     Unknown = 0,
 
     /// <summary>当前物理模型：存在发动机即处于运行怠速以上（来源 Derived/LegacyAlwaysRunning）。</summary>
     Running = 1,
+
+    /// <summary>起动机拖动/发动机正在启动（混动 Cranking），尚未建立稳定燃烧。</summary>
+    Cranking = 2,
+
+    /// <summary>发动机正在停机（混动 Stopping），转速仍在衰减。</summary>
+    Stopping = 3,
+
+    /// <summary>发动机已停机（混动 Off）；纯电不使用该值，纯电是 <see cref="Unknown"/>。</summary>
+    Off = 4,
 }
 
 /// <summary>服务门状态（与 <c>BusDriver.Vehicle.DoorState</c> 同值，但 core 不能引用 Godot 层）。</summary>

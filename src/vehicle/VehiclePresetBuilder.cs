@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.fs.units;
 using Godot;
 
@@ -214,6 +215,49 @@ public static class VehiclePresetBuilder {
             float crr = chassis.ccr * CrrPerCcr;
             preset.TireModel.RollingResistanceCoefficient =
                 Mathf.Clamp(crr, CrrMin, CrrMax);
+        }
+    }
+
+    /// <summary>
+    /// Adds an extra mass (e.g. battery pack + motor from an electrified profile) to the chassis mass
+    /// exactly once and re-scales the per-wheel spring/load capacity for the new axle loads.
+    /// </summary>
+    /// <param name="preset">Preset to mutate.</param>
+    /// <param name="extraMassKg">Mass to add, kg (negative values remove mass).</param>
+    public static void ApplyMassDelta(VehiclePreset preset, float extraMassKg) {
+        if (preset == null || !float.IsFinite(extraMassKg) || Mathf.Abs(extraMassKg) < 1e-4f) {
+            return;
+        }
+        preset.Mass = Mathf.Max(preset.Mass + extraMassKg, 1f);
+        ScaleSuspensionForMass(preset);
+    }
+
+    /// <summary>
+    /// Binds an already-validated electrified profile to a merged preset: copies the profile,
+    /// removes the diesel engine/transmission for a battery-electric profile and accounts the
+    /// profile masses exactly once. Call after <see cref="BuildFromSii"/>; the caller reports
+    /// validation failures (a profile is never silently replaced by a diesel powertrain).
+    /// </summary>
+    public static void ApplyElectrifiedProfile(
+        VehiclePreset preset,
+        ElectrifiedPowertrainPreset profile,
+        bool includeProfileMass = true) {
+        if (preset == null || profile == null) {
+            return;
+        }
+
+        // A base preset that already carries an electrified profile has already counted the
+        // battery/motor mass (factory-built BEV presets); never add it a second time.
+        bool massAlreadyCounted = preset.Electrified != null;
+        preset.Electrified = profile;
+
+        if (profile.Kind == PowertrainKind.BatteryElectric) {
+            preset.Engine = null;
+            preset.Transmission = null;
+        }
+
+        if (includeProfileMass && !massAlreadyCounted) {
+            ApplyMassDelta(preset, profile.BatteryMassKg + profile.MotorMassKg);
         }
     }
 

@@ -1,3 +1,4 @@
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -245,5 +246,83 @@ public static class VehiclePresetFactory {
         });
 
         return preset;
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Electrified dev profiles (P1 BEV; the parallel hybrid factory arrives in P2).
+    // ------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Fresh calibration for the development battery-electric substitute vehicle. Values are the
+    /// project defaults (a city-bus-class central motor + fixed reduction); they are explicitly a
+    /// dev calibration, not a manufacturer specification, and are copied per instance.
+    /// </summary>
+    public static ElectrifiedPowertrainPreset DevBevProfile() {
+        return new ElectrifiedPowertrainPreset {
+            Kind = PowertrainKind.BatteryElectric,
+            ProfileId = "dev-bev-citybus",
+            SourceNote = "project dev calibration (development substitute vehicle, not a manufacturer spec)",
+        };
+    }
+
+    /// <summary>
+    /// Development substitute battery-electric two-axle city bus: built from
+    /// <see cref="CityBus2Axle"/> (geometry/brakes/aids unchanged), the diesel engine and
+    /// transmission removed, and the dev BEV profile bound. The profile's battery + motor mass is
+    /// added to <see cref="VehiclePreset.Mass"/> exactly once and the suspension is re-scaled.
+    /// </summary>
+    public static VehiclePreset BatteryElectricCityBus2Axle() {
+        VehiclePreset preset = CityBus2Axle();
+        preset.DisplayName = "BEV City Bus (dev)";
+        ElectrifiedPowertrainPreset profile = DevBevProfile();
+        RequireValidProfile(profile);
+        VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
+        return preset;
+    }
+
+    /// <summary>
+    /// Resolves the dev powertrain selected by the <c>BUSDRIVER_POWERTRAIN</c> environment variable
+    /// (<c>diesel</c> — the default — or <c>bev</c>) and logs the explicit choice. The returned
+    /// profile is passed through the real loader assembly chain; <c>null</c> means the legacy
+    /// diesel path. Unknown values are reported and fall back to diesel (never guessed silently).
+    /// </summary>
+    public static ElectrifiedPowertrainPreset? ResolveDevElectrifiedProfile() {
+        string raw = System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN");
+        string mode = string.IsNullOrWhiteSpace(raw) ? "diesel" : raw.Trim().ToLowerInvariant();
+        switch (mode) {
+            case "diesel":
+                GD.Print("[Powertrain] BUSDRIVER_POWERTRAIN: diesel (default) -> legacy diesel chain.");
+                return null;
+
+            case "bev":
+            case "electric": {
+                ElectrifiedPowertrainPreset profile = DevBevProfile();
+                RequireValidProfile(profile);
+                GD.Print($"[Powertrain] BUSDRIVER_POWERTRAIN={mode} -> dev BEV profile " +
+                         $"'{profile.ProfileId}' (battery {profile.UsableCapacityKwh:0} kWh, " +
+                         $"motor {profile.PeakPowerKw:0} kW).");
+                return profile;
+            }
+
+            default:
+                GD.PushError($"VehiclePresetFactory: unknown BUSDRIVER_POWERTRAIN='{raw}' " +
+                             "(expected 'diesel' or 'bev'); using the diesel chain.");
+                return null;
+        }
+    }
+
+    private static void RequireValidProfile(ElectrifiedPowertrainPreset profile) {
+        if (profile == null) {
+            const string nullMessage = "VehiclePresetFactory: null electrified profile; refusing to fall back to diesel.";
+            GD.PushError(nullMessage);
+            throw new System.InvalidOperationException(nullMessage);
+        }
+        if (profile.Validate(out string error)) {
+            return;
+        }
+        string message = $"VehiclePresetFactory: invalid electrified profile " +
+                         $"'{profile.ProfileId}': {error}; refusing to fall back to diesel.";
+        GD.PushError(message);
+        throw new System.InvalidOperationException(message);
     }
 }

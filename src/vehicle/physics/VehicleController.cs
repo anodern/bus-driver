@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using BusDriver.ConsoleHosts;
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 using BusDriver.World;
 
@@ -77,6 +78,46 @@ public partial class VehicleController : RigidBody3D {
     public Powertrain Powertrain => _powertrain;
     public float ForwardSpeed { get; private set; }
 
+    /// <summary>
+    /// Electric powertrain adapter (BEV, P1). Non-null only when <see cref="VehiclePreset.Electrified"/>
+    /// declares a battery-electric profile; mutually exclusive with the diesel <see cref="Powertrain"/>.
+    /// Consumers (HUD/telemetry/lights/audio) read the end-of-step <c>Snapshot</c> from here.
+    /// </summary>
+    public ElectricPowertrain? Electric { get; private set; }
+
+    /// <summary>True when this vehicle runs the electric powertrain instead of diesel.</summary>
+    public bool IsElectrified => Electric != null;
+
+    /// <summary>
+    /// Driver direction selection (D/N/R). Separate from the diesel mechanical gear; tests and
+    /// gameplay may set it directly; the adapter also moves it on ShiftUp/ShiftDown input edges.
+    /// </summary>
+    public DriveSelector Selector { get; set; } = DriveSelector.Neutral;
+
+    /// <summary>HVAC request forwarded into the electric powertrain step request.</summary>
+    public bool HvacOn { get; set; }
+
+    /// <summary>Charging plug state (drive interlock for electric powertrains).</summary>
+    public bool ChargingPlugInserted { get; private set; }
+
+    /// <summary>HV power-on request (key on). Electric vehicles default to powered once spawned.</summary>
+    public bool PowertrainPowerRequested { get; private set; } = true;
+
+    /// <summary>Inserts/removes the charging plug; forwarded to the electric adapter.</summary>
+    public void SetChargePlugInserted(bool inserted) {
+        ChargingPlugInserted = inserted;
+        Electric?.SetChargePlugInserted(inserted);
+    }
+
+    /// <summary>Alias kept for call sites that use the longer name.</summary>
+    public void SetChargingPlugInserted(bool inserted) => SetChargePlugInserted(inserted);
+
+    /// <summary>HV power on/off request (key); forwarded to the electric adapter.</summary>
+    public void SetPowertrainPowerRequested(bool on) {
+        PowertrainPowerRequested = on;
+        Electric?.SetPowerRequested(on);
+    }
+
     // ---- Live telemetry (written every physics step; consumed by tests, HUD and gameplay) ----
     /// <summary>Absolute road speed in km/h.</summary>
     public float SpeedKmh { get; private set; }
@@ -150,9 +191,7 @@ public partial class VehicleController : RigidBody3D {
 
         _steering = new SteeringController(Preset);
         _brakes = new BrakeController(Preset);
-        if (!Preset.IsTrailer && Preset.Engine != null) {
-            _powertrain = new Powertrain(Preset, _axles);
-        }
+        InitializePowertrain();
 
         Doors = new VehicleDoorSystem(this);
         Wipers = new WiperSystem(this);
@@ -179,6 +218,56 @@ public partial class VehicleController : RigidBody3D {
             wheel.Configure(GroundMask, _exclude);
             wheel.SetFrictionPreset(wheel.Preset?.Friction ?? _defaultFriction);
             wheel.SetTireModel(Preset.TireModel);
+        }
+    }
+
+    /// <summary>
+    /// Creates the powertrain for the preset: the electric adapter when an electrified profile is
+    /// declared (BEV), otherwise the legacy diesel chain. The two are mutually exclusive. An invalid
+    /// or unsupported electrified profile is reported and leaves the vehicle without a powertrain —
+    /// it is never silently replaced by a diesel one.
+    /// </summary>
+    private void InitializePowertrain() {
+        if (Preset.IsTrailer) {
+            return;
+        }
+
+        ElectrifiedPowertrainPreset? electrified = Preset.Electrified;
+        if (electrified != null) {
+            if (!electrified.Validate(out string error)) {
+                GD.PushError($"{Name}: invalid electrified profile '{electrified.ProfileId}': {error}. " +
+                             "No powertrain is created (refusing a silent diesel fallback).");
+                return;
+            }
+
+            if (electrified.Kind != PowertrainKind.BatteryElectric) {
+                GD.PushError($"{Name}: electrified profile '{electrified.ProfileId}' declares " +
+                             $"{electrified.Kind}; only the battery-electric adapter is implemented " +
+                             "in P1. No powertrain is created.");
+                return;
+            }
+
+            if (Preset.Engine != null) {
+                GD.PushError($"{Name}: battery-electric profile must not keep Preset.Engine; clearing it.");
+                Preset.Engine = null;
+            }
+            if (Preset.Transmission != null) {
+                GD.PushError($"{Name}: battery-electric profile must not keep Preset.Transmission; clearing it.");
+                Preset.Transmission = null;
+            }
+
+            Electric = new ElectricPowertrain(Preset, _axles);
+            Electric.SetPowerRequested(PowertrainPowerRequested);
+            Electric.SetChargePlugInserted(ChargingPlugInserted);
+            GD.Print($"{Name}: battery-electric powertrain '{electrified.ProfileId}' " +
+                     $"(motor {Electric.Definition.Motor.PeakPowerKw:0} kW, " +
+                     $"battery {Electric.Definition.Battery.UsableCapacityKwh:0} kWh, " +
+                     $"reduction {Electric.Definition.Drivetrain.ReductionRatio:0.###}).");
+            return;
+        }
+
+        if (Preset.Engine != null) {
+            _powertrain = new Powertrain(Preset, _axles);
         }
     }
 
@@ -344,22 +433,40 @@ public partial class VehicleController : RigidBody3D {
             wheel.MotorTorque = 0f;
         }
 
+        // Documented electrified step order (impl doc §5.1): BeginStep (HV/accessories/temperature +
+        // drive/regen proposal) before the brake update, so the compressor availability and the regen
+        // proposal are known before the friction brake demand is blended.
+        Electric?.BeginStep(this, dt);
+
         _powertrain?.Update(Input.Throttle, Input.Clutch, Input.ShiftUp, Input.ShiftDown, ForwardSpeed, dt);
+
+        // Electric air compressor: the core decides when it runs; the brake system may only refill the
+        // reservoir while it is actually powered (diesel vehicles keep the legacy always-on compressor).
+        _brakes.SetCompressorPowerAvailable(Electric?.CompressorRunning ?? true);
         _brakes.Update(Input.Brake, Input.Handbrake, _axles, dt);
+
+        // Replace part of the friction service demand with regen before the driving aids see the wheel
+        // torques: ABS then still controls the remaining friction channel and can forbid regen.
+        Electric?.BlendServiceBrakes(this, dt);
 
         // Electronic aids override brake/drive torques for this step before the wheels integrate.
         DrivingSystems?.Update(Input, Commands, ForwardSpeed, dt);
 
-        // No drive torque while fully airborne (prevents in-air wheel spin feeding landing impulses).
+        // No drive/regen torque while fully airborne (prevents in-air wheel spin feeding landing
+        // impulses and forbids free regen from a proposal).
         if (_groundedWheelCount == 0) {
             foreach (WheelController wheel in _wheels) {
                 wheel.MotorTorque = 0f;
+                wheel.RegenTorque = 0f;
             }
         }
 
         foreach (WheelController wheel in _wheels) {
             wheel.Step(space, this, linVel, angVel, com, Mass, _combinedLoad, dt);
         }
+
+        // Settle the electric energy ledger from the work the wheels actually executed this step.
+        Electric?.CommitStep(this, dt);
 
         foreach (VehicleAxle axle in _axles) {
             axle.ApplyAntiRollBar(this);

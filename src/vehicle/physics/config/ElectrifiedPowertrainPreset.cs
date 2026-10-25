@@ -1,0 +1,276 @@
+using BusDriver.Core.Vehicle.Powertrain;
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// Godot-side configuration for one electrified powertrain (pure battery-electric, and later the
+/// parallel hybrid which extends this resource). It contains **configuration only**: the runtime
+/// state (SOC, temperatures, timers, energy) lives in the adapter / core model instance owned by a
+/// single vehicle, never in this shared <see cref="Resource"/>.
+///
+/// <para><b>Layering.</b> Values are copied into the engine-independent
+/// <see cref="ElectricPowertrainDefinition"/> via <see cref="ToDefinition"/>; the physics model lives
+/// in <c>src/core/vehicle/powertrain/</c> and has no Godot dependency (headless-tested by
+/// <c>tools/BusDriver.Smoke --powertrain-tests</c>). Percentages/SOC are fractions in [0,1].
+/// Torque fields are at the **motor shaft** unless the field name says otherwise.</para>
+///
+/// <para><b>Units.</b> s, m/s, rad/s, N·m, kW, kWh, °C. These are project calibration values for a
+/// development substitute vehicle, explicitly <b>not</b> a manufacturer specification; they are
+/// applied only when a profile is bound to a vehicle through the loader / bridge (never guessed from
+/// file names, sounds or gear-count).</para>
+/// </summary>
+[GlobalClass]
+public partial class ElectrifiedPowertrainPreset : Resource {
+    [ExportGroup("Profile")]
+    /// <summary>Drive topology. Only <see cref="PowertrainKind.BatteryElectric"/> for this base class.</summary>
+    [Export] public PowertrainKind Kind = PowertrainKind.BatteryElectric;
+
+    /// <summary>Stable profile identifier written to logs/telemetry; bind it explicitly in the loader.</summary>
+    [Export] public string ProfileId = "dev-bev-citybus";
+
+    /// <summary>Where the numbers come from. Dev profiles must say so; never present them as vehicle specs.</summary>
+    [Export] public string SourceNote = "project dev calibration (development substitute vehicle, not a manufacturer spec)";
+
+    [ExportGroup("Motor (motor shaft)")]
+    [Export] public float PeakTorqueNm = 2400f;
+    [Export] public float ContinuousTorqueNm = 1600f;
+    [Export] public float PeakPowerKw = 250f;
+    [Export] public float MaxSpeedRpm = 6000f;
+    [Export] public float MotorInertiaKgM2 = 1.2f;
+    [Export(PropertyHint.Range, "0.1,1,0.005")] public float DriveEfficiency = 0.94f;
+    [Export(PropertyHint.Range, "0.1,1,0.005")] public float RegenEfficiency = 0.92f;
+    [Export] public float TorqueResponseTauSeconds = 0.08f;
+    [Export] public float IdleElectronicsKw = 0.25f;
+    [Export] public float StandstillLossKwAtPeak = 1.2f;
+    [Export] public float MotorThermalCapacityKjPerKelvin = 40f;
+    [Export] public float MotorCoolingKwPerKelvin = 0.35f;
+    [Export] public float DerateStartC = 100f;
+    [Export] public float DerateEndC = 130f;
+    [Export] public float MaxRegenTorqueNm = 2400f;
+
+    [ExportGroup("Battery (usable energy window)")]
+    [Export] public float UsableCapacityKwh = 350f;
+    [Export(PropertyHint.Range, "0,1,0.01")] public float InitialSoc = 0.90f;
+    [Export(PropertyHint.Range, "0,1,0.01")] public float MinOperatingSoc = 0.05f;
+    [Export(PropertyHint.Range, "0,1,0.01")] public float MaxOperatingSoc = 0.98f;
+    [Export] public float MaxDischargePowerKw = 300f;
+    [Export] public float MaxChargePowerKw = 200f;
+    [Export(PropertyHint.Range, "0.5,1,0.005")] public float DischargeEfficiency = 0.97f;
+    [Export(PropertyHint.Range, "0.5,1,0.005")] public float ChargeEfficiency = 0.97f;
+    [Export] public float BatteryThermalCapacityKjPerKelvin = 2000f;
+    [Export] public float BatteryCoolingKwPerKelvin = 0.6f;
+    [Export] public float DischargeDerateStartC = 45f;
+    [Export] public float DischargeDerateEndC = 60f;
+    [Export] public float ChargeDerateStartC = 40f;
+    [Export] public float ChargeDerateEndC = 55f;
+    [Export] public float ChargeDerateStartLowC = 0f;
+    [Export] public float ChargeDerateEndLowC = 10f;
+
+    [ExportGroup("High voltage")]
+    [Export] public float PrechargeSeconds = 0.7f;
+    [Export] public float ReadySeconds = 1.0f;
+    [Export] public float ShutdownSeconds = 0.3f;
+    [Export] public float FaultResetSeconds = 3f;
+    [Export] public float PlugEngageSeconds = 1.5f;
+    [Export] public float PlugReleaseSeconds = 0.8f;
+
+    [ExportGroup("Accessories (DC bus)")]
+    [Export] public float SteadyLowVoltageKw = 0.6f;
+    [Export] public float PowerSteeringKw = 2.2f;
+    [Export] public float HvacKw = 5.0f;
+    [Export] public bool HvacAlwaysOn;
+    [Export] public float CoolingFanBaseKw = 0.8f;
+    [Export] public float CoolingFanPerKelvinKw = 0.06f;
+    [Export] public float AirCompressorKw = 3.5f;
+    [Export] public float CompressorOnPressureBar = 7.4f;
+    [Export] public float CompressorOffPressureBar = 8.1f;
+    [Export] public bool CompressorRequiresHv = true;
+
+    [ExportGroup("Fixed reduction / driven axle")]
+    [Export] public float ReductionRatio = 6.2f;
+    [Export(PropertyHint.Range, "0.5,1,0.005")] public float DrivelineDriveEfficiency = 0.96f;
+    [Export(PropertyHint.Range, "0.5,1,0.005")] public float DrivelineRegenEfficiency = 0.95f;
+
+    [ExportGroup("Traction control (BEV)")]
+    [Export] public float MaxTorqueSlopeNmPerSecond = 8000f;
+    [Export] public float CreepTorqueNm = 400f;
+    [Export] public float CreepFullTorqueSpeedMs = 1.0f;
+    [Export] public float CreepMaxSpeedMs = 3.5f;
+    [Export] public float DirectionChangeMaxSpeedMs = 0.5f;
+    [Export] public float RegenCoastTorqueNm = 700f;
+    [Export] public float RegenPedalTorqueNm = 2400f;
+    [Export] public float RegenBlendStartFraction = 0f;
+    [Export] public float RegenBlendFullFraction = 0.7f;
+    [Export] public float RegenMinSpeedMs = 1.5f;
+    [Export] public float RegenFadeSpeedMs = 4.0f;
+    [Export] public float MaxRegenPowerKw = 200f;
+
+    [ExportGroup("Charging")]
+    [Export] public float ChargerMaxPowerKw = 150f;
+    [Export] public float ChargerPlugInSeconds = 2.0f;
+    [Export(PropertyHint.Range, "0,1,0.01")] public float ChargerPlateauSoc = 0.8f;
+    [Export(PropertyHint.Range, "0,1,0.01")] public float ChargerCutoffSoc = 0.98f;
+    [Export] public float ChargerTaperExponent = 1.6f;
+
+    [ExportGroup("Mass accounting")]
+    /// <summary>Battery mass added to the chassis mass by the assembly layer exactly once (kg).</summary>
+    [Export] public float BatteryMassKg = 2000f;
+    [Export] public float MotorMassKg = 350f;
+
+    /// <summary>Copies every field into the engine-independent definition consumed by the core model.</summary>
+    public ElectricPowertrainDefinition ToDefinition() {
+        return new ElectricPowertrainDefinition {
+            Kind = Kind,
+            SourceNote = SourceNote,
+            Motor = new ElectricMotorDefinition {
+                Id = ProfileId + ":motor",
+                PeakTorqueNm = PeakTorqueNm,
+                ContinuousTorqueNm = ContinuousTorqueNm,
+                PeakPowerKw = PeakPowerKw,
+                MaxSpeedRpm = MaxSpeedRpm,
+                InertiaKgM2 = MotorInertiaKgM2,
+                DriveEfficiency = DriveEfficiency,
+                RegenEfficiency = RegenEfficiency,
+                TorqueResponseTauSeconds = TorqueResponseTauSeconds,
+                IdleElectronicsKw = IdleElectronicsKw,
+                StandstillLossKwAtPeak = StandstillLossKwAtPeak,
+                ThermalCapacityKjPerKelvin = MotorThermalCapacityKjPerKelvin,
+                CoolingKwPerKelvin = MotorCoolingKwPerKelvin,
+                AmbientTempC = 25f,
+                DerateStartC = DerateStartC,
+                DerateEndC = DerateEndC,
+                MaxRegenTorqueNm = MaxRegenTorqueNm,
+            },
+            Battery = new BatteryDefinition {
+                Id = ProfileId + ":battery",
+                UsableCapacityKwh = UsableCapacityKwh,
+                InitialSoc = InitialSoc,
+                MinOperatingSoc = MinOperatingSoc,
+                MaxOperatingSoc = MaxOperatingSoc,
+                MaxDischargePowerKw = MaxDischargePowerKw,
+                MaxChargePowerKw = MaxChargePowerKw,
+                DischargeEfficiency = DischargeEfficiency,
+                ChargeEfficiency = ChargeEfficiency,
+                ThermalCapacityKjPerKelvin = BatteryThermalCapacityKjPerKelvin,
+                CoolingKwPerKelvin = BatteryCoolingKwPerKelvin,
+                AmbientTempC = 25f,
+                DischargeDerateStartC = DischargeDerateStartC,
+                DischargeDerateEndC = DischargeDerateEndC,
+                ChargeDerateStartC = ChargeDerateStartC,
+                ChargeDerateEndC = ChargeDerateEndC,
+                ChargeDerateStartLowC = ChargeDerateStartLowC,
+                ChargeDerateEndLowC = ChargeDerateEndLowC,
+            },
+            HighVoltage = new HighVoltageDefinition {
+                PrechargeSeconds = PrechargeSeconds,
+                ReadySeconds = ReadySeconds,
+                ShutdownSeconds = ShutdownSeconds,
+                FaultResetSeconds = FaultResetSeconds,
+                PlugEngageSeconds = PlugEngageSeconds,
+                PlugReleaseSeconds = PlugReleaseSeconds,
+            },
+            Accessories = new AccessoryDefinition {
+                SteadyLowVoltageKw = SteadyLowVoltageKw,
+                PowerSteeringKw = PowerSteeringKw,
+                HvacKw = HvacKw,
+                HvacAlwaysOn = HvacAlwaysOn,
+                CoolingFanBaseKw = CoolingFanBaseKw,
+                CoolingFanPerKelvinKw = CoolingFanPerKelvinKw,
+                AirCompressorKw = AirCompressorKw,
+                CompressorOnPressureBar = CompressorOnPressureBar,
+                CompressorOffPressureBar = CompressorOffPressureBar,
+                CompressorRequiresHv = CompressorRequiresHv,
+            },
+            Drivetrain = new ElectricDrivetrainDefinition {
+                ReductionRatio = ReductionRatio,
+                DriveEfficiency = DrivelineDriveEfficiency,
+                RegenEfficiency = DrivelineRegenEfficiency,
+                DrivenAxleCount = 1,
+            },
+            Traction = new TractionControlDefinition {
+                MaxTorqueSlopeNmPerSecond = MaxTorqueSlopeNmPerSecond,
+                CreepTorqueNm = CreepTorqueNm,
+                CreepFullTorqueSpeedMs = CreepFullTorqueSpeedMs,
+                CreepMaxSpeedMs = CreepMaxSpeedMs,
+                DirectionChangeMaxSpeedMs = DirectionChangeMaxSpeedMs,
+                RegenCoastTorqueNm = RegenCoastTorqueNm,
+                RegenPedalTorqueNm = RegenPedalTorqueNm,
+                RegenBlendStartFraction = RegenBlendStartFraction,
+                RegenBlendFullFraction = RegenBlendFullFraction,
+                RegenMinSpeedMs = RegenMinSpeedMs,
+                RegenFadeSpeedMs = RegenFadeSpeedMs,
+                MaxRegenPowerKw = MaxRegenPowerKw,
+            },
+            Charging = new ChargingDefinition {
+                MaxChargePowerKw = ChargerMaxPowerKw,
+                PlugInSeconds = ChargerPlugInSeconds,
+                PlateauSoc = ChargerPlateauSoc,
+                CutoffSoc = ChargerCutoffSoc,
+                TaperExponent = ChargerTaperExponent,
+            },
+            BatteryMassKg = BatteryMassKg,
+            MotorMassKg = MotorMassKg,
+        };
+    }
+
+    /// <summary>
+    /// Validates the profile before it is bound to a vehicle. A profile that claims electrification
+    /// but misses required values must be reported as a configuration error; it must never silently
+    /// fall back to the diesel model.
+    /// </summary>
+    public bool Validate(out string error) {
+        if (Kind == PowertrainKind.Diesel) {
+            error = "ElectrifiedPowertrainPreset.Kind is Diesel";
+            return false;
+        }
+
+        if (Kind == PowertrainKind.ParallelHybrid) {
+            error = "parallel-hybrid profiles must use HybridPowertrainPreset";
+            return false;
+        }
+
+        if (!(PeakTorqueNm > 0f) || !(PeakPowerKw > 0f) || !(MaxSpeedRpm > 0f)) {
+            error = "motor torque/power/max speed must be positive";
+            return false;
+        }
+
+        if (!(UsableCapacityKwh > 0f) || !(MaxDischargePowerKw > 0f) || !(MaxChargePowerKw > 0f)) {
+            error = "battery capacity / charge / discharge power must be positive";
+            return false;
+        }
+
+        if (!(ReductionRatio > 0f)) {
+            error = "drivetrain reduction ratio must be positive";
+            return false;
+        }
+
+        if (!(DriveEfficiency > 0f && DriveEfficiency <= 1f)
+            || !(RegenEfficiency > 0f && RegenEfficiency <= 1f)
+            || !(DischargeEfficiency > 0f && DischargeEfficiency <= 1f)
+            || !(ChargeEfficiency > 0f && ChargeEfficiency <= 1f)
+            || !(DrivelineDriveEfficiency > 0f && DrivelineDriveEfficiency <= 1f)
+            || !(DrivelineRegenEfficiency > 0f && DrivelineRegenEfficiency <= 1f)) {
+            error = "efficiencies must be in (0,1]";
+            return false;
+        }
+
+        if (InitialSoc < MinOperatingSoc || InitialSoc > MaxOperatingSoc) {
+            error = $"initial SOC {InitialSoc:0.###} outside operating window [{MinOperatingSoc:0.###},{MaxOperatingSoc:0.###}]";
+            return false;
+        }
+
+        if (MinOperatingSoc < 0f || MaxOperatingSoc > 1f || MinOperatingSoc >= MaxOperatingSoc) {
+            error = "operating SOC window is invalid";
+            return false;
+        }
+
+        if (BatteryMassKg < 0f || MotorMassKg < 0f) {
+            error = "mass accounting values must be non-negative";
+            return false;
+        }
+
+        error = "";
+        return true;
+    }
+}

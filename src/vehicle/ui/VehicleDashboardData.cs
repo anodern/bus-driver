@@ -1,3 +1,5 @@
+using BusDriver.Core.Vehicle.Powertrain;
+
 namespace BusDriver.Vehicle;
 
 /// <summary>
@@ -121,7 +123,109 @@ public sealed class VehicleDashboardData {
     /// <summary>How much drive torque the traction control is cutting [0..1].</summary>
     public float TractionCutFraction;
 
+    // ==========================================================================================
+    // Electrified powertrain (battery-electric / parallel hybrid).
+    //
+    // Filled every frame from the end-of-step authoritative state published by the powertrain
+    // adapters (VehicleController.Electric / VehicleController.Hybrid); never from a proposal and
+    // never written back to the physics. On a diesel vehicle every field keeps its neutral value,
+    // so existing consumers behave exactly as before. No field below was renamed or retyped.
+    // ==========================================================================================
+
+    /// <summary>Drive topology of the active adapter (Diesel for a legacy vehicle).</summary>
+    public PowertrainKind PowertrainKind;
+
+    /// <summary>High-voltage contactor/precharge state (Off on a diesel vehicle).</summary>
+    public HighVoltageState HighVoltageState;
+
+    /// <summary>True when an electrified adapter (Electric or Hybrid) drives this vehicle.</summary>
+    public bool Electrified;
+
+    /// <summary>High-voltage system ready: drive torque may be requested.</summary>
+    public bool Ready;
+
+    /// <summary>Charger is transferring energy into the battery right now.</summary>
+    public bool Charging;
+
+    /// <summary>Charge plug physically inserted / engaged.</summary>
+    public bool ChargePlugInserted;
+
+    /// <summary>Battery state of charge over the usable energy window, [0,1].</summary>
+    public float Soc;
+
+    /// <summary>Energy remaining in the usable battery window, kWh.</summary>
+    public float BatteryEnergyKwh;
+
+    /// <summary>Battery pack temperature, °C.</summary>
+    public float BatteryTempC;
+
+    /// <summary>Motor/inverter temperature, °C.</summary>
+    public float MotorTempC;
+
+    /// <summary>Motor shaft speed, rpm.</summary>
+    public float MotorRpm;
+
+    /// <summary>Motor speed at the drive limit, rpm — full scale of the motor-speed gauge (0 = no motor).</summary>
+    public float MotorMaxRpm;
+
+    /// <summary>Motor shaft torque, N·m (positive = driving, negative = regenerative drag).</summary>
+    public float MotorTorqueNm;
+
+    /// <summary>Motor mechanical power in the driving direction, kW (positive = driving).</summary>
+    public float DrivePowerKw;
+
+    /// <summary>Motor mechanical power absorbed by regeneration, kW (magnitude; 0 while coasting freely).</summary>
+    public float RegenPowerKw;
+
+    /// <summary>Auxiliary electrical load (low voltage / HVAC / steering / compressor), kW.</summary>
+    public float AuxPowerKw;
+
+    /// <summary>Charger power currently going into the pack, kW (0 when not charging).</summary>
+    public float ChargerPowerKw;
+
+    /// <summary>Drive power currently available after SOC/temperature/electrical limits, kW.</summary>
+    public float AvailableDrivePowerKw;
+
+    /// <summary>Reason(s) the drive torque/power is currently limited (None = not limited).</summary>
+    public TorqueLimitReason DriveLimitReason;
+
+    /// <summary>Reason(s) regeneration is currently limited (None = not limited).</summary>
+    public RegenLimitReason RegenLimitReason;
+
+    /// <summary>Drive torque requested but not deliverable this step, N·m (motor shaft).</summary>
+    public float UnfulfilledDriveTorqueNm;
+
+    /// <summary>Remaining range estimated from recent average consumption, km (0 = unknown).</summary>
+    public float RangeKmEstimate;
+
+    /// <summary>Distance travelled by the electric powertrain, m.</summary>
+    public float DistanceTravelledM;
+
+    /// <summary>Hybrid operating mode (Ready / ElectricLaunch / EngineDrive / ...).</summary>
+    public HybridMode HybridMode;
+
+    /// <summary>Combustion-engine run state (Off for a BEV; Running/Off for diesel/hybrid).</summary>
+    public EngineRunState EngineRunState;
+
+    /// <summary>Mechanical (AMT) gear of the hybrid powertrain; 0 on a BEV / diesel vehicle.</summary>
+    public int MechanicalGear;
+
+    /// <summary>True while regeneration is actually braking the driven wheels (may light the brake lamps).</summary>
+    public bool RegenBrakeActive;
+
+    /// <summary>Regen braking torque actually applied at the driven axle(s), N·m at the wheels.</summary>
+    public float RegenBrakeTorqueNm;
+
     // ---- Convenience computed states (not serialized separately) ----
+    /// <summary>True when the active powertrain is a pure battery-electric drive (no diesel engine).</summary>
+    public bool IsBatteryElectric => PowertrainKind == PowertrainKind.BatteryElectric;
+
+    /// <summary>True when the active powertrain is a parallel hybrid (combustion engine + motor).</summary>
+    public bool IsHybrid => PowertrainKind == PowertrainKind.ParallelHybrid;
+
+    /// <summary>Battery charge for display, percent.</summary>
+    public float SocPercent => System.Math.Clamp(Soc, 0f, 1f) * 100f;
+
     /// <summary>True when the headlight selector is not off.</summary>
     public bool HeadlightsOn => Headlights != HeadlightMode.Off;
 
@@ -133,5 +237,6 @@ public sealed class VehicleDashboardData {
 
     /// <summary>True when at least one dashboard warning lamp is active.</summary>
     public bool AnyWarning => LowPressureWarning || ParkingBrake || AbsActive || TractionControlActive
-        || StabilityControlActive || !DoorsClosed || EngineBrakeActive || RetarderActive;
+        || StabilityControlActive || !DoorsClosed || EngineBrakeActive || RetarderActive
+        || (Electrified && DriveLimitReason != TorqueLimitReason.None);
 }

@@ -29,8 +29,34 @@ public partial class WheelController : Node3D {
 
     // ---- Inputs set by the controller each step ----
     public float SteerAngle;      // degrees
-    public float MotorTorque;     // Nm
-    public float BrakeTorque;     // Nm (>= 0)
+    public float MotorTorque;     // Nm, signed: positive = forward drive, negative = engine/retarder drag
+
+    /// <summary>
+    /// Service/retarder friction brake torque at this wheel, N·m, >= 0. Written by
+    /// <see cref="BrakeController"/> (service brake only, before ABS), then adjusted in place by
+    /// <see cref="VehicleDrivingSystems"/> (retarder / ASR / ESC add, ABS scales). This is the
+    /// **friction** channel: the mechanical energy it removes is dissipated as heat and can never be
+    /// recovered. Use <see cref="ParkingBrakeTorque"/> for the spring parking brake.
+    /// </summary>
+    public float BrakeTorque;
+
+    /// <summary>
+    /// Regenerative (electric motor) retarding torque at this wheel, N·m, >= 0. Independent of
+    /// <see cref="BrakeTorque"/> and written by the electrified-powertrain adapter when it blends
+    /// regenerative braking against the service demand. The angular/friction solver executes
+    /// <c>BrakeTorque + RegenTorque + ParkingBrakeTorque</c> (plus rolling resistance) as retarding
+    /// torque; negative values are clamped to zero so a regen request can never turn into drive
+    /// torque. Diesel vehicles leave this at 0, which reproduces the pre-electrification behaviour
+    /// exactly.
+    /// </summary>
+    public float RegenTorque;
+
+    /// <summary>
+    /// Spring parking-brake torque at this wheel, N·m, >= 0, a channel separate from the service
+    /// brake so ABS/ESC can never release it. Written by <see cref="BrakeController"/> from the
+    /// spring-brake fraction (handbrake request or loss of air pressure). Default 0.
+    /// </summary>
+    public float ParkingBrakeTorque;
 
     // ---- Outputs / state ----
     public bool IsGrounded { get; private set; }
@@ -65,6 +91,94 @@ public partial class WheelController : Node3D {
 
     /// <summary>Rolling resistance torque currently applied at this wheel, Nm.</summary>
     public float RollingResistanceTorque { get; private set; }
+
+    // ---- Per-step execution ledger (electrified powertrain energy accounting) ----
+    //
+    // Contract (docs/electrified-powertrain-impl.md §5.2): the ledger is computed from the **real**
+    // angular impulse applied by this step's solvers and the angular displacement over which it
+    // acted, never from a requested torque times the end-of-step wheel speed. It is written once per
+    // <see cref="Step"/> call (see <see cref="UpdateExecutionLedger"/>) and is reset to zero at the
+    // start of every step, so the values always describe exactly the last executed step.
+    //
+    // Energy bookkeeping identity (rotational), used for auditing:
+    //   DriveWorkJ + RegenWorkJ + FrictionBrakeWorkJ + ParkingBrakeWorkJ + RollingResistanceWorkJ
+    //   + ResidualWorkJ  ==  ½·I·(ω_end² − ω_start²)
+    // because the correction/slip impulse stage (which never belongs to a torque source) is booked
+    // into <see cref="ResidualWorkJ"/>. Rolling resistance is lumped into the same combined retarding
+    // torque by the legacy solver, so its executed share is attributed with the same proportional rule.
+
+    /// <summary>
+    /// Drive torque executed by the wheel solver this step, N·m. Signed like
+    /// <see cref="MotorTorque"/>: positive = motor torque turning the wheel in its direction of
+    /// rotation (forward drive), negative = motor torque opposing rotation (engine drag / exhaust
+    /// brake, drawn from <see cref="MotorTorque"/> as before). Derived from the realized angular
+    /// impulse (<c>I·Δω_drive/dt</c>), not from the requested torque.
+    /// </summary>
+    public float ExecutedDriveTorque { get; private set; }
+
+    /// <summary>
+    /// Regenerative retarding torque actually executed this step, N·m, >= 0 (magnitude). Zero when
+    /// the executed retarding impulse was truncated at a zero crossing before the requested regen
+    /// share could be realized, and always zero while airborne.
+    /// </summary>
+    public float ExecutedRegenTorque { get; private set; }
+
+    /// <summary>Friction service-brake torque actually executed this step, N·m, >= 0 (magnitude).</summary>
+    public float ExecutedBrakeTorque { get; private set; }
+
+    /// <summary>Spring parking-brake torque actually executed this step, N·m, >= 0 (magnitude).</summary>
+    public float ExecutedParkingBrakeTorque { get; private set; }
+
+    /// <summary>Rolling-resistance torque actually executed this step, N·m, >= 0 (magnitude).</summary>
+    public float ExecutedRollingResistanceTorque { get; private set; }
+
+    /// <summary>
+    /// Mechanical work delivered by the motor/engine into the wheel over this step, J, >= 0. Positive
+    /// means the wheel's rotational energy increased through the drive torque (motor torque acts in
+    /// the direction of rotation). Motor torque that acts against rotation (engine drag) is not drive
+    /// work and lands in <see cref="ResidualWorkJ"/>.
+    /// </summary>
+    public float DriveWorkJ { get; private set; }
+
+    /// <summary>
+    /// Mechanical work absorbed by regenerative braking over this step, J, >= 0. This is the only
+    /// wheel-side quantity that the adapter may convert into electrical energy; it is derived from
+    /// the realized regen angular impulse and the sampled angular velocity, and can never be positive
+    /// from a truncated/sign-crossing impulse.
+    /// </summary>
+    public float RegenWorkJ { get; private set; }
+
+    /// <summary>Mechanical work dissipated by the friction service brake over this step, J, >= 0.</summary>
+    public float FrictionBrakeWorkJ { get; private set; }
+
+    /// <summary>Mechanical work dissipated by the spring parking brake over this step, J, >= 0.</summary>
+    public float ParkingBrakeWorkJ { get; private set; }
+
+    /// <summary>Mechanical work dissipated by rolling resistance over this step, J, >= 0.</summary>
+    public float RollingResistanceWorkJ { get; private set; }
+
+    /// <summary>
+    /// Signed unattributed work this step, J, for auditing only: the wheel-speed correction / tyre
+    /// slip impulse stage, plus drive or regen work that would have been an energy credit after a
+    /// zero-crossing truncation. It is **not** a recoverable/regen source and must never be forwarded
+    /// to the battery model as recharge energy.
+    /// </summary>
+    public float ResidualWorkJ { get; private set; }
+
+    /// <summary>Clears every execution-ledger value to zero (called at the start of each step).</summary>
+    public void ResetExecutionLedger() {
+        ExecutedDriveTorque = 0f;
+        ExecutedRegenTorque = 0f;
+        ExecutedBrakeTorque = 0f;
+        ExecutedParkingBrakeTorque = 0f;
+        ExecutedRollingResistanceTorque = 0f;
+        DriveWorkJ = 0f;
+        RegenWorkJ = 0f;
+        FrictionBrakeWorkJ = 0f;
+        ParkingBrakeWorkJ = 0f;
+        RollingResistanceWorkJ = 0f;
+        ResidualWorkJ = 0f;
+    }
 
     /// <summary>Last friction force applied to the chassis, world space (telemetry/diagnostics).</summary>
     public Vector3 LastAppliedFriction { get; private set; }
@@ -383,6 +497,7 @@ public partial class WheelController : Node3D {
         CounterTorque = 0f;
         _forward.Force = 0f;
         _side.Force = 0f;
+        ResetExecutionLedger();
 
         float invDt = 1f / dt;
         float invRadius = 1f / _radius;
@@ -410,9 +525,19 @@ public partial class WheelController : Node3D {
         float forwardSpeedClamp = Mathf.Clamp(1.5f * (dt / 0.005f), 1.5f, 10f);
         float clampedAbsForwardSpeed = absForwardSpeed < forwardSpeedClamp ? forwardSpeedClamp : absForwardSpeed;
 
+        // ---- Retarding channels: service/friction brake, regen and spring parking brake ----
+        // All three are non-negative retarding magnitudes. Negative inputs are clamped to zero: a
+        // retarding channel must never be able to become a drive torque. The longitudinal/angular
+        // solver executes their SUM (plus rolling resistance) exactly as it used to execute the single
+        // BrakeTorque channel, so diesel behaviour (RegenTorque = ParkingBrakeTorque = 0) is unchanged.
+        float frictionBrakeTorque = Mathf.Max(BrakeTorque, 0f);
+        float regenTorque = Mathf.Max(RegenTorque, 0f);
+        float parkingBrakeTorque = Mathf.Max(ParkingBrakeTorque, 0f);
+        float serviceRetardTorque = frictionBrakeTorque + regenTorque + parkingBrakeTorque;
+
         // ---- Longitudinal force (independent of angular velocity for stability) ----
         float peakForwardForce = _friction.D * forwardLoadFactor * _forward.Grip;
-        float absCombinedBrakeTorque = BrakeTorque + rollingTorque;
+        float absCombinedBrakeTorque = serviceRetardTorque + rollingTorque;
         if (absCombinedBrakeTorque < 0f) {
             absCombinedBrakeTorque = 0f;
         }
@@ -421,21 +546,30 @@ public partial class WheelController : Node3D {
         float motorForce = MotorTorque * invRadius;
         float forwardInputForce = motorForce + signedCombinedBrakeForce;
         float absMotorTorque = Mathf.Abs(MotorTorque);
-        float absBrakeTorque = Mathf.Abs(BrakeTorque);
+        // Drive/brake logic historically compared against |BrakeTorque|. That channel is now split
+        // into service + regen + parking, so compare against the combined service retarding torque;
+        // with RegenTorque = ParkingBrakeTorque = 0 this is exactly the old |BrakeTorque|.
+        float absBrakeTorque = serviceRetardTorque;
         float maxForwardForce = peakForwardForce < forwardForceClamp ? peakForwardForce : forwardForceClamp;
         maxForwardForce = absMotorTorque < absBrakeTorque ? maxForwardForce : peakForwardForce;
         _forward.Force = Mathf.Clamp(forwardInputForce, -maxForwardForce, maxForwardForce);
 
         // ---- Angular velocity integration ----
+        // The angular impulse applied by the torque stage is captured so that the execution ledger can
+        // attribute work per source from the realized impulse, instead of guessing from the end-of-step
+        // wheel speed.
+        float omegaBeforeTorque = AngularVelocity;
+        float omegaAfterTorque = omegaBeforeTorque;
         bool wheelIsBlocked = false;
         if (IsGrounded) {
             float absCombinedBrakeForce = absCombinedBrakeTorque * invRadius;
-            float brakeForceSign = AngularVelocity < 0f ? 1f : -1f;
+            float brakeForceSign = omegaBeforeTorque < 0f ? 1f : -1f;
             float signedWheelBrakeForce = absCombinedBrakeForce * brakeForceSign;
             float combinedWheelForce = motorForce + signedWheelBrakeForce;
             float wheelForceClampOverflow = 0f;
-            if ((combinedWheelForce >= 0f && AngularVelocity < 0f) || (combinedWheelForce < 0f && AngularVelocity > 0f)) {
-                float absAngVel = Mathf.Abs(AngularVelocity);
+            if ((combinedWheelForce >= 0f && omegaBeforeTorque < 0f)
+                || (combinedWheelForce < 0f && omegaBeforeTorque > 0f)) {
+                float absAngVel = Mathf.Abs(omegaBeforeTorque);
                 float absWheelForceClamp = absAngVel * inertia * invRadius * invDt;
                 float absCombinedWheelForce = Mathf.Abs(combinedWheelForce);
                 float combinedWheelForceSign = combinedWheelForce < 0f ? -1f : 1f;
@@ -444,6 +578,7 @@ public partial class WheelController : Node3D {
                 combinedWheelForce = Mathf.Clamp(combinedWheelForce, -absWheelForceClamp, absWheelForceClamp);
             }
             AngularVelocity += combinedWheelForce * _radius * invInertia * dt;
+            omegaAfterTorque = AngularVelocity;
 
             float noSlipAngularVelocity = _forward.Speed * invRadius;
             float angularVelocityError = AngularVelocity - noSlipAngularVelocity;
@@ -463,7 +598,12 @@ public partial class WheelController : Node3D {
             float brakeTorqueSign = AngularVelocity < 0f ? -1f : 1f;
             float clampedBrakeTorque = Mathf.Clamp(absCombinedBrakeTorque, -maxBrakeTorque, maxBrakeTorque);
             AngularVelocity += (MotorTorque - brakeTorqueSign * clampedBrakeTorque) * invInertia * dt;
+            omegaAfterTorque = AngularVelocity;
         }
+
+        // Per-source execution feedback for the electrified adapter (realized impulse + displacement).
+        UpdateExecutionLedger(dt, motorForce, frictionBrakeTorque, regenTorque, parkingBrakeTorque,
+            rollingTorque, omegaBeforeTorque, omegaAfterTorque, AngularVelocity);
 
         float absAngularVelocity = Mathf.Abs(AngularVelocity);
 
@@ -549,6 +689,137 @@ public partial class WheelController : Node3D {
             LastAppliedFriction = frictionForce;
             AppliedForceCount++;
         }
+    }
+
+    /// <summary>
+    /// Books this step's realized per-source work and executed torques into the execution ledger.
+    ///
+    /// <para><b>Why not <c>torque × speed</c>.</b> The wheel solver does not apply one constant
+    /// torque for the whole step: it first applies the combined longitudinal torque, then applies a
+    /// separate wheel-speed correction / tyre-slip impulse, and it truncates the combined impulse when
+    /// it would push the wheel through zero speed. A ledger based on the requested torque and the
+    /// end-of-step speed would therefore invent or lose energy. Instead every source is booked from
+    /// the **realized angular impulse** of this step, integrated with a trapezoidal angular
+    /// displacement: for an impulse stage that changes ω from ω_a to ω_b over dt,
+    /// <c>W = I·(ω_b − ω_a)·(ω_a + ω_b)/2 = ∫T·dθ</c>. Per-source works plus the residual then
+    /// reconstruct the step's exact rotational kinetic-energy change
+    /// <c>½I(ω_end² − ω_start²)</c>.</para>
+    ///
+    /// <para><b>Deterministic split rule (zero-crossing truncation).</b> The angular solver applies
+    /// the drive force and the combined retarding force as one net wheel force. As long as that net
+    /// impulse is realized in full, every active source is booked at its full requested torque over
+    /// the realized angular displacement. If the net impulse is truncated at a zero crossing
+    /// (the clamp that keeps the wheel from reversing direction within a step), drive and retarding
+    /// components are scaled by the same realized/requested ratio, and the realized retarding impulse
+    /// is then distributed among friction / regen / parking / rolling in proportion to their
+    /// requested torque magnitudes (sources that were not active, i.e. requested zero, get zero).
+    /// This makes the split deterministic and independent of the order in which the channels were
+    /// written. The wheel-speed correction / tyre-slip stage is never attributed to a torque source;
+    /// it lands in <see cref="ResidualWorkJ"/>.</para>
+    ///
+    /// <para><b>Sign safety.</b> Drive work is only accepted when it is positive (motor torque in the
+    /// direction of rotation); torque acting against rotation (engine drag, exhaust brake) is booked
+    /// into the residual instead of being reported as drive work. Retarding work is only accepted as
+    /// absorbed (>= 0); if the trapezoidal integration would produce an energy credit (for example
+    /// the wheel speed sign flipped inside the step), that amount is added to the residual and the
+    /// recoverable ledger stays zero — a regen request can therefore never create energy. Airborne
+    /// wheels execute no ground-relative work: every ledger value stays 0, including
+    /// <see cref="ExecutedRegenTorque"/>.</para>
+    /// </summary>
+    private void UpdateExecutionLedger(
+        float dt,
+        float motorForce,
+        float frictionBrakeTorque,
+        float regenTorque,
+        float parkingBrakeTorque,
+        float rollingTorque,
+        float omegaBefore,
+        float omegaAfterTorque,
+        float omegaAfter) {
+        if (!IsGrounded) {
+            // Airborne: no recoverable/executed ground work. Values were cleared by ResetExecutionLedger.
+            return;
+        }
+
+        float inertia = _inertia;
+        float invInertia = 1f / inertia;
+        float invDt = 1f / dt;
+        float radius = Mathf.Max(_radius, 1e-6f);
+
+        float deltaOmegaTorque = omegaAfterTorque - omegaBefore;
+        float deltaOmegaCorrection = omegaAfter - omegaAfterTorque;
+        float omegaAverageTorque = 0.5f * (omegaBefore + omegaAfterTorque);
+        float omegaAverageCorrection = 0.5f * (omegaAfterTorque + omegaAfter);
+
+        // The correction/slip impulse stage belongs to no torque source: residual, audit only.
+        float residual = inertia * deltaOmegaCorrection * omegaAverageCorrection;
+
+        float requestedFrictionTorque = Mathf.Max(frictionBrakeTorque, 0f);
+        float requestedRegenTorque = Mathf.Max(regenTorque, 0f);
+        float requestedParkingTorque = Mathf.Max(parkingBrakeTorque, 0f);
+        float requestedRollingTorque = Mathf.Max(rollingTorque, 0f);
+        float requestedRetardTorque = requestedFrictionTorque + requestedRegenTorque
+                                      + requestedParkingTorque + requestedRollingTorque;
+
+        // Requested torque-stage impulse. The solver applies the drive force and the signed retarding
+        // force as one net wheel force; if that impulse would push the wheel through zero speed it is
+        // truncated (impulseScale < 1), which is the only case where per-source requests are not
+        // realized in full. radius/inertia terms cancel between request and realization.
+        float retardForceSign = omegaBefore < 0f ? 1f : -1f;
+        float requestedRetardForce = requestedRetardTorque / radius;
+        float requestedNetForce = motorForce + requestedRetardForce * retardForceSign;
+        float requestedDeltaOmega = requestedNetForce * radius * invInertia * dt;
+
+        float impulseScale;
+        if (Mathf.Abs(requestedDeltaOmega) > 1e-12f) {
+            impulseScale = Mathf.Clamp(deltaOmegaTorque / requestedDeltaOmega, 0f, 1f);
+        } else {
+            impulseScale = 0f;
+        }
+
+        float deltaOmegaDrive = impulseScale * motorForce * radius * invInertia * dt;
+        float deltaOmegaRetard = deltaOmegaTorque - deltaOmegaDrive;
+        if (Mathf.Abs(requestedNetForce) <= 1e-9f && Mathf.Abs(deltaOmegaTorque) > 0f) {
+            // No requested net torque yet the solver moved the wheel (numerical residue): do not
+            // attribute it to any source.
+            deltaOmegaDrive = 0f;
+            deltaOmegaRetard = 0f;
+            residual += inertia * deltaOmegaTorque * omegaAverageTorque;
+        }
+
+        ExecutedDriveTorque = inertia * deltaOmegaDrive * invDt;
+
+        float driveWork = inertia * deltaOmegaDrive * omegaAverageTorque;
+        if (driveWork > 0f) {
+            DriveWorkJ = driveWork;
+        } else if (driveWork < 0f) {
+            // Motor torque acting against rotation (engine drag): not drive work, not recoverable.
+            residual += driveWork;
+        }
+
+        float retardWorkAbsorbed = -inertia * deltaOmegaRetard * omegaAverageTorque;
+        if (retardWorkAbsorbed < 0f) {
+            // Would be an energy credit from a sign crossing: keep it out of the recoverable ledger.
+            residual += retardWorkAbsorbed;
+            retardWorkAbsorbed = 0f;
+        }
+
+        float executedRetardTorque = Mathf.Abs(inertia * deltaOmegaRetard) * invDt;
+        if (requestedRetardTorque > 1e-6f) {
+            float workPerRequestedTorque = retardWorkAbsorbed / requestedRetardTorque;
+            FrictionBrakeWorkJ = workPerRequestedTorque * requestedFrictionTorque;
+            RegenWorkJ = workPerRequestedTorque * requestedRegenTorque;
+            ParkingBrakeWorkJ = workPerRequestedTorque * requestedParkingTorque;
+            RollingResistanceWorkJ = workPerRequestedTorque * requestedRollingTorque;
+
+            float torquePerRequestedTorque = executedRetardTorque / requestedRetardTorque;
+            ExecutedBrakeTorque = torquePerRequestedTorque * requestedFrictionTorque;
+            ExecutedRegenTorque = torquePerRequestedTorque * requestedRegenTorque;
+            ExecutedParkingBrakeTorque = torquePerRequestedTorque * requestedParkingTorque;
+            ExecutedRollingResistanceTorque = torquePerRequestedTorque * requestedRollingTorque;
+        }
+
+        ResidualWorkJ = residual;
     }
 
     private void ApplyChassisTorque(RigidBody3D body, Transform3D xf, float dt) {

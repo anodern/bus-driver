@@ -70,6 +70,70 @@ public sealed class BrakeController {
     /// <summary>本车的制动系统配置（只读，供 HUD/测试查询）。</summary>
     public BrakeSystemPreset Settings => _air;
 
+    /// <summary>储气筒额定压力 (bar)。等价于 <see cref="BrakeSystemPreset.NominalPressureBar"/>。</summary>
+    public float NominalPressureBar => Mathf.Max(_air.NominalPressureBar, 0f);
+
+    // ---- 电动空压机（P1：docs/electrified-powertrain-impl.md §5.4）----
+    //
+    // 柴油车空压机由发动机常驱动：供电恒可用、储气筒始终朝额定压力恢复（改造前的行为）。
+    // 纯电车空压机是电附件：只有 HV/低压供电可用时才补气、且要计入附件功耗（由适配器读取
+    // CompressorPowerKw 记入 Electric.BeginStep 的附件负载），不得“只补气不耗电”。
+    //
+    // 参数默认值 = 开发纯电 profile（ElectrifiedPowertrainPreset.Accessories）的标定值；适配器可以
+    // 从 ElectrifiedPowertrainPreset.AirCompressorKw / CompressorOnPressureBar / CompressorOffPressureBar
+    // 覆盖下列公开字段。默认值同时保证柴油（供电恒可用）的补气行为与改造前完全一致。
+
+    /// <summary>空压机电机额定电功率 (kW，直流母线)。默认 3.5 kW（开发 profile 的 AirCompressorKw）。</summary>
+    public float AirCompressorKw = 3.5f;
+
+    /// <summary>补气起始压力 (bar)：储气筒低于此值请求补气。默认 7.4 bar。</summary>
+    public float CompressorOnPressureBar = 7.4f;
+
+    /// <summary>补气停止压力 (bar)：达到/超过此值空压机卸载。默认 8.1 bar。</summary>
+    public float CompressorOffPressureBar = 8.1f;
+
+    private bool _compressorPowerAvailable = true;
+    private bool _compressorRunning = true;
+
+    /// <summary>空压机供电是否可用（默认 true = 柴油机常驱动 / 无新能源配置时的原行为）。</summary>
+    public bool CompressorPowerAvailable => _compressorPowerAvailable;
+
+    /// <summary>
+    /// 本步空压机是否实际在补气：供电可用、迟滞状态闭合且储气筒未到额定压力（到额定压力后
+    /// 卸载，不再耗电）。只有此时 <see cref="CompressorPowerKw"/> 才大于 0。
+    /// </summary>
+    public bool CompressorActive { get; private set; }
+
+    /// <summary>本步空压机实际电功率 (kW，直流母线)；未运行/未补气时为 0。</summary>
+    public float CompressorPowerKw { get; private set; }
+
+    /// <summary>
+    /// 气压是否低于补气起始压力（需求侧判断，与供电是否可用无关）：为 true 表示“需要补气”。
+    /// 供电不可用时该值仍可为 true，但空压机不会运行、不会补气。
+    /// </summary>
+    public bool CompressorNeedsCharge { get; private set; }
+
+    /// <summary>
+    /// 设置空压机供电是否可用（纯电 = HV Ready / 低压电源可用，由适配器每步调用）。
+    /// 默认 true：柴油（发动机常驱动）行为不变。不可用时停止补气（已储气仍可用于制动），
+    /// 恢复供电后按迟滞状态继续补气。
+    /// </summary>
+    public void SetCompressorPowerAvailable(bool available) {
+        _compressorPowerAvailable = available;
+    }
+
+    private readonly List<float> _serviceTorquePerWheel = new();
+
+    /// <summary>
+    /// 本步各轮“服务制动摩擦扭矩需求”(N·m)，**ABS 之前**、不含驻车与缓速器：
+    /// 下标 = <c>VehicleController.GetWheels()</c> 顺序（逐轴 left, right）。
+    /// 纯电适配器用它把踏板需求拆分给回收与摩擦制动（回收介入时相应减少摩擦扭矩）。
+    /// </summary>
+    public IReadOnlyList<float> ServiceBrakeTorquePerWheel => _serviceTorquePerWheel;
+
+    /// <summary>本步全部车轮服务制动摩擦扭矩需求之和 (N·m，ABS 前、不含驻车/缓速器)。</summary>
+    public float ServiceBrakeTorqueTotal { get; private set; }
+
     public BrakeController(VehiclePreset preset) {
         _preset = preset;
         _air = preset?.BrakeSystem ?? new BrakeSystemPreset();
@@ -84,6 +148,12 @@ public sealed class BrakeController {
         _reservoirBar = Mathf.Max(_air.NominalPressureBar, 0f);
         _springFraction = 0f;
         ParkingBrakeRequested = false;
+        _compressorRunning = true;
+        CompressorActive = false;
+        CompressorPowerKw = 0f;
+        CompressorNeedsCharge = false;
+        _serviceTorquePerWheel.Clear();
+        ServiceBrakeTorqueTotal = 0f;
     }
 
     /// <summary>直接设置储气筒压力 (bar)，用于低气压/故障场景与无头测试。</summary>
@@ -121,6 +191,11 @@ public sealed class BrakeController {
             _legacyPressure = Mathf.Lerp(_legacyPressure, brake, 1f - Mathf.Exp(-dt / tau));
             BrakePressureBar = _legacyPressure * maxService;
             AdvanceSpringBrake(ParkingBrakeRequested, dt);
+            // 兼容模式没有气压/空压机模型：不上报补气运行或功耗。
+            _compressorRunning = false;
+            CompressorActive = false;
+            CompressorPowerKw = 0f;
+            CompressorNeedsCharge = false;
         }
 
         ApplyToAxles(hand, axles, maxService);
@@ -129,9 +204,29 @@ public sealed class BrakeController {
     private void UpdateAirSystem(float brake, float dt) {
         float nominal = Mathf.Max(_air.NominalPressureBar, 1e-3f);
 
-        // ---- 空压机补气：始终朝额定压力恢复（真实系统由发动机驱动，这里简化成常开）----
-        _reservoirBar = Mathf.MoveToward(_reservoirBar, nominal,
-            Mathf.Max(_air.CompressorRateBarPerSecond, 0f) * dt);
+        // ---- 空压机迟滞控制（P1 电动空压机；柴油供电恒可用 ⇒ 与原行为一致）----
+        // 低于 CompressorOnPressureBar 请求补气，达到 CompressorOffPressureBar 卸载，两者之间保持
+        // 上一状态（迟滞）。只有供电可用时才会真正补气并耗电。
+        // 注意默认值：额定储气压力 8.0 bar 低于默认卸载压力 8.1 bar，所以储气筒在逻辑上永远到不了
+        // 卸载点，空压机在“低于额定压力”时持续补气 —— 这与改造前无条件的 MoveToward(额定压力)
+        // 完全一致，柴油动力学不回归。若 profile 抬高额定压力或降低卸载压力，迟滞会正常启停。
+        float onBar = Mathf.Max(CompressorOnPressureBar, 0f);
+        float offBar = Mathf.Max(CompressorOffPressureBar, onBar + 0.01f);
+        if (_reservoirBar >= offBar) {
+            _compressorRunning = false;
+        } else if (_reservoirBar < onBar) {
+            _compressorRunning = true;
+        }
+        CompressorNeedsCharge = _reservoirBar < onBar;
+        // 储气筒到额定压力后空压机卸载（不再补气、不再耗电）；低于额定压力才继续。
+        CompressorActive = _compressorRunning && _compressorPowerAvailable && _reservoirBar < nominal;
+        CompressorPowerKw = CompressorActive ? Mathf.Max(AirCompressorKw, 0f) : 0f;
+
+        // ---- 空压机补气：只有供电可用且处于补气状态才恢复储气筒压力 ----
+        if (_compressorRunning && _compressorPowerAvailable) {
+            _reservoirBar = Mathf.MoveToward(_reservoirBar, nominal,
+                Mathf.Max(_air.CompressorRateBarPerSecond, 0f) * dt);
+        }
 
         // ---- 管路压力按 apply/release 速率跟随踏板命令 ----
         float targetBar = brake * Mathf.Max(_air.MaxServicePressureBar, 0f);
@@ -165,10 +260,14 @@ public sealed class BrakeController {
     }
 
     /// <summary>
-    /// 计算并写入每轴左右轮的制动扭矩（服务制动 + 手刹/弹簧驻车制动）。
+    /// 计算并写入每轴左右轮的制动扭矩：服务制动写入 <see cref="WheelController.BrakeTorque"/>，
+    /// 手刹/弹簧驻车写入独立的 <see cref="WheelController.ParkingBrakeTorque"/>（总阻转扭矩不变，
+    /// 但 ABS/ESC 只能调节服务通道，驻车安全通道保持独立）。同时记录 ABS 前的逐轮服务需求。
     /// 挂车与无转向轴的车全部按轴均分；牵引车按 FrontBrakeShare + 载荷感知比例阀分配。
     /// </summary>
     private void ApplyToAxles(float handbrake, List<VehicleAxle> axles, float maxService) {
+        _serviceTorquePerWheel.Clear();
+        ServiceBrakeTorqueTotal = 0f;
         if (axles == null || axles.Count == 0) {
             return;
         }
@@ -194,13 +293,21 @@ public sealed class BrakeController {
 
         if (legacy) {
             // 兼容模式：旧式“每轮 = 压力 × 最大扭矩 × 轴系数”，不做 2× 份额缩放。
+            float serviceTotal = 0f;
             foreach (VehicleAxle axle in axles) {
-                float service = _legacyPressure * baseBrakeTorque * Mathf.Max(axle.Preset.BrakeCoefficient, 0f);
-                float park = parkFraction * handbrakeTorque * Mathf.Max(axle.Preset.HandbrakeCoefficient, 0f);
-                float torque = Mathf.Max(service + park, 0f);
-                axle.Left.BrakeTorque = torque;
-                axle.Right.BrakeTorque = torque;
+                float service = Mathf.Max(_legacyPressure * baseBrakeTorque
+                                          * Mathf.Max(axle.Preset.BrakeCoefficient, 0f), 0f);
+                float park = Mathf.Max(parkFraction * handbrakeTorque
+                                       * Mathf.Max(axle.Preset.HandbrakeCoefficient, 0f), 0f);
+                axle.Left.BrakeTorque = service;
+                axle.Right.BrakeTorque = service;
+                axle.Left.ParkingBrakeTorque = park;
+                axle.Right.ParkingBrakeTorque = park;
+                _serviceTorquePerWheel.Add(service);
+                _serviceTorquePerWheel.Add(service);
+                serviceTotal += service + service;
             }
+            ServiceBrakeTorqueTotal = serviceTotal;
             return;
         }
 
@@ -247,17 +354,25 @@ public sealed class BrakeController {
             }
         }
 
+        float airServiceTotal = 0f;
         for (int i = 0; i < count; i++) {
             VehicleAxle axle = axles[i];
             // 2 × 轴份额：份额 0.5/0.5 时每个车轮拿到其额定 MaxBrakeTorque。
-            float servicePerWheel = 2f * share[i] * pressureFraction * baseBrakeTorque
-                                    * Mathf.Max(axle.Preset.BrakeCoefficient, 0f);
-            float park = parkFraction * handbrakeTorque
-                         * Mathf.Max(axle.Preset.HandbrakeCoefficient, 0f);
-            float torque = Mathf.Max(servicePerWheel + park, 0f);
-            axle.Left.BrakeTorque = torque;
-            axle.Right.BrakeTorque = torque;
+            float servicePerWheel = Mathf.Max(2f * share[i] * pressureFraction * baseBrakeTorque
+                                              * Mathf.Max(axle.Preset.BrakeCoefficient, 0f), 0f);
+            float park = Mathf.Max(parkFraction * handbrakeTorque
+                                   * Mathf.Max(axle.Preset.HandbrakeCoefficient, 0f), 0f);
+            // 服务制动与弹簧驻车分通道写入：总阻转扭矩与旧实现一致（旧实现把两者相加写 BrakeTorque），
+            // 但 ABS 只能调服务通道，驻车弹簧制动保持独立安全语义。
+            axle.Left.BrakeTorque = servicePerWheel;
+            axle.Right.BrakeTorque = servicePerWheel;
+            axle.Left.ParkingBrakeTorque = park;
+            axle.Right.ParkingBrakeTorque = park;
+            _serviceTorquePerWheel.Add(servicePerWheel);
+            _serviceTorquePerWheel.Add(servicePerWheel);
+            airServiceTotal += servicePerWheel + servicePerWheel;
         }
+        ServiceBrakeTorqueTotal = airServiceTotal;
     }
 
     /// <summary>

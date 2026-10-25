@@ -1,0 +1,671 @@
+using System;
+using System.Collections.Generic;
+using BusDriver.Core.Vehicle.Powertrain;
+using Godot;
+
+namespace BusDriver.Vehicle;
+
+/// <summary>
+/// Godot-side battery-electric powertrain adapter (P1, see <c>docs/electrified-powertrain-impl.md</c>
+/// §5.1/§5.6). One instance per vehicle: it owns the engine-independent
+/// <see cref="ElectrifiedPowertrainController"/>, the driven-axle <see cref="DifferentialComponent"/>s
+/// and the fixed reduction between the central motor and the driven wheels.
+///
+/// <para><b>Two-phase step (driven by <see cref="VehicleController"/>)</b>:
+/// <list type="number">
+/// <item><see cref="BeginStep"/> maps the vehicle state (pedals, selector, interlocks, driven-axle
+/// speed) into a <see cref="PowertrainStepRequest"/>, advances HV/accessory/temperature timers in the
+/// core and applies the drive proposal to the driven wheels through the differentials. Phase 1 never
+/// deducts energy.</item>
+/// <item><see cref="BlendServiceBrakes"/> replaces part of the per-wheel friction service demand with
+/// regen torque (<c>wheel.RegenTorque)</c> so the total braking demand is preserved. Coast regen (no
+/// brake pedal) is additive instead of replacing friction.</item>
+/// <item><see cref="CommitStep"/> collects the <i>actually executed</i> per-wheel work after every
+/// <c>wheel.Step</c>, converts it to the motor shaft and settles battery energy / temperatures
+/// exactly once per step. The resulting <see cref="Snapshot"/> is the authoritative end-of-step state
+/// read by HUD, telemetry, lights and audio.</item>
+/// </list></para>
+///
+/// <para><b>Units and signs</b>: N·m at the motor shaft unless a name says otherwise; s, m/s, rad/s,
+/// kW, kWh, °C. Battery terminal power is positive while discharging (§4). Regen is applied as a
+/// non-negative resisting torque magnitude at the wheels; the executed work book is positive in both
+/// directions and settled with the correct driveline efficiency.</para>
+public sealed class ElectricPowertrain {
+    /// <summary>Below this speed (m/s) the vehicle is not considered to be moving for the brake lamp.</summary>
+    private const float MovingSpeedThresholdMs = 0.5f;
+
+    /// <summary>Minimum realized wheel-end regen torque (N·m) for the brake lamp to count it as braking.</summary>
+    private const float BrakeLampRegenThresholdNm = 100f;
+
+    private readonly VehiclePreset _preset;
+    private readonly IReadOnlyList<VehicleAxle> _axles;
+    private readonly ElectricPowertrainDefinition _definition;
+
+    private readonly List<DifferentialComponent> _drivenAxles = new();
+    private readonly List<float> _axleBias = new();
+    private readonly List<int> _drivenAxleIndices = new();
+    private readonly List<WheelController> _drivenWheels = new();
+    private readonly List<bool> _drivenWheelMask = new();
+    private readonly List<float> _prevWheelAngularVelocity = new();
+
+    private ElectrifiedPowertrainController _controller;
+    private float _totalBias = 1f;
+
+    private PowertrainProposal? _proposal;
+    private PowertrainStepResult? _snapshot;
+    private long _nextStepIndex;
+    private long _begunStepIndex;
+    private bool _hasBegun;
+
+    private bool _chargePlugInserted;
+    private bool _powerOnRequested = true;
+    private DriveSelector _selector = DriveSelector.Neutral;
+
+    private float _lastThrottle;
+    private float _lastBrakePedal;
+    private bool _lastGrounded;
+    private float _prevDrivenAxleOmega;
+    private float _appliedDriveMotorTorqueNm;
+    private float _appliedRegenMotorTorqueNm;
+    private float _regenAppliedAtWheelsNm;
+    private bool _brakeLampActive;
+
+    /// <summary>
+    /// Creates the adapter for a preset that carries a battery-electric profile and the already-built
+    /// axle list. Throws when the preset has no electrified profile (assembly bug) or a non-BEV kind.
+    /// </summary>
+    public ElectricPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles) {
+        _preset = preset ?? throw new ArgumentNullException(nameof(preset));
+        _axles = axles ?? Array.Empty<VehicleAxle>();
+        ElectrifiedPowertrainPreset profile = preset.Electrified
+            ?? throw new ArgumentException(
+                "ElectricPowertrain requires VehiclePreset.Electrified (BatteryElectric profile).",
+                nameof(preset));
+        if (profile.Kind != PowertrainKind.BatteryElectric) {
+            throw new ArgumentException(
+                $"ElectricPowertrain only supports BatteryElectric profiles (got {profile.Kind}).",
+                nameof(preset));
+        }
+
+        _definition = profile.ToDefinition();
+        _controller = new ElectrifiedPowertrainController(_definition);
+        BuildDrivetrain();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Immutable definition / authoritative snapshot
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Profile copied into the engine-independent core definition.</summary>
+    public ElectricPowertrainDefinition Definition => _definition;
+
+    /// <summary>Last accepted end-of-step snapshot, or null before the first commit.</summary>
+    public PowertrainStepResult? Snapshot => _snapshot;
+
+    // ---------------------------------------------------------------------------------------------
+    // Live state (safe to read every frame by HUD / telemetry / lights / audio)
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Active driver selection (D/N/R) mirrored from <see cref="VehicleController.Selector"/>.</summary>
+    public DriveSelector Selector => _selector;
+
+    /// <summary>HV READY.</summary>
+    public bool Ready => _snapshot?.Ready ?? _proposal?.Ready ?? (_controller.Hv.State == HighVoltageState.Ready);
+
+    /// <summary>Current high-voltage state.</summary>
+    public HighVoltageState HvState => _snapshot?.HvState ?? _proposal?.HvState ?? _controller.Hv.State;
+
+    /// <summary>Charging session active (plug inserted and HV state machine in Charging).</summary>
+    public bool Charging => _chargePlugInserted && HvState == HighVoltageState.Charging;
+
+    /// <summary>Battery SOC inside the usable energy window, [0,1].</summary>
+    public float Soc => _snapshot?.BatterySoc ?? _proposal?.BatterySoc ?? _controller.Soc;
+
+    /// <summary>Remaining battery energy inside the usable window, kWh.</summary>
+    public float EnergyKwh => _snapshot?.BatteryEnergyKwh ?? _proposal?.BatteryEnergyKwh ?? _controller.EnergyKwh;
+
+    /// <summary>Battery pack temperature, °C.</summary>
+    public float BatteryTempC => _snapshot?.BatteryTempC ?? _proposal?.BatteryTempC ?? _controller.Battery.TemperatureC;
+
+    /// <summary>Motor / inverter temperature, °C.</summary>
+    public float MotorTempC => _snapshot?.MotorTempC ?? _proposal?.MotorTempC ?? _controller.Motor.TemperatureC;
+
+    /// <summary>Motor shaft speed, rpm (positive forward).</summary>
+    public float MotorRpm => _snapshot?.MotorRpm ?? _proposal?.MotorRpm ?? 0f;
+
+    /// <summary>Motor shaft torque, N·m (positive = drive, negative = regen).</summary>
+    public float MotorTorqueNm => _snapshot?.MotorTorqueNm ?? _proposal?.MotorTorqueNm ?? 0f;
+
+    /// <summary>Motor mechanical power, kW (positive = driving).</summary>
+    public float DrivePowerKw => _snapshot != null ? Mathf.Max(_snapshot.MotorMechanicalPowerKw, 0f) : 0f;
+
+    /// <summary>Motor mechanical regen power, kW (positive = absorbing).</summary>
+    public float RegenPowerKw => _snapshot != null ? Mathf.Max(-_snapshot.MotorMechanicalPowerKw, 0f) : 0f;
+
+    /// <summary>Auxiliary (non-compressor) DC load, kW.</summary>
+    public float AuxPowerKw => _snapshot?.AuxPowerKw ?? _proposal?.AuxLoadKw ?? 0f;
+
+    /// <summary>Charger DC power accepted this step, kW (&gt;= 0).</summary>
+    public float ChargerPowerKw => _snapshot?.ChargerPowerKw ?? _proposal?.ChargerPowerKw ?? 0f;
+
+    /// <summary>
+    /// Capability estimate of the drive power currently available at the motor shaft, kW. Combines the
+    /// motor peak power with the temperature-derated torque boundary and the battery discharge limit.
+    /// </summary>
+    public float AvailableDrivePowerKw {
+        get {
+            float peakTorque = Mathf.Max(_definition.Motor.PeakTorqueNm, 1e-3f);
+            float maxTorque = _proposal?.MaxDriveTorqueNm ?? 0f;
+            float fraction = Mathf.Clamp(maxTorque / peakTorque, 0f, 1f);
+            float capability = Mathf.Min(Mathf.Max(_definition.Motor.PeakPowerKw, 0f),
+                Mathf.Max(_definition.Battery.MaxDischargePowerKw, 0f));
+            return Mathf.Max(capability * fraction, 0f);
+        }
+    }
+
+    /// <summary>Range estimate from recent net consumption, km (0 = unavailable).</summary>
+    public float RangeKmEstimate => _snapshot?.RangeKmEstimate ?? _controller.RangeKmEstimate;
+
+    /// <summary>Cumulative distance driven by committed steps, m.</summary>
+    public float DistanceTravelledM => _controller.DistanceTravelledM;
+
+    /// <summary>Reasons the drive torque boundary is reduced.</summary>
+    public TorqueLimitReason DriveLimit => _snapshot?.DriveLimit ?? _proposal?.DriveLimit ?? TorqueLimitReason.None;
+
+    /// <summary>Reasons the regen torque boundary is reduced.</summary>
+    public RegenLimitReason RegenLimit => _snapshot?.RegenLimit ?? _proposal?.RegenLimit ?? RegenLimitReason.None;
+
+    /// <summary>Drive torque proposed but not realized this step, N·m.</summary>
+    public float UnfulfilledDriveTorqueNm => _snapshot?.UnfulfilledDriveTorqueNm ?? 0f;
+
+    /// <summary>Regen torque proposed but not realized this step, N·m.</summary>
+    public float UnfulfilledRegenTorqueNm => _snapshot?.UnfulfilledRegenTorqueNm ?? 0f;
+
+    /// <summary>
+    /// True while the electric air compressor is running (the same flag is handed to the brake
+    /// controller so air consumption and electric load can never disagree).
+    /// </summary>
+    public bool CompressorRunning => _proposal?.CompressorRunning ?? false;
+
+    /// <summary>Air compressor electric load, kW.</summary>
+    public float CompressorPowerKw => _snapshot?.CompressorPowerKw ?? _proposal?.CompressorKw ?? 0f;
+
+    /// <summary>
+    /// True only while regen is actually braking the moving vehicle (realized regen torque above the
+    /// threshold with the brake pedal applied) — pure coasting does not light the brake lamps.
+    /// </summary>
+    public bool BrakeLampActive => _brakeLampActive;
+
+    /// <summary>Applied regen torque at the driven wheels, N·m at the wheels (sum over driven wheels).</summary>
+    public float RegenBrakeTorqueNm => _regenAppliedAtWheelsNm;
+
+    /// <summary>Charging plug physically inserted (drive interlock).</summary>
+    public bool ChargePlugInserted => _chargePlugInserted;
+
+    /// <summary>HV power-on request (key on). True by default once the vehicle is spawned.</summary>
+    public bool PowerOnRequested => _powerOnRequested;
+
+    // ---------------------------------------------------------------------------------------------
+    // Driver / external commands
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Inserts/removes the charging plug. Plugged-in vehicles cannot produce drive torque.</summary>
+    public void SetChargePlugInserted(bool inserted) {
+        if (_chargePlugInserted == inserted) {
+            return;
+        }
+        _chargePlugInserted = inserted;
+        GD.Print($"{_preset.DisplayName}: charging plug {(inserted ? "inserted (drive interlocked)" : "removed")}.");
+    }
+
+    /// <summary>HV power on/off request (key). Power-off makes the HV state machine leave READY.</summary>
+    public void SetPowerRequested(bool on) {
+        _powerOnRequested = on;
+    }
+
+    /// <summary>
+    /// Resets the runtime state: SOC back to <see cref="BatteryDefinition.InitialSoc"/>, temperature to
+    /// ambient, timers and the torque slew cleared. The selector, plug and power-request state are
+    /// driver state and are kept.
+    /// </summary>
+    public void Reset() {
+        _controller = new ElectrifiedPowertrainController(_definition);
+        _proposal = null;
+        _snapshot = null;
+        _nextStepIndex = 0L;
+        _begunStepIndex = 0L;
+        _hasBegun = false;
+        _lastThrottle = 0f;
+        _lastBrakePedal = 0f;
+        _lastGrounded = false;
+        _prevDrivenAxleOmega = 0f;
+        _appliedDriveMotorTorqueNm = 0f;
+        _appliedRegenMotorTorqueNm = 0f;
+        _regenAppliedAtWheelsNm = 0f;
+        _brakeLampActive = false;
+        for (int i = 0; i < _prevWheelAngularVelocity.Count; i++) {
+            _prevWheelAngularVelocity[i] = 0f;
+        }
+        foreach (WheelController wheel in _drivenWheels) {
+            wheel.RegenTorque = 0f;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Documented step order (called by VehicleController)
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Phase 1–2: maps the vehicle state into the core request, advances HV / accessory / temperature
+    /// state and applies the drive proposal (motor shaft torque → differential → driven wheels).
+    /// Must run before the brake controller update. Does not settle energy.
+    /// </summary>
+    public void BeginStep(VehicleController vehicle, float dt) {
+        if (vehicle == null) {
+            return;
+        }
+
+        UpdateSelector(vehicle);
+
+        _lastThrottle = Mathf.Clamp(vehicle.Input.Throttle, 0f, 1f);
+        _lastBrakePedal = Mathf.Clamp(vehicle.Input.Brake, 0f, 1f);
+        // Whole-vehicle ground contact is one physics step delayed by construction (the wheels have
+        // not run for this step yet); this is the documented P0/P1 feedback behaviour.
+        _lastGrounded = vehicle.GroundedWheelCount > 0;
+
+        float drivenAxleOmega = DrivenAxleAngularVelocity();
+        _prevDrivenAxleOmega = drivenAxleOmega;
+
+        var request = new PowertrainStepRequest {
+            StepIndex = _nextStepIndex,
+            Dt = dt,
+            Throttle = _lastThrottle,
+            BrakePedal = _lastBrakePedal,
+            Selector = _selector,
+            ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
+            DoorOpen = vehicle.Doors is { IsOpenOrMoving: true },
+            ChargingPlugInserted = _chargePlugInserted,
+            PowerOnRequested = _powerOnRequested,
+            PowerOffRequested = !_powerOnRequested,
+            Grounded = _lastGrounded,
+            ForwardSpeedMs = vehicle.ForwardSpeed,
+            DrivenAxleAngularVelocityRadPerSec = drivenAxleOmega,
+            AbsActive = vehicle.Aids != null && vehicle.Aids.AbsActive,
+            ShiftInProgress = false,
+            MechanicalPathEngaged = _selector != DriveSelector.Neutral,
+            AmbientTempC = _definition.Motor.AmbientTempC,
+            ReservoirPressureBar = vehicle.Brakes?.ReservoirPressureBar ?? 0f,
+            CompressorPowerAvailable = CompressorPowerAvailable(),
+            HvacOn = vehicle.HvacOn || _definition.Accessories.HvacAlwaysOn,
+            Paused = false,
+        };
+
+        _proposal = _controller.BeginStep(in request);
+        _begunStepIndex = request.StepIndex;
+        _hasBegun = true;
+        _nextStepIndex = request.StepIndex + 1;
+        ApplyDriveTorque();
+    }
+
+    /// <summary>
+    /// Phase 5: blends the regen proposal into the per-wheel service brake demand set by
+    /// <see cref="BrakeController"/>. Runs after the brake update and before the driving aids, so ABS
+    /// can still reduce the remaining friction torque. Total braking demand is preserved for a braked
+    /// step; coast regen (pedal released) is additive because there is no friction demand to replace.
+    /// </summary>
+    public void BlendServiceBrakes(VehicleController vehicle, float dt) {
+        _regenAppliedAtWheelsNm = 0f;
+        _appliedRegenMotorTorqueNm = 0f;
+        if (vehicle == null) {
+            return;
+        }
+
+        IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
+        // Never leave a regen torque from the previous step on the wheels: every early return below
+        // (airborne, interlock, ABS, low speed) must leave the friction channel alone. Otherwise a
+        // stale RegenTorque would keep braking (and its work book would describe a different step).
+        for (int i = 0; i < wheels.Count; i++) {
+            wheels[i].RegenTorque = 0f;
+        }
+        if (_proposal == null) {
+            return;
+        }
+
+        float motorRegen = Mathf.Max(_proposal.RegenTorqueNm, 0f);
+        float speedMs = Mathf.Abs(vehicle.ForwardSpeed);
+        float minRegenSpeedMs = Mathf.Max(_definition.Traction.RegenMinSpeedMs, 0f);
+        bool regenPermitted = _proposal.Ready
+                              && !_chargePlugInserted
+                              && _lastGrounded
+                              && speedMs >= minRegenSpeedMs
+                              && !_proposal.RegenLimit.HasFlag(RegenLimitReason.AbsActive)
+                              && !_proposal.RegenLimit.HasFlag(RegenLimitReason.Airborne)
+                              && !_proposal.RegenLimit.HasFlag(RegenLimitReason.NoMechanicalPath);
+        if (!regenPermitted || motorRegen <= 1e-3f) {
+            return;
+        }
+
+        IReadOnlyList<float>? serviceDemand = vehicle.Brakes?.ServiceBrakeTorquePerWheel;
+        float reduction = ReductionRatio();
+        float regenEfficiency = DrivelineRegenEfficiency();
+        // Regen energy flows wheel -> motor, so the driveline efficiency multiplies in that direction:
+        //   W_motor = W_wheel * eta, and therefore the wheel torque that realizes a motor-shaft regen
+        //   torque is T_wheel = T_motor * reduction / eta (the inverse mapping). Using
+        //   T_motor * reduction * eta here would double-apply the efficiency (eta^2) and settle more
+        //   motor energy than the wheel actually absorbed.
+        float axleRegenTotal = motorRegen * reduction / regenEfficiency;
+        bool coasting = _lastBrakePedal <= 0.02f;
+
+        for (int drivenIndex = 0; drivenIndex < _drivenAxles.Count; drivenIndex++) {
+            int axleIndex = _drivenAxleIndices[drivenIndex];
+            int leftIndex = axleIndex * 2;
+            int rightIndex = leftIndex + 1;
+            if (leftIndex < 0 || rightIndex >= wheels.Count) {
+                continue;
+            }
+
+            WheelController left = wheels[leftIndex];
+            WheelController right = wheels[rightIndex];
+            float requestPerWheel = axleRegenTotal * (_axleBias[drivenIndex] / _totalBias) * 0.5f;
+            float serviceLeft = ServiceDemand(serviceDemand, leftIndex, left);
+            float serviceRight = ServiceDemand(serviceDemand, rightIndex, right);
+
+            // A braked step must not increase the total braking demand: regen only replaces friction.
+            // Coasting has no friction demand, so the coast regen is applied on top.
+            float allowed = coasting
+                ? requestPerWheel
+                : Mathf.Min(requestPerWheel, Mathf.Min(serviceLeft, serviceRight));
+            allowed = Mathf.Max(allowed, 0f);
+            if (allowed <= 1e-3f) {
+                continue;
+            }
+
+            left.RegenTorque = allowed;
+            right.RegenTorque = allowed;
+            if (serviceDemand != null) {
+                left.BrakeTorque = Mathf.Max(serviceLeft - allowed, 0f);
+                right.BrakeTorque = Mathf.Max(serviceRight - allowed, 0f);
+            } else {
+                left.BrakeTorque = Mathf.Max(left.BrakeTorque - allowed, 0f);
+                right.BrakeTorque = Mathf.Max(right.BrakeTorque - allowed, 0f);
+            }
+
+            _regenAppliedAtWheelsNm += 2f * allowed;
+        }
+
+        if (_regenAppliedAtWheelsNm > 0f) {
+            float wheelEndPerMotor = Mathf.Max(reduction / regenEfficiency, 1e-6f);
+            _appliedRegenMotorTorqueNm = _regenAppliedAtWheelsNm / wheelEndPerMotor;
+        }
+    }
+
+    /// <summary>
+    /// Phase 5–6: collects the executed per-wheel work after every <c>wheel.Step</c>, converts it to the
+    /// motor shaft (driveline efficiency applied in the energy-flow direction) and settles the battery
+    /// energy / temperatures exactly once for this step. Publishes <see cref="Snapshot"/>.
+    /// </summary>
+    public void CommitStep(VehicleController vehicle, float dt) {
+        if (vehicle == null || !_hasBegun || _proposal == null) {
+            return;
+        }
+
+        IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
+        bool airborne = wheels.Count == 0;
+        for (int i = 0; i < wheels.Count; i++) {
+            if (wheels[i].IsGrounded) {
+                airborne = false;
+                break;
+            }
+        }
+
+        var execution = new PowertrainExecution {
+            StepIndex = _begunStepIndex,
+            Airborne = airborne,
+        };
+
+        float driveEfficiency = DrivelineDriveEfficiency();
+        float regenEfficiency = DrivelineRegenEfficiency();
+        float totalDriveWorkJ = 0f;
+        float totalRegenWorkJ = 0f;
+        float realizedRegenTorque = 0f;
+
+        for (int i = 0; i < wheels.Count; i++) {
+            WheelController wheel = wheels[i];
+            bool driven = i < _drivenWheelMask.Count && _drivenWheelMask[i];
+            float meanOmega = i < _prevWheelAngularVelocity.Count
+                ? 0.5f * (_prevWheelAngularVelocity[i] + wheel.AngularVelocity)
+                : wheel.AngularVelocity;
+
+            float motorDriveWorkJ = 0f;
+            float motorRegenWorkJ = 0f;
+            if (driven && !airborne) {
+                // Wheel work is already at the wheel (no gear ratio to re-apply). The driveline
+                // efficiency converts to the motor shaft in the actual energy-flow direction:
+                // drive: motor work = wheel work / eta, regen: motor work = wheel work * eta.
+                motorDriveWorkJ = Mathf.Max(wheel.DriveWorkJ, 0f) / driveEfficiency;
+                motorRegenWorkJ = Mathf.Max(wheel.RegenWorkJ, 0f) * regenEfficiency;
+            }
+
+            totalDriveWorkJ += motorDriveWorkJ;
+            totalRegenWorkJ += motorRegenWorkJ;
+            realizedRegenTorque += driven ? Mathf.Abs(wheel.ExecutedRegenTorque) : 0f;
+
+            execution.Wheels.Add(new WheelExecutionFeedback {
+                WheelIndex = i,
+                Driven = driven,
+                WheelAngularVelocityRadPerSec = meanOmega,
+                MotorDriveWorkJ = motorDriveWorkJ,
+                MotorRegenWorkJ = motorRegenWorkJ,
+                FrictionBrakeWorkJ = wheel.FrictionBrakeWorkJ,
+                ParkingBrakeWorkJ = wheel.ParkingBrakeWorkJ,
+                RollingResistanceWorkJ = wheel.RollingResistanceWorkJ,
+                ResidualJ = wheel.ResidualWorkJ,
+                RealizedRegenTorqueNm = wheel.ExecutedRegenTorque,
+                RealizedDriveTorqueNm = wheel.ExecutedDriveTorque,
+            });
+        }
+
+        if (airborne) {
+            totalDriveWorkJ = 0f;
+            totalRegenWorkJ = 0f;
+        }
+
+        execution.MotorDriveWorkJ = totalDriveWorkJ;
+        execution.MotorRegenWorkJ = totalRegenWorkJ;
+
+        float reduction = ReductionRatio();
+        float axleOmegaNow = DrivenAxleAngularVelocity();
+        float meanAxleOmega = 0.5f * (_prevDrivenAxleOmega + axleOmegaNow);
+        execution.MotorSpeedRadPerSec = meanAxleOmega * reduction;
+
+        float angularDisplacement = Mathf.Abs(execution.MotorSpeedRadPerSec) * Mathf.Max(dt, 0f);
+        float averageDriveTorque;
+        float averageRegenTorque;
+        if (angularDisplacement > 1e-3f) {
+            // Signed net motor-shaft work / angular displacement = step-mean motor torque.
+            averageDriveTorque = totalDriveWorkJ / angularDisplacement;
+            averageRegenTorque = totalRegenWorkJ / angularDisplacement;
+        } else {
+            // Standstill: report the applied holding torque so standstill losses and the unfulfilled
+            // audit see the real actuator effort despite zero work.
+            averageDriveTorque = Mathf.Max(_appliedDriveMotorTorqueNm, 0f);
+            averageRegenTorque = Mathf.Max(_appliedRegenMotorTorqueNm, 0f);
+        }
+
+        execution.AverageMotorTorqueNm = averageDriveTorque - averageRegenTorque;
+
+        for (int i = 0; i < wheels.Count && i < _prevWheelAngularVelocity.Count; i++) {
+            _prevWheelAngularVelocity[i] = wheels[i].AngularVelocity;
+        }
+
+        PowertrainStepResult? result = _controller.CommitStep(in execution);
+        if (result != null && result.Accepted) {
+            _snapshot = result;
+        }
+
+        UpdateBrakeLamp(vehicle, airborne, realizedRegenTorque);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Internals
+    // ---------------------------------------------------------------------------------------------
+
+    private void BuildDrivetrain() {
+        _drivenAxles.Clear();
+        _axleBias.Clear();
+        _drivenAxleIndices.Clear();
+        _drivenWheels.Clear();
+        _drivenWheelMask.Clear();
+        _prevWheelAngularVelocity.Clear();
+        _totalBias = 0f;
+
+        int wheelCount = _axles.Count * 2;
+        for (int i = 0; i < wheelCount; i++) {
+            _drivenWheelMask.Add(false);
+            _prevWheelAngularVelocity.Add(0f);
+        }
+
+        for (int axleIndex = 0; axleIndex < _axles.Count; axleIndex++) {
+            VehicleAxle axle = _axles[axleIndex];
+            if (!axle.Preset.IsPowered) {
+                continue;
+            }
+            var differential = new DifferentialComponent(
+                new WheelComponent(axle.Left),
+                new WheelComponent(axle.Right),
+                axle.Preset.Differential);
+            _drivenAxles.Add(differential);
+            _drivenAxleIndices.Add(axleIndex);
+            float bias = Mathf.Max(axle.Preset.PowerBias, 0f);
+            _axleBias.Add(bias);
+            _totalBias += bias;
+            _drivenWheels.Add(axle.Left);
+            _drivenWheels.Add(axle.Right);
+            int leftIndex = axleIndex * 2;
+            if (leftIndex < _drivenWheelMask.Count) {
+                _drivenWheelMask[leftIndex] = true;
+            }
+            if (leftIndex + 1 < _drivenWheelMask.Count) {
+                _drivenWheelMask[leftIndex + 1] = true;
+            }
+        }
+
+        if (_totalBias <= 0f) {
+            _totalBias = 1f;
+        }
+    }
+
+    /// <summary>
+    /// D/N/R selection driven by the existing <see cref="VehicleInputState.ShiftUp"/>/<c>ShiftDown</c>
+    /// edges: up moves toward Drive (R→N→D), down moves toward Reverse (D→N→R). Direction changes at
+    /// speed are gated by the core traction controller (<see cref="TorqueLimitReason.DirectionGate"/>).
+    /// The selector lives on <see cref="VehicleController"/> so tests/gameplay can set it directly.
+    /// </summary>
+    private void UpdateSelector(VehicleController vehicle) {
+        DriveSelector selector = vehicle.Selector;
+        if (vehicle.Input.ShiftUp) {
+            selector = selector switch {
+                DriveSelector.Reverse => DriveSelector.Neutral,
+                DriveSelector.Neutral => DriveSelector.Drive,
+                _ => selector,
+            };
+        }
+        if (vehicle.Input.ShiftDown) {
+            selector = selector switch {
+                DriveSelector.Drive => DriveSelector.Neutral,
+                DriveSelector.Neutral => DriveSelector.Reverse,
+                _ => selector,
+            };
+        }
+
+        if (selector != vehicle.Selector) {
+            GD.Print($"{vehicle.Name}: selector {vehicle.Selector} -> {selector} " +
+                     $"(speed {vehicle.ForwardSpeed:F2} m/s).");
+            vehicle.Selector = selector;
+        }
+        _selector = selector;
+    }
+
+    private void ApplyDriveTorque() {
+        _appliedDriveMotorTorqueNm = 0f;
+        if (_proposal == null || !_proposal.DrivePermitted) {
+            return;
+        }
+        // Execution-layer gates: never apply drive torque while airborne, plugged in, during a
+        // direction change above the safe speed (the core reports DirectionGate) or when the
+        // mechanical path is not engaged.
+        if (!_lastGrounded || _chargePlugInserted
+            || _proposal.DriveLimit.HasFlag(TorqueLimitReason.DirectionGate)
+            || _proposal.DriveLimit.HasFlag(TorqueLimitReason.Airborne)
+            || _proposal.DriveLimit.HasFlag(TorqueLimitReason.Interlock)) {
+            return;
+        }
+
+        float motorTorque = _proposal.MotorTorqueNm;
+        if (Mathf.Abs(motorTorque) <= 1e-3f) {
+            return;
+        }
+
+        _appliedDriveMotorTorqueNm = motorTorque;
+        float axleTorqueTotal = motorTorque * ReductionRatio() * DrivelineDriveEfficiency();
+        for (int i = 0; i < _drivenAxles.Count; i++) {
+            float share = _axleBias[i] / _totalBias;
+            _drivenAxles[i].Distribute(axleTorqueTotal * share);
+        }
+    }
+
+    private void UpdateBrakeLamp(VehicleController vehicle, bool airborne, float realizedRegenTorque) {
+        bool moving = Mathf.Abs(vehicle.ForwardSpeed) > MovingSpeedThresholdMs;
+        // "Braking", not coasting: the driver has the service brake applied and regen is actually
+        // delivering resistance above the display threshold.
+        _brakeLampActive = !airborne
+                           && _lastBrakePedal > 0.02f
+                           && moving
+                           && realizedRegenTorque > BrakeLampRegenThresholdNm;
+    }
+
+    private float DrivenAxleAngularVelocity() {
+        if (_drivenAxles.Count == 0) {
+            return 0f;
+        }
+        float weighted = 0f;
+        for (int i = 0; i < _drivenAxles.Count; i++) {
+            weighted += _drivenAxles[i].AverageAngularVelocity * _axleBias[i];
+        }
+        return weighted / _totalBias;
+    }
+
+    private bool ParkingBrakeEngaged(VehicleController vehicle) {
+        if (vehicle.Brakes is { ParkingBrakeEngaged: true }) {
+            return true;
+        }
+        if (vehicle.DrivingSystems is { ParkingBrakeRequested: true }) {
+            return true;
+        }
+        return vehicle.Input.Handbrake > 0.05f;
+    }
+
+    private bool CompressorPowerAvailable() {
+        // Caller's view of "HV can supply the electric compressor": contactors closed (READY or
+        // Charging) and no charging plug inserted. The core additionally requires READY when the
+        // profile says the compressor needs the HV bus.
+        HighVoltageState state = _controller.Hv.State;
+        return !_chargePlugInserted
+               && state is HighVoltageState.Ready or HighVoltageState.Charging;
+    }
+
+    private static float ServiceDemand(IReadOnlyList<float>? serviceDemand, int index, WheelController wheel) {
+        if (serviceDemand != null && index < serviceDemand.Count) {
+            return Mathf.Max(serviceDemand[index], 0f);
+        }
+        return Mathf.Max(wheel.BrakeTorque, 0f);
+    }
+
+    private float ReductionRatio() => Mathf.Max(_definition.Drivetrain.ReductionRatio, 1e-3f);
+
+    private float DrivelineDriveEfficiency() =>
+        Mathf.Clamp(_definition.Drivetrain.DriveEfficiency, 1e-4f, 1f);
+
+    private float DrivelineRegenEfficiency() =>
+        Mathf.Clamp(_definition.Drivetrain.RegenEfficiency, 1e-4f, 1f);
+}

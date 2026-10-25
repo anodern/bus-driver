@@ -54,6 +54,8 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     string _vehicleSiiPath = "";
     bool _streaming;
     int _streamLogFrame;
+    /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
+    ElectrifiedPowertrainPreset? _electrifiedProfile;
 
     public override async void _Ready() {
         try {
@@ -109,11 +111,13 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         // Place the bus on the actual road/terrain surface instead of an arbitrary Y: the spawn
         // chunk is loaded now, so a downward raycast against the vehicle ground mask is reliable.
         float spawnGroundY = ResolveSpawnGroundY();
+        _electrifiedProfile = VehiclePresetFactory.ResolveDevElectrifiedProfile();
         _vehicle = VehicleLoader.LoadFromSii(
             SiiPath,
             this,
             groundY: spawnGroundY,
-            readPlayerInput: true);
+            readPlayerInput: true,
+            electrified: _electrifiedProfile);
         _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
         _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(SiiPath);
 
@@ -215,7 +219,12 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
 
         VehicleController newVehicle;
         try {
-            newVehicle = VehicleLoader.LoadFromSii("/" + path, this, groundY: oldPosition.Y, readPlayerInput: true);
+            newVehicle = VehicleLoader.LoadFromSii(
+                "/" + path,
+                this,
+                groundY: oldPosition.Y,
+                readPlayerInput: true,
+                electrified: _electrifiedProfile);
         } catch (Exception e) {
             // Old vehicle was never touched, so the scene keeps driving it.
             message = $"vehicle: failed to load '{path}': {e.Message}";

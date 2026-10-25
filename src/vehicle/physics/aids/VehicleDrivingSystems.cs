@@ -9,9 +9,11 @@ namespace BusDriver.Vehicle;
 ///
 /// <para><b>调用位置</b>：由 <see cref="VehicleController"/> 在 <see cref="BrakeController.Update"/>
 /// 之后、<c>WheelController.Step</c> 之前调用，因此本类可以直接改写本帧各轮的
-/// <see cref="WheelController.BrakeTorque"/> 与 <see cref="WheelController.MotorTorque"/>。
-/// 所有开关都来自 <see cref="VehiclePreset.DrivingAids"/>；全部关闭时本类只清零遥测标志，
-/// 不改动任何扭矩 —— 即回到纯机械行为。</para>
+/// <see cref="WheelController.BrakeTorque"/>、<see cref="WheelController.RegenTorque"/> 与
+/// <see cref="WheelController.MotorTorque"/>。<see cref="WheelController.ParkingBrakeTorque"/> 是
+/// 独立的弹簧驻车安全通道，本类任何环节都不会缩放它。所有开关都来自
+/// <see cref="VehiclePreset.DrivingAids"/>；全部关闭时本类只清零遥测标志，不改动任何扭矩 ——
+/// 即回到纯机械行为。</para>
 ///
 /// <para><b>ABS 原理</b>：制动时轮胎纵向滑移率超过峰值附着附近（约 0.12）后，附着系数反而下降、
 /// 且失去侧向导向能力，所以 ABS 用“卸压—保压—加压”循环把滑移率控制在目标值附近。本实现
@@ -189,6 +191,14 @@ public sealed class VehicleDrivingSystems {
 
     /// <summary>
     /// 逐轮 ABS：用原始纵向滑移率调节各轮制动扭矩比例，把滑移率控制在目标值附近。
+    ///
+    /// <para><b>回收参与（P1）</b>：抱死趋势由“总服务阻转扭矩”决定，即
+    /// <see cref="WheelController.BrakeTorque"/>（摩擦/缓速器）+ <see cref="WheelController.RegenTorque"/>
+    /// （电回收），两者都参与 ABS 的介入判断与滑移评估。ABS 介入时只按压力系数缩放摩擦通道
+    /// <see cref="WheelController.BrakeTorque"/>，并把该轮 <see cref="WheelController.RegenTorque"/>
+    /// 置 0（回收退出，由摩擦通道接管）；**不会**把刚被 ABS 卸掉的摩擦扭矩事后补回，也**不会**
+    /// 缩放 <see cref="WheelController.ParkingBrakeTorque"/>（弹簧驻车是独立安全通道）。柴油车
+    /// RegenTorque 恒为 0，行为与改造前一致。</para>
     /// </summary>
     private void ApplyAbs(float speedAbs, float dt) {
         bool enabled = _aidsPreset.AbsEnabled;
@@ -200,14 +210,16 @@ public sealed class VehicleDrivingSystems {
 
         for (int i = 0; i < _wheels.Count; i++) {
             WheelController wheel = _wheels[i];
-            float baseTorque = wheel.BrakeTorque;
+            float baseTorque = Mathf.Max(wheel.BrakeTorque, 0f);   // service/friction + retarder
+            float regenTorque = Mathf.Max(wheel.RegenTorque, 0f);  // electric regenerative braking
+            float totalServiceTorque = baseTorque + regenTorque;
             float modifier = 1f;
 
             bool wheelEligible = enabled
                                  && wheel.IsGrounded
                                  && wheel.Load > 500f
                                  && speedAbs > _aidsPreset.AbsMinSpeedMs
-                                 && baseTorque > _aidsPreset.AbsMinBrakeTorque;
+                                 && totalServiceTorque > _aidsPreset.AbsMinBrakeTorque;
             if (wheelEligible) {
                 // 滑移率：以轮端原始纵向滑移率为主；同时用轮角速度换算一个等效滑移率并取较大者。
                 // 这样即使轮胎求解器把轮速“拉回”滚动状态，也能识别出车轮被制动扭矩抱死的趋势
@@ -237,12 +249,20 @@ public sealed class VehicleDrivingSystems {
                     activitySum += 1f - modifier;
                     activityCount++;
                 }
+
+                // ABS 只调节摩擦/缓速器通道；驻车弹簧制动不在此处缩放（ParkingBrakeTorque 不动）。
+                wheel.BrakeTorque = Mathf.Max(baseTorque * modifier, 0f);
+
+                // 回收退出：本步 ABS 已经介入（卸压）或滑移率超过目标时，电回收不得继续施加，
+                // 由 ABS 控制的摩擦通道接管；不把被卸掉的摩擦扭矩补回来。
+                if (regenTorque > 0f && (modifier < 0.999f || slip > target)) {
+                    wheel.RegenTorque = 0f;
+                }
             } else {
                 // 未接地/低速/未制动：复位，避免下次制动从“半压力”开始。
                 _absModifier[i] = 1f;
+                wheel.BrakeTorque = baseTorque;
             }
-
-            wheel.BrakeTorque = Mathf.Max(baseTorque * modifier, 0f);
         }
 
         _aids.AbsWheelCount = absWheelCount;

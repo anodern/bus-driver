@@ -1,4 +1,5 @@
 using Godot;
+using BusDriver.Core.Vehicle.Powertrain;
 
 namespace BusDriver.Vehicle;
 
@@ -31,7 +32,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
     /// <summary>When false the warning-lamp row is hidden (used by cutscenes/cinematics).</summary>
     public bool ShowWarnings = true;
 
-    private const int WarningCount = 8;
+    private const int WarningCount = 12;
     private const float TargetRetrySeconds = 1f;
 
     private Control _root = null!;
@@ -53,6 +54,18 @@ public partial class VehicleDashboardHud : CanvasLayer {
     private Label _retCaption = null!;
     private Label _retValue = null!;
     private readonly Label[] _warnings = new Label[WarningCount];
+
+    // Compact electrified-powertrain strip (bottom row of the panel; created but hidden on diesel).
+    private Label _evSocValue = null!;
+    private Label _evRangeValue = null!;
+    private Label _evTemps = null!;
+    private Label _evLimit = null!;
+    private Label _evDrive = null!;
+    private Label _evRegen = null!;
+    private Label _evAux = null!;
+    private Label _evCharger = null!;
+    private Label _evMode = null!;
+    private Control _evStrip = null!;
 
     private bool _built;
     private float _targetRetryTimer;
@@ -123,11 +136,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
 
         int gear = powertrain?.Gear ?? 0;
         Data.Gear = gear;
-        Data.GearLabel = gear switch {
-            < 0 => "R",
-            0 => "N",
-            _ => gear.ToString(),
-        };
+        Data.GearLabel = GearText(gear);
         Data.Clutch = Safe(powertrain?.ClutchEngagement ?? 0f);
         Data.Throttle = Mathf.Clamp(Safe(vehicle.Input.Throttle), 0f, 1f);
         Data.Brake = Mathf.Clamp(Safe(vehicle.Input.Brake), 0f, 1f);
@@ -194,8 +203,146 @@ public partial class VehicleDashboardHud : CanvasLayer {
             Data.ReverseLightsOn = lights.ReverseLightsOn;
         }
 
+        // ---- Electrified powertrain (BEV / parallel hybrid) ----
+        // Read-only: the authoritative end-of-step adapter state. Diesel stays on the original
+        // values above and only gets the neutral defaults here.
+        FillElectrified(vehicle, powertrain, gear);
+
         return Data;
     }
+
+    /// <summary>
+    /// Fills the electrified-powertrain block from <see cref="VehicleController.Electric"/>. The step
+    /// snapshot is used for the values that belong to one committed physics step
+    /// (powers/limits/range); the live properties cover the state that can change in
+    /// <c>BeginStep</c> (HV state, temperatures, SOC). Diesel keeps everything neutral.
+    ///
+    /// <para><b>P2 hook.</b> The parallel-hybrid adapter (<c>VehicleController.Hybrid</c>) does not
+    /// exist in the P1 tree; when it lands, add a hybrid branch here that copies
+    /// <c>Hybrid.Mode/EngineState/EngineRpm/MechanicalGear</c> plus the same live-state block.
+    /// <see cref="VehicleDashboardData.HybridMode"/>/<see cref="VehicleDashboardData.EngineRunState"/>
+    /// and the HUD hybrid drawing are already in place.</para>
+    /// </summary>
+    private void FillElectrified(VehicleController vehicle, Powertrain? powertrain, int dieselGear) {
+        // Start from neutral: Refresh() runs every frame on a Data object that survives a target
+        // change, so stale EV values must never leak onto a diesel vehicle (or vice versa).
+        ClearElectrifiedFields();
+
+        ElectricPowertrain? electric = vehicle.Electric;
+
+        if (electric != null) {
+            Data.Electrified = true;
+            Data.PowertrainKind = PowertrainKind.BatteryElectric;
+            Data.MechanicalGear = 0;
+            Data.EngineRunState = EngineRunState.Off;
+            Data.MotorMaxRpm = Safe(electric.Definition?.Motor?.MaxSpeedRpm ?? 0f);
+
+            // A BEV has no diesel gearbox: display the actual D/N/R selector (mirrored on the
+            // controller) instead of the "N" the missing Powertrain would otherwise report.
+            Data.Gear = vehicle.Selector switch {
+                DriveSelector.Drive => 1,
+                DriveSelector.Reverse => -1,
+                _ => 0,
+            };
+            Data.GearLabel = vehicle.Selector switch {
+                DriveSelector.Drive => "D",
+                DriveSelector.Reverse => "R",
+                _ => "N",
+            };
+
+            Data.HighVoltageState = electric.HvState;
+            Data.Ready = electric.Ready;
+            Data.Charging = electric.Charging;
+            Data.ChargePlugInserted = electric.ChargePlugInserted;
+            Data.Soc = Mathf.Clamp(Safe(electric.Soc), 0f, 1f);
+            Data.BatteryEnergyKwh = Safe(electric.EnergyKwh);
+            Data.BatteryTempC = Safe(electric.BatteryTempC);
+            Data.MotorTempC = Safe(electric.MotorTempC);
+            Data.MotorRpm = Safe(electric.MotorRpm);
+            Data.MotorTorqueNm = Safe(electric.MotorTorqueNm);
+            Data.DrivePowerKw = Safe(electric.DrivePowerKw);
+            Data.RegenPowerKw = Safe(electric.RegenPowerKw);
+            Data.AuxPowerKw = Safe(electric.AuxPowerKw);
+            Data.ChargerPowerKw = Safe(electric.ChargerPowerKw);
+            Data.AvailableDrivePowerKw = Safe(electric.AvailableDrivePowerKw);
+            Data.DriveLimitReason = electric.DriveLimit;
+            Data.RegenLimitReason = electric.RegenLimit;
+            Data.UnfulfilledDriveTorqueNm = Safe(electric.UnfulfilledDriveTorqueNm);
+            Data.RangeKmEstimate = Safe(electric.RangeKmEstimate);
+            Data.DistanceTravelledM = Safe(electric.DistanceTravelledM);
+            Data.RegenBrakeActive = electric.BrakeLampActive;
+            Data.RegenBrakeTorqueNm = Safe(electric.RegenBrakeTorqueNm);
+
+            ApplyStepSnapshot(electric.Snapshot);
+            return;
+        }
+
+        // P2: parallel-hybrid live read goes here (HybridPowertrain is not in the P1 tree).
+
+        // Diesel / trailer: exactly the original behaviour; only neutral EV values are published.
+        Data.MechanicalGear = dieselGear;
+        Data.EngineRunState = powertrain != null ? EngineRunState.Running : EngineRunState.Off;
+    }
+
+    /// <summary>
+    /// Applies one committed physics step (never a proposal). The signed motor mechanical power is
+    /// split into the drive (positive) and regen (magnitude) readouts, so the sign convention is
+    /// taken from the adapter's energy ledger rather than re-derived from the torque.
+    /// </summary>
+    private void ApplyStepSnapshot(PowertrainStepResult? step) {
+        if (step == null) {
+            return;
+        }
+
+        Data.BatteryEnergyKwh = Safe(step.BatteryEnergyKwh);
+        Data.MotorTorqueNm = Safe(step.MotorTorqueNm);
+        float motorMechanicalKw = Safe(step.MotorMechanicalPowerKw);
+        Data.DrivePowerKw = Mathf.Max(motorMechanicalKw, 0f);
+        Data.RegenPowerKw = Mathf.Max(-motorMechanicalKw, 0f);
+        Data.DriveLimitReason = step.DriveLimit;
+        Data.RegenLimitReason = step.RegenLimit;
+        Data.UnfulfilledDriveTorqueNm = Safe(step.UnfulfilledDriveTorqueNm);
+        Data.RangeKmEstimate = Safe(step.RangeKmEstimate);
+        Data.DistanceTravelledM = Safe(step.DistanceTravelledM);
+    }
+
+    /// <summary>Resets every electrified-powertrain field to its neutral (diesel / no vehicle) value.</summary>
+    private void ClearElectrifiedFields() {
+        Data.PowertrainKind = PowertrainKind.Diesel;
+        Data.HighVoltageState = HighVoltageState.Off;
+        Data.Electrified = false;
+        Data.Ready = false;
+        Data.Charging = false;
+        Data.ChargePlugInserted = false;
+        Data.Soc = 0f;
+        Data.BatteryEnergyKwh = 0f;
+        Data.BatteryTempC = 0f;
+        Data.MotorTempC = 0f;
+        Data.MotorRpm = 0f;
+        Data.MotorMaxRpm = 0f;
+        Data.MotorTorqueNm = 0f;
+        Data.DrivePowerKw = 0f;
+        Data.RegenPowerKw = 0f;
+        Data.AuxPowerKw = 0f;
+        Data.ChargerPowerKw = 0f;
+        Data.AvailableDrivePowerKw = 0f;
+        Data.DriveLimitReason = TorqueLimitReason.None;
+        Data.RegenLimitReason = RegenLimitReason.None;
+        Data.UnfulfilledDriveTorqueNm = 0f;
+        Data.RangeKmEstimate = 0f;
+        Data.DistanceTravelledM = 0f;
+        Data.HybridMode = HybridMode.Ready;
+        Data.EngineRunState = EngineRunState.Off;
+        Data.MechanicalGear = 0;
+        Data.RegenBrakeActive = false;
+        Data.RegenBrakeTorqueNm = 0f;
+    }
+
+    private static string GearText(int gear) => gear switch {
+        < 0 => "R",
+        0 => "N",
+        _ => gear.ToString(),
+    };
 
     /// <summary>Clears the snapshot (no vehicle).</summary>
     private void FillEmpty() {
@@ -242,6 +389,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
         Data.IndicatorPhase = 0f;
         Data.IndicatorBlinkOn = false;
         Data.ReverseLightsOn = false;
+        ClearElectrifiedFields();
     }
 
     // ---- target resolution --------------------------------------------------------------------
@@ -364,14 +512,19 @@ public partial class VehicleDashboardHud : CanvasLayer {
         _rpmUnit = MakeLabel(_panel, new Vector2(DashboardLayout.PanelWidth - 210f, 208f),
             new Vector2(120f, 16f), "rpm", 11, dimColor, HorizontalAlignment.Center);
 
-        // Warning lamps: 4 x 2 grid under the gear.
-        string[] warningTexts = { "ABS", "ASR", "ESP", "PARK", "LOW AIR", "DOORS", "RETARDER", "ENG BRK" };
+        // Warning lamps: 6 x 2 grid under the gear (the last four are the electrified-powertrain
+        // lamps and stay dark on a diesel vehicle).
+        string[] warningTexts = {
+            "ABS", "ASR", "ESP", "PARK", "LOW AIR", "DOORS",
+            "RETARD", "ENG BRK", "READY", "CHARGE", "DERATE", "REGEN",
+        };
         for (int i = 0; i < WarningCount; i++) {
-            int column = i % 4;
-            int row = i / 4;
+            int column = i % DashboardLayout.WarningColumns;
+            int row = i / DashboardLayout.WarningColumns;
             var label = MakeLabel(_panel,
-                new Vector2(DashboardLayout.WarningX + column * DashboardLayout.WarningStep, 104f + row * 22f),
-                new Vector2(DashboardLayout.WarningStep - 4f, 18f),
+                new Vector2(DashboardLayout.WarningX + column * DashboardLayout.WarningStep,
+                    DashboardLayout.WarningTopY + row * DashboardLayout.WarningRowStep),
+                new Vector2(DashboardLayout.WarningWidth, 18f),
                 warningTexts[i], 9, WarningColor(i), HorizontalAlignment.Center);
             label.Visible = false;
             _warnings[i] = label;
@@ -390,6 +543,32 @@ public partial class VehicleDashboardHud : CanvasLayer {
             "RET", 10, dimColor);
         _retValue = MakeLabel(_panel, new Vector2(DashboardLayout.CenterX + 72f, 206f), new Vector2(76f, 18f),
             "0/3", 10, accent, HorizontalAlignment.Right);
+
+        // Electrified-powertrain strip (bottom row of the panel). It is created for every vehicle but
+        // stays hidden unless an EV/hybrid adapter is present, so the diesel dashboard is unchanged.
+        _evStrip = new Control {
+            Name = "ElectrifiedStrip",
+            Position = new Vector2(0f, DashboardLayout.EvStripTop),
+            Size = new Vector2(DashboardLayout.PanelWidth, DashboardLayout.EvStripHeight),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
+        };
+        _panel.AddChild(_evStrip);
+
+        var evGreen = new Color(0.45f, 0.95f, 0.6f);
+        var evCyan = new Color(0.4f, 0.85f, 1f);
+        var evAmber = new Color(1f, 0.75f, 0.3f);
+        var evDim = new Color(0.56f, 0.62f, 0.7f);
+        _evSocValue = MakeLabel(_evStrip, new Vector2(180f, 0f), new Vector2(170f, 16f), "", 10, evGreen);
+        _evRangeValue = MakeLabel(_evStrip, new Vector2(360f, 0f), new Vector2(110f, 16f), "", 10, evCyan);
+        _evTemps = MakeLabel(_evStrip, new Vector2(480f, 0f), new Vector2(200f, 16f), "", 9, evDim);
+        _evLimit = MakeLabel(_evStrip, new Vector2(690f, 0f), new Vector2(168f, 16f), "", 9, evAmber,
+            HorizontalAlignment.Right);
+        _evDrive = MakeLabel(_evStrip, new Vector2(22f, 20f), new Vector2(150f, 16f), "", 10, evGreen);
+        _evRegen = MakeLabel(_evStrip, new Vector2(180f, 20f), new Vector2(150f, 16f), "", 10, evCyan);
+        _evAux = MakeLabel(_evStrip, new Vector2(340f, 20f), new Vector2(110f, 16f), "", 9, evDim);
+        _evCharger = MakeLabel(_evStrip, new Vector2(455f, 20f), new Vector2(110f, 16f), "", 9, evCyan);
+        _evMode = MakeLabel(_evStrip, new Vector2(575f, 20f), new Vector2(283f, 16f), "", 9, valueColor);
     }
 
     private static Label MakeLabel(
@@ -417,11 +596,14 @@ public partial class VehicleDashboardHud : CanvasLayer {
     }
 
     private static Color WarningColor(int index) => index switch {
-        3 => new Color(1f, 0.35f, 0.3f),      // PARK
-        4 => new Color(1f, 0.35f, 0.3f),      // LOW AIR
-        5 => new Color(1f, 0.55f, 0.25f),     // DOORS
-        <= 2 => new Color(1f, 0.75f, 0.2f),   // ABS / ASR / ESP
-        _ => new Color(0.4f, 0.9f, 0.95f),    // RETARDER / ENG BRK
+        0 or 1 or 2 => new Color(1f, 0.75f, 0.2f),  // ABS / ASR / ESP
+        3 or 4 => new Color(1f, 0.35f, 0.3f),       // PARK / LOW AIR
+        5 => new Color(1f, 0.55f, 0.25f),           // DOORS
+        6 or 7 => new Color(0.4f, 0.9f, 0.95f),     // RETARD / ENG BRK
+        8 => new Color(0.4f, 1f, 0.55f),            // READY
+        9 => new Color(0.45f, 0.8f, 1f),            // CHARGE
+        10 => new Color(1f, 0.6f, 0.2f),            // DERATE
+        _ => new Color(0.5f, 1f, 0.8f),             // REGEN
     };
 
     private void UpdatePanelScale() {
@@ -468,9 +650,14 @@ public partial class VehicleDashboardHud : CanvasLayer {
             _ => new Color(0.95f, 0.97f, 1f),
         });
 
-        // Digital readouts.
+        // Digital readouts. On a BEV the right-hand gauge is a motor-speed gauge: the value and the
+        // scale caption come from the motor, never from a (nonexistent) diesel engine.
         SetText(_speedValue, Mathf.RoundToInt(Data.SpeedKmh).ToString());
-        SetText(_rpmValue, Mathf.RoundToInt(Data.EngineRpm).ToString());
+        bool motorGauge = Data.IsBatteryElectric;
+        SetText(_rpmValue, Mathf.RoundToInt(motorGauge ? Data.MotorRpm : Data.EngineRpm).ToString());
+        SetText(_rpmUnit, motorGauge ? "motor rpm" : "rpm");
+        _rpmValue.AddThemeColorOverride("font_color",
+            motorGauge ? new Color(0.5f, 0.9f, 1f) : new Color(1f, 0.68f, 0.3f));
 
         // Warning lamps.
         SetWarning(0, Data.AbsActive);
@@ -481,6 +668,10 @@ public partial class VehicleDashboardHud : CanvasLayer {
         SetWarning(5, !Data.DoorsClosed);
         SetWarning(6, Data.RetarderActive || Data.RetarderLevel > 0);
         SetWarning(7, Data.EngineBrakeActive);
+        SetWarning(8, Data.Electrified && Data.Ready);
+        SetWarning(9, Data.Electrified && Data.Charging);
+        SetWarning(10, Data.Electrified && Data.DriveLimitReason != TorqueLimitReason.None);
+        SetWarning(11, Data.Electrified && Data.RegenBrakeActive);
 
         // Air-brake / retarder readouts.
         SetText(_airValue, Data.ReservoirPressureBar > 0.01f
@@ -490,6 +681,100 @@ public partial class VehicleDashboardHud : CanvasLayer {
             ? $"{Data.BrakePressureBar:0.0} bar"
             : Data.Brake > 0.01f ? $"{Data.Brake * 100f:0}%" : "--");
         SetText(_retValue, $"{Data.RetarderLevel}/{Mathf.Max(Data.RetarderLevelCount, 1)}");
+
+        UpdateElectrifiedStrip();
+    }
+
+    /// <summary>Updates the compact EV/hybrid strip (hidden while the vehicle is diesel/trailer).</summary>
+    private void UpdateElectrifiedStrip() {
+        if (_evStrip == null) {
+            return;
+        }
+
+        bool show = Data.Electrified;
+        if (_evStrip.Visible != show) {
+            _evStrip.Visible = show;
+        }
+        if (!show) {
+            return;
+        }
+
+        SetText(_evSocValue, $"BATT {Data.SocPercent:0}%  {Data.BatteryEnergyKwh:0.0} kWh");
+        SetText(_evRangeValue, Data.RangeKmEstimate > 0.5f
+            ? $"RNG {Data.RangeKmEstimate:0} km"
+            : "RNG -- km");
+        SetText(_evTemps, $"BAT {Data.BatteryTempC:0}°C  MOT {Data.MotorTempC:0}°C");
+        SetText(_evLimit, LimitText(Data.DriveLimitReason, Data.RegenLimitReason));
+        SetText(_evDrive, $"DRIVE {Mathf.Max(Data.DrivePowerKw, 0f):0.0} kW");
+        SetText(_evRegen, Data.RegenPowerKw > 0.05f
+            ? $"REGEN -{Data.RegenPowerKw:0.0} kW"
+            : "REGEN 0.0 kW");
+        SetText(_evAux, $"AUX {Data.AuxPowerKw:0.0} kW");
+        SetText(_evCharger, Data.Charging || Data.ChargerPowerKw > 0.05f
+            ? $"CHG {Data.ChargerPowerKw:0.0} kW"
+            : "CHG --");
+        SetText(_evMode, ModeLine());
+    }
+
+    /// <summary>
+    /// Signed power convention: <c>DRIVE</c> shows the motor's positive mechanical power, <c>REGEN</c>
+    /// the absorbed power as a negative number. Both come from the adapter's committed step ledger.
+    /// </summary>
+    private string ModeLine() {
+        string plug = Data.ChargePlugInserted ? " · PLUG IN" : "";
+        if (Data.IsHybrid) {
+            return $"MODE {Data.HybridMode} · ENG {Data.EngineRunState} · G{Data.MechanicalGear}"
+                   + $" · MOTOR {Mathf.RoundToInt(Data.MotorRpm)} rpm{plug}";
+        }
+        return $"MOTOR {Mathf.RoundToInt(Data.MotorRpm)} rpm · {Data.MotorTorqueNm:0} Nm"
+               + $" · {HighVoltageText(Data.HighVoltageState)}{plug}";
+    }
+
+    private static string HighVoltageText(HighVoltageState state) => state switch {
+        HighVoltageState.Precharging => "PRECHARGE",
+        HighVoltageState.Ready => "HV READY",
+        HighVoltageState.Charging => "HV CHARGING",
+        HighVoltageState.Fault => "HV FAULT",
+        HighVoltageState.Shutdown => "HV OFF",
+        _ => "HV OFF",
+    };
+
+    /// <summary>Most relevant active torque/regen limit for the strip (flags are shown compactly).</summary>
+    private static string LimitText(TorqueLimitReason drive, RegenLimitReason regen) {
+        if (drive == TorqueLimitReason.None && regen == RegenLimitReason.None) {
+            return "LIMIT --";
+        }
+
+        string driveText = drive switch {
+            TorqueLimitReason.None => "",
+            TorqueLimitReason.PowerLimit => "POWER",
+            TorqueLimitReason.RpmLimit => "RPM",
+            TorqueLimitReason.SocLow => "SOC LOW",
+            TorqueLimitReason.SocHigh => "SOC HIGH",
+            TorqueLimitReason.Cold => "COLD",
+            TorqueLimitReason.Hot => "HOT",
+            TorqueLimitReason.AsrActive => "ASR",
+            TorqueLimitReason.Interlock => "INTERLOCK",
+            TorqueLimitReason.DirectionGate => "DIR GATE",
+            _ => "DERATE",
+        };
+        string regenText = regen switch {
+            RegenLimitReason.None => "",
+            RegenLimitReason.SocFull => "REGEN SOC FULL",
+            RegenLimitReason.SpeedTooLow => "REGEN LOW SPD",
+            RegenLimitReason.AbsActive => "REGEN ABS",
+            RegenLimitReason.Cold => "REGEN COLD",
+            RegenLimitReason.Hot => "REGEN HOT",
+            RegenLimitReason.NoMechanicalPath => "REGEN NO PATH",
+            RegenLimitReason.PowerLimit => "REGEN POWER",
+            _ => "REGEN LIMIT",
+        };
+
+        if (driveText.Length == 0) {
+            return $"LIMIT {regenText}";
+        }
+        string suffix = regenText.Length > 0 ? "+REGEN" : "";
+        return $"LIMIT {driveText}{suffix}";
     }
 
     private void SetWarning(int index, bool on) {
@@ -546,10 +831,27 @@ internal static class DashboardLayout {
 
     public const float GaugeSweepDegrees = 250f;
 
-    /// <summary>Warning-lamp grid origin and column pitch (4 x 2).</summary>
+    /// <summary>Warning-lamp grid: origin, column count/pitch (6 x 2, the last four lamps are EV).</summary>
     public const float WarningX = CenterX - 138f;
 
-    public const float WarningStep = 68f;
+    public const float WarningStep = 46f;
+
+    public const float WarningWidth = 42f;
+
+    public const float WarningTopY = 104f;
+
+    public const float WarningRowStep = 22f;
+
+    public const int WarningColumns = 6;
+
+    // ---- Electrified-powertrain strip (bottom row of the panel) ----
+    public const float EvStripTop = 224f;
+
+    public const float EvStripHeight = 44f;
+
+    public static readonly Vector2 EvSocBarPosition = new(22f, 229f);
+    public static readonly Vector2 EvSocBarSize = new(150f, 10f);
+    public const float EvSocBarWarningFraction = 0.15f;
 
     public static readonly Vector2 LeftArrowCenter = new(42f, 74f);
     public static readonly Vector2 RightArrowCenter = new(PanelWidth - 42f, 74f);
@@ -575,6 +877,11 @@ internal partial class VehicleDashboardCanvas : Control {
 
     private static readonly Color SpeedAccent = new(0.36f, 0.83f, 1f);
     private static readonly Color RpmAccent = new(1f, 0.62f, 0.25f);
+    private static readonly Color MotorGaugeAccent = new(0.42f, 0.9f, 1f);
+    private static readonly Color ChargingColor = new(0.45f, 0.8f, 1f);
+
+    /// <summary>Fraction of the motor-speed scale where the "limit" (red) zone starts on a BEV.</summary>
+    private const float MotorGaugeRedlineFraction = 0.9f;
     private static readonly Color RedlineColor = new(1f, 0.28f, 0.24f, 0.75f);
     private static readonly Color TrackColor = new(1f, 1f, 1f, 0.10f);
     private static readonly Color TickColor = new(1f, 1f, 1f, 0.45f);
@@ -611,10 +918,18 @@ internal partial class VehicleDashboardCanvas : Control {
         float speedFraction = Mathf.Clamp(Data.SpeedKmh / Mathf.Max(Data.SpeedGaugeMaxKmh, 1f), 0f, 1f);
         DrawGauge(DashboardLayout.SpeedCenter, speedFraction, SpeedAccent, 0f);
 
-        float rpmMax = Mathf.Max(Data.EngineMaxRpm, 1f);
-        float rpmFraction = Mathf.Clamp(Data.EngineRpm / rpmMax, 0f, 1f);
-        float redlineFraction = Mathf.Clamp(Data.EngineRedlineRpm / rpmMax, 0f, 1f);
-        DrawGauge(DashboardLayout.RpmCenter, rpmFraction, RpmAccent, redlineFraction);
+        // Right-hand gauge: diesel tachometer, or the motor-speed gauge on a battery-electric bus.
+        // A BEV must never pretend to have a diesel engine, so the whole scale (value + red zone)
+        // switches to the motor limit; the text labels are switched in UpdateVisuals().
+        bool motorGauge = Data.IsBatteryElectric;
+        float gaugeMax = motorGauge ? Mathf.Max(Data.MotorMaxRpm, 1f) : Mathf.Max(Data.EngineMaxRpm, 1f);
+        float gaugeValue = motorGauge ? Data.MotorRpm : Data.EngineRpm;
+        float rpmFraction = Mathf.Clamp(gaugeValue / gaugeMax, 0f, 1f);
+        float redlineFraction = motorGauge
+            ? MotorGaugeRedlineFraction
+            : Mathf.Clamp(Data.EngineRedlineRpm / gaugeMax, 0f, 1f);
+        DrawGauge(DashboardLayout.RpmCenter, rpmFraction,
+            motorGauge ? MotorGaugeAccent : RpmAccent, redlineFraction);
 
         DrawIndicatorArrow(DashboardLayout.LeftArrowCenter, left: true,
             lit: Data.IndicatorBlinkOn && (Data.Hazard || Data.IndicatorLeft));
@@ -636,8 +951,36 @@ internal partial class VehicleDashboardCanvas : Control {
             new Vector2(DashboardLayout.BarWidth, DashboardLayout.BarHeight + 4f));
         DrawRetarderSegments(retarderRect, Data.RetarderLevel, Data.RetarderLevelCount);
 
+        if (Data.Electrified) {
+            DrawElectrifiedStrip();
+        }
+
         DrawDivider(new Vector2(DashboardLayout.CenterX - 168f, 24f));
         DrawDivider(new Vector2(DashboardLayout.CenterX + 168f, 24f));
+    }
+
+    /// <summary>
+    /// SOC bar of the electrified-powertrain strip (its numeric text lives in Labels). The bar turns
+    /// amber/red as the usable window empties; a small dot marks an active charge transfer.
+    /// </summary>
+    private void DrawElectrifiedStrip() {
+        var rect = new Rect2(DashboardLayout.EvSocBarPosition, DashboardLayout.EvSocBarSize);
+        float soc = Mathf.Clamp(Data.Soc, 0f, 1f);
+        Color fill = soc <= DashboardLayout.EvSocBarWarningFraction
+            ? new Color(1f, 0.38f, 0.3f)
+            : soc <= 0.3f
+                ? new Color(1f, 0.75f, 0.25f)
+                : new Color(0.35f, 0.95f, 0.55f);
+        DrawBar(rect, soc, fill);
+
+        // Battery terminal nub so the bar reads as a pack rather than a generic gauge.
+        float nubHeight = rect.Size.Y * 0.45f;
+        DrawRect(new Rect2(rect.Position + new Vector2(rect.Size.X + 1f, (rect.Size.Y - nubHeight) * 0.5f),
+            new Vector2(3f, nubHeight)), new Color(1f, 1f, 1f, 0.25f));
+
+        if (Data.Charging) {
+            DrawCircle(rect.Position + new Vector2(-10f, rect.Size.Y * 0.5f), 3.5f, ChargingColor);
+        }
     }
 
     private void DrawPanelBackground() {

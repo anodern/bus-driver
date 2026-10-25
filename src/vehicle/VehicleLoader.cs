@@ -16,7 +16,8 @@ public static class VehicleLoader {
         string siiPath,
         Node parent,
         float groundY = 2f,
-        bool readPlayerInput = true) {
+        bool readPlayerInput = true,
+        ElectrifiedPowertrainPreset? electrified = null) {
         VehicleLoadLog.Section($"LoadFromSii {siiPath}");
 
         DriveableVehicleData data = ParseDriveableVehicle(siiPath);
@@ -38,6 +39,13 @@ public static class VehicleLoader {
 
         VehicleLoadLog.Section("VehiclePreset");
         VehiclePreset preset = VehiclePresetBuilder.BuildFromSii(data, geometry.Axles);
+
+        // Explicit electrified profile binding after the legacy diesel merge: a BEV never keeps the
+        // diesel engine/transmission and an invalid profile aborts the load (no silent diesel).
+        if (electrified != null) {
+            ApplyElectrifiedProfile(preset, electrified);
+        }
+
         VehicleLoadLog.Info(
             $"preset '{preset.DisplayName}': mass={preset.Mass} axles={preset.Axles.Count} " +
             $"bodyCollider={preset.BodyColliderExtents}");
@@ -92,6 +100,45 @@ public static class VehicleLoader {
             $"Spawned at Y={vehicle.Position.Y:F3} (groundY={groundY}), wheels={vehicle.GetWheels().Count}");
         VehicleLoadLog.Section("Done");
         return vehicle;
+    }
+
+    /// <summary>
+    /// Validates and binds an electrified powertrain profile to a preset built from SII data. Invalid
+    /// profiles are configuration errors (logged and thrown), never a silent diesel fallback. For a
+    /// battery-electric profile the diesel engine/transmission are removed and the profile masses are
+    /// added to the chassis mass exactly once by <see cref="VehiclePresetBuilder.ApplyElectrifiedProfile"/>.
+    /// </summary>
+    static void ApplyElectrifiedProfile(VehiclePreset preset, ElectrifiedPowertrainPreset profile) {
+        if (!profile.Validate(out string error)) {
+            string message =
+                $"Invalid electrified profile '{profile.ProfileId}' for '{preset.DisplayName}': {error}";
+            GD.PushError($"VehicleLoader: {message}");
+            throw new InvalidOperationException(message);
+        }
+
+        float massBefore = preset.Mass;
+        VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
+        if (!preset.DisplayName.Contains("[BEV]", StringComparison.Ordinal)) {
+            preset.DisplayName = $"{preset.DisplayName} [BEV]";
+        }
+
+        VehicleLoadLog.Info(
+            $"electrified profile '{profile.ProfileId}' ({profile.Kind}): " +
+            $"battery={profile.UsableCapacityKwh:0} kWh motor={profile.PeakPowerKw:0} kW " +
+            $"reduction={profile.ReductionRatio:0.###}");
+        VehicleLoadLog.Info(
+            $"mass accounting: {massBefore:0} kg + battery {profile.BatteryMassKg:0} kg " +
+            $"+ motor {profile.MotorMassKg:0} kg = {preset.Mass:0} kg (added once)");
+        VehicleLoadLog.Info(
+            $"diesel chain removed: engine={(preset.Engine == null ? "none" : "SET")}, " +
+            $"transmission={(preset.Transmission == null ? "none" : "SET")}");
+
+        if (preset.Engine != null || preset.Transmission != null) {
+            string message = $"Battery-electric profile '{profile.ProfileId}' still has a diesel " +
+                             "engine/transmission after assembly.";
+            GD.PushError($"VehicleLoader: {message}");
+            throw new InvalidOperationException(message);
+        }
     }
 
     public static DriveableVehicleData ParseDriveableVehicle(string siiPath) {

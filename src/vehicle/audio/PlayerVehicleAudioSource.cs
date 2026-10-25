@@ -216,6 +216,9 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
             ? AudioValue.Simulated(powertrain.Transmission.CurrentRatio)
             : AudioValue.Unavailable;
         _current.IsShifting = powertrain?.Transmission.IsShifting ?? false;
+        // A battery-electric bus has no diesel Powertrain, so this stays Unknown/Unavailable below
+        // (never a fabricated idle). P2: the parallel-hybrid engine state is mapped here when the
+        // HybridPowertrain adapter lands.
         _current.Engine = BuildEngineFrame(vehicle, powertrain);
 
         if (vehicle.Doors != null) {
@@ -230,6 +233,14 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
     }
 
     private static EngineAudioFrame BuildEngineFrame(VehicleController vehicle, Powertrain? powertrain) {
+        // Pure electric: a BEV has no diesel Powertrain (Preset.Engine == null is required by the
+        // assembly rules), so the frame stays Unknown/Unavailable and the audio model cannot fabricate
+        // a diesel idle. This guard keeps that true even if a profile ever wrongly keeps an Engine
+        // resource around. (P3 adds a separate motor layer; P2 maps the hybrid engine state here.)
+        if (vehicle.Electric != null) {
+            return default;
+        }
+
         EngineComponent? engine = powertrain?.Engine;
         if (engine == null || vehicle.Preset?.Engine == null) {
             return default; // State = Unknown, all AudioValue = Unavailable.

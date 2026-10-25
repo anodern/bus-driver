@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -56,6 +57,42 @@ public sealed class VehicleTelemetry {
         public bool EngineBrakeActive;
         public int RetarderLevel;
         public bool ParkingBrakeEngaged;
+
+        // ---- Electrified powertrain (zero/neutral on a diesel vehicle) ----
+        /// <summary>True when a BEV/hybrid adapter is driving this vehicle.</summary>
+        public bool Electrified;
+        public PowertrainKind PowertrainKind;
+        public HighVoltageState HighVoltageState;
+        public bool Ready;
+        public bool Charging;
+        public bool ChargePlugInserted;
+        /// <summary>Battery state of charge over the usable window, [0,1].</summary>
+        public float Soc;
+        public float BatteryEnergyKwh;
+        public float BatteryTempC;
+        public float MotorTempC;
+        public float MotorRpm;
+        public float MotorTorqueNm;
+        public float DrivePowerKw;
+        public float RegenPowerKw;
+        public float AuxPowerKw;
+        public float ChargerPowerKw;
+        public float AvailableDrivePowerKw;
+        public TorqueLimitReason DriveLimitReason;
+        public RegenLimitReason RegenLimitReason;
+        public float UnfulfilledDriveTorqueNm;
+        public float RangeKmEstimate;
+        public float DistanceTravelledM;
+        public HybridMode HybridMode;
+        public EngineRunState EngineRunState;
+        public int MechanicalGear;
+        public bool RegenBrakeActive;
+        public float RegenBrakeTorqueNm;
+        public bool CompressorRunning;
+        public float CompressorPowerKw;
+        /// <summary>True while the brake lamps are lit (pedal/handbrake/regen policy, from Lights).</summary>
+        public bool BrakeLightOn;
+
         public float[] WheelLoad = [];
         public float[] WheelForwardSlip = [];
         public float[] WheelSidewaysSlip = [];
@@ -101,6 +138,7 @@ public sealed class VehicleTelemetry {
 
     private readonly VehicleController _vehicle;
     private readonly int _physicsTicksPerSecond;
+    private readonly string _envPrefix;
     private readonly string[] _wheelNames;
     private readonly List<VehicleSample> _samples = [];
     private readonly List<TestResult> _results = [];
@@ -108,9 +146,26 @@ public sealed class VehicleTelemetry {
     private float _time;
     private float _currentStartTime;
 
-    public VehicleTelemetry(VehicleController vehicle, int physicsTicksPerSecond) {
+    /// <summary>Scene tag written into the JSON header (e.g. <c>VehicleDynamicsTest</c>).</summary>
+    public string ReportScene = "VehicleDynamicsTest";
+
+    /// <summary>
+    /// Recorder for the vehicle dynamics suite. Exports whenever <c>BUSDRIVER_DYNAMICS_JSON</c> /
+    /// <c>BUSDRIVER_DYNAMICS_CSV</c> are set.
+    /// </summary>
+    public VehicleTelemetry(VehicleController vehicle, int physicsTicksPerSecond)
+        : this(vehicle, physicsTicksPerSecond, "BUSDRIVER_DYNAMICS") {
+    }
+
+    /// <summary>
+    /// Recorder with a scene-specific export prefix. The electrified-powertrain acceptance scene uses
+    /// <c>BUSDRIVER_ELECTRIC</c> so it reads <c>BUSDRIVER_ELECTRIC_JSON</c> / <c>BUSDRIVER_ELECTRIC_CSV</c>;
+    /// the original dynamics variables are never hijacked.
+    /// </summary>
+    public VehicleTelemetry(VehicleController vehicle, int physicsTicksPerSecond, string envPrefix) {
         _vehicle = vehicle;
         _physicsTicksPerSecond = Math.Max(physicsTicksPerSecond, 1);
+        _envPrefix = string.IsNullOrWhiteSpace(envPrefix) ? "BUSDRIVER_DYNAMICS" : envPrefix;
 
         IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
         _wheelNames = new string[wheels.Count];
@@ -204,17 +259,91 @@ public sealed class VehicleTelemetry {
             sample.WheelGrounded[i] = wheel.IsGrounded;
         }
 
+        FillElectrifiedSample(vehicle, sample);
         return sample;
+    }
+
+    /// <summary>
+    /// Copies the electrified-powertrain end-of-step state (read-only consumer, same authoritative
+    /// snapshot the HUD/lights/audio use). A diesel vehicle keeps neutral values, so the original
+    /// dynamics traces are unchanged.
+    ///
+    /// <para><b>P2 hook.</b> The parallel-hybrid adapter does not exist in the P1 tree; when it lands,
+    /// add a hybrid branch here that copies its engine/mode/mechanical-gear values into the existing
+    /// <see cref="VehicleSample"/> fields.</para>
+    /// </summary>
+    private static void FillElectrifiedSample(VehicleController vehicle, VehicleSample sample) {
+        sample.BrakeLightOn = vehicle.Lights?.BrakeLightOn ?? false;
+
+        ElectricPowertrain? electric = vehicle.Electric;
+        if (electric != null) {
+            sample.Electrified = true;
+            sample.PowertrainKind = PowertrainKind.BatteryElectric;
+            sample.EngineRunState = EngineRunState.Off;
+            sample.HighVoltageState = electric.HvState;
+            sample.Ready = electric.Ready;
+            sample.Charging = electric.Charging;
+            sample.ChargePlugInserted = electric.ChargePlugInserted;
+            sample.Soc = electric.Soc;
+            sample.BatteryEnergyKwh = electric.EnergyKwh;
+            sample.BatteryTempC = electric.BatteryTempC;
+            sample.MotorTempC = electric.MotorTempC;
+            sample.MotorRpm = electric.MotorRpm;
+            sample.MotorTorqueNm = electric.MotorTorqueNm;
+            sample.DrivePowerKw = electric.DrivePowerKw;
+            sample.RegenPowerKw = electric.RegenPowerKw;
+            sample.AuxPowerKw = electric.AuxPowerKw;
+            sample.ChargerPowerKw = electric.ChargerPowerKw;
+            sample.AvailableDrivePowerKw = electric.AvailableDrivePowerKw;
+            sample.DriveLimitReason = electric.DriveLimit;
+            sample.RegenLimitReason = electric.RegenLimit;
+            sample.UnfulfilledDriveTorqueNm = electric.UnfulfilledDriveTorqueNm;
+            sample.RangeKmEstimate = electric.RangeKmEstimate;
+            sample.DistanceTravelledM = electric.DistanceTravelledM;
+            sample.RegenBrakeActive = electric.BrakeLampActive;
+            sample.RegenBrakeTorqueNm = electric.RegenBrakeTorqueNm;
+            sample.CompressorRunning = electric.CompressorRunning;
+            sample.CompressorPowerKw = electric.CompressorPowerKw;
+            ApplyStepSnapshot(sample, electric.Snapshot);
+            return;
+        }
+
+        // Diesel / trailer: only the neutral powertrain fields are meaningful.
+        // P2: the hybrid live-state read (Mode/EngineState/MechanicalGear/motor) goes here.
+        sample.EngineRunState = vehicle.Powertrain != null ? EngineRunState.Running : EngineRunState.Off;
+        sample.MechanicalGear = sample.Gear;
+    }
+
+    /// <summary>
+    /// Overwrites the per-step values with the last committed step result. The signed motor
+    /// mechanical power is split into the drive (positive) and regen (magnitude) columns, matching
+    /// the dashboard convention.
+    /// </summary>
+    private static void ApplyStepSnapshot(VehicleSample sample, PowertrainStepResult? step) {
+        if (step == null) {
+            return;
+        }
+
+        sample.BatteryEnergyKwh = step.BatteryEnergyKwh;
+        sample.MotorTorqueNm = step.MotorTorqueNm;
+        float motorMechanicalKw = step.MotorMechanicalPowerKw;
+        sample.DrivePowerKw = Math.Max(motorMechanicalKw, 0f);
+        sample.RegenPowerKw = Math.Max(-motorMechanicalKw, 0f);
+        sample.DriveLimitReason = step.DriveLimit;
+        sample.RegenLimitReason = step.RegenLimit;
+        sample.UnfulfilledDriveTorqueNm = step.UnfulfilledDriveTorqueNm;
+        sample.RangeKmEstimate = step.RangeKmEstimate;
+        sample.DistanceTravelledM = step.DistanceTravelledM;
     }
 
     /// <summary>Writes the JSON/CSV artefacts requested through the environment variables.</summary>
     public void WriteReports() {
-        string? jsonPath = System.Environment.GetEnvironmentVariable("BUSDRIVER_DYNAMICS_JSON");
+        string? jsonPath = System.Environment.GetEnvironmentVariable(_envPrefix + "_JSON");
         if (!string.IsNullOrWhiteSpace(jsonPath)) {
             WriteJson(jsonPath);
         }
 
-        string? csvPath = System.Environment.GetEnvironmentVariable("BUSDRIVER_DYNAMICS_CSV");
+        string? csvPath = System.Environment.GetEnvironmentVariable(_envPrefix + "_CSV");
         if (!string.IsNullOrWhiteSpace(csvPath)) {
             WriteCsv(csvPath);
         }
@@ -232,7 +361,7 @@ public sealed class VehicleTelemetry {
             using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false });
 
             writer.WriteStartObject();
-            writer.WriteString("scene", "VehicleDynamicsTest");
+            writer.WriteString("scene", ReportScene);
             writer.WriteString("generatedAt", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
             writer.WriteNumber("physicsTicksPerSecond", _physicsTicksPerSecond);
             writer.WriteString("preset", _vehicle.Preset?.DisplayName ?? "unknown");
@@ -302,6 +431,14 @@ public sealed class VehicleTelemetry {
                 header.Append($",{wheel}_load,{wheel}_slip_long,{wheel}_slip_side,"
                               + $"{wheel}_angular_velocity,{wheel}_grounded");
             }
+            // Electrified-powertrain columns are appended after the wheel columns so the original
+            // diesel CSV layout keeps its column positions.
+            header.Append(",electrified,powertrain_kind,hv_state,ready,charging,charge_plug,soc,");
+            header.Append("battery_kwh,battery_temp_c,motor_temp_c,motor_rpm,motor_torque_nm,");
+            header.Append("drive_kw,regen_kw,aux_kw,charger_kw,available_drive_kw,");
+            header.Append("drive_limit,regen_limit,unfulfilled_drive_nm,range_km,distance_m,");
+            header.Append("hybrid_mode,engine_run_state,mechanical_gear,regen_brake,");
+            header.Append("regen_brake_torque_nm,compressor_running,compressor_kw,brake_light");
             writer.WriteLine(header.ToString());
 
             var line = new StringBuilder(1024);
@@ -342,6 +479,7 @@ public sealed class VehicleTelemetry {
                     line.Append(',').Append(CsvFloat(sample.WheelAngularVelocity[i]));
                     line.Append(',').Append(sample.WheelGrounded[i] ? '1' : '0');
                 }
+                AppendElectrifiedCsv(line, sample);
                 writer.WriteLine(line.ToString());
             }
 
@@ -394,6 +532,38 @@ public sealed class VehicleTelemetry {
         writer.WriteNumber("retarderLevel", sample.RetarderLevel);
         writer.WriteBoolean("parkingBrake", sample.ParkingBrakeEngaged);
 
+        // Electrified-powertrain block (neutral for diesel; appended after the original fields).
+        writer.WriteBoolean("electrified", sample.Electrified);
+        writer.WriteString("powertrainKind", sample.PowertrainKind.ToString());
+        writer.WriteString("hvState", sample.HighVoltageState.ToString());
+        writer.WriteBoolean("ready", sample.Ready);
+        writer.WriteBoolean("charging", sample.Charging);
+        writer.WriteBoolean("chargePlug", sample.ChargePlugInserted);
+        WriteNumber(writer, "soc", sample.Soc);
+        WriteNumber(writer, "batteryKwh", sample.BatteryEnergyKwh);
+        WriteNumber(writer, "batteryTempC", sample.BatteryTempC);
+        WriteNumber(writer, "motorTempC", sample.MotorTempC);
+        WriteNumber(writer, "motorRpm", sample.MotorRpm);
+        WriteNumber(writer, "motorTorqueNm", sample.MotorTorqueNm);
+        WriteNumber(writer, "driveKw", sample.DrivePowerKw);
+        WriteNumber(writer, "regenKw", sample.RegenPowerKw);
+        WriteNumber(writer, "auxKw", sample.AuxPowerKw);
+        WriteNumber(writer, "chargerKw", sample.ChargerPowerKw);
+        WriteNumber(writer, "availableDriveKw", sample.AvailableDrivePowerKw);
+        writer.WriteString("driveLimit", sample.DriveLimitReason.ToString());
+        writer.WriteString("regenLimit", sample.RegenLimitReason.ToString());
+        WriteNumber(writer, "unfulfilledDriveNm", sample.UnfulfilledDriveTorqueNm);
+        WriteNumber(writer, "rangeKm", sample.RangeKmEstimate);
+        WriteNumber(writer, "distanceM", sample.DistanceTravelledM);
+        writer.WriteString("hybridMode", sample.HybridMode.ToString());
+        writer.WriteString("engineRunState", sample.EngineRunState.ToString());
+        writer.WriteNumber("mechanicalGear", sample.MechanicalGear);
+        writer.WriteBoolean("regenBrake", sample.RegenBrakeActive);
+        WriteNumber(writer, "regenBrakeTorqueNm", sample.RegenBrakeTorqueNm);
+        writer.WriteBoolean("compressorRunning", sample.CompressorRunning);
+        WriteNumber(writer, "compressorKw", sample.CompressorPowerKw);
+        writer.WriteBoolean("brakeLight", sample.BrakeLightOn);
+
         writer.WriteStartArray("wheels");
         for (int i = 0; i < sample.WheelLoad.Length; i++) {
             writer.WriteStartObject();
@@ -436,6 +606,43 @@ public sealed class VehicleTelemetry {
 
     private static string CsvFloat(float value) {
         return float.IsFinite(value) ? value.ToString("R", CultureInfo.InvariantCulture) : "nan";
+    }
+
+    /// <summary>
+    /// Appends the electrified-powertrain CSV columns. Enums are written as their stable numeric value
+    /// so the column stays plottable; diesel samples carry the neutral values.
+    /// </summary>
+    private static void AppendElectrifiedCsv(StringBuilder line, VehicleSample sample) {
+        line.Append(',').Append(sample.Electrified ? '1' : '0');
+        line.Append(',').Append((int)sample.PowertrainKind);
+        line.Append(',').Append((int)sample.HighVoltageState);
+        line.Append(',').Append(sample.Ready ? '1' : '0');
+        line.Append(',').Append(sample.Charging ? '1' : '0');
+        line.Append(',').Append(sample.ChargePlugInserted ? '1' : '0');
+        line.Append(',').Append(CsvFloat(sample.Soc));
+        line.Append(',').Append(CsvFloat(sample.BatteryEnergyKwh));
+        line.Append(',').Append(CsvFloat(sample.BatteryTempC));
+        line.Append(',').Append(CsvFloat(sample.MotorTempC));
+        line.Append(',').Append(CsvFloat(sample.MotorRpm));
+        line.Append(',').Append(CsvFloat(sample.MotorTorqueNm));
+        line.Append(',').Append(CsvFloat(sample.DrivePowerKw));
+        line.Append(',').Append(CsvFloat(sample.RegenPowerKw));
+        line.Append(',').Append(CsvFloat(sample.AuxPowerKw));
+        line.Append(',').Append(CsvFloat(sample.ChargerPowerKw));
+        line.Append(',').Append(CsvFloat(sample.AvailableDrivePowerKw));
+        line.Append(',').Append((int)sample.DriveLimitReason);
+        line.Append(',').Append((int)sample.RegenLimitReason);
+        line.Append(',').Append(CsvFloat(sample.UnfulfilledDriveTorqueNm));
+        line.Append(',').Append(CsvFloat(sample.RangeKmEstimate));
+        line.Append(',').Append(CsvFloat(sample.DistanceTravelledM));
+        line.Append(',').Append((int)sample.HybridMode);
+        line.Append(',').Append((int)sample.EngineRunState);
+        line.Append(',').Append(sample.MechanicalGear);
+        line.Append(',').Append(sample.RegenBrakeActive ? '1' : '0');
+        line.Append(',').Append(CsvFloat(sample.RegenBrakeTorqueNm));
+        line.Append(',').Append(sample.CompressorRunning ? '1' : '0');
+        line.Append(',').Append(CsvFloat(sample.CompressorPowerKw));
+        line.Append(',').Append(sample.BrakeLightOn ? '1' : '0');
     }
 
     private static void AppendVector(StringBuilder builder, Vector3 value) {

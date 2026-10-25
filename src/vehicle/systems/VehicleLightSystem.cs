@@ -46,6 +46,16 @@ public sealed class VehicleLightSystem {
     /// <summary>Energy of the brake (tail) lamps when the service brake is applied.</summary>
     private const float TaillightBrakeEnergy = 2.6f;
 
+    /// <summary>
+    /// Regen torque at the driven wheels (N·m) that saturates the brake lamps when regenerative
+    /// braking is the only brake force. Project policy (not a type-approval claim): a visibly strong
+    /// regen lights the lamps fully, weak low-speed regen keeps them dim rather than blinking on/off.
+    /// </summary>
+    private const float RegenBrakeLampFullTorqueNm = 12000f;
+
+    /// <summary>Minimum lamp factor once regen is actually braking (so a light brake is still visible).</summary>
+    private const float RegenBrakeLampMinFactor = 0.55f;
+
     /// <summary>Fallback brake-lamp energy when <c>VehicleLights.Attach</c> did not plant its meta.</summary>
     private const float TaillightFallbackEnergy = 0.5f;
 
@@ -117,7 +127,10 @@ public sealed class VehicleLightSystem {
     /// <summary>Hazard lights on (both indicators blink regardless of stalk position).</summary>
     public bool Hazard { get; private set; }
 
-    /// <summary>True while the brake lights are lit (service brake or parking brake applied).</summary>
+    /// <summary>
+    /// True while the brake lamps are lit: service brake or parking brake applied, or a real
+    /// regenerative braking effect on an electrified vehicle (mere coasting does not light them).
+    /// </summary>
     public bool BrakeLightOn { get; private set; }
 
     /// <summary>True while the reverse lamps are lit.</summary>
@@ -414,13 +427,43 @@ public sealed class VehicleLightSystem {
     private void ApplyBrakeLights(VehicleInputState input) {
         // The brake lamps scale with pedal application: fully off with the pedal released, full
         // brightness at 1.0 (parking-brake lever counts as a pedal application).
+        //
+        // Electrified vehicles additionally light them for the *actual* regenerative braking effect:
+        // the adapter only raises BrakeLampActive when regen really decelerates the driven wheels, so
+        // lifting off / coasting without regen keeps the lamps dark. The contribution is scaled by
+        // the applied regen torque (see RegenLampFactor), and the stronger of pedal and regen wins —
+        // the result is recomputed from scratch every call, so the update stays idempotent.
         float factor = input == null
             ? 0f
             : Mathf.Clamp(Mathf.Max(input.Brake, input.Handbrake), 0f, 1f);
+        factor = Mathf.Max(factor, RegenBrakeLightFactor());
         _brakeLightFactor = factor;
         BrakeLightOn = factor > 0.05f;
         ApplyTaillight(_taillightL);
         ApplyTaillight(_taillightR);
+    }
+
+    /// <summary>
+    /// [0,1] brake-lamp factor contributed by regenerative braking. Zero for diesel vehicles and
+    /// whenever the adapter reports no actual regen braking effect (coasting, regen limited out).
+    /// P2: the parallel-hybrid adapter (not in the P1 tree) contributes through the same policy.
+    /// </summary>
+    private float RegenBrakeLightFactor() {
+        ElectricPowertrain? electric = _vehicle.Electric;
+        if (electric != null) {
+            return electric.BrakeLampActive ? RegenLampFactor(electric.RegenBrakeTorqueNm) : 0f;
+        }
+
+        return 0f;
+    }
+
+    private static float RegenLampFactor(float regenTorqueNm) {
+        if (!float.IsFinite(regenTorqueNm) || regenTorqueNm <= 0f) {
+            return 0f;
+        }
+
+        float fraction = Mathf.Clamp(regenTorqueNm / RegenBrakeLampFullTorqueNm, 0f, 1f);
+        return Mathf.Lerp(RegenBrakeLampMinFactor, 1f, fraction);
     }
 
     private void ApplyTaillight(OmniLight3D? light) {
