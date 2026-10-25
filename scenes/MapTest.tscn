@@ -95,7 +95,7 @@ text = "mbd
 
 [node name="MapRoot" type="Node3D" parent="." unique_id=2116931640]
 
-[node name="TrafficIntegration" type="Node" parent="."]
+[node name="TrafficIntegration" type="Node" parent="." unique_id=779888659]
 script = ExtResource("5_traffic")
 Enabled = true
 

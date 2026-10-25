@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3 uid="uid://ctrafficintegrationtest1"]
+[gd_scene format=3 uid="uid://cpg0gsjfqg3vo"]
 
 [ext_resource type="Script" path="res://src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs" id="1_scene"]
 

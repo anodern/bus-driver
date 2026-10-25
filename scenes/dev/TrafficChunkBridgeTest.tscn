@@ -1,4 +1,4 @@
-[gd_scene format=3 uid="uid://ctrafficchunkbridge1"]
+[gd_scene format=3 uid="uid://cdv1w6xl0t6os"]
 
 [ext_resource type="Script" path="res://src/traffic/dev/Chunk/TrafficChunkBridgeTestScene.cs" id="1_scene"]
 
