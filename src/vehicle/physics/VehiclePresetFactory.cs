@@ -249,7 +249,7 @@ public static class VehiclePresetFactory {
     }
 
     // ------------------------------------------------------------------------------------------------
-    // Electrified dev profiles (P1 BEV; the parallel hybrid factory arrives in P2).
+    // Electrified dev profiles (P1 BEV + P2 parallel hybrid).
     // ------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -262,6 +262,35 @@ public static class VehiclePresetFactory {
             Kind = PowertrainKind.BatteryElectric,
             ProfileId = "dev-bev-citybus",
             SourceNote = "project dev calibration (development substitute vehicle, not a manufacturer spec)",
+        };
+    }
+
+    /// <summary>
+    /// Fresh calibration for the development parallel-AMT hybrid substitute vehicle: a smaller
+    /// traction battery than the BEV (the engine is the range extender), a city-bus-sized motor for
+    /// electric launch / assist / regen, and C0 / SOC thresholds that allow a real EV launch before
+    /// the engine starts.
+    /// </summary>
+    public static HybridPowertrainPreset DevHybridProfile() {
+        return new HybridPowertrainPreset {
+            Kind = PowertrainKind.ParallelHybrid,
+            ProfileId = "dev-hybrid-citybus",
+            SourceNote = "project dev calibration (development substitute parallel-hybrid vehicle, not a manufacturer spec)",
+            UsableCapacityKwh = 60f,
+            InitialSoc = 0.65f,
+            MaxDischargePowerKw = 150f,
+            MaxChargePowerKw = 120f,
+            PeakTorqueNm = 1200f,
+            ContinuousTorqueNm = 800f,
+            PeakPowerKw = 150f,
+            MaxSpeedRpm = 4000f,
+            MaxRegenTorqueNm = 1200f,
+            MaxRegenPowerKw = 120f,
+            BatteryMassKg = 800f,
+            MotorMassKg = 250f,
+            RegenCoastTorqueNm = 250f,
+            RegenPedalTorqueNm = 1200f,
+            CreepTorqueNm = 0f,
         };
     }
 
@@ -281,9 +310,40 @@ public static class VehiclePresetFactory {
     }
 
     /// <summary>
+    /// Development substitute parallel-AMT hybrid two-axle city bus: the city-bus chassis/brakes/aids
+    /// with its diesel engine **kept**, a 6-speed automated-manual transmission (torque-interrupt
+    /// shifts, no torque converter) and the dev hybrid profile bound. The profile's battery + motor
+    /// mass is added to <see cref="VehiclePreset.Mass"/> exactly once and the suspension is re-scaled.
+    /// </summary>
+    public static VehiclePreset ParallelHybridCityBus2Axle() {
+        VehiclePreset preset = CityBus2Axle();
+        preset.DisplayName = "Hybrid City Bus (dev)";
+        preset.Transmission = new TransmissionPreset {
+            ForwardGearRatios = new[] { 6.0f, 3.6f, 2.35f, 1.6f, 1.12f, 0.78f },
+            ReverseGearRatio = 5.5f,
+            FinalDriveRatio = 4.6f,
+            Efficiency = 0.92f,
+            UpshiftRpm = 1700f,
+            DownshiftRpm = 1000f,
+            UpshiftThrottleBoostRpm = 400f,
+            DownshiftThrottleBoostRpm = 300f,
+            ShiftTime = 0.45f,
+            PostShiftBan = 1.0f,
+            MinUpshiftSpeed = 2.0f,
+            Automatic = true,
+            // AMT: the adapter owns the torque interrupt; there is no hydraulic torque converter.
+            TorqueConverterEnabled = false,
+        };
+        HybridPowertrainPreset profile = DevHybridProfile();
+        RequireValidProfile(profile);
+        VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
+        return preset;
+    }
+
+    /// <summary>
     /// Resolves the dev powertrain selected by the <c>BUSDRIVER_POWERTRAIN</c> environment variable
-    /// (<c>diesel</c> — the default — or <c>bev</c>) and logs the explicit choice. The returned
-    /// profile is passed through the real loader assembly chain; <c>null</c> means the legacy
+    /// (<c>diesel</c> — the default — <c>bev</c>, or <c>hybrid</c>) and logs the explicit choice. The
+    /// returned profile is passed through the real loader assembly chain; <c>null</c> means the legacy
     /// diesel path. Unknown values are reported and fall back to diesel (never guessed silently).
     /// </summary>
     public static ElectrifiedPowertrainPreset? ResolveDevElectrifiedProfile() {
@@ -304,9 +364,20 @@ public static class VehiclePresetFactory {
                 return profile;
             }
 
+            case "hybrid":
+            case "phev": {
+                HybridPowertrainPreset profile = DevHybridProfile();
+                RequireValidProfile(profile);
+                GD.Print($"[Powertrain] BUSDRIVER_POWERTRAIN={mode} -> dev parallel-hybrid profile " +
+                         $"'{profile.ProfileId}' (battery {profile.UsableCapacityKwh:0} kWh, " +
+                         $"motor {profile.PeakPowerKw:0} kW, C0 {profile.C0CapacityNm:0} Nm, " +
+                         "engine kept).");
+                return profile;
+            }
+
             default:
                 GD.PushError($"VehiclePresetFactory: unknown BUSDRIVER_POWERTRAIN='{raw}' " +
-                             "(expected 'diesel' or 'bev'); using the diesel chain.");
+                             "(expected 'diesel', 'bev' or 'hybrid'); using the diesel chain.");
                 return null;
         }
     }

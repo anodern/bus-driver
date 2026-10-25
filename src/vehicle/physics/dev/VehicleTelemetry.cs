@@ -86,6 +86,13 @@ public sealed class VehicleTelemetry {
         public HybridMode HybridMode;
         public EngineRunState EngineRunState;
         public int MechanicalGear;
+        // Parallel-hybrid engine / C0 / generator detail (neutral on BEV / diesel).
+        public float EngineTorqueNm;
+        public float EnginePowerKw;
+        public bool C0Engaged;
+        public float C0Slip;
+        public float GeneratorPowerKw;
+        public float CrankPowerKw;
         public bool RegenBrakeActive;
         public float RegenBrakeTorqueNm;
         public bool CompressorRunning;
@@ -267,10 +274,6 @@ public sealed class VehicleTelemetry {
     /// Copies the electrified-powertrain end-of-step state (read-only consumer, same authoritative
     /// snapshot the HUD/lights/audio use). A diesel vehicle keeps neutral values, so the original
     /// dynamics traces are unchanged.
-    ///
-    /// <para><b>P2 hook.</b> The parallel-hybrid adapter does not exist in the P1 tree; when it lands,
-    /// add a hybrid branch here that copies its engine/mode/mechanical-gear values into the existing
-    /// <see cref="VehicleSample"/> fields.</para>
     /// </summary>
     private static void FillElectrifiedSample(VehicleController vehicle, VehicleSample sample) {
         sample.BrakeLightOn = vehicle.Lights?.BrakeLightOn ?? false;
@@ -308,8 +311,50 @@ public sealed class VehicleTelemetry {
             return;
         }
 
+        HybridPowertrain? hybrid = vehicle.Hybrid;
+        if (hybrid != null) {
+            sample.Electrified = true;
+            sample.PowertrainKind = PowertrainKind.ParallelHybrid;
+            sample.EngineRpm = hybrid.EngineRpm;
+            sample.Gear = hybrid.MechanicalGear;
+            sample.MechanicalGear = hybrid.MechanicalGear;
+            sample.HybridMode = hybrid.Mode;
+            sample.EngineRunState = hybrid.EngineState;
+            sample.EngineTorqueNm = hybrid.EngineTorqueNm;
+            sample.EnginePowerKw = hybrid.EnginePowerKw;
+            sample.C0Engaged = hybrid.C0Engaged;
+            sample.C0Slip = hybrid.C0Slip;
+            sample.GeneratorPowerKw = hybrid.GeneratorPowerKw;
+            sample.CrankPowerKw = hybrid.CrankPowerKw;
+            sample.HighVoltageState = hybrid.HvState;
+            sample.Ready = hybrid.Ready;
+            sample.Charging = hybrid.Charging;
+            sample.ChargePlugInserted = hybrid.ChargePlugInserted;
+            sample.Soc = hybrid.Soc;
+            sample.BatteryEnergyKwh = hybrid.EnergyKwh;
+            sample.BatteryTempC = hybrid.BatteryTempC;
+            sample.MotorTempC = hybrid.MotorTempC;
+            sample.MotorRpm = hybrid.MotorRpm;
+            sample.MotorTorqueNm = hybrid.MotorTorqueNm;
+            sample.DrivePowerKw = hybrid.DrivePowerKw;
+            sample.RegenPowerKw = hybrid.RegenPowerKw;
+            sample.AuxPowerKw = hybrid.AuxPowerKw;
+            sample.ChargerPowerKw = hybrid.ChargerPowerKw;
+            sample.AvailableDrivePowerKw = hybrid.AvailableDrivePowerKw;
+            sample.DriveLimitReason = hybrid.DriveLimit;
+            sample.RegenLimitReason = hybrid.RegenLimit;
+            sample.UnfulfilledDriveTorqueNm = hybrid.UnfulfilledDriveTorqueNm;
+            sample.RangeKmEstimate = hybrid.RangeKmEstimate;
+            sample.DistanceTravelledM = hybrid.DistanceTravelledM;
+            sample.RegenBrakeActive = hybrid.BrakeLampActive;
+            sample.RegenBrakeTorqueNm = hybrid.RegenBrakeTorqueNm;
+            sample.CompressorRunning = hybrid.CompressorRunning;
+            sample.CompressorPowerKw = hybrid.CompressorPowerKw;
+            ApplyStepSnapshot(sample, hybrid.Snapshot);
+            return;
+        }
+
         // Diesel / trailer: only the neutral powertrain fields are meaningful.
-        // P2: the hybrid live-state read (Mode/EngineState/MechanicalGear/motor) goes here.
         sample.EngineRunState = vehicle.Powertrain != null ? EngineRunState.Running : EngineRunState.Off;
         sample.MechanicalGear = sample.Gear;
     }
@@ -438,7 +483,8 @@ public sealed class VehicleTelemetry {
             header.Append("drive_kw,regen_kw,aux_kw,charger_kw,available_drive_kw,");
             header.Append("drive_limit,regen_limit,unfulfilled_drive_nm,range_km,distance_m,");
             header.Append("hybrid_mode,engine_run_state,mechanical_gear,regen_brake,");
-            header.Append("regen_brake_torque_nm,compressor_running,compressor_kw,brake_light");
+            header.Append("regen_brake_torque_nm,compressor_running,compressor_kw,brake_light,");
+            header.Append("engine_torque_nm,engine_power_kw,c0_engaged,c0_slip,generator_kw,crank_kw");
             writer.WriteLine(header.ToString());
 
             var line = new StringBuilder(1024);
@@ -558,6 +604,13 @@ public sealed class VehicleTelemetry {
         writer.WriteString("hybridMode", sample.HybridMode.ToString());
         writer.WriteString("engineRunState", sample.EngineRunState.ToString());
         writer.WriteNumber("mechanicalGear", sample.MechanicalGear);
+        // Parallel-hybrid engine / C0 / generator detail (neutral on BEV / diesel).
+        WriteNumber(writer, "engineTorqueNm", sample.EngineTorqueNm);
+        WriteNumber(writer, "enginePowerKw", sample.EnginePowerKw);
+        writer.WriteBoolean("c0Engaged", sample.C0Engaged);
+        WriteNumber(writer, "c0Slip", sample.C0Slip);
+        WriteNumber(writer, "generatorKw", sample.GeneratorPowerKw);
+        WriteNumber(writer, "crankKw", sample.CrankPowerKw);
         writer.WriteBoolean("regenBrake", sample.RegenBrakeActive);
         WriteNumber(writer, "regenBrakeTorqueNm", sample.RegenBrakeTorqueNm);
         writer.WriteBoolean("compressorRunning", sample.CompressorRunning);
@@ -643,6 +696,13 @@ public sealed class VehicleTelemetry {
         line.Append(',').Append(sample.CompressorRunning ? '1' : '0');
         line.Append(',').Append(CsvFloat(sample.CompressorPowerKw));
         line.Append(',').Append(sample.BrakeLightOn ? '1' : '0');
+        // Parallel-hybrid engine / C0 / generator detail (neutral on BEV / diesel).
+        line.Append(',').Append(CsvFloat(sample.EngineTorqueNm));
+        line.Append(',').Append(CsvFloat(sample.EnginePowerKw));
+        line.Append(',').Append(sample.C0Engaged ? '1' : '0');
+        line.Append(',').Append(CsvFloat(sample.C0Slip));
+        line.Append(',').Append(CsvFloat(sample.GeneratorPowerKw));
+        line.Append(',').Append(CsvFloat(sample.CrankPowerKw));
     }
 
     private static void AppendVector(StringBuilder builder, Vector3 value) {

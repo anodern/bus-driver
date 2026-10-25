@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BusDriver;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.fs;
 using BusDriver.Core.fs.units;
 using Godot;
@@ -86,9 +87,11 @@ public static class VehicleLoader {
         vehicle.CameraProfile = VehicleCameraProfile.FromSii(data);
         VehicleCameraProfile.LogFromSii(data, vehicle.CameraProfile);
 
-        // Optional vehicle audio (P0). Wrapped defensively: audio must never break vehicle loading,
-        // and a failure leaves the vehicle completely silent instead of aborting the load.
-        if (!preset.IsTrailer && preset.Engine != null) {
+        // Optional vehicle audio (P0/P3). Wrapped defensively: audio must never break vehicle loading,
+        // and a failure leaves the vehicle completely silent instead of aborting the load. BEV/hybrid
+        // profiles also get audio: the motor layer needs no profile samples, and a BEV must never fall
+        // back to diesel engine sounds (that split is handled inside VehicleAudioController).
+        if (!preset.IsTrailer && (preset.Engine != null || preset.Electrified != null)) {
             try {
                 VehicleAudioController.Attach(vehicle);
                 VehicleLoadLog.Info("Vehicle audio controller attached.");
@@ -104,9 +107,10 @@ public static class VehicleLoader {
 
     /// <summary>
     /// Validates and binds an electrified powertrain profile to a preset built from SII data. Invalid
-    /// profiles are configuration errors (logged and thrown), never a silent diesel fallback. For a
-    /// battery-electric profile the diesel engine/transmission are removed and the profile masses are
-    /// added to the chassis mass exactly once by <see cref="VehiclePresetBuilder.ApplyElectrifiedProfile"/>.
+    /// profiles are configuration errors (logged and thrown), never a silent diesel fallback. A
+    /// battery-electric profile removes the diesel engine/transmission; a parallel-hybrid profile keeps
+    /// the engine and the AMT. The profile masses are added to the chassis mass exactly once by
+    /// <see cref="VehiclePresetBuilder.ApplyElectrifiedProfile"/>.
     /// </summary>
     static void ApplyElectrifiedProfile(VehiclePreset preset, ElectrifiedPowertrainPreset profile) {
         if (!profile.Validate(out string error)) {
@@ -118,27 +122,63 @@ public static class VehicleLoader {
 
         float massBefore = preset.Mass;
         VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
-        if (!preset.DisplayName.Contains("[BEV]", StringComparison.Ordinal)) {
-            preset.DisplayName = $"{preset.DisplayName} [BEV]";
-        }
 
-        VehicleLoadLog.Info(
-            $"electrified profile '{profile.ProfileId}' ({profile.Kind}): " +
-            $"battery={profile.UsableCapacityKwh:0} kWh motor={profile.PeakPowerKw:0} kW " +
-            $"reduction={profile.ReductionRatio:0.###}");
-        VehicleLoadLog.Info(
-            $"mass accounting: {massBefore:0} kg + battery {profile.BatteryMassKg:0} kg " +
-            $"+ motor {profile.MotorMassKg:0} kg = {preset.Mass:0} kg (added once)");
-        VehicleLoadLog.Info(
-            $"diesel chain removed: engine={(preset.Engine == null ? "none" : "SET")}, " +
-            $"transmission={(preset.Transmission == null ? "none" : "SET")}");
-
-        if (preset.Engine != null || preset.Transmission != null) {
-            string message = $"Battery-electric profile '{profile.ProfileId}' still has a diesel " +
-                             "engine/transmission after assembly.";
+        if (profile.Kind == PowertrainKind.BatteryElectric) {
+            if (!preset.DisplayName.Contains("[BEV]", StringComparison.Ordinal)) {
+                preset.DisplayName = $"{preset.DisplayName} [BEV]";
+            }
+            VehicleLoadLog.Info(
+                $"electrified profile '{profile.ProfileId}' ({profile.Kind}): " +
+                $"battery={profile.UsableCapacityKwh:0} kWh motor={profile.PeakPowerKw:0} kW " +
+                $"reduction={profile.ReductionRatio:0.###}");
+            VehicleLoadLog.Info(
+                $"diesel chain removed: engine={(preset.Engine == null ? "none" : "SET")}, " +
+                $"transmission={(preset.Transmission == null ? "none" : "SET")}");
+            if (preset.Engine != null || preset.Transmission != null) {
+                string message = $"Battery-electric profile '{profile.ProfileId}' still has a diesel " +
+                                 "engine/transmission after assembly.";
+                GD.PushError($"VehicleLoader: {message}");
+                throw new InvalidOperationException(message);
+            }
+        } else if (profile.Kind == PowertrainKind.ParallelHybrid) {
+            if (!preset.DisplayName.Contains("[HYBRID]", StringComparison.Ordinal)) {
+                preset.DisplayName = $"{preset.DisplayName} [HYBRID]";
+            }
+            if (profile is not HybridPowertrainPreset hybridProfile) {
+                string message = $"Parallel-hybrid profile '{profile.ProfileId}' must be a " +
+                                 "HybridPowertrainPreset.";
+                GD.PushError($"VehicleLoader: {message}");
+                throw new InvalidOperationException(message);
+            }
+            if (preset.Engine == null) {
+                string message = $"Parallel-hybrid profile '{profile.ProfileId}' requires the diesel " +
+                                 "engine kept by the SII/base preset.";
+                GD.PushError($"VehicleLoader: {message}");
+                throw new InvalidOperationException(message);
+            }
+            if (preset.Transmission == null) {
+                string message = $"Parallel-hybrid profile '{profile.ProfileId}' requires an AMT " +
+                                 "transmission preset.";
+                GD.PushError($"VehicleLoader: {message}");
+                throw new InvalidOperationException(message);
+            }
+            VehicleLoadLog.Info(
+                $"hybrid profile '{hybridProfile.ProfileId}' ({hybridProfile.Kind}): " +
+                $"battery={hybridProfile.UsableCapacityKwh:0} kWh " +
+                $"motor={hybridProfile.PeakPowerKw:0} kW C0={hybridProfile.C0CapacityNm:0} Nm " +
+                $"engine kept ({preset.Engine.MaxTorque:0} Nm), " +
+                $"{preset.Transmission.ForwardGearCount}-speed AMT, " +
+                $"soc start/stop {hybridProfile.SocStartEngineBelow:0.00}/{hybridProfile.SocStopEngineAbove:0.00}");
+        } else {
+            string message = $"Unsupported electrified profile kind {profile.Kind} " +
+                             $"('{profile.ProfileId}').";
             GD.PushError($"VehicleLoader: {message}");
             throw new InvalidOperationException(message);
         }
+
+        VehicleLoadLog.Info(
+            $"mass accounting: {massBefore:0} kg + battery {profile.BatteryMassKg:0} kg " +
+            $"+ motor {profile.MotorMassKg:0} kg = {preset.Mass:0} kg (added once)");
     }
 
     public static DriveableVehicleData ParseDriveableVehicle(string siiPath) {

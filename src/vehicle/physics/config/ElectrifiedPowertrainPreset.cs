@@ -217,9 +217,9 @@ public partial class ElectrifiedPowertrainPreset : Resource {
     /// <summary>
     /// Validates the profile before it is bound to a vehicle. A profile that claims electrification
     /// but misses required values must be reported as a configuration error; it must never silently
-    /// fall back to the diesel model.
+    /// fall back to the diesel model. Subclasses (parallel hybrid) extend the checks.
     /// </summary>
-    public bool Validate(out string error) {
+    public virtual bool Validate(out string error) {
         if (Kind == PowertrainKind.Diesel) {
             error = "ElectrifiedPowertrainPreset.Kind is Diesel";
             return false;

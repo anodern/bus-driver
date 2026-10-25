@@ -65,6 +65,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
     private Label _evAux = null!;
     private Label _evCharger = null!;
     private Label _evMode = null!;
+    private Label _evEngine = null!;
     private Control _evStrip = null!;
 
     private bool _built;
@@ -212,16 +213,11 @@ public partial class VehicleDashboardHud : CanvasLayer {
     }
 
     /// <summary>
-    /// Fills the electrified-powertrain block from <see cref="VehicleController.Electric"/>. The step
-    /// snapshot is used for the values that belong to one committed physics step
-    /// (powers/limits/range); the live properties cover the state that can change in
-    /// <c>BeginStep</c> (HV state, temperatures, SOC). Diesel keeps everything neutral.
-    ///
-    /// <para><b>P2 hook.</b> The parallel-hybrid adapter (<c>VehicleController.Hybrid</c>) does not
-    /// exist in the P1 tree; when it lands, add a hybrid branch here that copies
-    /// <c>Hybrid.Mode/EngineState/EngineRpm/MechanicalGear</c> plus the same live-state block.
-    /// <see cref="VehicleDashboardData.HybridMode"/>/<see cref="VehicleDashboardData.EngineRunState"/>
-    /// and the HUD hybrid drawing are already in place.</para>
+    /// Fills the electrified-powertrain block from <see cref="VehicleController.Electric"/> or
+    /// <see cref="VehicleController.Hybrid"/>. The step snapshot is used for the values that belong to
+    /// one committed physics step (powers/limits/range); the live properties cover the state that can
+    /// change in <c>BeginStep</c> (HV state, temperatures, SOC, engine run state). Diesel keeps
+    /// everything neutral.
     /// </summary>
     private void FillElectrified(VehicleController vehicle, Powertrain? powertrain, int dieselGear) {
         // Start from neutral: Refresh() runs every frame on a Data object that survives a target
@@ -239,16 +235,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
 
             // A BEV has no diesel gearbox: display the actual D/N/R selector (mirrored on the
             // controller) instead of the "N" the missing Powertrain would otherwise report.
-            Data.Gear = vehicle.Selector switch {
-                DriveSelector.Drive => 1,
-                DriveSelector.Reverse => -1,
-                _ => 0,
-            };
-            Data.GearLabel = vehicle.Selector switch {
-                DriveSelector.Drive => "D",
-                DriveSelector.Reverse => "R",
-                _ => "N",
-            };
+            ApplySelectorGear(vehicle.Selector);
 
             Data.HighVoltageState = electric.HvState;
             Data.Ready = electric.Ready;
@@ -277,11 +264,77 @@ public partial class VehicleDashboardHud : CanvasLayer {
             return;
         }
 
-        // P2: parallel-hybrid live read goes here (HybridPowertrain is not in the P1 tree).
+        HybridPowertrain? hybrid = vehicle.Hybrid;
+        if (hybrid != null) {
+            Data.Electrified = true;
+            Data.PowertrainKind = PowertrainKind.ParallelHybrid;
+            Data.MotorMaxRpm = Safe(hybrid.Definition?.Motor?.MaxSpeedRpm ?? 0f);
+
+            // Gear display: D/N/R selector for the driver, mechanical AMT gear kept separately
+            // (the hybrid layout shows both, just like a real parallel-hybrid bus).
+            ApplySelectorGear(hybrid.Selector);
+            Data.MechanicalGear = hybrid.MechanicalGear;
+
+            // Hybrid-specific engine / C0 / generator live state.
+            Data.HybridMode = hybrid.Mode;
+            Data.EngineRunState = hybrid.EngineState;
+            Data.EngineRpm = Safe(hybrid.EngineRpm);
+            Data.EngineTorqueNm = Safe(hybrid.EngineTorqueNm);
+            Data.EnginePowerKw = Safe(hybrid.EnginePowerKw);
+            Data.C0Engaged = hybrid.C0Engaged;
+            Data.C0Slip = Safe(hybrid.C0Slip);
+            Data.GeneratorPowerKw = Safe(hybrid.GeneratorPowerKw);
+            Data.CrankPowerKw = Safe(hybrid.CrankPowerKw);
+            Data.Clutch = hybrid.C0Engaged ? 1f : 0f;
+
+            // Shared electric live state (same contract names as the BEV adapter).
+            Data.HighVoltageState = hybrid.HvState;
+            Data.Ready = hybrid.Ready;
+            Data.Charging = hybrid.Charging;
+            Data.ChargePlugInserted = hybrid.ChargePlugInserted;
+            Data.Soc = Mathf.Clamp(Safe(hybrid.Soc), 0f, 1f);
+            Data.BatteryEnergyKwh = Safe(hybrid.EnergyKwh);
+            Data.BatteryTempC = Safe(hybrid.BatteryTempC);
+            Data.MotorTempC = Safe(hybrid.MotorTempC);
+            Data.MotorRpm = Safe(hybrid.MotorRpm);
+            Data.MotorTorqueNm = Safe(hybrid.MotorTorqueNm);
+            Data.DrivePowerKw = Safe(hybrid.DrivePowerKw);
+            Data.RegenPowerKw = Safe(hybrid.RegenPowerKw);
+            Data.AuxPowerKw = Safe(hybrid.AuxPowerKw);
+            Data.ChargerPowerKw = Safe(hybrid.ChargerPowerKw);
+            Data.AvailableDrivePowerKw = Safe(hybrid.AvailableDrivePowerKw);
+            Data.DriveLimitReason = hybrid.DriveLimit;
+            Data.RegenLimitReason = hybrid.RegenLimit;
+            Data.UnfulfilledDriveTorqueNm = Safe(hybrid.UnfulfilledDriveTorqueNm);
+            Data.RangeKmEstimate = Safe(hybrid.RangeKmEstimate);
+            Data.DistanceTravelledM = Safe(hybrid.DistanceTravelledM);
+            Data.RegenBrakeActive = hybrid.BrakeLampActive;
+            Data.RegenBrakeTorqueNm = Safe(hybrid.RegenBrakeTorqueNm);
+
+            ApplyStepSnapshot(hybrid.Snapshot);
+            return;
+        }
 
         // Diesel / trailer: exactly the original behaviour; only neutral EV values are published.
         Data.MechanicalGear = dieselGear;
         Data.EngineRunState = powertrain != null ? EngineRunState.Running : EngineRunState.Off;
+    }
+
+    /// <summary>
+    /// Maps the D/N/R selector onto the dashboard gear slot. Used by the BEV and hybrid adapters:
+    /// neither has the legacy diesel gearbox that <c>Powertrain.Gear</c> reports.
+    /// </summary>
+    private void ApplySelectorGear(DriveSelector selector) {
+        Data.Gear = selector switch {
+            DriveSelector.Drive => 1,
+            DriveSelector.Reverse => -1,
+            _ => 0,
+        };
+        Data.GearLabel = selector switch {
+            DriveSelector.Drive => "D",
+            DriveSelector.Reverse => "R",
+            _ => "N",
+        };
     }
 
     /// <summary>
@@ -336,6 +389,12 @@ public partial class VehicleDashboardHud : CanvasLayer {
         Data.MechanicalGear = 0;
         Data.RegenBrakeActive = false;
         Data.RegenBrakeTorqueNm = 0f;
+        Data.EngineTorqueNm = 0f;
+        Data.EnginePowerKw = 0f;
+        Data.C0Engaged = false;
+        Data.C0Slip = 0f;
+        Data.GeneratorPowerKw = 0f;
+        Data.CrankPowerKw = 0f;
     }
 
     private static string GearText(int gear) => gear switch {
@@ -569,6 +628,10 @@ public partial class VehicleDashboardHud : CanvasLayer {
         _evAux = MakeLabel(_evStrip, new Vector2(340f, 20f), new Vector2(110f, 16f), "", 9, evDim);
         _evCharger = MakeLabel(_evStrip, new Vector2(455f, 20f), new Vector2(110f, 16f), "", 9, evCyan);
         _evMode = MakeLabel(_evStrip, new Vector2(575f, 20f), new Vector2(283f, 16f), "", 9, valueColor);
+        // Hybrid-only third line: engine / C0 / generator / crank detail (hidden on BEV + diesel).
+        _evEngine = MakeLabel(_evStrip, new Vector2(22f, 31f), new Vector2(836f, 13f), "", 8,
+            new Color(1f, 0.8f, 0.45f));
+        _evEngine.Visible = false;
     }
 
     private static Label MakeLabel(
@@ -651,11 +714,12 @@ public partial class VehicleDashboardHud : CanvasLayer {
         });
 
         // Digital readouts. On a BEV the right-hand gauge is a motor-speed gauge: the value and the
-        // scale caption come from the motor, never from a (nonexistent) diesel engine.
+        // scale caption come from the motor, never from a (nonexistent) diesel engine. A hybrid keeps
+        // the engine tachometer (it has a real combustion engine) and shows the motor in the EV strip.
         SetText(_speedValue, Mathf.RoundToInt(Data.SpeedKmh).ToString());
         bool motorGauge = Data.IsBatteryElectric;
         SetText(_rpmValue, Mathf.RoundToInt(motorGauge ? Data.MotorRpm : Data.EngineRpm).ToString());
-        SetText(_rpmUnit, motorGauge ? "motor rpm" : "rpm");
+        SetText(_rpmUnit, motorGauge ? "motor rpm" : Data.IsHybrid ? "engine rpm" : "rpm");
         _rpmValue.AddThemeColorOverride("font_color",
             motorGauge ? new Color(0.5f, 0.9f, 1f) : new Color(1f, 0.68f, 0.3f));
 
@@ -714,6 +778,16 @@ public partial class VehicleDashboardHud : CanvasLayer {
             ? $"CHG {Data.ChargerPowerKw:0.0} kW"
             : "CHG --");
         SetText(_evMode, ModeLine());
+
+        // Hybrid-only third line: the combustion-engine side of the common shaft (engine tachometer
+        // above already shows the engine rpm; this line adds torque/power, C0 and generator/crank).
+        bool hybrid = Data.IsHybrid;
+        if (_evEngine.Visible != hybrid) {
+            _evEngine.Visible = hybrid;
+        }
+        if (hybrid) {
+            SetText(_evEngine, EngineLine());
+        }
     }
 
     /// <summary>
@@ -723,11 +797,28 @@ public partial class VehicleDashboardHud : CanvasLayer {
     private string ModeLine() {
         string plug = Data.ChargePlugInserted ? " · PLUG IN" : "";
         if (Data.IsHybrid) {
-            return $"MODE {Data.HybridMode} · ENG {Data.EngineRunState} · G{Data.MechanicalGear}"
-                   + $" · MOTOR {Mathf.RoundToInt(Data.MotorRpm)} rpm{plug}";
+            return $"MODE {Data.HybridMode} · MOTOR {Mathf.RoundToInt(Data.MotorRpm)} rpm"
+                   + $" · {Data.MotorTorqueNm:0} Nm{plug}";
         }
         return $"MOTOR {Mathf.RoundToInt(Data.MotorRpm)} rpm · {Data.MotorTorqueNm:0} Nm"
                + $" · {HighVoltageText(Data.HighVoltageState)}{plug}";
+    }
+
+    /// <summary>
+    /// Hybrid-only engine line (row 3 of the strip): run-state, rpm, shaft torque/power, AMT gear, C0
+    /// clutch state and the generator/crank electrical loads. Values are copied from the adapter's
+    /// step-end snapshot; the consumer never derives torque or SOC from them.
+    /// </summary>
+    private string EngineLine() {
+        // C0Slip is the adapter's normalized engagement slip (0 = locked, 1 = fully open), not rpm.
+        string c0 = Data.C0Engaged
+            ? "C0 LOCKED"
+            : Data.C0Slip > 0.02f ? $"C0 SLIP {Data.C0Slip * 100f:0}%" : "C0 OPEN";
+        string generator = Data.GeneratorPowerKw > 0.05f ? $" · GEN {Data.GeneratorPowerKw:0.0} kW" : "";
+        string crank = Data.CrankPowerKw > 0.05f ? $" · CRANK {Data.CrankPowerKw:0.0} kW" : "";
+        return $"ENGINE {Data.EngineRunState} {Mathf.RoundToInt(Data.EngineRpm)} rpm"
+               + $" · {Data.EngineTorqueNm:0} Nm · {Data.EnginePowerKw:0.0} kW"
+               + $" · G{Data.MechanicalGear} · {c0}{generator}{crank}";
     }
 
     private static string HighVoltageText(HighVoltageState state) => state switch {

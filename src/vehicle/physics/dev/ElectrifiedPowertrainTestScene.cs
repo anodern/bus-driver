@@ -37,14 +37,23 @@ namespace BusDriver.Vehicle;
 /// </code>
 ///
 /// <list type="bullet">
-/// <item><c>BUSDRIVER_ELECTRIC_TESTS=E1,E2</c> — run a subset (E1..E9 or 1..9).</item>
+/// <item><c>BUSDRIVER_ELECTRIC_TESTS=E1,E2</c> — run a subset. BEV cases are <c>E1..E9</c> (or bare
+/// <c>1..9</c>), P2 hybrid cases are <c>H1..H6</c>; a mixed list such as <c>E1,H3</c> is accepted.
+/// Unset (or <c>ALL</c>) runs E1–E9 then H1–H6.</item>
 /// <item><c>BUSDRIVER_ELECTRIC_JSON=&lt;path&gt;</c> / <c>BUSDRIVER_ELECTRIC_CSV=&lt;path&gt;</c> —
-/// dump the per-frame EV samples and the per-case measurements (own writers; the dynamics scene's
-/// <c>BUSDRIVER_DYNAMICS_*</c> variables are deliberately not hijacked).</item>
-/// <item><c>BUSDRIVER_ELECTRIC_LOG=1</c> — one line per simulated second (speed/SOC/HV/powers).</item>
+/// dump the per-frame EV/hybrid samples and the per-case measurements (own writers; the dynamics
+/// scene's <c>BUSDRIVER_DYNAMICS_*</c> variables are deliberately not hijacked).</item>
+/// <item><c>BUSDRIVER_ELECTRIC_LOG=1</c> — one line per simulated second (speed/SOC/HV/powers; on the
+/// hybrid it also prints mode/engine rpm/C0/generator/crank).</item>
 /// </list>
 ///
-/// <para>Prints one <c>[E#] &lt;name&gt; actual=key=value ... PASS/FAIL</c> line per case, a summary,
+/// <para><b>P2 hybrid cases H1–H6</b> run on a second, code-built
+/// <see cref="VehiclePresetFactory.ParallelHybridCityBus2Axle"/> vehicle spawned next to the BEV bus
+/// and drive it through the <see cref="HybridPowertrain"/> API (§5.6): supervisor mode, engine run
+/// state/rpm, C0 engagement/slip, AMT mechanical gear, generator/crank powers, plus the
+/// <c>SetBatterySoc</c>/<c>SetMechanicalGear</c> test hooks. They need no <c>base/</c> data either.</para>
+///
+/// <para>Prints one <c>[E#]</c>/<c>[H#]</c> <c>&lt;name&gt; actual=key=value ... PASS/FAIL</c> line per case, a summary,
 /// then <c>ElectrifiedPowertrainTest PASS/FAIL</c> and exits 0/1. The exit path forces a GC first
 /// (quitting with pending Godot.Collections native finalizers can crash the process on shutdown and
 /// mask the verdict). A simulated-time watchdog fails the run if a hung await would otherwise block
@@ -67,8 +76,15 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     /// <summary>Bounded wait for HV precharge+READY after a power-on reset (precharge 0.7 + ready 1.0 s).</summary>
     private const float ReadyTimeoutSeconds = 6.0f;
 
-    /// <summary>Simulated-time watchdog (seconds of simulated physics/process time).</summary>
-    private const float SuiteTimeoutSeconds = 300f;
+    /// <summary>
+    /// Simulated-time watchdog. The P1 BEV suite needs ~171 s; the P2 hybrid cases add engine
+    /// start/stop hysteresis windows driven by the profile's MinEngineRunSeconds/MinEngineOffSeconds
+    /// (H5 alone can need ~85 s with the core defaults), so the cap is widened conservatively.
+    /// </summary>
+    private const float SuiteTimeoutSeconds = 620f;
+
+    /// <summary>Second (hybrid) test vehicle spawn point, well clear of the BEV bus at the origin.</summary>
+    private static readonly Vector3 HybridSpawn = new(0f, 0f, 320f);
 
     /// <summary>Slope used by the parking-brake hold test; 6° is a realistic steep urban grade.</summary>
     private const float SlopeDegrees = 6f;
@@ -226,19 +242,137 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     private const string E9DefaultSii = "/vehicle/driveable/remark1.sii";
     private const float E9ReadyTimeoutSeconds = 10f;
 
+    // ---- E10: charging energy / plug interlock / taper --------------------------------------------
+    /// <summary>Seeded mid SOC so the CC phase has headroom; ~150 kW into a 350 kWh pack for 6 s is
+    /// ~0.25 kWh (ΔSOC ~7e-4), far above float noise.</summary>
+    private const float E10SocSeed = 0.50f;
+    private const float E10MeasureSeconds = 6f;
+    private const float E10MinChargerPowerKw = 5f;
+    /// <summary>Charged energy that must be visible over the window (a broken ApplyExternalCharging
+    /// path reports charger power but never increases the battery energy).</summary>
+    private const float E10MinChargedEnergyKwh = 0.02f;
+    /// <summary>Battery-energy gain vs the integrated charger DC power: the charge efficiency plus
+    /// taper bookkeeping; a duplicate settlement would push the ratio well above 1.</summary>
+    private const float E10EnergyRatioLow = 0.55f;
+    private const float E10EnergyRatioHigh = 1.15f;
+    private const float E10MaxChargeSpeedKmh = 0.5f;
+    private const float E10MaxChargeDrivePowerKw = 0.5f;
+    private const float E10MinTerminalChargeKw = -5f;
+    /// <summary>Taper check: CutoffSoc = 0.98 and TaperExponent = 1.6, so at 0.96 SOC the CC-CV
+    /// charger may only deliver ((0.98-0.96)/(0.98-0.80))^1.6 ≈ 3% of its peak; 20% is a robust cap
+    /// that still fails a charger which keeps the full CC power up to the cutoff.</summary>
+    private const float E10TaperSoc = 0.96f;
+    private const float E10TaperMaxFraction = 0.20f;
+    private const float E10TaperSeconds = 2.5f;
+    private const float E10UnplugDriveKmh = 2f;
+
+    // ---- E11: ambient temperature / thermal derate and heating loads -------------------------------
+    private const float E11AmbientNormal = 25f;
+    /// <summary>Cold ambient: Cabin heater (HvacHeatingKw 4.0 instead of HvacKw 5.0) plus battery
+    /// heater (BatteryHeaterKw 1.5) ⇒ the declared accessory ledger must grow by ~0.5 kW vs 25 °C.</summary>
+    private const float E11AmbientCold = -5f;
+    private const float E11AmbientHot = 55f;
+    private const float E11MeasureSeconds = 2f;
+    private const float E11MinColdAuxDeltaKw = 0.3f;
+    private const float E11MinColdDrainRatio = 1.03f;
+    /// <summary>Battery discharge derate runs 45→60 °C, so at 55 °C the available drive power should be
+    /// roughly a third; 0.75× still catches an absent derate while tolerating model slack.</summary>
+    private const float E11MaxHotPowerFraction = 0.75f;
+    private const float E11HotTempMin = 40f;
+    private const float E11HotTempMax = 60f;
+    private const float E11ColdTempMax = 20f;
+    private const float E11WarmupSeconds = 2f;
+
+    // ---- H1: electric launch → engine start → C0 engagement ---------------------------------------
+    /// <summary>At least half a second of engine-off electric launch must be observable before the
+    /// engine start request is honoured. The supervisor's load-start trigger fires immediately at
+    /// throttle >= 0.75 (and once moving at >= 0.35), and Reset seeds the off-timer, so the EV launch
+    /// is measured at a 0.30 pedal: it keeps the engine off while still delivering useful torque.</summary>
+    private const float H1MinLaunchSeconds = 0.5f;
+    private const float H1LaunchThrottle = 0.30f;
+    private const float H1LaunchSeconds = 1.2f;
+    private const float H1MinLaunchPowerKw = 5f;
+    /// <summary>Crank power must be visible while the motor drags the engine (the 700 Nm crank torque
+    /// at a rising 0..500 rpm is several kW of shaft work).</summary>
+    private const float H1MinCrankPowerKw = 0.1f;
+    private const float H1MinCrankRpm = 100f;
+    /// <summary>C0 is considered engaged/slipping-closed below 5% slip (the profile ramps over
+    /// AmtTorqueRampSeconds = 0.6 s and then locks).</summary>
+    private const float H1MaxC0Slip = 0.05f;
+    /// <summary>Engagement/takeover jerk cap. The C0 ramp is 0.6 s, but the engine torque itself steps
+    /// when the engine transitions Cranking→Running, so a per-frame acceleration step of up to
+    /// ~2.5 m/s² (150 m/s³ at 60 Hz) is legitimate engagement behaviour; measured ~115 m/s³. Anything
+    /// above this is a hard torque snap rather than the documented ramp.</summary>
+    private const float H1MaxJerk = 150f;
+    private const float H1PostEngagePowerKw = 20f;
+    private const float H1TimeoutSlackSeconds = 10f;
+
+    // ---- H2: engine start reaction torque / energy ------------------------------------------------
+    private const float H2MinCrankPowerKw = 0.2f;
+    /// <summary>700 Nm over the ~0.7 s crank to 500 rpm is ~3 kJ shaft work (0.0008 kWh) plus motor/
+    /// inverter losses; 5e-4 kWh is well above float noise and well below a free start.</summary>
+    private const float H2MinCrankEnergyKwh = 5e-4f;
+    /// <summary>Battery energy drop must cover a meaningful share of the integrated crank power (the
+    /// rest is inverter loss/aux and SOC-window bookkeeping). 30% catches "rpm without energy".</summary>
+    private const float H2MinEnergyRatio = 0.30f;
+    private const float H2MaxStandstillWheelDriveKw = 2f;
+    /// <summary>Sum of |wheel MotorTorque| that still counts as "no drive torque at the wheels"
+    /// while the motor is cranking the engine through C0 (or while Kgear is neutral).</summary>
+    private const float H2MaxZeroDriveNm = 50f;
+    private const float H2MinEngineRpmRatio = 0.8f;
+    private const float H2MaxSpeedKmh = 0.5f;
+
+    // ---- H3: charge / assist ----------------------------------------------------------------------
+    private const float H3MinGeneratorKw = 0.5f;
+    /// <summary>During charge mode the SOC must not keep falling beyond float noise: the generator
+    /// covers the drive+aux demand, so the net SOC change over a 3 s window is ~0 or positive.</summary>
+    private const float H3MaxSocFallDuringCharge = 2e-4f;
+    private const float H3MinAssistExtraKw = 10f;
+    private const float H3MinAssistMotorKw = 20f;
+    private const float H3MaxGeneratorKwInAssist = 0.5f;
+
+    // ---- H4: AMT shift torque interrupt -----------------------------------------------------------
+    private const float H4MaxShiftDriveKw = 5f;
+    private const float H4PostShiftPowerKw = 20f;
+    private const float H4ShiftTimeoutSeconds = 30f;
+    private const float H4ResumeSeconds = 1.5f;
+    private const float H4MaxJerk = 200f;
+
+    // ---- H5: SOC hysteresis (no chatter) ----------------------------------------------------------
+    private const float H5MinWindowSeconds = 30f;
+    private const int H5MinTransitions = 2;
+    private const int H5MaxTransitionsAbsolute = 12;
+    /// <summary>Measured dwell time must be at least 75% of the profile's MinEngineRunSeconds /
+    /// MinEngineOffSeconds (one frame of timer/bookkeeping slack).</summary>
+    private const float H5TimerTolerance = 0.75f;
+
+    // ---- H6: C0 / Kgear mechanical-path semantics -------------------------------------------------
+    private const float H6MinEvDriveKw = 10f;
+    /// <summary>Pedal used for the engine-off EV drive: below the supervisor's 0.35 moving / 0.75
+    /// load start triggers, so the engine stays off and C0 stays open (the point of the case).</summary>
+    private const float H6EvThrottle = 0.30f;
+    private const float H6MaxZeroDriveNm = 50f;        // sum |wheel MotorTorque| with Kgear neutral
+    private const float H6MaxZeroRegenNm = 1f;
+    private const float H6MaxZeroPowerKw = 0.5f;
+    private const float H6RestoreDriveKw = 5f;
+
     // =============================================================================================
     // State
     // =============================================================================================
 
     private VehicleController _vehicle = null!;
     private ScriptedInputSource _input = null!;
+    private VehicleController _bevVehicle = null!;
+    private ScriptedInputSource _bevInput = null!;
+    private VehicleController? _hybridVehicle;
+    private ScriptedInputSource? _hybridInput;
     private VehicleDashboardHud? _hud;
     private readonly List<WheelController> _drivenWheels = new();
     private Vector3 _slopeNormal = Vector3.Up;
     private Vector3 _slopeSurfacePoint = Vector3.Zero;
     private Basis _slopeBasis = Basis.Identity;
 
-    private HashSet<int>? _onlyTests;
+    private HashSet<string>? _onlyTests;
     private float _dt = 1f / 60f;
     private float _simTime;
     private float _lastLogTime = -10f;
@@ -326,39 +460,151 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                  + $"physics=1/{Engine.PhysicsTicksPerSecond}s ground={GroundSize:F0}m "
                  + $"hvac={preset.Electrified?.HvacKw:F1}kW traction=EV kind={ev.Definition.Kind}");
         GD.Print(_onlyTests == null
-            ? "ElectrifiedPowertrainTest: running E1..E9"
-            : $"ElectrifiedPowertrainTest: running selected tests E{string.Join(",E", _onlyTests.OrderBy(i => i))}");
+            ? "ElectrifiedPowertrainTest: running E1..E11 (BEV) then H1..H6 (P2 hybrid)"
+            : $"ElectrifiedPowertrainTest: running selected tests {FormatSelectedTests(_onlyTests)}");
         GD.Print("==================================================");
 
-        if (Wanted(1)) {
+        if (Wanted("E1")) {
             await RunE1Async();
         }
-        if (Wanted(2)) {
+        if (Wanted("E2")) {
             await RunE2Async();
         }
-        if (Wanted(3)) {
+        if (Wanted("E3")) {
             await RunE3Async();
         }
-        if (Wanted(4)) {
+        if (Wanted("E4")) {
             await RunE4Async();
         }
-        if (Wanted(5)) {
+        if (Wanted("E5")) {
             await RunE5Async();
         }
-        if (Wanted(6)) {
+        if (Wanted("E6")) {
             await RunE6Async();
         }
-        if (Wanted(7)) {
+        if (Wanted("E7")) {
             await RunE7Async();
         }
-        if (Wanted(8)) {
+        if (Wanted("E8")) {
             await RunE8Async();
         }
-        if (Wanted(9)) {
+        if (Wanted("E9")) {
             await RunE9Async();
+        }
+        // P3 cases: charging energy / plug interlock (E10) and ambient/thermal derate (E11). They run
+        // on the BEV bus before the hybrid vehicle is spawned.
+        if (Wanted("E10")) {
+            await RunE10Async();
+        }
+        if (Wanted("E11")) {
+            await RunE11Async();
+        }
+
+        // P2 hybrid cases run on a second, code-built hybrid vehicle (the BEV bus stays parked at the
+        // origin). Running them last keeps the E cases' single-vehicle assumptions untouched.
+        if (Wanted("H1") || Wanted("H2") || Wanted("H3") || Wanted("H4") || Wanted("H5") || Wanted("H6")) {
+            await RunHybridCasesAsync();
         }
 
         FinishRun();
+    }
+
+    /// <summary>
+    /// Spawns the code-built parallel-hybrid bus, switches the shared harness helpers to it, runs the
+    /// requested H cases and restores the BEV bus as the active vehicle afterwards.
+    /// </summary>
+    private async Task RunHybridCasesAsync() {
+        if (!await SwitchToHybridVehicleAsync()) {
+            return;
+        }
+
+        if (Wanted("H1")) {
+            await RunH1Async();
+        }
+        if (Wanted("H2")) {
+            await RunH2Async();
+        }
+        if (Wanted("H3")) {
+            await RunH3Async();
+        }
+        if (Wanted("H4")) {
+            await RunH4Async();
+        }
+        if (Wanted("H5")) {
+            await RunH5Async();
+        }
+        if (Wanted("H6")) {
+            await RunH6Async();
+        }
+
+        // Restore the BEV vehicle for the report/summary path (HUD target and preset metadata).
+        _vehicle = _bevVehicle;
+        _input = _bevInput;
+        CacheDrivenWheels();
+        if (_hud != null) {
+            _hud.Target = _bevVehicle;
+        }
+    }
+
+    /// <summary>
+    /// Creates the hybrid vehicle and makes it the active vehicle for the shared reset/step helpers.
+    /// Returns false (and records a failure for every requested H case) when the preset or adapter is
+    /// missing, so the summary reports an actionable failure instead of silently skipping cases.
+    /// </summary>
+    private async Task<bool> SwitchToHybridVehicleAsync() {
+        try {
+            _hybridInput = new ScriptedInputSource();
+            _hybridVehicle = new VehicleController {
+                Name = "HybridBus",
+                Preset = VehiclePresetFactory.ParallelHybridCityBus2Axle(),
+                ReadPlayerInput = true,
+                AutoBuild = true,
+                InputSource = _hybridInput,
+            };
+            AddChild(_hybridVehicle);
+            _hybridVehicle.GlobalTransform = new Transform3D(Basis.Identity, HybridSpawn);
+            VehicleSpawnHelper.PlaceAtRest(_hybridVehicle, 0f);
+            await RawFrames(2);
+
+            HybridPowertrain? hybrid = _hybridVehicle.Hybrid;
+            if (hybrid == null) {
+                FailHybridCases("ParallelHybridCityBus2Axle() produced no Hybrid adapter "
+                                + "(Preset.Electrified missing/rejected or Kind != ParallelHybrid)");
+                return false;
+            }
+
+            _vehicle = _hybridVehicle;
+            _input = _hybridInput;
+            CacheDrivenWheels();
+            // Consumers must read the hybrid snapshot while the H cases run (E8 analog: task-8 acceptance).
+            if (_hud != null) {
+                _hud.Target = _hybridVehicle;
+            }
+            VehiclePreset preset = _vehicle.Preset;
+            GD.Print($"ElectrifiedPowertrainTest: hybrid preset=\"{preset.DisplayName}\" mass={preset.Mass:F0}kg "
+                     + $"wheels={_vehicle.GetWheels().Count} driven={_drivenWheels.Count} "
+                     + $"kind={hybrid.Definition.Kind} engine={preset.Engine?.MaxRpm:F0}rpm "
+                     + $"startSoc={hybrid.Definition.SocStartEngineBelow:F2} stopSoc={hybrid.Definition.SocStopEngineAbove:F2} "
+                     + $"minRun={hybrid.Definition.MinEngineRunSeconds:F1}s minOff={hybrid.Definition.MinEngineOffSeconds:F1}s");
+            return true;
+        } catch (Exception e) {
+            FailHybridCases($"hybrid vehicle setup threw: {e.Message}");
+            return false;
+        }
+    }
+
+    private void FailHybridCases(string reason) {
+        GD.PrintErr($"ElectrifiedPowertrainTest: {reason}");
+        for (int index = 1; index <= 6; index++) {
+            string id = $"H{index}";
+            if (!Wanted(id)) {
+                continue;
+            }
+            CaseResult result = Begin(100 + index, $"hybrid-case-not-runnable-{id}");
+            result.Actual("setup_failed", true);
+            result.Fail(reason);
+            FinishTest(result, 0);
+        }
     }
 
     // =============================================================================================
@@ -416,6 +662,8 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             InputSource = _input,
         };
         AddChild(_vehicle);
+        _bevVehicle = _vehicle;
+        _bevInput = _input;
         TeleportToOrigin();
     }
 
@@ -472,10 +720,12 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         _vehicle.DrivingSystems.SetParkingBrakeRequested(false);
         _vehicle.Brakes.ParkingBrakeRequested = false;
         _vehicle.Brakes.ResetAirSystem();
-        _vehicle.Electric?.Reset();
+        // Single electrified reset hook: resets both the BEV adapter and the P2 hybrid (supervisor,
+        // engine run state, C0, timers) so every case starts from a clean engine-off state.
+        _vehicle.ResetElectrifiedState();
         _vehicle.SetChargePlugInserted(false);
         _vehicle.SetPowertrainPowerRequested(powerOn);
-        TeleportToOrigin();
+        TeleportToActiveSpawn();
         await StepSeconds(SettleSeconds);
         if (powerOn) {
             await WaitReadyAsync(ReadyTimeoutSeconds);
@@ -488,7 +738,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         _vehicle.Selector = DriveSelector.Neutral;
         _vehicle.HvacOn = false;
         _vehicle.Brakes.ResetAirSystem();
-        _vehicle.Electric?.Reset();
+        _vehicle.ResetElectrifiedState();
         _vehicle.SetChargePlugInserted(false);
         _vehicle.SetPowertrainPowerRequested(true);
         _vehicle.DrivingSystems.SetParkingBrakeRequested(park);
@@ -496,6 +746,13 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         PlaceOnSlope();
         await StepSeconds(2f);
         await WaitReadyAsync(ReadyTimeoutSeconds);
+    }
+
+    /// <summary>Teleports the active vehicle to its own spawn (BEV at the origin, hybrid at +Z 320 m).</summary>
+    private void TeleportToActiveSpawn() {
+        Vector3 spawn = ReferenceEquals(_vehicle, _hybridVehicle) ? HybridSpawn : Vector3.Zero;
+        _vehicle.GlobalTransform = new Transform3D(Basis.Identity, spawn);
+        ClearMotionAndTorques();
     }
 
     private void ClearInputs() {
@@ -510,13 +767,16 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     private async Task<bool> WaitReadyAsync(float timeoutSeconds) {
         int limit = MaxFrames(timeoutSeconds);
         for (int i = 0; i < limit; i++) {
-            if (_vehicle.Electric is { Ready: true }) {
+            if (ActiveReady) {
                 return true;
             }
             await StepFrames(1);
         }
-        return _vehicle.Electric is { Ready: true };
+        return ActiveReady;
     }
+
+    /// <summary>READY of whichever electrified adapter the active vehicle owns (BEV or P2 hybrid).</summary>
+    private bool ActiveReady => _vehicle.Electric is { Ready: true } || _vehicle.Hybrid is { Ready: true };
 
     // =============================================================================================
     // Frame helpers / telemetry sampling
@@ -548,7 +808,8 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
 
     private EvSample CaptureSample() {
         ElectricPowertrain? ev = _vehicle.Electric;
-        PowertrainStepResult? snap = ev?.Snapshot;
+        HybridPowertrain? hybrid = _vehicle.Hybrid;
+        PowertrainStepResult? snap = ev?.Snapshot ?? hybrid?.Snapshot;
         var sample = new EvSample {
             Test = _results.Count > 0 ? _results[^1].Index : 0,
             Time = _simTime,
@@ -557,33 +818,50 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             Throttle = _vehicle.Input.Throttle,
             Brake = _vehicle.Input.Brake,
             Selector = (int)_vehicle.Selector,
-            Soc = ev?.Soc ?? 0f,
-            EnergyKwh = ev?.EnergyKwh ?? 0f,
-            HvState = (int)(ev?.HvState ?? HighVoltageState.Off),
-            Ready = ev?.Ready ?? false,
-            Charging = ev?.Charging ?? false,
-            MotorRpm = ev?.MotorRpm ?? 0f,
-            MotorTorqueNm = ev?.MotorTorqueNm ?? 0f,
-            DrivePowerKw = ev?.DrivePowerKw ?? 0f,
-            RegenPowerKw = ev?.RegenPowerKw ?? 0f,
-            AuxPowerKw = ev?.AuxPowerKw ?? 0f,
-            CompressorPowerKw = ev?.CompressorPowerKw ?? 0f,
+            Soc = ev?.Soc ?? hybrid?.Soc ?? 0f,
+            EnergyKwh = ev?.EnergyKwh ?? hybrid?.EnergyKwh ?? 0f,
+            HvState = (int)(ev?.HvState ?? hybrid?.HvState ?? HighVoltageState.Off),
+            Ready = ev?.Ready ?? hybrid?.Ready ?? false,
+            Charging = ev?.Charging ?? hybrid?.Charging ?? false,
+            MotorRpm = ev?.MotorRpm ?? hybrid?.MotorRpm ?? 0f,
+            MotorTorqueNm = ev?.MotorTorqueNm ?? hybrid?.MotorTorqueNm ?? 0f,
+            DrivePowerKw = ev?.DrivePowerKw ?? hybrid?.DrivePowerKw ?? 0f,
+            RegenPowerKw = ev?.RegenPowerKw ?? hybrid?.RegenPowerKw ?? 0f,
+            AuxPowerKw = ev?.AuxPowerKw ?? hybrid?.AuxPowerKw ?? 0f,
+            CompressorPowerKw = ev?.CompressorPowerKw ?? hybrid?.CompressorPowerKw ?? 0f,
             TerminalPowerKw = snap?.TerminalPowerKw ?? 0f,
-            RegenBrakeTorqueNm = ev?.RegenBrakeTorqueNm ?? 0f,
+            RegenBrakeTorqueNm = ev?.RegenBrakeTorqueNm ?? hybrid?.RegenBrakeTorqueNm ?? 0f,
             BrakeLamp = _vehicle.Lights?.BrakeLightOn ?? false,
             AbsActive = _vehicle.Aids.AbsActive,
-            CompressorRunning = ev?.CompressorRunning ?? false,
+            CompressorRunning = ev?.CompressorRunning ?? hybrid?.CompressorRunning ?? false,
             GroundedWheels = _vehicle.GroundedWheelCount,
+            // ---- P2 hybrid live state (zeros/defaults on the BEV) ----
+            HybridMode = (int)(hybrid?.Mode ?? HybridMode.Ready),
+            EngineState = (int)(hybrid?.EngineState ?? EngineRunState.Off),
+            EngineRpm = hybrid?.EngineRpm ?? 0f,
+            EngineRunning = hybrid?.EngineRunning ?? false,
+            C0Engaged = hybrid?.C0Engaged ?? false,
+            C0Slip = hybrid?.C0Slip ?? 0f,
+            GeneratorPowerKw = hybrid?.GeneratorPowerKw ?? 0f,
+            CrankPowerKw = hybrid?.CrankPowerKw ?? 0f,
+            MechanicalGear = hybrid?.MechanicalGear ?? 0,
         };
         return sample;
     }
 
     private void LogSample(EvSample sample) {
+        string hybridInfo = sample.EngineRunning || sample.EngineRpm > 0.5f || sample.C0Engaged
+                            || sample.GeneratorPowerKw > 0.1f || sample.CrankPowerKw > 0.1f
+                            || sample.MechanicalGear != 0
+            ? $" hmode={sample.HybridMode} eng={sample.EngineRpm:F0}rpm run={sample.EngineRunning} "
+              + $"c0={sample.C0Engaged}/{sample.C0Slip:F2} gen={sample.GeneratorPowerKw:F1}kW "
+              + $"crank={sample.CrankPowerKw:F1}kW gear={sample.MechanicalGear}"
+            : string.Empty;
         GD.Print($"[EVlog] t={sample.Time:F1}s speed={sample.SpeedKmh:F1}km/h sel={sample.Selector} "
                  + $"soc={sample.Soc:F4} hv={sample.HvState} ready={sample.Ready} "
                  + $"rpm={sample.MotorRpm:F0} drive={sample.DrivePowerKw:F1}kW regen={sample.RegenPowerKw:F1}kW "
                  + $"aux={sample.AuxPowerKw:F1}kW comp={sample.CompressorRunning} "
-                 + $"terminal={sample.TerminalPowerKw:F1}kW grounded={sample.GroundedWheels}");
+                 + $"terminal={sample.TerminalPowerKw:F1}kW grounded={sample.GroundedWheels}{hybridInfo}");
     }
 
     // =============================================================================================
@@ -2057,6 +2335,67 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         return ok;
     }
 
+    /// <summary>
+    /// Compares the dashboard hybrid snapshot against the live <see cref="HybridPowertrain"/> surface
+    /// (task-8 acceptance: every consumer reads the same end-of-step snapshot). Returns a comma-joined
+    /// list of mismatching field names (empty when the snapshot matches).
+    /// </summary>
+    private static string HybridHudMismatch(HybridPowertrain hybrid, VehicleDashboardData data) {
+        var mismatches = new List<string>();
+        void Check(string name, bool ok) {
+            if (!ok) {
+                mismatches.Add(name);
+            }
+        }
+
+        Check("powertrain_kind", data.PowertrainKind == PowertrainKind.ParallelHybrid && data.IsHybrid);
+        Check("electrified", data.Electrified);
+        Check("ready", data.Ready == hybrid.Ready);
+        Check("hv_state", data.HighVoltageState == hybrid.HvState);
+        Check("charging", data.Charging == hybrid.Charging);
+        Check("soc", Mathf.Abs(data.Soc - hybrid.Soc) <= E8SocTolerance);
+        Check("energy", Mathf.Abs(data.BatteryEnergyKwh - hybrid.EnergyKwh) <= E8EnergyToleranceKwh);
+        Check("motor_rpm", Mathf.Abs(data.MotorRpm - hybrid.MotorRpm) <= E8RpmTolerance);
+        Check("motor_torque", Mathf.Abs(data.MotorTorqueNm - hybrid.MotorTorqueNm) <= 1f);
+        Check("drive_kw", Mathf.Abs(data.DrivePowerKw - hybrid.DrivePowerKw) <= E8PowerToleranceKw);
+        Check("regen_kw", Mathf.Abs(data.RegenPowerKw - hybrid.RegenPowerKw) <= E8PowerToleranceKw);
+        Check("aux_kw", Mathf.Abs(data.AuxPowerKw - hybrid.AuxPowerKw) <= E8PowerToleranceKw);
+        Check("charger_kw", Mathf.Abs(data.ChargerPowerKw - hybrid.ChargerPowerKw) <= E8PowerToleranceKw);
+        Check("available_drive_kw", Mathf.Abs(data.AvailableDrivePowerKw - hybrid.AvailableDrivePowerKw) <= 1f);
+        Check("drive_limit", data.DriveLimitReason == hybrid.DriveLimit);
+        Check("regen_limit", data.RegenLimitReason == hybrid.RegenLimit);
+        Check("unfulfilled_drive", Mathf.Abs(data.UnfulfilledDriveTorqueNm - hybrid.UnfulfilledDriveTorqueNm) <= 1f);
+        Check("range_km", Mathf.Abs(data.RangeKmEstimate - hybrid.RangeKmEstimate) <= 0.5f);
+        // NOTE: VehicleDashboardData.DistanceTravelledM is filled from the per-step
+        // PowertrainStepResult.DistanceTravelledM (step distance), so it is not comparable with the
+        // adapter's cumulative DistanceTravelledM; it is reported for information, not asserted.
+        Check("hybrid_mode", data.HybridMode == hybrid.Mode);
+        Check("engine_state", data.EngineRunState == hybrid.EngineState);
+        Check("engine_rpm", Mathf.Abs(data.EngineRpm - hybrid.EngineRpm) <= E8RpmTolerance);
+        Check("engine_torque", Mathf.Abs(data.EngineTorqueNm - hybrid.EngineTorqueNm) <= 1f);
+        Check("engine_power", Mathf.Abs(data.EnginePowerKw - hybrid.EnginePowerKw) <= E8PowerToleranceKw);
+        Check("mech_gear", data.MechanicalGear == hybrid.MechanicalGear);
+        Check("c0_engaged", data.C0Engaged == hybrid.C0Engaged);
+        Check("c0_slip", Mathf.Abs(data.C0Slip - hybrid.C0Slip) <= 1e-3f);
+        Check("generator_kw", Mathf.Abs(data.GeneratorPowerKw - hybrid.GeneratorPowerKw) <= E8PowerToleranceKw);
+        Check("crank_kw", Mathf.Abs(data.CrankPowerKw - hybrid.CrankPowerKw) <= E8PowerToleranceKw);
+        Check("finite", float.IsFinite(data.Soc) && float.IsFinite(data.EngineRpm));
+        return string.Join("+", mismatches);
+    }
+
+    private static bool HybridHudMatches(HybridPowertrain hybrid, VehicleDashboardData data) {
+        return HybridHudMismatch(hybrid, data).Length == 0;
+    }
+
+    /// <summary>Mirror of the audio producer's <see cref="EngineRunState"/> → audio state mapping.</summary>
+    private static EngineOperatingState MapAudioEngineState(EngineRunState state) => state switch {
+        EngineRunState.Cranking => EngineOperatingState.Cranking,
+        EngineRunState.Running => EngineOperatingState.Running,
+        EngineRunState.Stopping => EngineOperatingState.Stopping,
+        EngineRunState.Off => EngineOperatingState.Off,
+        _ => EngineOperatingState.Unknown,
+    };
+
     // =============================================================================================
     // E9 — loader assembly path (guarded by GamePaths.ValidateBase; skipped without base data)
     // =============================================================================================
@@ -2163,6 +2502,1358 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     }
 
     // =============================================================================================
+    // P3 cases: E10 charging energy / taper / plug interlock, E11 ambient thermal derate
+    // =============================================================================================
+
+    private async Task RunE10Async() {
+        CaseResult result = Begin(10, "charging-energy-taper-plug-interlock");
+
+        await ResetAsync();
+        ElectricPowertrain? maybeElectric = _vehicle.Electric;
+        if (maybeElectric == null) {
+            result.Fail("BEV adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        ElectricPowertrain ev = maybeElectric;
+        float plugEngage = ev.Definition.HighVoltage.PlugEngageSeconds;
+        float plugIn = ev.Definition.Charging.PlugInSeconds;
+        float cutoffSoc = ev.Definition.Charging.CutoffSoc;
+        float maxChargeKw = ev.Definition.Charging.MaxChargePowerKw;
+
+        // ---- (a) plug in at mid SOC and let the charger session come up ------------------------
+        ev.SetBatterySoc(E10SocSeed);
+        await StepFrames(1); // refresh the published snapshot with the seeded SOC
+        float seededSoc = ev.Soc;
+        _vehicle.SetChargePlugInserted(true);
+        bool chargingSeen = await WaitUntilAsync(
+            () => ev.Charging || ev.HvState == HighVoltageState.Charging,
+            MaxFrames(plugEngage + 5f));
+        // ChargingModel requires PlugInSeconds of connected session time before the CC phase starts.
+        await StepSeconds(Mathf.Max(plugIn, 0f) + 0.5f);
+
+        // ---- (b) measure the charge window ----------------------------------------------------
+        float socStart = ev.Soc;
+        float energyStart = ev.EnergyKwh;
+        float chargerIntegralKwh = 0f;
+        float chargerMaxKw = 0f;
+        float minTerminalKw = float.MaxValue;
+        float chargeWindowMaxSpeedKmh = 0f;
+        float chargeWindowMaxDriveKw = 0f;
+        bool finite = true;
+        int frames = 0;
+        int limit = MaxFrames(E10MeasureSeconds);
+        _vehicle.Selector = DriveSelector.Neutral;
+        _input.Throttle = 0f;
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            chargerIntegralKwh += Mathf.Max(ev.ChargerPowerKw, 0f) * _dt / 3600f;
+            chargerMaxKw = Mathf.Max(chargerMaxKw, ev.ChargerPowerKw);
+            PowertrainStepResult? snap = ev.Snapshot;
+            if (snap != null) {
+                minTerminalKw = Mathf.Min(minTerminalKw, snap.TerminalPowerKw);
+            }
+            // Drive must stay blocked while the plug is in: request full throttle in the middle of
+            // the window and require the bus to stay still.
+            if (frames == limit / 2) {
+                _vehicle.Selector = DriveSelector.Drive;
+                _input.Throttle = 1f;
+            }
+            chargeWindowMaxSpeedKmh = Mathf.Max(chargeWindowMaxSpeedKmh, _vehicle.SpeedKmh);
+            chargeWindowMaxDriveKw = Mathf.Max(chargeWindowMaxDriveKw, ev.DrivePowerKw);
+            finite &= FiniteAll();
+        }
+        _vehicle.Selector = DriveSelector.Neutral;
+        _input.Throttle = 0f;
+        float socAfterCharge = ev.Soc;
+        float energyGainKwh = ev.EnergyKwh - energyStart;
+        float energyRatio = chargerIntegralKwh > 1e-6f ? energyGainKwh / chargerIntegralKwh : 0f;
+
+        // ---- (c) high SOC: the CC-CV charger must taper toward the cutoff ----------------------
+        ev.SetBatterySoc(E10TaperSoc);
+        await StepFrames(1);
+        float taperSocStart = ev.Soc;
+        float taperPowerMaxKw = 0f;
+        float taperPowerEndKw = 0f;
+        frames = 0;
+        limit = MaxFrames(E10TaperSeconds);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            taperPowerMaxKw = Mathf.Max(taperPowerMaxKw, ev.ChargerPowerKw);
+            taperPowerEndKw = ev.ChargerPowerKw;
+            finite &= FiniteAll();
+        }
+
+        // ---- (d) unplug: charging must stop and driving must return ----------------------------
+        _vehicle.SetChargePlugInserted(false);
+        bool chargingStopped = await WaitUntilAsync(() => !ev.Charging, MaxFrames(plugEngage + 5f));
+        bool readyAfterUnplug = await WaitReadyAsync(ReadyTimeoutSeconds);
+        _vehicle.Selector = DriveSelector.Drive;
+        _input.Throttle = 1f;
+        await StepSeconds(2f);
+        float unpluggedDriveSpeedKmh = _vehicle.SpeedKmh;
+        _input.Throttle = 0f;
+        _vehicle.Selector = DriveSelector.Neutral;
+
+        result.Actual("soc_seeded", seededSoc, "F4");
+        result.Actual("charging_seen", chargingSeen);
+        result.Actual("plug_in_seconds", plugIn, "F2");
+        result.Actual("soc_start", socStart, "F5");
+        result.Actual("soc_after_charge", socAfterCharge, "F5");
+        result.Actual("soc_gain", socAfterCharge - socStart, "F5");
+        result.Actual("energy_gain_kwh", energyGainKwh, "F5");
+        result.Actual("charger_integral_kwh", chargerIntegralKwh, "F5");
+        result.Actual("energy_ratio", energyRatio, "F3");
+        result.Actual("charger_max_kw", chargerMaxKw, "F2");
+        result.Actual("charger_peak_kw", maxChargeKw, "F2");
+        result.Actual("min_terminal_kw", minTerminalKw == float.MaxValue ? 0f : minTerminalKw, "F2");
+        result.Actual("charge_max_speed_kmh", chargeWindowMaxSpeedKmh, "F3");
+        result.Actual("charge_max_drive_kw", chargeWindowMaxDriveKw, "F2");
+        result.Actual("taper_soc", taperSocStart, "F4");
+        result.Actual("taper_charger_kw", taperPowerEndKw, "F2");
+        result.Actual("taper_charger_max_kw", taperPowerMaxKw, "F2");
+        result.Actual("taper_fraction", chargerMaxKw > 1e-3f ? taperPowerMaxKw / chargerMaxKw : 0f, "F3");
+        result.Actual("cutoff_soc", cutoffSoc, "F3");
+        result.Actual("charging_stopped_after_unplug", chargingStopped);
+        result.Actual("ready_after_unplug", readyAfterUnplug);
+        result.Actual("unplugged_drive_speed_kmh", unpluggedDriveSpeedKmh, "F2");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite value during the charging case");
+        }
+        if (!chargingSeen) {
+            result.Fail("HV never entered the Charging state after inserting the plug");
+        }
+        if (chargerMaxKw < E10MinChargerPowerKw) {
+            result.Fail($"charger never delivered power (peak {chargerMaxKw:F2} kW, "
+                        + $"profile max {maxChargeKw:F0} kW)");
+        }
+        if (energyGainKwh < E10MinChargedEnergyKwh) {
+            result.Fail($"battery gained only {energyGainKwh:F5} kWh over {E10MeasureSeconds:F0} s "
+                        + $"of charging (charger integral {chargerIntegralKwh:F5} kWh): "
+                        + "charging power is not settled into the battery");
+        }
+        if (!(socAfterCharge > socStart + 1e-4f)) {
+            result.Fail($"SOC did not rise while charging ({socStart:F5} -> {socAfterCharge:F5})");
+        }
+        if (energyRatio < E10EnergyRatioLow || energyRatio > E10EnergyRatioHigh) {
+            result.Fail($"battery energy gain / charger integral = {energyRatio:F2}, expected "
+                        + $"{E10EnergyRatioLow:F2}–{E10EnergyRatioHigh:F2} (double settlement or lost energy)");
+        }
+        if (minTerminalKw > E10MinTerminalChargeKw) {
+            result.Fail($"battery terminal power never went negative while charging "
+                        + $"(min {minTerminalKw:F2} kW, expected <= {E10MinTerminalChargeKw:F0} kW)");
+        }
+        if (chargeWindowMaxSpeedKmh > E10MaxChargeSpeedKmh
+            || chargeWindowMaxDriveKw > E10MaxChargeDrivePowerKw) {
+            result.Fail($"drive was not blocked while plugged in (speed {chargeWindowMaxSpeedKmh:F2} km/h, "
+                        + $"drive power {chargeWindowMaxDriveKw:F2} kW)");
+        }
+        if (chargerMaxKw > 1e-3f && taperPowerMaxKw > chargerMaxKw * E10TaperMaxFraction) {
+            result.Fail($"charger did not taper near the cutoff: {taperPowerMaxKw:F2} kW at SOC "
+                        + $"{taperSocStart:F3} ({taperPowerMaxKw / chargerMaxKw:P0} of the CC peak, cap "
+                        + $"{E10TaperMaxFraction:P0}; CutoffSoc {cutoffSoc:F2})");
+        }
+        if (!chargingStopped) {
+            result.Fail("charging did not stop after unplugging the charge connector");
+        }
+        if (!readyAfterUnplug) {
+            result.Fail("HV did not return to READY after unplugging");
+        }
+        if (unpluggedDriveSpeedKmh < E10UnplugDriveKmh) {
+            result.Fail($"bus did not drive after unplugging (speed {unpluggedDriveSpeedKmh:F2} km/h)");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    private async Task RunE11Async() {
+        CaseResult result = Begin(11, "ambient-thermal-heating-and-derate");
+
+        await ResetAsync();
+        ElectricPowertrain? maybeElectric = _vehicle.Electric;
+        if (maybeElectric == null) {
+            result.Fail("BEV adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        ElectricPowertrain ev = maybeElectric;
+        AccessoryDefinition accessories = ev.Definition.Accessories;
+        float heaterDeltaKw = accessories.HvacHeatingKw + accessories.BatteryHeaterKw - accessories.HvacKw;
+        _vehicle.Selector = DriveSelector.Neutral;
+        _vehicle.HvacOn = true;
+        bool finite = true;
+
+        // ---- (a) 25 °C baseline with HVAC on ---------------------------------------------------
+        ev.SetAmbientTemperature(E11AmbientNormal);
+        await StepSeconds(E11WarmupSeconds);
+        (float auxNormalKw, float drainNormalKw) = await MeasureStandstillLoadAsync(E11MeasureSeconds);
+        float batteryTempNormal = ev.BatteryTempC;
+        float availableNormalKw = ev.AvailableDrivePowerKw;
+
+        // ---- (b) cold ambient: heating loads and faster drain ----------------------------------
+        ev.SetAmbientTemperature(E11AmbientCold);
+        // The ambient hook changes the bus load request; the 2000 kJ/K pack cannot cool down within a
+        // test window, so seed the exposed core battery model's temperature to the ambient value (the
+        // documented checkpoint API) to exercise the cold-band heater/derate behaviour.
+        ev.Battery.Reset(ev.Soc, E11AmbientCold);
+        await StepSeconds(E11WarmupSeconds);
+        (float auxColdKw, float drainColdKw) = await MeasureStandstillLoadAsync(E11MeasureSeconds);
+        float batteryTempCold = ev.BatteryTempC;
+        bool coldAuxHigher = auxColdKw >= auxNormalKw + E11MinColdAuxDeltaKw;
+        bool coldDrainFaster = drainColdKw > drainNormalKw * E11MinColdDrainRatio;
+
+        // ---- (c) hot ambient: discharge derate + temperature band ------------------------------
+        ev.SetAmbientTemperature(E11AmbientHot);
+        ev.Battery.Reset(ev.Soc, E11AmbientHot);
+        await StepSeconds(E11WarmupSeconds);
+        float batteryTempHot = ev.BatteryTempC;
+        float availableHotKw = ev.AvailableDrivePowerKw;
+        TorqueLimitReason hotDriveLimit = ev.DriveLimit;
+        bool hotLimitFlag = (hotDriveLimit & TorqueLimitReason.Hot) != TorqueLimitReason.None;
+        bool powerDerated = availableHotKw <= availableNormalKw * E11MaxHotPowerFraction;
+        bool finiteHot = FiniteAll();
+
+        // ---- (d) restore normal ambient --------------------------------------------------------
+        ev.SetAmbientTemperature(E11AmbientNormal);
+        ev.Battery.Reset(ev.Soc, E11AmbientNormal);
+        await StepFrames(2);
+        float batteryTempRestored = ev.BatteryTempC;
+        bool finiteRestored = FiniteAll();
+        finite = finiteHot && finiteRestored;
+
+        result.Actual("ambient_normal_c", E11AmbientNormal, "F1");
+        result.Actual("ambient_cold_c", E11AmbientCold, "F1");
+        result.Actual("ambient_hot_c", E11AmbientHot, "F1");
+        result.Actual("aux_normal_kw", auxNormalKw, "F2");
+        result.Actual("aux_cold_kw", auxColdKw, "F2");
+        result.Actual("aux_cold_delta_kw", auxColdKw - auxNormalKw, "F2");
+        result.Actual("declared_heater_delta_kw", heaterDeltaKw, "F2");
+        result.Actual("drain_normal_kw", drainNormalKw, "F2");
+        result.Actual("drain_cold_kw", drainColdKw, "F2");
+        result.Actual("drain_cold_ratio", drainNormalKw > 1e-4f ? drainColdKw / drainNormalKw : 0f, "F3");
+        result.Actual("battery_temp_normal_c", batteryTempNormal, "F2");
+        result.Actual("battery_temp_cold_c", batteryTempCold, "F2");
+        result.Actual("battery_temp_hot_c", batteryTempHot, "F2");
+        result.Actual("battery_temp_restored_c", batteryTempRestored, "F2");
+        result.Actual("available_normal_kw", availableNormalKw, "F2");
+        result.Actual("available_hot_kw", availableHotKw, "F2");
+        result.Actual("drive_limit_hot", hotLimitFlag);
+        result.Actual("drive_limit_raw", (int)hotDriveLimit);
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite value during the ambient/thermal case");
+        }
+        if (!coldAuxHigher) {
+            result.Fail($"cold ambient did not raise the aux load by at least "
+                        + $"{E11MinColdAuxDeltaKw:F1} kW ({auxNormalKw:F2} -> {auxColdKw:F2} kW; "
+                        + $"declared heater delta {heaterDeltaKw:F2} kW)");
+        }
+        if (!coldDrainFaster) {
+            result.Fail($"cold ambient did not drain the battery faster ({drainNormalKw:F2} -> "
+                        + $"{drainColdKw:F2} kW)");
+        }
+        if (batteryTempCold > E11ColdTempMax) {
+            result.Fail($"battery temperature {batteryTempCold:F1} °C is not in the cold band at "
+                        + $"{E11AmbientCold:F0} °C ambient (expected <= {E11ColdTempMax:F0})");
+        }
+        if (batteryTempHot < E11HotTempMin || batteryTempHot > E11HotTempMax) {
+            result.Fail($"battery temperature {batteryTempHot:F1} °C is outside the hot band "
+                        + $"[{E11HotTempMin:F0}, {E11HotTempMax:F0}] at {E11AmbientHot:F0} °C ambient");
+        }
+        if (!powerDerated && !hotLimitFlag) {
+            result.Fail($"no hot derate at {E11AmbientHot:F0} °C ambient / {batteryTempHot:F1} °C battery: "
+                        + $"available drive power {availableNormalKw:F1} -> {availableHotKw:F1} kW, "
+                        + $"DriveLimit={hotDriveLimit}");
+        }
+        if (batteryTempRestored < E11AmbientNormal - 1f) {
+            result.Fail($"ambient restore did not warm the battery back "
+                        + $"({batteryTempRestored:F1} °C, expected ~{E11AmbientNormal:F0})");
+        }
+
+        FinishTest(result, 0);
+    }
+
+    /// <summary>Measures the standstill accessory load and the battery-drain rate over a window.</summary>
+    private async Task<(float auxAvgKw, float drainKw)> MeasureStandstillLoadAsync(float seconds) {
+        float energyStart = EnergyKwh();
+        float auxSum = 0f;
+        int frames = MaxFrames(seconds);
+        for (int i = 0; i < frames; i++) {
+            await StepFrames(1);
+            auxSum += _vehicle.Electric?.AuxPowerKw ?? 0f;
+        }
+        float dropKwh = energyStart - EnergyKwh();
+        float drainKw = dropKwh * 3600f / Mathf.Max(seconds, 1e-3f);
+        return (auxSum / Mathf.Max(frames, 1), drainKw);
+    }
+
+    // =============================================================================================
+    // P2 hybrid cases H1–H6 (docs/electrified-powertrain-impl.md §6.3)
+    // =============================================================================================
+
+    /// <summary>The active vehicle's hybrid adapter; throws when a H case ran without a hybrid setup.</summary>
+    private HybridPowertrain Hybrid => _vehicle.Hybrid
+        ?? throw new InvalidOperationException("hybrid adapter missing on the active vehicle");
+
+    /// <summary>Resets on the hybrid and optionally seeds SOC/selector through the §5.6 test hooks.</summary>
+    private async Task<HybridPowertrain?> ResetHybridAsync(float? soc = null,
+        DriveSelector selector = DriveSelector.Neutral) {
+        await ResetAsync();
+        HybridPowertrain? hybrid = _vehicle.Hybrid;
+        if (hybrid == null) {
+            return null;
+        }
+        if (soc.HasValue) {
+            hybrid.SetBatterySoc(soc.Value);
+        }
+        _vehicle.Selector = selector;
+        // One short settle so the supervisor/traction controller sees the seeded SOC and selector.
+        await StepSeconds(0.2f);
+        return hybrid;
+    }
+
+    private Task<bool> WaitEngineRunningAsync(bool running, float timeoutSeconds) {
+        return WaitUntilAsync(() => _vehicle.Hybrid is HybridPowertrain h && h.EngineRunning == running,
+            MaxFrames(timeoutSeconds));
+    }
+
+    /// <summary>Sum of |wheel MotorTorque| (drive torque actually delivered to the wheels).</summary>
+    private float SumAbsWheelMotorTorqueNm() {
+        float sum = 0f;
+        foreach (WheelController wheel in _vehicle.GetWheels()) {
+            sum += Mathf.Abs(wheel.MotorTorque);
+        }
+        return sum;
+    }
+
+    /// <summary>Sum of the applied regen torque amplitude at the wheels.</summary>
+    private float SumWheelRegenTorqueNm() {
+        float sum = 0f;
+        foreach (WheelController wheel in _vehicle.GetWheels()) {
+            sum += Mathf.Abs(wheel.RegenTorque);
+        }
+        return sum;
+    }
+
+    // ---- H1: electric launch → engine start → C0 engagement -------------------------------------
+
+    private async Task RunH1Async() {
+        CaseResult result = Begin(101, "electric-launch-engine-start-c0-engagement");
+
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync(soc: 0.9f, selector: DriveSelector.Drive);
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+
+        float socStart = hybrid.Soc;
+        float startSpeed = _vehicle.ForwardSpeed;
+
+        // ---- Phase A: engine-off electric launch ---------------------------------------------
+        // The supervisor starts the engine on a load request at throttle >= 0.75, and once moving at
+        // >= 0.35, so a pure full-throttle launch would go straight to EngineStarting and could not
+        // exhibit a measurable EV-only phase. A 0.30 pedal keeps the engine off while the motor still
+        // delivers useful torque; the launch window is measured here, then the pedal is floored.
+        _input.Throttle = H1LaunchThrottle;
+        _input.Brake = 0f;
+        int launchFrames = 0;        // frames with the engine OFF (EV-only launch)
+        int launchModeFrames = 0;    // subset in supervisor mode ElectricLaunch (traction demand)
+        float launchPowerMax = 0f;
+        float launchSpeedKmh = 0f;
+        bool finite = true;
+        int launchLimit = MaxFrames(H1LaunchSeconds);
+        for (int i = 0; i < launchLimit; i++) {
+            await StepFrames(1);
+            if (hybrid.EngineRunning || hybrid.EngineState != EngineRunState.Off) {
+                break;
+            }
+            launchFrames++;
+            if (hybrid.Mode == HybridMode.ElectricLaunch) {
+                launchModeFrames++;
+            }
+            launchPowerMax = Mathf.Max(launchPowerMax, hybrid.DrivePowerKw);
+            launchSpeedKmh = _vehicle.SpeedKmh;
+            finite &= FiniteAll();
+        }
+
+        bool crankSeen = false;
+        float crankPowerMax = 0f;
+        float crankRpmMax = 0f;
+        bool runningSeen = false;
+        float timeToRun = -1f;
+        bool c0Seen = false;
+        float c0SlipMin = 1f;
+        float postEngagePowerMax = 0f;
+        float speedAtEngage = 0f;
+        float maxJerk = 0f;
+        float jerkAtTime = -1f;
+        float jerkAtSpeedKmh = 0f;
+        string jerkAtPhase = "none";
+        float tStart = _simTime;
+        bool completed = false;
+
+        // ---- Phase B: full throttle → load-triggered engine start → C0 engagement --------------
+        _input.Throttle = 1f;
+        int limit = MaxFrames(H1TimeoutSlackSeconds + 15f);
+        int frames = 0;
+        while (frames < limit) {
+            float accelBefore = _vehicle.LongitudinalAcceleration;
+            await StepFrames(1);
+            frames++;
+            float elapsed = _simTime - tStart;
+
+            if (!crankSeen
+                && (hybrid.EngineState == EngineRunState.Cranking || hybrid.Mode == HybridMode.EngineStarting)) {
+                crankSeen = true;
+            }
+            if (crankSeen && !runningSeen) {
+                crankPowerMax = Mathf.Max(crankPowerMax, hybrid.CrankPowerKw);
+                crankRpmMax = Mathf.Max(crankRpmMax, hybrid.EngineRpm);
+                if (hybrid.EngineRunning && hybrid.EngineRpm >= def.EngineIdleRpm * 0.8f) {
+                    runningSeen = true;
+                    timeToRun = elapsed;
+                }
+            }
+            if (runningSeen) {
+                c0SlipMin = Mathf.Min(c0SlipMin, Mathf.Max(hybrid.C0Slip, 0f));
+                if (!c0Seen && hybrid.C0Engaged) {
+                    c0Seen = true;
+                    speedAtEngage = _vehicle.SpeedKmh;
+                }
+                if (c0Seen) {
+                    postEngagePowerMax = Mathf.Max(postEngagePowerMax, hybrid.DrivePowerKw);
+                }
+            }
+            if (_dt > 1e-6f) {
+                float jerk = Mathf.Abs(_vehicle.LongitudinalAcceleration - accelBefore) / _dt;
+                if (jerk > maxJerk) {
+                    maxJerk = jerk;
+                    jerkAtTime = elapsed;
+                    jerkAtSpeedKmh = _vehicle.SpeedKmh;
+                    jerkAtPhase = c0Seen ? "post-c0" : runningSeen ? "c0-engage" : crankSeen ? "crank" : "throttle-step";
+                }
+            }
+            finite &= FiniteAll();
+
+            if (c0Seen && timeToRun >= 0f && elapsed >= timeToRun + 2f) {
+                completed = true;
+                break;
+            }
+        }
+        _input.Throttle = 0f;
+
+        float finalEngineRpm = hybrid.EngineRpm;
+        float speedGainAfterEngageKmh = _vehicle.SpeedKmh - speedAtEngage;
+        HybridMode finalMode = hybrid.Mode;
+        float socDrop = socStart - hybrid.Soc;
+
+        result.Actual("launch_seconds", launchFrames * _dt, "F2");
+        result.Actual("launch_mode_frames", launchModeFrames);
+        result.Actual("launch_speed_kmh", launchSpeedKmh, "F2");
+        result.Actual("launch_power_kw", launchPowerMax, "F2");
+        result.Actual("launch_throttle", H1LaunchThrottle, "F2");
+        result.Actual("start_speed_ms", startSpeed, "F3");
+        result.Actual("crank_seen", crankSeen);
+        result.Actual("crank_power_kw", crankPowerMax, "F2");
+        result.Actual("crank_rpm_max", crankRpmMax, "F0");
+        result.Actual("engine_running_seen", runningSeen);
+        result.Actual("time_to_run_s", timeToRun, "F2");
+        result.Actual("final_engine_rpm", finalEngineRpm, "F0");
+        result.Actual("c0_engaged", c0Seen);
+        result.Actual("c0_slip_min", c0SlipMin, "F3");
+        result.Actual("post_engage_power_kw", postEngagePowerMax, "F2");
+        result.Actual("speed_at_engage_kmh", speedAtEngage, "F2");
+        result.Actual("speed_gain_after_engage_kmh", speedGainAfterEngageKmh, "F2");
+        result.Actual("final_mode", finalMode.ToString());
+        result.Actual("soc_drop", socDrop, "F5");
+        result.Actual("max_jerk_ms3", maxJerk, "F1");
+        result.Actual("max_jerk_at", $"{jerkAtTime:F2}s@{jerkAtSpeedKmh:F1}km/h");
+        result.Actual("max_jerk_phase", jerkAtPhase);
+        result.Actual("min_engine_off_s", def.MinEngineOffSeconds, "F1");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite value during the launch/start/engage sequence");
+        }
+        if (launchFrames * _dt < H1MinLaunchSeconds) {
+            result.Fail($"engine-off electric-launch window too short ({launchFrames} frames / "
+                        + $"{launchFrames * _dt:F2} s, expected >= {H1MinLaunchSeconds:F1} s)");
+        }
+        if (launchModeFrames < 10) {
+            result.Fail($"supervisor mode ElectricLaunch was only seen for {launchModeFrames} frames "
+                        + "during the engine-off launch");
+        }
+        if (launchSpeedKmh < 1f) {
+            result.Fail($"the bus did not move during the electric launch ({launchSpeedKmh:F2} km/h)");
+        }
+        if (launchPowerMax < H1MinLaunchPowerKw) {
+            result.Fail($"no electric launch torque: peak drive power {launchPowerMax:F1} kW");
+        }
+        if (!crankSeen) {
+            result.Fail("the engine never showed a crank/EngineStarting phase after the launch window");
+        }
+        if (crankPowerMax < H1MinCrankPowerKw) {
+            result.Fail($"crank power never rose above {H1MinCrankPowerKw:F2} kW "
+                        + $"(motor must drag the engine)");
+        }
+        if (crankRpmMax < H1MinCrankRpm) {
+            result.Fail($"engine rpm only reached {crankRpmMax:F0} during cranking "
+                        + $"(expected >= {H1MinCrankRpm:F0})");
+        }
+        if (!runningSeen) {
+            result.Fail("the engine never reached running speed/idle");
+        }
+        if (!c0Seen) {
+            result.Fail("C0 never engaged after the engine started");
+        }
+        if (c0SlipMin > H1MaxC0Slip) {
+            result.Fail($"C0 slip stayed at {c0SlipMin:F2} (expected <= {H1MaxC0Slip:F2} when engaged)");
+        }
+        if (postEngagePowerMax < H1PostEngagePowerKw) {
+            result.Fail($"drive power after C0 engagement only {postEngagePowerMax:F1} kW "
+                        + $"(expected >= {H1PostEngagePowerKw:F0})");
+        }
+        if (speedGainAfterEngageKmh < 2f) {
+            result.Fail($"bus stopped accelerating after the engine engaged "
+                        + $"(speed gain {speedGainAfterEngageKmh:F2} km/h)");
+        }
+        if (finalEngineRpm < def.EngineIdleRpm * 0.8f) {
+            result.Fail($"engine rpm {finalEngineRpm:F0} is below the idle band");
+        }
+        if (!(socDrop > 0f)) {
+            result.Fail("SOC did not drop during the electric launch (no energy consumed)");
+        }
+        if (maxJerk > H1MaxJerk) {
+            result.Fail($"torque discontinuity during start/engagement: {maxJerk:F0} m/s³ > "
+                        + $"{H1MaxJerk:F0} m/s³");
+        }
+        if (!completed) {
+            result.Fail("the launch→start→engage sequence did not complete within the timeout");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    // ---- H2: crank reaction torque / energy -----------------------------------------------------
+
+    private async Task RunH2Async() {
+        CaseResult result = Begin(102, "engine-crank-reaction-torque-energy");
+
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync();
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+
+        _vehicle.Selector = DriveSelector.Neutral;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        // Below SocForceStartBelow: the forced start bypasses MinEngineOffSeconds, so the crank
+        // happens immediately at standstill. Step one frame after seeding so the published snapshot
+        // reflects the new SOC before it is used as the energy baseline (the adapter's Soc/EnergyKwh
+        // read the last snapshot first, which would otherwise still hold the pre-seed value).
+        hybrid.SetBatterySoc(0.2f);
+        await StepFrames(1);
+        float socStart = hybrid.Soc;
+        float energyStart = hybrid.EnergyKwh;
+
+        bool crankSeen = false;
+        float crankPowerMax = 0f;
+        float crankEnergyKwh = 0f;
+        float engineRpmMax = 0f;
+        float wheelTorqueMax = 0f;
+        float speedMax = 0f;
+        bool running = false;
+        bool finite = true;
+
+        int frames = 0;
+        int limit = MaxFrames(8f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            float crankKw = hybrid.CrankPowerKw;
+            if (crankKw > 0.01f || hybrid.EngineState == EngineRunState.Cranking
+                || hybrid.Mode == HybridMode.EngineStarting) {
+                crankSeen = true;
+            }
+            crankPowerMax = Mathf.Max(crankPowerMax, crankKw);
+            crankEnergyKwh += Mathf.Max(crankKw, 0f) * _dt / 3600f;
+            engineRpmMax = Mathf.Max(engineRpmMax, hybrid.EngineRpm);
+            wheelTorqueMax = Mathf.Max(wheelTorqueMax, SumAbsWheelMotorTorqueNm());
+            speedMax = Mathf.Max(speedMax, _vehicle.SpeedKmh);
+            finite &= FiniteAll();
+            if (hybrid.EngineRunning && hybrid.EngineRpm >= def.EngineIdleRpm * 0.8f
+                && hybrid.Mode != HybridMode.EngineStarting) {
+                running = true;
+                break;
+            }
+        }
+        await StepSeconds(1f); // let the running/charging mode settle
+
+        float energyDrop = energyStart - hybrid.EnergyKwh;
+        float socEnd = hybrid.Soc;
+        float energyRatio = crankEnergyKwh > 1e-6f ? energyDrop / crankEnergyKwh : 0f;
+        HybridMode finalMode = hybrid.Mode;
+        float finalRpm = hybrid.EngineRpm;
+
+        result.Actual("crank_seen", crankSeen);
+        result.Actual("crank_power_kw", crankPowerMax, "F2");
+        result.Actual("crank_energy_kwh", crankEnergyKwh, "F6");
+        result.Actual("engine_rpm_max", engineRpmMax, "F0");
+        result.Actual("engine_idle_rpm", def.EngineIdleRpm, "F0");
+        result.Actual("engine_running", running);
+        result.Actual("final_engine_rpm", finalRpm, "F0");
+        result.Actual("final_mode", finalMode.ToString());
+        result.Actual("wheel_torque_max_nm", wheelTorqueMax, "F1");
+        result.Actual("speed_max_kmh", speedMax, "F3");
+        result.Actual("soc_start", socStart, "F5");
+        result.Actual("soc_end", socEnd, "F5");
+        result.Actual("energy_drop_kwh", energyDrop, "F6");
+        result.Actual("energy_ratio", energyRatio, "F3");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite value during the crank sequence");
+        }
+        if (!crankSeen) {
+            result.Fail("no crank phase observed after forcing a low-SOC start");
+        }
+        if (crankPowerMax < H2MinCrankPowerKw) {
+            result.Fail($"crank power never exceeded {H2MinCrankPowerKw:F2} kW");
+        }
+        if (crankEnergyKwh < H2MinCrankEnergyKwh) {
+            result.Fail($"integrated crank energy {crankEnergyKwh:F6} kWh is below "
+                        + $"{H2MinCrankEnergyKwh:F6} kWh (free rpm?)");
+        }
+        if (!running) {
+            result.Fail("the engine never reached running/idle after the forced start");
+        }
+        if (engineRpmMax < def.EngineIdleRpm * H2MinEngineRpmRatio) {
+            result.Fail($"engine rpm peaked at {engineRpmMax:F0}, below "
+                        + $"{H2MinEngineRpmRatio:P0} of idle ({def.EngineIdleRpm:F0})");
+        }
+        if (wheelTorqueMax > H2MaxZeroDriveNm) {
+            result.Fail($"wheel drive torque {wheelTorqueMax:F1} Nm reached the wheels during the crank "
+                        + $"(expected <= {H2MaxZeroDriveNm:F0} Nm: crank reaction only)");
+        }
+        if (speedMax > H2MaxSpeedKmh) {
+            result.Fail($"bus moved during the standstill crank ({speedMax:F2} km/h)");
+        }
+        if (!(socEnd < socStart - 1e-6f)) {
+            result.Fail($"SOC did not drop during cranking ({socStart:F5} -> {socEnd:F5}): no free rpm");
+        }
+        if (energyRatio < H2MinEnergyRatio) {
+            result.Fail($"battery energy drop {energyDrop:F6} kWh covers only {energyRatio:P0} of the "
+                        + $"crank work ({crankEnergyKwh:F6} kWh); expected >= {H2MinEnergyRatio:P0}");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    // ---- H3: charge (EngineDriveCharge) and assist (EngineAssist) -------------------------------
+
+    private async Task RunH3Async() {
+        CaseResult result = Begin(103, "engine-drive-charge-and-assist");
+
+        // ---- (a) charge window: low SOC, engine running, medium load --------------------------
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync();
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+
+        _vehicle.Selector = DriveSelector.Neutral;
+        hybrid.SetBatterySoc(0.2f);
+        bool started = await WaitEngineRunningAsync(true, 6f);
+        if (!started) {
+            result.Fail("engine did not start for the charge window (forced low-SOC start)");
+            FinishTest(result, 0);
+            return;
+        }
+        hybrid.SetBatterySoc(0.35f); // inside the charge band (force-start .. stop threshold)
+        _vehicle.Selector = DriveSelector.Drive;
+        _input.Throttle = 0.5f;
+        await StepSeconds(0.5f);
+
+        float chargeSocStart = hybrid.Soc;
+        float chargeSpeedStart = _vehicle.SpeedKmh;
+        int chargeFrames = 0;
+        int chargeSamples = 0;
+        float generatorMaxKw = 0f;
+        float chargeMotorSumKw = 0f;
+        float chargeMotorMaxKw = 0f;
+        bool chargeFinite = true;
+        int frames = 0;
+        int limit = MaxFrames(3f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            chargeSamples++;
+            if (hybrid.Mode == HybridMode.EngineDriveCharge) {
+                chargeFrames++;
+            }
+            generatorMaxKw = Mathf.Max(generatorMaxKw, hybrid.GeneratorPowerKw);
+            chargeMotorSumKw += hybrid.DrivePowerKw;
+            chargeMotorMaxKw = Mathf.Max(chargeMotorMaxKw, hybrid.DrivePowerKw);
+            chargeFinite &= FiniteAll();
+        }
+        _input.Throttle = 0f;
+        float chargeSocEnd = hybrid.Soc;
+        float chargeTime = Mathf.Max(frames * _dt, 1e-3f);
+        float chargeSpeedGain = _vehicle.SpeedKmh - chargeSpeedStart;
+        float chargeAccel = chargeSpeedGain / chargeTime;
+        float chargeMotorAvgKw = chargeMotorSumKw / Mathf.Max(chargeSamples, 1);
+
+        // ---- (b) assist window: high SOC, engine running, full throttle -----------------------
+        HybridPowertrain? maybeAssist = await ResetHybridAsync();
+        if (maybeAssist == null) {
+            result.Fail("hybrid adapter missing for the assist window");
+            FinishTest(result, 0);
+            return;
+        }
+        hybrid = maybeAssist;
+        _vehicle.Selector = DriveSelector.Neutral;
+        hybrid.SetBatterySoc(0.2f);
+        started = await WaitEngineRunningAsync(true, 6f);
+        if (!started) {
+            result.Fail("engine did not start for the assist window (forced low-SOC start)");
+            FinishTest(result, 0);
+            return;
+        }
+        hybrid.SetBatterySoc(0.8f); // above the charge ceiling band -> assist, not charge
+        _vehicle.Selector = DriveSelector.Drive;
+        _input.Throttle = 1f;
+        await StepSeconds(0.4f);
+
+        float assistSocStart = hybrid.Soc;
+        float assistSpeedStart = _vehicle.SpeedKmh;
+        int assistFrames = 0;
+        int assistSamples = 0;
+        float assistMotorSumKw = 0f;
+        float assistMotorMaxKw = 0f;
+        float generatorInAssistMaxKw = 0f;
+        bool assistFinite = true;
+        frames = 0;
+        limit = MaxFrames(2.5f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            assistSamples++;
+            if (hybrid.Mode == HybridMode.EngineAssist) {
+                assistFrames++;
+            }
+            assistMotorSumKw += hybrid.DrivePowerKw;
+            assistMotorMaxKw = Mathf.Max(assistMotorMaxKw, hybrid.DrivePowerKw);
+            generatorInAssistMaxKw = Mathf.Max(generatorInAssistMaxKw, hybrid.GeneratorPowerKw);
+            assistFinite &= FiniteAll();
+        }
+        _input.Throttle = 0f;
+        float assistSocEnd = hybrid.Soc;
+        float assistTime = Mathf.Max(frames * _dt, 1e-3f);
+        float assistSpeedGain = _vehicle.SpeedKmh - assistSpeedStart;
+        float assistAccel = assistSpeedGain / assistTime;
+        float assistMotorAvgKw = assistMotorSumKw / Mathf.Max(assistSamples, 1);
+
+        // ---- (c) hybrid consumers read the one authoritative snapshot (task-8 acceptance) ------
+        _input.Throttle = 0f;
+        VehicleDashboardData hudAssist = _hud!.Refresh();
+        string hudMismatchAssist = HybridHudMismatch(hybrid, hudAssist);
+        bool hudMatchesAssist = hudMismatchAssist.Length == 0;
+        _input.Brake = 0.6f;
+        await StepSeconds(0.5f);
+        bool brakeLampFollowsRegen = hybrid.BrakeLampActive && _vehicle.Lights.BrakeLightOn;
+        VehicleDashboardData hudBraking = _hud.Refresh();
+        string hudMismatchBraking = HybridHudMismatch(hybrid, hudBraking);
+        bool hudMatchesBraking = hudMismatchBraking.Length == 0 && hudBraking.BrakeLightOn;
+        _input.Brake = 0f;
+        await StepSeconds(0.2f);
+        float coastRegenKw = 0f;
+        bool coastLampSeen = false;
+        bool coastBrakeLampSeen = false;
+        int coastFrames = 0;
+        int coastLimit = MaxFrames(0.6f);
+        while (coastFrames < coastLimit) {
+            await StepFrames(1);
+            coastFrames++;
+            coastRegenKw = Mathf.Max(coastRegenKw, hybrid.RegenPowerKw);
+            coastLampSeen |= _vehicle.Lights.BrakeLightOn;
+            coastBrakeLampSeen |= hybrid.BrakeLampActive;
+        }
+        bool coastLampOff = !coastLampSeen && !coastBrakeLampSeen;
+
+        // Audio: the engine is running here; the frame state must follow the mapped engine run state.
+        var audioSource = new PlayerVehicleAudioSource(
+            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 2, 0));
+        await StepFrames(1);
+        VehicleAudioFrame audioFrame = default;
+        bool audioCaptured = audioSource.TryCapture(ref audioFrame);
+        EngineRunState audioEngineState = hybrid.EngineState;
+        bool audioStateOk = audioCaptured
+                            && audioFrame.Engine.State == MapAudioEngineState(audioEngineState);
+        if (audioStateOk && audioEngineState == EngineRunState.Running) {
+            audioStateOk = audioFrame.Engine.Rpm.IsAvailable
+                           && Mathf.Abs(audioFrame.Engine.Rpm.Value - hybrid.EngineRpm) <= 100f;
+        }
+        audioSource.Dispose();
+
+        // Telemetry: the generic vehicle telemetry sample must carry the same hybrid state.
+        var telemetry = new VehicleTelemetry(_vehicle, Engine.PhysicsTicksPerSecond);
+        VehicleTelemetry.VehicleSample telemetrySample = telemetry.Record();
+        bool telemetryOk = telemetrySample.Electrified
+                           && telemetrySample.PowertrainKind == PowertrainKind.ParallelHybrid
+                           && telemetrySample.HybridMode == hybrid.Mode
+                           && telemetrySample.EngineRunState == hybrid.EngineState
+                           && telemetrySample.MechanicalGear == hybrid.MechanicalGear
+                           && Mathf.Abs(telemetrySample.EngineTorqueNm - hybrid.EngineTorqueNm) <= 1f
+                           && Mathf.Abs(telemetrySample.EnginePowerKw - hybrid.EnginePowerKw) <= 1f
+                           && telemetrySample.C0Engaged == hybrid.C0Engaged
+                           && Mathf.Abs(telemetrySample.C0Slip - hybrid.C0Slip) <= 1e-3f
+                           && Mathf.Abs(telemetrySample.GeneratorPowerKw - hybrid.GeneratorPowerKw) <= 0.5f
+                           && Mathf.Abs(telemetrySample.CrankPowerKw - hybrid.CrankPowerKw) <= 0.5f;
+
+        result.Actual("hud_matches_assist", hudMatchesAssist);
+        result.Actual("hud_mismatch_assist", hudMismatchAssist.Length == 0 ? "none" : hudMismatchAssist);
+        result.Actual("hud_matches_braking", hudMatchesBraking);
+        result.Actual("hud_mismatch_braking", hudMismatchBraking.Length == 0 ? "none" : hudMismatchBraking);
+        result.Actual("hud_hybrid_mode", (int)hudAssist.HybridMode);
+        result.Actual("hybrid_mode", (int)hybrid.Mode);
+        result.Actual("hud_engine_state", (int)hudAssist.EngineRunState);
+        result.Actual("hybrid_engine_state", (int)hybrid.EngineState);
+        result.Actual("hud_engine_rpm", hudAssist.EngineRpm, "F1");
+        result.Actual("hybrid_engine_rpm", hybrid.EngineRpm, "F1");
+        result.Actual("hud_mech_gear", hudAssist.MechanicalGear);
+        result.Actual("hybrid_mech_gear", hybrid.MechanicalGear);
+        result.Actual("hud_soc", hudAssist.Soc, "F5");
+        result.Actual("hybrid_soc", hybrid.Soc, "F5");
+        result.Actual("hud_motor_rpm", hudAssist.MotorRpm, "F1");
+        result.Actual("hybrid_motor_rpm", hybrid.MotorRpm, "F1");
+        result.Actual("hud_drive_kw", hudAssist.DrivePowerKw, "F2");
+        result.Actual("hybrid_drive_kw", hybrid.DrivePowerKw, "F2");
+        result.Actual("hud_c0_engaged", hudAssist.C0Engaged);
+        result.Actual("hybrid_c0_engaged", hybrid.C0Engaged);
+        result.Actual("brake_lamp_from_hybrid_regen", brakeLampFollowsRegen);
+        result.Actual("coast_regen_kw", coastRegenKw, "F2");
+        result.Actual("coast_lamp_off", coastLampOff);
+        result.Actual("hybrid_audio_captured", audioCaptured);
+        result.Actual("hybrid_audio_state", (int)audioFrame.Engine.State);
+        result.Actual("hybrid_audio_ok", audioStateOk);
+        result.Actual("hybrid_telemetry_ok", telemetryOk);
+        result.Actual("hybrid_telemetry_mode", (int)telemetrySample.HybridMode);
+        result.Actual("hybrid_telemetry_engine_rpm", telemetrySample.EngineRpm, "F1");
+
+        result.Actual("charge_frames", chargeFrames);
+        result.Actual("charge_samples", chargeSamples);
+        result.Actual("generator_max_kw", generatorMaxKw, "F2");
+        result.Actual("charge_motor_avg_kw", chargeMotorAvgKw, "F2");
+        result.Actual("charge_motor_max_kw", chargeMotorMaxKw, "F2");
+        result.Actual("charge_soc_start", chargeSocStart, "F5");
+        result.Actual("charge_soc_end", chargeSocEnd, "F5");
+        result.Actual("charge_soc_delta", chargeSocEnd - chargeSocStart, "F5");
+        result.Actual("charge_accel_ms2", chargeAccel, "F2");
+        result.Actual("assist_frames", assistFrames);
+        result.Actual("assist_samples", assistSamples);
+        result.Actual("assist_motor_avg_kw", assistMotorAvgKw, "F2");
+        result.Actual("assist_motor_max_kw", assistMotorMaxKw, "F2");
+        result.Actual("assist_generator_max_kw", generatorInAssistMaxKw, "F2");
+        result.Actual("assist_soc_start", assistSocStart, "F5");
+        result.Actual("assist_soc_end", assistSocEnd, "F5");
+        result.Actual("assist_accel_ms2", assistAccel, "F2");
+        result.Actual("charge_finite", chargeFinite);
+        result.Actual("assist_finite", assistFinite);
+
+        if (!chargeFinite || !assistFinite) {
+            result.Fail("non-finite value during the charge/assist windows");
+        }
+        if (chargeFrames < chargeSamples * 0.6f) {
+            result.Fail($"engine did not stay in EngineDriveCharge at SOC 0.35 / pedal 0.5 "
+                        + $"({chargeFrames}/{chargeSamples} frames)");
+        }
+        if (generatorMaxKw < H3MinGeneratorKw) {
+            result.Fail($"generator power stayed at {generatorMaxKw:F2} kW during the charge window "
+                        + $"(expected > {H3MinGeneratorKw:F1} kW)");
+        }
+        if (chargeSocEnd < chargeSocStart - H3MaxSocFallDuringCharge) {
+            result.Fail($"SOC kept falling during generation ({chargeSocStart:F5} -> {chargeSocEnd:F5}): "
+                        + "the generator load is not covering the demand");
+        }
+        if (assistFrames < assistSamples * 0.5f) {
+            result.Fail($"engine did not enter EngineAssist at SOC 0.8 / full throttle "
+                        + $"({assistFrames}/{assistSamples} frames)");
+        }
+        if (assistMotorMaxKw < H3MinAssistMotorKw
+            || assistMotorMaxKw < chargeMotorAvgKw + H3MinAssistExtraKw) {
+            result.Fail($"assist motor power {assistMotorMaxKw:F1} kW does not exceed the charge window "
+                        + $"({chargeMotorAvgKw:F1} kW) by {H3MinAssistExtraKw:F0} kW "
+                        + $"(and must be >= {H3MinAssistMotorKw:F0} kW)");
+        }
+        if (generatorInAssistMaxKw > H3MaxGeneratorKwInAssist) {
+            result.Fail($"generator still loaded {generatorInAssistMaxKw:F2} kW in EngineAssist");
+        }
+        if (!(assistAccel > chargeAccel * 1.1f)) {
+            result.Fail($"assist acceleration {assistAccel:F2} m/s² is not clearly above the charge "
+                        + $"window {chargeAccel:F2} m/s²");
+        }
+        // ---- hybrid consumer consistency (HUD / lamps / audio / telemetry) ---------------------
+        if (!hudMatchesAssist || !hudMatchesBraking) {
+            result.Fail("the dashboard hybrid snapshot does not match the live HybridPowertrain state "
+                        + "(mode/engine state/rpm/mech gear/C0/SOC/powers/limits)");
+        }
+        if (!brakeLampFollowsRegen) {
+            result.Fail($"brake lamps did not follow the hybrid regen braking "
+                        + $"(BrakeLampActive={hybrid.BrakeLampActive}, "
+                        + $"Lights.BrakeLightOn={_vehicle.Lights.BrakeLightOn})");
+        }
+        if (coastRegenKw < 1f) {
+            result.Fail($"coasting hybrid regen was only {coastRegenKw:F2} kW; the coasting-lamp policy "
+                        + "could not be evaluated");
+        }
+        if (!coastLampOff) {
+            result.Fail($"brake lamps came on while merely coasting on the hybrid "
+                        + $"(regen {coastRegenKw:F1} kW, BrakeLampActive={hybrid.BrakeLampActive})");
+        }
+        if (!audioCaptured) {
+            result.Fail("the hybrid audio source did not capture a physics-step frame");
+        }
+        if (!audioStateOk) {
+            result.Fail($"hybrid audio engine state does not match the adapter "
+                        + $"(frame={audioFrame.Engine.State}, adapter={audioEngineState}, "
+                        + $"rpm available={audioFrame.Engine.Rpm.IsAvailable})");
+        }
+        if (!telemetryOk) {
+            result.Fail("VehicleTelemetry hybrid sample does not match the live adapter state");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    // ---- H4: AMT shift torque interrupt ---------------------------------------------------------
+
+    private async Task RunH4Async() {
+        CaseResult result = Begin(104, "amt-shift-torque-interrupt");
+
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync();
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+
+        _vehicle.Selector = DriveSelector.Neutral;
+        hybrid.SetBatterySoc(0.2f);
+        bool started = await WaitEngineRunningAsync(true, 6f);
+        if (!started) {
+            result.Fail("engine did not start for the AMT shift case");
+            FinishTest(result, 0);
+            return;
+        }
+        hybrid.SetBatterySoc(0.5f); // mid SOC: stays running, no charge/stop interference
+        _vehicle.Selector = DriveSelector.Drive;
+        _input.Throttle = 1f;
+
+        int gearBefore = hybrid.MechanicalGear;
+        bool shiftSeen = false;
+        float shiftStarted = -1f;
+        int shiftFrames = 0;
+        float shiftMaxDriveKw = 0f;
+        float shiftMaxWheelTorqueNm = 0f;
+        float shiftEntrySpeedKmh = 0f;
+        float shiftDuration = 0f;
+        bool resumed = false;
+        float resumePowerMax = 0f;
+        float maxJerk = 0f;
+        bool finite = true;
+        int frames = 0;
+        int limit = MaxFrames(H4ShiftTimeoutSeconds);
+        while (frames < limit) {
+            float accelBefore = _vehicle.LongitudinalAcceleration;
+            await StepFrames(1);
+            frames++;
+            if (!shiftSeen && hybrid.Mode == HybridMode.AmtShift) {
+                shiftSeen = true;
+                shiftStarted = _simTime;
+                shiftEntrySpeedKmh = _vehicle.SpeedKmh;
+                gearBefore = hybrid.MechanicalGear;
+            }
+            if (shiftSeen && hybrid.Mode == HybridMode.AmtShift) {
+                shiftFrames++;
+                shiftMaxDriveKw = Mathf.Max(shiftMaxDriveKw, Mathf.Abs(hybrid.DrivePowerKw));
+                shiftMaxWheelTorqueNm = Mathf.Max(shiftMaxWheelTorqueNm, SumAbsWheelMotorTorqueNm());
+            } else if (shiftSeen) {
+                shiftDuration = _simTime - shiftStarted;
+                // Torque must come back after the interrupt window.
+                int resumeFrames = 0;
+                int resumeLimit = MaxFrames(H4ResumeSeconds);
+                while (resumeFrames < resumeLimit) {
+                    await StepFrames(1);
+                    resumeFrames++;
+                    resumePowerMax = Mathf.Max(resumePowerMax, hybrid.DrivePowerKw);
+                }
+                resumed = resumePowerMax >= H4PostShiftPowerKw;
+                break;
+            }
+            if (_dt > 1e-6f && frames > 1) {
+                maxJerk = Mathf.Max(maxJerk, Mathf.Abs(_vehicle.LongitudinalAcceleration - accelBefore) / _dt);
+            }
+            finite &= FiniteAll();
+        }
+        _input.Throttle = 0f;
+        int gearAfter = hybrid.MechanicalGear;
+        HybridMode finalMode = hybrid.Mode;
+
+        result.Actual("shift_seen", shiftSeen);
+        result.Actual("shift_entry_speed_kmh", shiftEntrySpeedKmh, "F2");
+        result.Actual("shift_frames", shiftFrames);
+        result.Actual("shift_duration_s", shiftDuration, "F2");
+        result.Actual("shift_max_drive_kw", shiftMaxDriveKw, "F2");
+        result.Actual("shift_max_wheel_torque_nm", shiftMaxWheelTorqueNm, "F1");
+        result.Actual("gear_before", gearBefore);
+        result.Actual("gear_after", gearAfter);
+        result.Actual("resumed", resumed);
+        result.Actual("resume_power_kw", resumePowerMax, "F2");
+        result.Actual("amt_shift_seconds", def.AmtShiftSeconds, "F2");
+        result.Actual("final_mode", finalMode.ToString());
+        result.Actual("max_jerk_ms3", maxJerk, "F1");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite value during the AMT shift case");
+        }
+        if (!shiftSeen) {
+            result.Fail($"no AMT shift occurred within {H4ShiftTimeoutSeconds:F0} s of full-throttle "
+                        + $"acceleration (mode={finalMode}, gear={hybrid.MechanicalGear}, "
+                        + $"speed={_vehicle.SpeedKmh:F1} km/h)");
+        }
+        if (shiftMaxDriveKw > H4MaxShiftDriveKw) {
+            result.Fail($"drive power {shiftMaxDriveKw:F2} kW was not interrupted during AmtShift "
+                        + $"(expected <= {H4MaxShiftDriveKw:F0} kW)");
+        }
+        if (shiftMaxWheelTorqueNm > H2MaxZeroDriveNm) {
+            result.Fail($"wheel drive torque {shiftMaxWheelTorqueNm:F1} Nm during AmtShift "
+                        + $"(expected <= {H2MaxZeroDriveNm:F0} Nm torque interrupt)");
+        }
+        if (shiftDuration > def.AmtShiftSeconds + 0.3f) {
+            result.Fail($"AMT interrupt lasted {shiftDuration:F2} s, beyond the profile's "
+                        + $"{def.AmtShiftSeconds:F2} s + 0.3 s");
+        }
+        if (!resumed) {
+            result.Fail($"drive torque did not resume after the shift (peak {resumePowerMax:F1} kW "
+                        + $"in {H4ResumeSeconds:F1} s)");
+        }
+        if (gearAfter <= gearBefore) {
+            result.Fail($"mechanical gear did not advance across the shift ({gearBefore} -> {gearAfter})");
+        }
+        if (maxJerk > H4MaxJerk) {
+            result.Fail($"shift torque interrupt produced {maxJerk:F0} m/s³ jerk > {H4MaxJerk:F0}");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    // ---- H5: SOC hysteresis, no engine start/stop chatter ---------------------------------------
+
+    private async Task RunH5Async() {
+        CaseResult result = Begin(105, "soc-hysteresis-no-chatter");
+
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync();
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+        float minRun = Mathf.Max(def.MinEngineRunSeconds, 0f);
+        float minOff = Mathf.Max(def.MinEngineOffSeconds, 0f);
+        float window = Mathf.Max(H5MinWindowSeconds, minRun + minOff + 15f);
+        int maxTransitions = Mathf.Clamp(
+            Mathf.CeilToInt(window / Mathf.Max(minRun + minOff, 1f)) + 2, 3, H5MaxTransitionsAbsolute);
+
+        _vehicle.Selector = DriveSelector.Neutral;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        hybrid.SetBatterySoc(0.2f);
+        bool started = await WaitEngineRunningAsync(true, 8f);
+        bool finite = started;
+        float t0 = _simTime;
+        int transitions = 0;
+        float lastTransition = t0;
+        float minDwellObserved = float.MaxValue;
+        bool timerViolation = false;
+        bool stopSeen = false;
+        bool restartSeen = false;
+
+        while (_simTime - t0 < window) {
+            if (stopSeen && restartSeen && _simTime - t0 >= H5MinWindowSeconds) {
+                break;
+            }
+            if (hybrid.EngineRunning) {
+                // Above the stop threshold with low demand: the supervisor may stop after MinEngineRun.
+                hybrid.SetBatterySoc(0.75f);
+                _input.Throttle = 0f;
+                _input.Brake = 0f;
+                bool stopped = await WaitUntilAsync(() => !hybrid.EngineRunning, MaxFrames(minRun + 8f));
+                if (!stopped) {
+                    break;
+                }
+                float dwell = _simTime - lastTransition;
+                if (dwell < minRun * H5TimerTolerance) {
+                    timerViolation = true;
+                }
+                minDwellObserved = Mathf.Min(minDwellObserved, dwell);
+                transitions++;
+                lastTransition = _simTime;
+                stopSeen = true;
+            } else {
+                // Below the start threshold with a load request: restart gated by MinEngineOff.
+                hybrid.SetBatterySoc(0.5f);
+                _input.Throttle = 0.9f;
+                bool restarted = await WaitUntilAsync(() => hybrid.EngineRunning, MaxFrames(minOff + 8f));
+                _input.Throttle = 0f;
+                if (!restarted) {
+                    break;
+                }
+                float dwell = _simTime - lastTransition;
+                if (dwell < minOff * H5TimerTolerance) {
+                    timerViolation = true;
+                }
+                minDwellObserved = Mathf.Min(minDwellObserved, dwell);
+                transitions++;
+                lastTransition = _simTime;
+                restartSeen = true;
+            }
+            finite &= FiniteAll();
+            if (transitions >= maxTransitions) {
+                break;
+            }
+        }
+        // Always observe at least the required 30 s window (idle in neutral afterwards).
+        float elapsed = _simTime - t0;
+        if (elapsed < H5MinWindowSeconds) {
+            await StepSeconds(H5MinWindowSeconds - elapsed);
+        }
+        _input.Throttle = 0f;
+
+        result.Actual("window_s", Mathf.Max(elapsed, H5MinWindowSeconds), "F1");
+        result.Actual("transitions", transitions);
+        result.Actual("max_transitions", maxTransitions);
+        result.Actual("stop_seen", stopSeen);
+        result.Actual("restart_seen", restartSeen);
+        result.Actual("min_dwell_s", minDwellObserved == float.MaxValue ? 0f : minDwellObserved, "F2");
+        result.Actual("min_engine_run_s", minRun, "F1");
+        result.Actual("min_engine_off_s", minOff, "F1");
+        result.Actual("timer_violation", timerViolation);
+        result.Actual("finite", finite);
+
+        if (!started) {
+            result.Fail("engine did not start (forced low-SOC start) before the hysteresis window");
+        }
+        if (!finite) {
+            result.Fail("non-finite value during the hysteresis window");
+        }
+        if (!stopSeen || !restartSeen) {
+            result.Fail($"hysteresis not exercised: stop={stopSeen}, restart={restartSeen} "
+                        + $"(window {window:F0} s, minRun {minRun:F1} s, minOff {minOff:F1} s)");
+        }
+        if (transitions < H5MinTransitions) {
+            result.Fail($"only {transitions} engine start/stop transitions observed");
+        }
+        if (transitions > maxTransitions) {
+            result.Fail($"{transitions} engine start/stop transitions > {maxTransitions} (chatter)");
+        }
+        if (timerViolation) {
+            result.Fail($"an engine start/stop happened before the profile's minimum run/off timer "
+                        + $"(min dwell {minDwellObserved:F2} s; minRun {minRun:F1} s, minOff {minOff:F1} s)");
+        }
+
+        FinishTest(result, 0);
+    }
+
+    // ---- H6: C0 / Kgear mechanical-path semantics ----------------------------------------------
+
+    private async Task RunH6Async() {
+        CaseResult result = Begin(106, "c0-kgear-mechanical-path-semantics");
+
+        HybridPowertrain? maybeHybrid = await ResetHybridAsync(soc: 0.8f);
+        if (maybeHybrid == null) {
+            result.Fail("hybrid adapter missing");
+            FinishTest(result, 0);
+            return;
+        }
+        HybridPowertrain hybrid = maybeHybrid;
+        HybridDefinition def = hybrid.Definition;
+
+        _vehicle.Selector = DriveSelector.Neutral;
+        await StepSeconds(0.5f);
+        bool engineOffAtStart = !hybrid.EngineRunning;
+
+        // ---- (a) Kgear engaged (gear 1), engine off: EV drive with C0 open --------------------
+        hybrid.SetMechanicalGear(1);
+        _vehicle.Selector = DriveSelector.Drive;
+        // 0.30 pedal: below the supervisor's 0.35 moving / 0.75 load start triggers, so the engine
+        // stays off and C0 open while the motor drives the wheels (the point of the case).
+        _input.Throttle = H6EvThrottle;
+        int launchFrames = 0;
+        float evDriveMaxKw = 0f;
+        float engineRpmMax = 0f;
+        bool c0EngagedSeen = false;
+        bool evFinite = true;
+        bool engineOffDuringEv = true;
+        float speedBeforeNeutral = 0f;
+        int frames = 0;
+        int limit = MaxFrames(1.5f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            if (hybrid.Mode == HybridMode.ElectricLaunch) {
+                launchFrames++;
+            }
+            engineOffDuringEv &= !hybrid.EngineRunning;
+            evDriveMaxKw = Mathf.Max(evDriveMaxKw, hybrid.DrivePowerKw);
+            engineRpmMax = Mathf.Max(engineRpmMax, hybrid.EngineRpm);
+            c0EngagedSeen |= hybrid.C0Engaged;
+            evFinite &= FiniteAll();
+        }
+        speedBeforeNeutral = _vehicle.SpeedKmh;
+        // Audio: with the engine off the hybrid audio frame must report Off with no fabricated idle.
+        var evAudio = new PlayerVehicleAudioSource(
+            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 3, 0));
+        await StepFrames(1);
+        VehicleAudioFrame evAudioFrame = default;
+        bool evAudioCaptured = evAudio.TryCapture(ref evAudioFrame);
+        bool evAudioOk = evAudioCaptured
+                         && hybrid.EngineState == EngineRunState.Off
+                         && evAudioFrame.Engine.State == EngineOperatingState.Off
+                         && evAudioFrame.Engine.Rpm.Value <= 0.1f;
+        evAudio.Dispose();
+
+        // ---- (b) Kgear neutral: no drive and no regen at the wheels, motor may spin ------------
+        hybrid.SetMechanicalGear(0);
+        _input.Throttle = 0f;
+        _input.Brake = 0.5f;
+        float maxWheelDriveTorqueNm = 0f;
+        float maxWheelRegenTorqueNm = 0f;
+        float maxDrivePowerKw = 0f;
+        float maxRegenPowerKw = 0f;
+        float motorRpmMax = 0f;
+        bool neutralFinite = true;
+        frames = 0;
+        limit = MaxFrames(0.8f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            maxWheelDriveTorqueNm = Mathf.Max(maxWheelDriveTorqueNm, SumAbsWheelMotorTorqueNm());
+            maxWheelRegenTorqueNm = Mathf.Max(maxWheelRegenTorqueNm, SumWheelRegenTorqueNm());
+            maxDrivePowerKw = Mathf.Max(maxDrivePowerKw, hybrid.DrivePowerKw);
+            maxRegenPowerKw = Mathf.Max(maxRegenPowerKw, hybrid.RegenPowerKw);
+            motorRpmMax = Mathf.Max(motorRpmMax, Mathf.Abs(hybrid.MotorRpm));
+            neutralFinite &= FiniteAll();
+        }
+
+        // ---- (c) mechanical path restored: drive returns ---------------------------------------
+        hybrid.SetMechanicalGear(1);
+        _input.Brake = 0f;
+        _vehicle.Selector = DriveSelector.Drive;
+        _input.Throttle = H6EvThrottle;
+        float restoreSpeedStartKmh = _vehicle.SpeedKmh;
+        float restoredDriveMaxKw = 0f;
+        bool restoreFinite = true;
+        frames = 0;
+        limit = MaxFrames(1.5f);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            restoredDriveMaxKw = Mathf.Max(restoredDriveMaxKw, hybrid.DrivePowerKw);
+            restoreFinite &= FiniteAll();
+        }
+        _input.Throttle = 0f;
+        float restoreSpeedGainKmh = _vehicle.SpeedKmh - restoreSpeedStartKmh;
+
+        result.Actual("engine_off_at_start", engineOffAtStart);
+        result.Actual("launch_frames", launchFrames);
+        result.Actual("engine_off_during_ev", engineOffDuringEv);
+        result.Actual("ev_throttle", H6EvThrottle, "F2");
+        result.Actual("ev_drive_max_kw", evDriveMaxKw, "F2");
+        result.Actual("engine_rpm_max", engineRpmMax, "F1");
+        result.Actual("c0_engaged_seen", c0EngagedSeen);
+        result.Actual("ev_audio_captured", evAudioCaptured);
+        result.Actual("ev_audio_ok", evAudioOk);
+        result.Actual("speed_before_neutral_kmh", speedBeforeNeutral, "F2");
+        result.Actual("neutral_wheel_drive_torque_nm", maxWheelDriveTorqueNm, "F1");
+        result.Actual("neutral_wheel_regen_torque_nm", maxWheelRegenTorqueNm, "F2");
+        result.Actual("neutral_drive_kw", maxDrivePowerKw, "F2");
+        result.Actual("neutral_regen_kw", maxRegenPowerKw, "F2");
+        result.Actual("neutral_motor_rpm", motorRpmMax, "F0");
+        result.Actual("restored_drive_kw", restoredDriveMaxKw, "F2");
+        result.Actual("restored_speed_gain_kmh", restoreSpeedGainKmh, "F2");
+        result.Actual("ev_finite", evFinite);
+        result.Actual("neutral_finite", neutralFinite);
+        result.Actual("restore_finite", restoreFinite);
+
+        if (!evFinite || !neutralFinite || !restoreFinite) {
+            result.Fail("non-finite value during the C0/Kgear case");
+        }
+        if (!engineOffAtStart) {
+            result.Fail("the engine was already running at high SOC/low load; the EV launch could not "
+                        + "be exercised with C0 open");
+        }
+        if (launchFrames < 20) {
+            result.Fail($"EV launch with C0 open was too short ({launchFrames} frames in ElectricLaunch)");
+        }
+        if (!engineOffDuringEv) {
+            result.Fail("the engine started during the C0-open EV drive (operating point above the "
+                        + "supervisor's load/start trigger)");
+        }
+        if (!evAudioOk) {
+            result.Fail($"hybrid audio frame is not Off/0 rpm with the engine off "
+                        + $"(captured={evAudioCaptured}, state={evAudioFrame.Engine.State}, "
+                        + $"rpm={evAudioFrame.Engine.Rpm.Value:F0}, engine={hybrid.EngineState})");
+        }
+        if (evDriveMaxKw < H6MinEvDriveKw) {
+            result.Fail($"EV drive power only {evDriveMaxKw:F1} kW with Kgear engaged");
+        }
+        if (engineRpmMax > 5f) {
+            result.Fail($"engine turned {engineRpmMax:F0} rpm during the C0-open EV launch (expected 0)");
+        }
+        if (c0EngagedSeen) {
+            result.Fail("C0 reported engaged during the engine-off EV launch");
+        }
+        if (maxWheelDriveTorqueNm > H6MaxZeroDriveNm) {
+            result.Fail($"wheel drive torque {maxWheelDriveTorqueNm:F1} Nm with Kgear neutral "
+                        + $"(expected <= {H6MaxZeroDriveNm:F0} Nm)");
+        }
+        if (maxWheelRegenTorqueNm > H6MaxZeroRegenNm) {
+            result.Fail($"wheel regen torque {maxWheelRegenTorqueNm:F2} Nm with Kgear neutral "
+                        + $"(expected <= {H6MaxZeroRegenNm:F1} Nm)");
+        }
+        if (maxDrivePowerKw > H6MaxZeroPowerKw || maxRegenPowerKw > H6MaxZeroPowerKw) {
+            result.Fail($"motor power with Kgear neutral: drive {maxDrivePowerKw:F2} kW / regen "
+                        + $"{maxRegenPowerKw:F2} kW (expected no wheel path)");
+        }
+        if (restoredDriveMaxKw < H6RestoreDriveKw || restoreSpeedGainKmh < 1f) {
+            result.Fail($"mechanical path did not restore drive (peak {restoredDriveMaxKw:F1} kW, "
+                        + $"speed gain {restoreSpeedGainKmh:F2} km/h)");
+        }
+
+        FinishTest(result, frames);
+    }
+
+    // =============================================================================================
     // Shared measurement helpers
     // =============================================================================================
 
@@ -2240,21 +3931,39 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             return false;
         }
         ElectricPowertrain? ev = _vehicle.Electric;
-        if (ev == null) {
+        HybridPowertrain? hybrid = _vehicle.Hybrid;
+        if (ev == null && hybrid == null) {
             return false;
         }
-        if (!IsFinite(ev.Soc) || !IsFinite(ev.EnergyKwh) || !IsFinite(ev.MotorRpm)
-            || !IsFinite(ev.MotorTorqueNm) || !IsFinite(ev.DrivePowerKw) || !IsFinite(ev.RegenPowerKw)
-            || !IsFinite(ev.AuxPowerKw) || !IsFinite(ev.AvailableDrivePowerKw)
-            || !IsFinite(ev.RegenBrakeTorqueNm) || !IsFinite(ev.RangeKmEstimate)) {
-            return false;
+        if (ev != null) {
+            if (!IsFinite(ev.Soc) || !IsFinite(ev.EnergyKwh) || !IsFinite(ev.MotorRpm)
+                || !IsFinite(ev.MotorTorqueNm) || !IsFinite(ev.DrivePowerKw) || !IsFinite(ev.RegenPowerKw)
+                || !IsFinite(ev.AuxPowerKw) || !IsFinite(ev.AvailableDrivePowerKw)
+                || !IsFinite(ev.RegenBrakeTorqueNm) || !IsFinite(ev.RangeKmEstimate)) {
+                return false;
+            }
         }
-        PowertrainStepResult? snap = ev.Snapshot;
+        if (hybrid != null) {
+            // Hybrid-specific live state must stay finite too (an engine/C0 model that divides by zero
+            // or leaks a NaN must fail the case, not silently pass the comparison assertions).
+            if (!IsFinite(hybrid.Soc) || !IsFinite(hybrid.EnergyKwh) || !IsFinite(hybrid.MotorRpm)
+                || !IsFinite(hybrid.MotorTorqueNm) || !IsFinite(hybrid.DrivePowerKw)
+                || !IsFinite(hybrid.RegenPowerKw) || !IsFinite(hybrid.AuxPowerKw)
+                || !IsFinite(hybrid.AvailableDrivePowerKw) || !IsFinite(hybrid.RegenBrakeTorqueNm)
+                || !IsFinite(hybrid.EngineRpm) || !IsFinite(hybrid.EngineTorqueNm)
+                || !IsFinite(hybrid.EnginePowerKw) || !IsFinite(hybrid.C0Slip)
+                || !IsFinite(hybrid.GeneratorPowerKw) || !IsFinite(hybrid.CrankPowerKw)
+                || !IsFinite(hybrid.RangeKmEstimate)) {
+                return false;
+            }
+        }
+        PowertrainStepResult? snap = ev?.Snapshot ?? hybrid?.Snapshot;
         if (snap != null) {
             if (!IsFinite(snap.BatterySoc) || !IsFinite(snap.TerminalPowerKw)
                 || !IsFinite(snap.BatteryStorePowerKw) || !IsFinite(snap.MotorMechanicalPowerKw)
                 || !IsFinite(snap.RegenBrakeWorkKwh) || !IsFinite(snap.EnergyResidualKwh)
-                || !IsFinite(snap.MotorTorqueNm) || !IsFinite(snap.MotorRpm)) {
+                || !IsFinite(snap.MotorTorqueNm) || !IsFinite(snap.MotorRpm)
+                || !IsFinite(snap.GeneratorPowerKw) || !IsFinite(snap.CrankPowerKw)) {
                 return false;
             }
         }
@@ -2345,12 +4054,23 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         public bool AbsActive;
         public bool CompressorRunning;
         public int GroundedWheels;
+        // ---- P2 hybrid live state (defaults on the BEV) ----
+        public int HybridMode;
+        public int EngineState;
+        public float EngineRpm;
+        public bool EngineRunning;
+        public bool C0Engaged;
+        public float C0Slip;
+        public float GeneratorPowerKw;
+        public float CrankPowerKw;
+        public int MechanicalGear;
     }
 
     private CaseResult Begin(int index, string name) {
         var result = new CaseResult {
             Index = index,
-            Id = $"E{index}",
+            // P2 hybrid cases use indices 101..106 so their sample tags stay distinct from E1..E9.
+            Id = index >= 100 ? $"H{index - 100}" : $"E{index}",
             Name = name,
             StartTime = _simTime,
             StartSample = _samples.Count,
@@ -2423,22 +4143,43 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
 
     // ---- env switches -------------------------------------------------------------------------
 
-    private bool Wanted(int index) => _onlyTests == null || _onlyTests.Contains(index);
+    private bool Wanted(string id) => _onlyTests == null || _onlyTests.Contains(id);
 
-    /// <summary>Optional subset selection via <c>BUSDRIVER_ELECTRIC_TESTS=E1,E2</c> (or <c>1,2</c>).</summary>
-    private static HashSet<int>? ParseTestFilter() {
+    /// <summary>
+    /// Optional subset selection via <c>BUSDRIVER_ELECTRIC_TESTS</c>. Accepts BEV ids
+    /// (<c>E1..E11</c>, or a bare <c>1..11</c> meaning E#), P2 hybrid ids (<c>H1..H6</c>) and mixed
+    /// lists such as <c>E1,H3</c>. <c>ALL</c>/<c>*</c>/unset runs everything.
+    /// </summary>
+    private static HashSet<string>? ParseTestFilter() {
         string? raw = System.Environment.GetEnvironmentVariable("BUSDRIVER_ELECTRIC_TESTS");
         if (string.IsNullOrWhiteSpace(raw)) {
             return null;
         }
-        var selected = new HashSet<int>();
+        var selected = new HashSet<string>(StringComparer.Ordinal);
         foreach (string part in raw.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
-            string digits = part.Trim().TrimStart('e', 'E').Trim();
-            if (int.TryParse(digits, out int index) && index >= 1 && index <= 9) {
-                selected.Add(index);
+            string token = part.Trim().ToUpperInvariant();
+            if (token is "ALL" or "*") {
+                return null;
+            }
+            if (token.Length >= 2 && token[0] is 'E' or 'H'
+                && int.TryParse(token[1..], out int number)) {
+                if (token[0] == 'E' && number >= 1 && number <= 11) {
+                    selected.Add($"E{number}");
+                } else if (token[0] == 'H' && number >= 1 && number <= 6) {
+                    selected.Add($"H{number}");
+                }
+            } else if (int.TryParse(token, out int bevNumber) && bevNumber >= 1 && bevNumber <= 11) {
+                selected.Add($"E{bevNumber}");
             }
         }
         return selected.Count > 0 ? selected : null;
+    }
+
+    /// <summary>Formats the subset in natural category+number order (E1..E11, then H1..H6).</summary>
+    private static string FormatSelectedTests(HashSet<string> ids) {
+        return string.Join(",", ids
+            .OrderBy(id => id[0] == 'E' ? 0 : 1)
+            .ThenBy(id => int.Parse(id[1..])));
     }
 
     private static bool ReadBoolEnv(string name) {
@@ -2541,6 +4282,16 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             writer.WriteBoolean("abs", sample.AbsActive);
             writer.WriteBoolean("compressorRunning", sample.CompressorRunning);
             writer.WriteNumber("groundedWheels", sample.GroundedWheels);
+            // ---- P2 hybrid live state ----
+            writer.WriteNumber("hybridMode", sample.HybridMode);
+            writer.WriteNumber("engineState", sample.EngineState);
+            WriteNumber(writer, "engineRpm", sample.EngineRpm);
+            writer.WriteBoolean("engineRunning", sample.EngineRunning);
+            writer.WriteBoolean("c0Engaged", sample.C0Engaged);
+            WriteNumber(writer, "c0Slip", sample.C0Slip);
+            WriteNumber(writer, "generatorPowerKw", sample.GeneratorPowerKw);
+            WriteNumber(writer, "crankPowerKw", sample.CrankPowerKw);
+            writer.WriteNumber("mechanicalGear", sample.MechanicalGear);
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
@@ -2559,7 +4310,9 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         using var writer = new StreamWriter(path, false, new UTF8Encoding(false));
         writer.WriteLine("test,t,speed_kmh,forward_speed_ms,throttle,brake,selector,soc,energy_kwh,hv_state,ready,"
                          + "charging,motor_rpm,motor_torque_nm,drive_kw,regen_kw,aux_kw,compressor_kw,"
-                         + "terminal_kw,regen_brake_nm,brake_lamp,abs,compressor_running,grounded_wheels");
+                         + "terminal_kw,regen_brake_nm,brake_lamp,abs,compressor_running,grounded_wheels,"
+                         + "hybrid_mode,engine_state,engine_rpm,engine_running,c0_engaged,c0_slip,"
+                         + "generator_kw,crank_kw,mechanical_gear");
         var line = new StringBuilder(512);
         foreach (EvSample sample in _samples) {
             line.Clear();
@@ -2586,7 +4339,16 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             line.Append(sample.BrakeLamp ? '1' : '0').Append(',');
             line.Append(sample.AbsActive ? '1' : '0').Append(',');
             line.Append(sample.CompressorRunning ? '1' : '0').Append(',');
-            line.Append(sample.GroundedWheels);
+            line.Append(sample.GroundedWheels).Append(',');
+            line.Append(sample.HybridMode).Append(',');
+            line.Append(sample.EngineState).Append(',');
+            line.Append(CsvFloat(sample.EngineRpm)).Append(',');
+            line.Append(sample.EngineRunning ? '1' : '0').Append(',');
+            line.Append(sample.C0Engaged ? '1' : '0').Append(',');
+            line.Append(CsvFloat(sample.C0Slip)).Append(',');
+            line.Append(CsvFloat(sample.GeneratorPowerKw)).Append(',');
+            line.Append(CsvFloat(sample.CrankPowerKw)).Append(',');
+            line.Append(sample.MechanicalGear);
             writer.WriteLine(line.ToString());
         }
         GD.Print($"ElectrifiedPowertrainTest: wrote {_samples.Count} EV samples to {path} (CSV)");

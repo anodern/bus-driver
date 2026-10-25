@@ -446,12 +446,18 @@ public sealed class VehicleLightSystem {
     /// <summary>
     /// [0,1] brake-lamp factor contributed by regenerative braking. Zero for diesel vehicles and
     /// whenever the adapter reports no actual regen braking effect (coasting, regen limited out).
-    /// P2: the parallel-hybrid adapter (not in the P1 tree) contributes through the same policy.
+    /// Both electrified adapters follow the same policy: the lamp is driven by the *realized* regen
+    /// braking effect/torque, never by a regen proposal or by mere deceleration.
     /// </summary>
     private float RegenBrakeLightFactor() {
         ElectricPowertrain? electric = _vehicle.Electric;
         if (electric != null) {
             return electric.BrakeLampActive ? RegenLampFactor(electric.RegenBrakeTorqueNm) : 0f;
+        }
+
+        HybridPowertrain? hybrid = _vehicle.Hybrid;
+        if (hybrid != null) {
+            return hybrid.BrakeLampActive ? RegenLampFactor(hybrid.RegenBrakeTorqueNm) : 0f;
         }
 
         return 0f;

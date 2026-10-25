@@ -1,3 +1,4 @@
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -14,6 +15,12 @@ namespace BusDriver.Vehicle;
 ///    经传动系形成“带挡收油拖曳”；④ 排气制动：蝶阀增加排气背压，在收油时额外提供
 ///    <see cref="EnginePreset.ExhaustBrakeTorque"/> 的倒拖扭矩（随转速线性增长）。</para>
 ///
+/// <para><b>P2 混动扩展</b>：新增 <see cref="EngineRunState"/> 状态机与
+/// <see cref="StepHybrid"/>。柴油路径不调用新 API，构造时默认 <see cref="EngineRunState.Running"/>，
+/// <see cref="Update"/> 行为与改造前完全一致。混动路径由 <see cref="HybridPowertrain"/> 驱动：
+/// Off = 停机（0 rpm / 0 扭矩）；Cranking = 被电机经 C0 拖转（无燃烧，输出拖曳阻力）；
+/// Running = 原来的外特性逻辑；Stopping = 断油降转，转速落到怠速以下后转 Off。</para>
+///
 /// <para><b>调参</b>：怠速抖动/熄火 → 调 <see cref="IdleGovernorGain"/> 与
 /// <see cref="EnginePreset.EngineFrictionTorque"/>；滑行太“粘” → 调小
 /// <see cref="EnginePreset.EngineBrakingCoeff"/>；下长坡辅助制动不够 → 调大
@@ -21,6 +28,24 @@ namespace BusDriver.Vehicle;
 /// </summary>
 public sealed class EngineComponent : PowertrainComponent {
     private readonly EnginePreset _preset;
+
+    /// <summary>混动起动：曲轴被拖转的默认持续时间 (s)，可由适配器覆盖。</summary>
+    public const float DefaultCrankSeconds = 0.7f;
+
+    /// <summary>停机判定：转速低于该比例 × 怠速即视为已停机。</summary>
+    private const float StopRpmFraction = 0.15f;
+
+    private float _crankTimer;
+    private float _stopTimer;
+
+    /// <summary>
+    /// 运行状态。柴油机永远保持 <see cref="EngineRunState.Running"/>（不调用混动 API 时行为不变）；
+    /// 混动由 <see cref="RequestStart"/>/<see cref="RequestStop"/>/<see cref="StepHybrid"/> 推进。
+    /// </summary>
+    public EngineRunState RunState { get; private set; }
+
+    /// <summary>起动拖转时长 (s)，默认 <see cref="DefaultCrankSeconds"/>。</summary>
+    public float CrankSeconds { get; set; } = DefaultCrankSeconds;
 
     /// <summary>当前转速 (rpm)。</summary>
     public float Rpm { get; private set; }
@@ -49,18 +74,65 @@ public sealed class EngineComponent : PowertrainComponent {
     /// <summary>本帧排气制动是否真正在产生制动力矩（HUD/遥测用）。</summary>
     public bool ExhaustBrakeActive { get; private set; }
 
-    public EngineComponent(EnginePreset preset) {
+    /// <summary>
+    /// Creates the engine model. <paramref name="startRunning"/> keeps the legacy diesel semantics
+    /// (true = idle/running); the hybrid adapter passes false so the engine starts Off and is cranked
+    /// by the motor.
+    /// </summary>
+    public EngineComponent(EnginePreset preset, bool startRunning = true) {
         _preset = preset ?? new EnginePreset();
-        Rpm = _preset.IdleRpm;
         Name = "Engine";
+        if (startRunning) {
+            RunState = EngineRunState.Running;
+            Rpm = _preset.IdleRpm;
+        } else {
+            RunState = EngineRunState.Off;
+            Rpm = 0f;
+        }
+        AngularVelocity = Rpm * Mathf.Tau / 60f;
     }
 
     public override float Inertia => _preset.Inertia;
     public float IdleRpm => _preset.IdleRpm;
     public float MaxRpm => _preset.MaxRpm;
 
+    /// <summary>Requests a hybrid engine start: Off/Stopping → Cranking. No-op while already cranking/running.</summary>
+    public void RequestStart() {
+        if (RunState is EngineRunState.Cranking or EngineRunState.Running) {
+            return;
+        }
+        RunState = EngineRunState.Cranking;
+        _crankTimer = 0f;
+    }
+
+    /// <summary>Requests a hybrid engine stop: Running/Cranking → Stopping (fuel cut, rpm decay).</summary>
+    public void RequestStop() {
+        if (RunState is EngineRunState.Stopping or EngineRunState.Off) {
+            return;
+        }
+        RunState = EngineRunState.Stopping;
+        _stopTimer = 0f;
+    }
+
+    /// <summary>Forces a run state (respawn / telemetry reset). Diesel code never calls this.</summary>
+    public void ResetRunState(EngineRunState state) {
+        RunState = state;
+        _crankTimer = 0f;
+        _stopTimer = 0f;
+        if (state is EngineRunState.Off) {
+            Rpm = 0f;
+            AngularVelocity = 0f;
+            OutputTorque = 0f;
+            DriveTorque = 0f;
+            DragTorque = 0f;
+            GovernorTorque = 0f;
+            ExhaustBrakeTorque = 0f;
+            ExhaustBrakeActive = false;
+        }
+    }
+
     /// <summary>
-    /// 推进一个物理步：更新转速与输出扭矩。
+    /// 推进一个物理步：更新转速与输出扭矩（柴油原始行为，柴油路径唯一入口）。
     /// </summary>
     /// <param name="throttle">油门开度 [0..1]。</param>
     /// <param name="targetRpm">本帧期望转速 (rpm)：由变矩器（自动挡）或离合器（手动挡）决定。</param>
@@ -112,6 +184,85 @@ public sealed class EngineComponent : PowertrainComponent {
         // 调速器/限速器：转速到顶后不再吹入更多扭矩，避免“无限加速”的数值发散。
         if (Rpm >= max - 1f) {
             OutputTorque = Mathf.Min(OutputTorque, 0f);
+        }
+    }
+
+    /// <summary>
+    /// P2 混动入口：按 <see cref="RunState"/> 推进 Off/Cranking/Running/Stopping。
+    /// <paramref name="targetRpm"/> 是曲轴目标转速（C0 接合时来自变速箱输入轴，起动时来自适配器）。
+    /// </summary>
+    public void StepHybrid(float throttle, float targetRpm, float dt) {
+        if (!(dt > 0f) || !float.IsFinite(dt)) {
+            return;
+        }
+
+        float idle = _preset.IdleRpm;
+        float max = Mathf.Max(_preset.MaxRpm, idle + 1f);
+        float tau = Mathf.Max(0.04f, _preset.Inertia * 0.06f);
+        float response = 1f - Mathf.Exp(-dt / tau);
+
+        switch (RunState) {
+            case EngineRunState.Off: {
+                Rpm = Mathf.MoveToward(Rpm, 0f, Mathf.Max(idle, 1f) * 2f * dt);
+                AngularVelocity = Rpm * Mathf.Tau / 60f;
+                DriveTorque = 0f;
+                GovernorTorque = 0f;
+                DragTorque = 0f;
+                ExhaustBrakeTorque = 0f;
+                ExhaustBrakeActive = false;
+                OutputTorque = 0f;
+                break;
+            }
+
+            case EngineRunState.Cranking: {
+                _crankTimer += dt;
+                // 被电机经 C0 拖转：燃烧关闭，只有摩擦/泵气阻力（负输出扭矩）。
+                Rpm = Mathf.Lerp(Rpm, Mathf.Clamp(targetRpm, 0f, max), response);
+                AngularVelocity = Rpm * Mathf.Tau / 60f;
+                DriveTorque = 0f;
+                GovernorTorque = 0f;
+                ExhaustBrakeTorque = 0f;
+                ExhaustBrakeActive = false;
+                DragTorque = Mathf.Max(0f, _preset.EngineFrictionTorque
+                                           + _preset.EngineBrakingCoeff
+                                           * Mathf.Max(0f, Rpm - idle) * Mathf.Tau / 60f);
+                OutputTorque = -DragTorque;
+                if (_crankTimer >= Mathf.Max(0.05f, CrankSeconds)) {
+                    RunState = EngineRunState.Running;
+                    _crankTimer = 0f;
+                }
+                break;
+            }
+
+            case EngineRunState.Running: {
+                Update(throttle, targetRpm, dt);
+                break;
+            }
+
+            case EngineRunState.Stopping: {
+                _stopTimer += dt;
+                // 断油：转速一阶衰减到 0，只剩拖曳阻力。
+                Rpm = Mathf.Lerp(Rpm, 0f, response);
+                AngularVelocity = Rpm * Mathf.Tau / 60f;
+                DriveTorque = 0f;
+                GovernorTorque = 0f;
+                ExhaustBrakeTorque = 0f;
+                ExhaustBrakeActive = false;
+                DragTorque = Mathf.Max(0f, _preset.EngineFrictionTorque
+                                           + _preset.EngineBrakingCoeff
+                                           * Mathf.Max(0f, Rpm - idle) * Mathf.Tau / 60f);
+                OutputTorque = -DragTorque;
+                float stopRpm = Mathf.Max(10f, idle * StopRpmFraction);
+                if (Rpm <= stopRpm || _stopTimer > Mathf.Max(1.5f, _preset.Inertia)) {
+                    RunState = EngineRunState.Off;
+                    Rpm = 0f;
+                    AngularVelocity = 0f;
+                    OutputTorque = 0f;
+                    DragTorque = 0f;
+                    _stopTimer = 0f;
+                }
+                break;
+            }
         }
     }
 }

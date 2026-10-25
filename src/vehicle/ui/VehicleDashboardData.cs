@@ -216,6 +216,26 @@ public sealed class VehicleDashboardData {
     /// <summary>Regen braking torque actually applied at the driven axle(s), N·m at the wheels.</summary>
     public float RegenBrakeTorqueNm;
 
+    // ---- Parallel-hybrid engine / C0 / generator detail (neutral on a BEV or diesel vehicle) ----
+
+    /// <summary>Combustion-engine output torque, N·m (positive = driving the shaft, negative = dragged).</summary>
+    public float EngineTorqueNm;
+
+    /// <summary>Combustion-engine mechanical power, kW (positive = driving).</summary>
+    public float EnginePowerKw;
+
+    /// <summary>True while the C0 clutch between the engine and the common shaft is engaged.</summary>
+    public bool C0Engaged;
+
+    /// <summary>C0 clutch slip speed, rpm (0 while fully engaged or separated).</summary>
+    public float C0Slip;
+
+    /// <summary>Generator (motor driven as a generator) power into the DC bus, kW.</summary>
+    public float GeneratorPowerKw;
+
+    /// <summary>Starter-cranking electrical power consumed by the motor, kW (0 when not cranking).</summary>
+    public float CrankPowerKw;
+
     // ---- Convenience computed states (not serialized separately) ----
     /// <summary>True when the active powertrain is a pure battery-electric drive (no diesel engine).</summary>
     public bool IsBatteryElectric => PowertrainKind == PowertrainKind.BatteryElectric;

@@ -61,12 +61,13 @@ public readonly record struct AudioEntityKey(
 }
 
 /// <summary>
-/// 发动机运行状态。当前物理层没有 Off/Cranking/Stalled 状态（点火即怠速运行的简化柴油机），
-/// 因此柴油车只区分“有权威运行状态”和“未知”，不虚构起停事件。
+/// 发动机运行状态。柴油物理层是“点火即怠速运行”的简化模型，只报告 <see cref="Running"/>
+/// （或无权威来源的 <see cref="Unknown"/>）；并联混动适配器报告真实的
+/// Off/Cranking/Running/Stopping；纯电没有发动机，始终是 <see cref="Unknown"/>。
 ///
 /// <para>新能源适配器会报告真实的启停状态（<c>BusDriver.Core.Vehicle.Powertrain.EngineRunState</c>）：
-/// 并联混动在 Off/Cranking/Running/Stopping 之间切换；纯电没有发动机，始终是
-/// <see cref="Unknown"/>。新增枚举值只追加在末尾，<see cref="Running"/> = 1 保持不变，旧柴油路径行为不变。</para>
+/// 并联混动在 Off/Cranking/Running/Stopping 之间切换。新增枚举值只追加在末尾，
+/// <see cref="Running"/> = 1 保持不变，旧柴油路径行为不变。</para>
 /// </summary>
 public enum EngineOperatingState : byte {
     Unknown = 0,
@@ -120,9 +121,49 @@ public struct EngineAudioFrame {
     /// 因此模型需要它；不可用时按 0 处理。
     /// </summary>
     public AudioValue ServiceBrake01;
+    /// <summary>
+    /// 运行状态：柴油 = <see cref="EngineOperatingState.Running"/>；并联混动按适配器
+    /// Off/Cranking/Running/Stopping；纯电 = <see cref="EngineOperatingState.Unknown"/>（无发动机）。
+    /// </summary>
     public EngineOperatingState State;
 
     public readonly bool IsRunning => State == EngineOperatingState.Running;
+}
+
+/// <summary>
+/// 电机层运行状态。纯电/并联混动由适配器给出权威的电机转速/扭矩/功率；柴油没有电机层，
+/// 保持 <see cref="Unknown"/>，声音模型据此不创建电机声部（而不是播放 0 rpm 的“怠速”）。
+/// </summary>
+public enum ElectricMotorAudioState : byte {
+    /// <summary>没有权威电机来源（柴油车，或电机层尚未发布）。</summary>
+    Unknown = 0,
+
+    /// <summary>电机层可用：转速/扭矩/功率为步末权威值（0 rpm 时合成器自动静音）。</summary>
+    Active = 1,
+}
+
+/// <summary>
+/// 电机子帧（P3）：只读步末快照。纯电与并联混动都从适配器 live state 填充；扭矩/功率带符号，
+/// **正 = 驱动、负 = 回收**，与 <c>VehicleDashboardData.DrivePowerKw/RegenPowerKw</c> 的拆分量一致。
+/// 声学模型只用它驱动通用合成器（<c>ElectricMotorFallbackSynth</c>），不反向决定物理量。
+/// </summary>
+public struct ElectricMotorAudioFrame {
+    /// <summary>电机轴转速（rpm，≥0）。</summary>
+    public AudioValue Rpm;
+    /// <summary>电机轴扭矩（Nm，正 = 驱动，负 = 回收/倒拖）。</summary>
+    public AudioValue TorqueNm;
+    /// <summary>电机机械功率（kW，正 = 驱动，负 = 回收）。</summary>
+    public AudioValue PowerKw;
+    public ElectricMotorAudioState State;
+
+    /// <summary>权威电机数据是否可用（柴油车为 false）。</summary>
+    public readonly bool IsAvailable => State != ElectricMotorAudioState.Unknown && Rpm.IsAvailable;
+
+    /// <summary>当前是否在驱动（正功率）。</summary>
+    public readonly bool IsDriving => IsAvailable && PowerKw.OrZero > 0f;
+
+    /// <summary>当前是否在回收（负功率）。合成器只用幅值，方向留给调试/未来声纹。</summary>
+    public readonly bool IsRegenerating => IsAvailable && PowerKw.OrZero < 0f;
 }
 
 /// <summary>
@@ -150,6 +191,9 @@ public struct VehicleAudioFrame {
     public bool IsShifting;
 
     public EngineAudioFrame Engine;
+
+    /// <summary>电机层快照（纯电/混动可用；柴油 Unknown）。</summary>
+    public ElectricMotorAudioFrame Motor;
 
     public ServiceDoorState DoorState;
     public AudioValue DoorOpenFraction;

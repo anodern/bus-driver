@@ -80,42 +80,167 @@ public partial class VehicleController : RigidBody3D {
 
     /// <summary>
     /// Electric powertrain adapter (BEV, P1). Non-null only when <see cref="VehiclePreset.Electrified"/>
-    /// declares a battery-electric profile; mutually exclusive with the diesel <see cref="Powertrain"/>.
-    /// Consumers (HUD/telemetry/lights/audio) read the end-of-step <c>Snapshot</c> from here.
+    /// declares a battery-electric profile; mutually exclusive with the diesel <see cref="Powertrain"/>
+    /// and with <see cref="Hybrid"/>.
     /// </summary>
     public ElectricPowertrain? Electric { get; private set; }
 
-    /// <summary>True when this vehicle runs the electric powertrain instead of diesel.</summary>
-    public bool IsElectrified => Electric != null;
+    /// <summary>
+    /// Parallel-AMT hybrid adapter (P2). Non-null only when <see cref="VehiclePreset.Electrified"/>
+    /// declares a parallel-hybrid profile; mutually exclusive with <see cref="Electric"/> and the diesel
+    /// <see cref="Powertrain"/>. Consumers read the end-of-step <c>Snapshot</c> from here.
+    /// </summary>
+    public HybridPowertrain? Hybrid { get; private set; }
+
+    /// <summary>True when this vehicle runs an electric or parallel-hybrid powertrain instead of diesel.</summary>
+    public bool IsElectrified => Electric != null || Hybrid != null;
 
     /// <summary>
     /// Driver direction selection (D/N/R). Separate from the diesel mechanical gear; tests and
-    /// gameplay may set it directly; the adapter also moves it on ShiftUp/ShiftDown input edges.
+    /// gameplay may set it directly; the adapters also move it on ShiftUp/ShiftDown input edges.
     /// </summary>
     public DriveSelector Selector { get; set; } = DriveSelector.Neutral;
 
-    /// <summary>HVAC request forwarded into the electric powertrain step request.</summary>
+    /// <summary>HVAC request forwarded into the electric/hybrid powertrain step request.</summary>
     public bool HvacOn { get; set; }
 
-    /// <summary>Charging plug state (drive interlock for electric powertrains).</summary>
+    /// <summary>Charging plug state (drive interlock for electric/hybrid powertrains).</summary>
     public bool ChargingPlugInserted { get; private set; }
 
-    /// <summary>HV power-on request (key on). Electric vehicles default to powered once spawned.</summary>
+    /// <summary>HV power-on request (key on). Electrified vehicles default to powered once spawned.</summary>
     public bool PowertrainPowerRequested { get; private set; } = true;
 
-    /// <summary>Inserts/removes the charging plug; forwarded to the electric adapter.</summary>
+    /// <summary>Inserts/removes the charging plug; forwarded to the electric/hybrid adapter.</summary>
     public void SetChargePlugInserted(bool inserted) {
         ChargingPlugInserted = inserted;
         Electric?.SetChargePlugInserted(inserted);
+        Hybrid?.SetChargePlugInserted(inserted);
     }
 
     /// <summary>Alias kept for call sites that use the longer name.</summary>
     public void SetChargingPlugInserted(bool inserted) => SetChargePlugInserted(inserted);
 
-    /// <summary>HV power on/off request (key); forwarded to the electric adapter.</summary>
+    /// <summary>HV power on/off request (key); forwarded to the electric/hybrid adapter.</summary>
     public void SetPowertrainPowerRequested(bool on) {
         PowertrainPowerRequested = on;
         Electric?.SetPowerRequested(on);
+        Hybrid?.SetPowerRequested(on);
+    }
+
+    /// <summary>
+    /// Resets the electrified powertrain runtime state (respawn / teleport / headless test reset):
+    /// SOC/temperature/timers in the adapter, hybrid engine Off + C0 open + AMT re-initialised, and the
+    /// driver-side runtime state (selector Neutral, plug removed, power requested on) made consistent
+    /// with a freshly spawned vehicle. Diesel vehicles are unaffected.
+    /// </summary>
+    public void ResetElectrifiedState() {
+        ChargingPlugInserted = false;
+        PowertrainPowerRequested = true;
+        Selector = DriveSelector.Neutral;
+
+        Electric?.SetChargePlugInserted(false);
+        Hybrid?.SetChargePlugInserted(false);
+        Electric?.Reset();
+        Hybrid?.Reset();
+        Electric?.SetPowerRequested(true);
+        Hybrid?.SetPowerRequested(true);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // P3 electrified operations / session helpers (forward to Electric/Hybrid; no-ops on diesel)
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>True when the vehicle has an electrified adapter (BEV or parallel hybrid).</summary>
+    public bool SupportsCharging => Electric != null || Hybrid != null;
+
+    /// <summary>Core charging model of the active electrified adapter (null on diesel).</summary>
+    public ChargingModel? ChargingModel => Electric?.ChargingModel ?? Hybrid?.ChargingModel;
+
+    /// <summary>Core battery model of the active electrified adapter (null on diesel).</summary>
+    public BatteryModel? Battery => Electric?.Battery ?? Hybrid?.Battery;
+
+    /// <summary>Current HV state of the active electrified adapter (null on diesel).</summary>
+    public HighVoltageState? ElectrifiedHvState => Electric?.HvState ?? Hybrid?.HvState;
+
+    /// <summary>Battery energy inside the usable window, kWh (0 on diesel).</summary>
+    public float ElectrifiedEnergyKwh => Electric?.EnergyKwh ?? Hybrid?.EnergyKwh ?? 0f;
+
+    /// <summary>Battery SOC inside the usable window, [0,1] (0 on diesel).</summary>
+    public float ElectrifiedSoc => Electric?.Soc ?? Hybrid?.Soc ?? 0f;
+
+    /// <summary>Cumulative distance driven by committed electrified steps, m (0 on diesel).</summary>
+    public float ElectrifiedDistanceTravelledM =>
+        Electric?.DistanceTravelledM ?? Hybrid?.DistanceTravelledM ?? 0f;
+
+    /// <summary>Cumulative battery terminal energy discharged, kWh (0 on diesel).</summary>
+    public float TotalConsumedKwh => Electric?.TotalConsumedKwh ?? Hybrid?.TotalConsumedKwh ?? 0f;
+
+    /// <summary>Cumulative regen mechanical work at the motor shaft, kWh (0 on diesel).</summary>
+    public float TotalRegenKwh => Electric?.TotalRegenKwh ?? Hybrid?.TotalRegenKwh ?? 0f;
+
+    /// <summary>Cumulative battery terminal energy charged, kWh (0 on diesel).</summary>
+    public float TotalChargedKwh => Electric?.TotalChargedKwh ?? Hybrid?.TotalChargedKwh ?? 0f;
+
+    /// <summary>Cumulative auxiliary load energy, kWh (0 on diesel).</summary>
+    public float TotalAuxKwh => Electric?.TotalAuxKwh ?? Hybrid?.TotalAuxKwh ?? 0f;
+
+    /// <summary>Cumulative air-compressor energy, kWh (0 on diesel).</summary>
+    public float TotalCompressorKwh => Electric?.TotalCompressorKwh ?? Hybrid?.TotalCompressorKwh ?? 0f;
+
+    /// <summary>Seconds the charging plug has been engaged in the current session (0 on diesel).</summary>
+    public float ChargingSessionSeconds =>
+        Electric?.ChargingSessionSeconds ?? Hybrid?.ChargingSessionSeconds ?? 0f;
+
+    /// <summary>P3 depot hook: suspend the adapter's own charger settlement while a depot controller owns it.</summary>
+    public void SetExternalChargingSuppressed(bool suppressed) {
+        Electric?.SetExternalChargingSuppressed(suppressed);
+        Hybrid?.SetExternalChargingSuppressed(suppressed);
+    }
+
+    /// <summary>Debug/test hook: set the core ambient temperature (°C) on the active electrified adapter.</summary>
+    public void SetAmbientTemperature(float celsius) {
+        Electric?.SetAmbientTemperature(celsius);
+        Hybrid?.SetAmbientTemperature(celsius);
+    }
+
+    /// <summary>Debug/test hook: clamp and set the electrified battery SOC; returns false on diesel.</summary>
+    public bool SetBatterySoc(float soc) {
+        if (Electric != null) {
+            Electric.SetBatterySoc(soc);
+            return true;
+        }
+        if (Hybrid != null) {
+            Hybrid.SetBatterySoc(soc);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>P3 session persistence: capture the active adapter's electrified session snapshot.</summary>
+    public ElectrifiedSessionState? CaptureElectrifiedSession(float simTimeSeconds, bool paused) {
+        if (Electric != null) {
+            return Electric.CaptureSession(simTimeSeconds, paused);
+        }
+        if (Hybrid != null) {
+            return Hybrid.CaptureSession(simTimeSeconds, paused);
+        }
+        return null;
+    }
+
+    /// <summary>P3 session persistence: restore the active adapter's energy/distance/totals.</summary>
+    public bool RestoreElectrifiedSession(ElectrifiedSessionState state) {
+        if (state == null) {
+            return false;
+        }
+        if (Electric != null) {
+            Electric.RestoreSession(state);
+            return true;
+        }
+        if (Hybrid != null) {
+            Hybrid.RestoreSession(state);
+            return true;
+        }
+        return false;
     }
 
     // ---- Live telemetry (written every physics step; consumed by tests, HUD and gameplay) ----
@@ -222,10 +347,10 @@ public partial class VehicleController : RigidBody3D {
     }
 
     /// <summary>
-    /// Creates the powertrain for the preset: the electric adapter when an electrified profile is
-    /// declared (BEV), otherwise the legacy diesel chain. The two are mutually exclusive. An invalid
-    /// or unsupported electrified profile is reported and leaves the vehicle without a powertrain —
-    /// it is never silently replaced by a diesel one.
+    /// Creates the powertrain for the preset: the battery-electric adapter, the parallel-hybrid adapter
+    /// or the legacy diesel chain, depending on the declared profile. The paths are mutually
+    /// exclusive. An invalid or unsupported electrified profile is reported and leaves the vehicle
+    /// without a powertrain — it is never silently replaced by a diesel one.
     /// </summary>
     private void InitializePowertrain() {
         if (Preset.IsTrailer) {
@@ -240,35 +365,68 @@ public partial class VehicleController : RigidBody3D {
                 return;
             }
 
-            if (electrified.Kind != PowertrainKind.BatteryElectric) {
-                GD.PushError($"{Name}: electrified profile '{electrified.ProfileId}' declares " +
-                             $"{electrified.Kind}; only the battery-electric adapter is implemented " +
-                             "in P1. No powertrain is created.");
-                return;
-            }
+            switch (electrified.Kind) {
+                case PowertrainKind.BatteryElectric:
+                    CreateElectricPowertrain(electrified);
+                    return;
 
-            if (Preset.Engine != null) {
-                GD.PushError($"{Name}: battery-electric profile must not keep Preset.Engine; clearing it.");
-                Preset.Engine = null;
-            }
-            if (Preset.Transmission != null) {
-                GD.PushError($"{Name}: battery-electric profile must not keep Preset.Transmission; clearing it.");
-                Preset.Transmission = null;
-            }
+                case PowertrainKind.ParallelHybrid:
+                    CreateHybridPowertrain(electrified);
+                    return;
 
-            Electric = new ElectricPowertrain(Preset, _axles);
-            Electric.SetPowerRequested(PowertrainPowerRequested);
-            Electric.SetChargePlugInserted(ChargingPlugInserted);
-            GD.Print($"{Name}: battery-electric powertrain '{electrified.ProfileId}' " +
-                     $"(motor {Electric.Definition.Motor.PeakPowerKw:0} kW, " +
-                     $"battery {Electric.Definition.Battery.UsableCapacityKwh:0} kWh, " +
-                     $"reduction {Electric.Definition.Drivetrain.ReductionRatio:0.###}).");
-            return;
+                default:
+                    GD.PushError($"{Name}: electrified profile '{electrified.ProfileId}' declares " +
+                                 $"unsupported kind {electrified.Kind}. No powertrain is created.");
+                    return;
+            }
         }
 
         if (Preset.Engine != null) {
             _powertrain = new Powertrain(Preset, _axles);
         }
+    }
+
+    private void CreateElectricPowertrain(ElectrifiedPowertrainPreset electrified) {
+        if (Preset.Engine != null) {
+            GD.PushError($"{Name}: battery-electric profile must not keep Preset.Engine; clearing it.");
+            Preset.Engine = null;
+        }
+        if (Preset.Transmission != null) {
+            GD.PushError($"{Name}: battery-electric profile must not keep Preset.Transmission; clearing it.");
+            Preset.Transmission = null;
+        }
+
+        Electric = new ElectricPowertrain(Preset, _axles);
+        Electric.SetPowerRequested(PowertrainPowerRequested);
+        Electric.SetChargePlugInserted(ChargingPlugInserted);
+        GD.Print($"{Name}: battery-electric powertrain '{electrified.ProfileId}' " +
+                 $"(motor {Electric.Definition.Motor.PeakPowerKw:0} kW, " +
+                 $"battery {Electric.Definition.Battery.UsableCapacityKwh:0} kWh, " +
+                 $"reduction {Electric.Definition.Drivetrain.ReductionRatio:0.###}).");
+    }
+
+    private void CreateHybridPowertrain(ElectrifiedPowertrainPreset electrified) {
+        if (Preset.Engine == null) {
+            GD.PushError($"{Name}: parallel-hybrid profile '{electrified.ProfileId}' requires " +
+                         "Preset.Engine (the combustion engine is the hybrid's second source). " +
+                         "No powertrain is created (refusing a silent diesel fallback).");
+            return;
+        }
+        if (electrified is not HybridPowertrainPreset hybridPreset) {
+            GD.PushError($"{Name}: parallel-hybrid profile '{electrified.ProfileId}' must be a " +
+                         "HybridPowertrainPreset. No powertrain is created.");
+            return;
+        }
+
+        Hybrid = new HybridPowertrain(Preset, _axles);
+        Hybrid.SetPowerRequested(PowertrainPowerRequested);
+        Hybrid.SetChargePlugInserted(ChargingPlugInserted);
+        GD.Print($"{Name}: parallel-hybrid powertrain '{hybridPreset.ProfileId}' " +
+                 $"(engine {(Preset.Engine.MaxTorque > 0f ? Preset.Engine.MaxTorque : 0f):0} Nm, " +
+                 $"motor {Hybrid.Definition.Motor.PeakPowerKw:0} kW, " +
+                 $"battery {Hybrid.Definition.Battery.UsableCapacityKwh:0} kWh, " +
+                 $"C0 {Hybrid.Definition.C0CapacityNm:0} Nm, " +
+                 $"{Preset.Transmission?.ForwardGearCount ?? 0}-speed AMT).");
     }
 
     private void ConfigureBody() {
@@ -437,17 +595,19 @@ public partial class VehicleController : RigidBody3D {
         // drive/regen proposal) before the brake update, so the compressor availability and the regen
         // proposal are known before the friction brake demand is blended.
         Electric?.BeginStep(this, dt);
+        Hybrid?.BeginStep(this, dt);
 
         _powertrain?.Update(Input.Throttle, Input.Clutch, Input.ShiftUp, Input.ShiftDown, ForwardSpeed, dt);
 
         // Electric air compressor: the core decides when it runs; the brake system may only refill the
         // reservoir while it is actually powered (diesel vehicles keep the legacy always-on compressor).
-        _brakes.SetCompressorPowerAvailable(Electric?.CompressorRunning ?? true);
+        _brakes.SetCompressorPowerAvailable(Electric?.CompressorRunning ?? Hybrid?.CompressorRunning ?? true);
         _brakes.Update(Input.Brake, Input.Handbrake, _axles, dt);
 
         // Replace part of the friction service demand with regen before the driving aids see the wheel
         // torques: ABS then still controls the remaining friction channel and can forbid regen.
         Electric?.BlendServiceBrakes(this, dt);
+        Hybrid?.BlendServiceBrakes(this, dt);
 
         // Electronic aids override brake/drive torques for this step before the wheels integrate.
         DrivingSystems?.Update(Input, Commands, ForwardSpeed, dt);
@@ -465,8 +625,9 @@ public partial class VehicleController : RigidBody3D {
             wheel.Step(space, this, linVel, angVel, com, Mass, _combinedLoad, dt);
         }
 
-        // Settle the electric energy ledger from the work the wheels actually executed this step.
+        // Settle the electric / hybrid energy ledger from the work actually executed this step.
         Electric?.CommitStep(this, dt);
+        Hybrid?.CommitStep(this, dt);
 
         foreach (VehicleAxle axle in _axles) {
             axle.ApplyAntiRollBar(this);

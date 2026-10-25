@@ -88,11 +88,24 @@ public partial class VehiclePhysicsBridge : Node {
                 throw new System.InvalidOperationException(message);
             }
             VehiclePresetBuilder.ApplyElectrifiedProfile(preset, profile);
-            if (!preset.DisplayName.Contains("[BEV]", System.StringComparison.Ordinal)) {
-                preset.DisplayName = $"{preset.DisplayName} [BEV]";
+            if (profile.Kind == BusDriver.Core.Vehicle.Powertrain.PowertrainKind.BatteryElectric) {
+                if (!preset.DisplayName.Contains("[BEV]", System.StringComparison.Ordinal)) {
+                    preset.DisplayName = $"{preset.DisplayName} [BEV]";
+                }
+            } else if (profile.Kind == BusDriver.Core.Vehicle.Powertrain.PowertrainKind.ParallelHybrid) {
+                if (!preset.DisplayName.Contains("[HYBRID]", System.StringComparison.Ordinal)) {
+                    preset.DisplayName = $"{preset.DisplayName} [HYBRID]";
+                }
+                if (preset.Engine == null) {
+                    string message = $"Parallel-hybrid profile '{profile.ProfileId}' requires " +
+                                     "Preset.Engine to stay set.";
+                    GD.PushError($"VehiclePhysicsBridge: {message}");
+                    throw new System.InvalidOperationException(message);
+                }
             }
             GD.Print($"VehiclePhysicsBridge: electrified profile '{profile.ProfileId}' " +
-                     $"({profile.Kind}) bound, mass={preset.Mass:0} kg.");
+                     $"({profile.Kind}) bound, engine={(preset.Engine != null ? "kept" : "none")}, " +
+                     $"mass={preset.Mass:0} kg.");
         }
 
         return preset;

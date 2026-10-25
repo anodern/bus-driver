@@ -519,22 +519,64 @@ public sealed class HybridPowertrain {
     public HybridPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles);
     public HybridDefinition Definition { get; }
     public PowertrainStepResult? Snapshot { get; }
+
+    // ---- hybrid-specific live state ----
     public HybridMode Mode { get; }
     public EngineRunState EngineState { get; }
     public bool EngineRunning { get; }
     public float EngineRpm { get; }
+    public float EngineTorqueNm { get; }
+    public float EnginePowerKw { get; }
     public int MechanicalGear { get; }
     public bool C0Engaged { get; }
+    public float C0Slip { get; }
+    public float GeneratorPowerKw { get; }
+    public float CrankPowerKw { get; }
+
+    // ---- shared live state (same names as ElectricPowertrain) ----
+    public DriveSelector Selector { get; }
+    public bool Ready { get; }
+    public HighVoltageState HvState { get; }
+    public bool Charging { get; }
     public float Soc { get; }
-    // ... same live-state properties as ElectricPowertrain (Ready/HvState/Charging/temps/powers/limits/range)
+    public float EnergyKwh { get; }
+    public float BatteryTempC { get; }
+    public float MotorTempC { get; }
+    public float MotorRpm { get; }
+    public float MotorTorqueNm { get; }
+    public float DrivePowerKw { get; }
+    public float RegenPowerKw { get; }
+    public float AuxPowerKw { get; }
+    public float ChargerPowerKw { get; }
+    public float AvailableDrivePowerKw { get; }
+    public float RangeKmEstimate { get; }
+    public float DistanceTravelledM { get; }
+    public TorqueLimitReason DriveLimit { get; }
+    public RegenLimitReason RegenLimit { get; }
+    public float UnfulfilledDriveTorqueNm { get; }
+    public bool CompressorRunning { get; }
+    public float CompressorPowerKw { get; }
+    public bool BrakeLampActive { get; }
+    public float RegenBrakeTorqueNm { get; }
+    public bool ChargePlugInserted { get; }
+    public bool PowerOnRequested { get; }
+
     public void SetChargePlugInserted(bool inserted);
     public void SetPowerRequested(bool on);
+    /// <summary>Debug/test hook: clamp and set the battery SOC (0..1) and reseed the core battery state.</summary>
+    public void SetBatterySoc(float soc);
+    /// <summary>Debug/test hook: force the mechanical gear (0 = neutral) for C0/Kgear path tests.</summary>
+    public void SetMechanicalGear(int gear);
     public void Reset();
     public void BeginStep(VehicleController vehicle, float dt);
     public void BlendServiceBrakes(VehicleController vehicle, float dt);
     public void CommitStep(VehicleController vehicle, float dt);
 }
 ```
+
+`HybridPowertrainPreset`（Godot Resource，`ElectrifiedPowertrainPreset` 的子类，`Kind = ParallelHybrid`）：基类字段 + 发动机/C0/SOC 阈值/AMT 字段（与核心 `HybridDefinition` 同名），`ToHybridDefinition()`、`Validate(out error)`（含基类校验）。
+
+`EngineComponent`（P2 扩展，柴油路径默认行为不变）：`EngineRunState RunState`（柴油=Running 语义）、`RequestStart()`/`RequestStop()`、`StepHybrid(throttle, targetRpm, dt)`（Off → Cranking（曲轴被拖转，输出=拖曳/摩擦）→ Running（原外特性逻辑）→ Stopping（断油降转）→ Off），C0 滑摩/接合与起动反扭矩由 `HybridPowertrain` 计算并通过执行反馈结算能量。
 
 `VehicleController` additions:
 
@@ -614,16 +656,19 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
 
 ### 6.4 P3
 
-- 充电曲线/热管理/场站补能/线路能耗与存档/声音完善：
-  - 核心：`ChargingModel` CC-CV 曲线、温度降额、场站补能状态；`ElectrifiedSessionState` 序列化（暂停/传送/重生/读档语义明确，传送距离不计里程）。
-  - 线路：`RouteDriveController` 终点/回库补能（停稳 + 驻车 + 自动插枪），`RouteSession`/`RouteDebriefing` 增加消耗/回收/充电电量，读档恢复电量。
-  - 声音：电机层（转速→基频、扭矩→负载）与发动机 Off/Starting 事件；BEV 不播放柴油怠速。
-  - 测试：核心充电/热/存档往返；`ElectrifiedPowertrainTest` 增加充电/热/场站用例；RouteDrive 自检（`BUSDRIVER_ROUTE_SELFTEST=1`）不回归。
+- 核心（`task-9`）：`ChargingModel` CC-CV/taper + 温度降额；`ElectrifiedSessionState` 往返序列化（暂停/传送/重生/读档语义）；冷/热环境 HVAC 加热/电池加热/风扇负载；`DepotChargingController` 场站补能状态机；核心测试（充电时间/曲线、30/60/120 Hz 能量一致、环境热负载、存档往返、场站补能）。
+- Godot 装配（bev-integration）：`ElectricPowertrain` 必须在充电状态调用 `ApplyExternalCharging` 结算能量（P1 只做了驱动联锁，未入电）；`HybridPowertrain` 同样；`SetChargePlugInserted` + `DepotChargingController` 接线；`VehicleDashboardHud` 显示充电功率/预计充满时间/温度限功率原因。
+- 线路层（bev-integration）：`RouteDriveController` 每 tick 从权威快照累计 `EnergyConsumedKwh/RegenKwh/ChargedKwh/SocStart/SocEnd/DistanceKm`（里程用适配器 `DistanceTravelledM`，传送不计）；终点/回库停稳+驻车后自动插枪补能（`BUSDRIVER_ROUTE_DEPOT_CHARGE=0` 可关，默认开启，目标 SOC 可配置），补能完成后可自动拔枪；`RouteDebriefing` 增加能量摘要行；`ElectrifiedSessionState` 写入/读取存档目录 sidecar（`BUSDRIVER_SAVE_DIR`/`BUSDRIVER_ROUTE_ENERGY_SAVE`），读档恢复电量、累计量与距离；`BUSDRIVER_ROUTE_SELFTEST=1` 断言能量累计>0、存档往返、场站补能改变 SOC。
+- 声音（hud-ui）：核心 `ElectricMotorFallbackSynth`（电机转速→基频/阶次、扭矩→负载，确定性、预分配）；`VehicleAudioFrame` 增加电机子帧；`PlayerVehicleAudioSource` 从步末快照填充；`VehicleAudioController` 在 BEV/混动上创建电机声部（BEV 不创建柴油声部），发动机 Off/Starting 事件与纯电无怠速；`VehicleLoader` 的音频挂载条件改为 `Engine != null || Electrified != null`（由 bev-integration 改 loader，hud-ui 只改音频）。
+- 验收命令：核心 `--powertrain-tests` + Smoke；`ElectrifiedPowertrainTest` 增加 P3 用例（充电-插枪充入电量/高 SOC 限功率/温度降额/场站补能）；`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` PASS、`RouteDriveTest` 自检 PASS。
 
 ## 7. 阶段记录
 
-- [x] P0 核心模型 + 核心测试 — `dotnet run --project tools/BusDriver.Smoke -- --powertrain-tests` → `PowertrainCoreTests: 3703 checks, 0 failures / PASS`（2026-10-25，核心层无 Godot 依赖，原 Smoke 不回归）
-- [ ] P1 可驾驶纯电（适配器、制动账本、空压机、仪表/遥测、Loader、场景验收）
-- [ ] P2 并联 AMT 混动（启停、模式、共同轴、发电、换挡断扭）
+- [x] P0 核心模型 + 核心测试 — `dotnet run --project tools/BusDriver.Smoke -- --powertrain-tests` → `PowertrainCoreTests: 3770 checks, 0 failures / PASS`（2026-10-25，核心层无 Godot 依赖，原 Smoke 不回归）；提交 `966dfd9`
+- [x] P1 可驾驶纯电（适配器、制动账本、空压机、仪表/遥测、Loader、场景验收）— 2026-10-25：
+  `scenes/dev/ElectrifiedPowertrainTest.tscn`（`--headless --fixed-fps 60`）→ `ElectrifiedPowertrainTest: 9/9 cases passed / PASS`，exit 0；E1 0–50 km/h 10.47 s / 79.7 m / 307.5 kW；E2 50→0 18.89 m / 5.03 m/s² / 回收 0.0458 kWh（share 0.113）/ 接管 jerk 34.8 m/s³（ABS 事件单独 324.6，低速锁死 1.55）；E3 回收 4.0→1.5 m/s 淡出到 0，倒车 −4.77→−1.02 m/s 回收 30.6 kW 不跨零；E4 离地 72 帧零扭矩/零回充；E5 预充/充电枪/门/坡道驻车联锁；E6 电动空压机补气耗电与 HV 关闭后停止；E7 HVAC/转向/空压机附件账本；E8 HUD/灯光/音频同一快照、纯电无柴油怠速；E9 真实 Loader 装配链。
+  柴油回归不变：`VehicleDynamicsTest` 8/8 PASS，`VehicleSystemsTest` PASS（40 checks）；`BUSDRIVER_POWERTRAIN=bev` 的 MapDrive `MapStreamTest PASS` 与 RouteDrive `RouteDriveTest PASS`；提交 `a6c77d1`。
+- [x] P2 并联 AMT 混动（启停、模式、共同轴、发电、换挡断扭）— 2026-10-25：
+  `scenes/dev/ElectrifiedPowertrainTest.tscn` → `ElectrifiedPowertrainTest: 15/15 cases passed / PASS`（E1–E9 + H1–H6）：H1 纯电起步 1.20 s / 23.2 kW（发动机 Off/rpm0）→ 曲轴 54.9 kW 拖到 594 rpm / 0.70 s 起机 → C0 滑摩接合、jerk 115 m/s³；H2 起动 46.2 kW / 0.00608 kWh、轮端扭矩 0 Nm、无免费转速；H3 发电 47.0 kW（SOC 回升）、助力电机 207.8 kW、HUD/遥测/音频快照一致；H4 AMT 断扭 0 Nm/0 kW、档位 1→2、恢复 31.6 kW、jerk 136 m/s³；H5 SOC 迟滞 2 次启停、最短停留 11.18 s、无计时器违规；H6 C0 断开纯电起步（90 帧、29.6 kW、engine rpm 0）、Kgear 空挡轮端驱动/回收均为 0、恢复后驱动回来。柴油 8/8、VehicleSystems 40 checks、`BUSDRIVER_POWERTRAIN=hybrid` 的 RouteDrive/MapDrive 装配链 PASS。
 - [ ] P3 运营细化（充电曲线、热管理、场站补能、线路能耗/存档、声音）
 - 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T8 基线 8/8（2026-10-25 复跑）。
