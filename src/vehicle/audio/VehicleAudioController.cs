@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 using BusDriver.Audio;
 using BusDriver.Core;
 using BusDriver.Core.Audio;
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -45,6 +47,15 @@ public partial class VehicleAudioController : Node3D {
     private static readonly Vector3 EngineMountLocal = new(0f, 0.8f, -1.2f);
     private static readonly Vector3 HornMountLocal = new(0f, 0.95f, 2.4f);
     private static readonly Vector3 DoorMountLocal = new(-1.2f, 0.9f, 1.0f);
+    // P3 generic motor mount (rear/under-floor axle area). Also a documented approximation.
+    private static readonly Vector3 MotorMountLocal = new(0f, 0.45f, -2.0f);
+
+    /// <summary>Generic motor-layer mix gain (the synth itself is not a vehicle-specific voice).</summary>
+    private const float MotorGainDb = -2f;
+
+    /// <summary>Generic load normalization for the motor synth: motor shaft torque / peak power.</summary>
+    private const float MotorLoadReferenceTorqueNm = 2000f;
+    private const float MotorLoadReferencePowerKw = 250f;
 
     private sealed class EngineLayerVoice {
         public CompiledEngineAudioLayer Config = null!;
@@ -54,6 +65,193 @@ public partial class VehicleAudioController : Node3D {
         public float CurrentPitch = 1f;
 
         public bool Available => Stream != null;
+    }
+
+    /// <summary>
+    /// P3 通用电机层声部：<see cref="AudioStreamGenerator"/> + <see cref="AudioStreamPlayer3D"/> +
+    /// <see cref="ElectricMotorFallbackSynth"/>，不需要任何 Profile 素材。只在帧里有权威电机数据时
+    /// 启动；BEV 只有这一层，混动与发动机层叠加。
+    ///
+    /// <para>与 <see cref="EngineGeneratorVoice"/> 相同的闭环补水策略（按真实容量水位 PushBuffer），
+    /// 生成器 <c>PitchScale</c> 保持 1（转速已进入 DSP），多普勒交给空间层。</para>
+    /// </summary>
+    private sealed class MotorGeneratorVoice {
+        private const int MaxBlocksPerTick = 4;
+
+        private readonly Node3D _parent;
+        private readonly string _bus;
+        private readonly Vector3 _localPosition;
+        private AudioStreamPlayer3D? _player;
+        private AudioStreamGenerator? _generator;
+        private AudioStreamGeneratorPlayback? _playback;
+        private ElectricMotorFallbackSynth? _synth;
+        private Vector2[] _block = Array.Empty<Vector2>();
+        private int _capacityFrames;
+        private int _targetQueuedFrames;
+        private int _mixRate;
+        private long _framesPushed;
+        private double _renderedSeconds;
+
+        public MotorGeneratorVoice(Node3D parent, string bus, Vector3 localPosition = default) {
+            _parent = parent ?? throw new ArgumentNullException(nameof(parent));
+            _bus = string.IsNullOrWhiteSpace(bus) ? "Master" : bus;
+            _localPosition = localPosition;
+        }
+
+        public AudioStreamPlayer3D? Player => _player;
+        public bool IsStarted { get; private set; }
+        public bool IsPlaying => _player != null && GodotObject.IsInstanceValid(_player) && _player.Playing;
+        public string LastError { get; private set; } = "";
+
+        /// <summary>创建生成器并开始播放。失败返回 false（原因见 <see cref="LastError"/>），不抛异常。</summary>
+        public bool Start(int mixRate, float bufferSeconds = 0.12f, int blockFrames = 512) {
+            Stop();
+            try {
+                int rate = mixRate > 0 ? mixRate : 48000;
+                rate = Math.Clamp(rate, 8000, 192000);
+                int block = Math.Clamp(blockFrames, 64, 8192);
+
+                _generator = new AudioStreamGenerator {
+                    MixRateMode = AudioStreamGenerator.AudioStreamGeneratorMixRate.Custom,
+                    MixRate = rate,
+                    BufferLength = float.IsFinite(bufferSeconds)
+                        ? Math.Clamp(bufferSeconds, 0.05f, 0.5f)
+                        : 0.12f,
+                };
+                _synth = new ElectricMotorFallbackSynth(rate);
+                _mixRate = rate;
+                _block = new Vector2[block];
+
+                _player ??= new AudioStreamPlayer3D {
+                    Name = "MotorGenerator",
+                    Position = _localPosition,
+                    Bus = _bus,
+                    MaxPolyphony = 1,
+                    DopplerTracking = AudioStreamPlayer3D.DopplerTrackingEnum.Disabled,
+                    UnitSize = 8f,
+                    MaxDistance = 120f,
+                    VolumeDb = -80f,
+                };
+                if (!_player.IsInsideTree()) {
+                    _parent.AddChild(_player);
+                }
+
+                _player.Stop();
+                _player.Stream = _generator;
+                _playback = null;
+                _capacityFrames = 0;
+                _targetQueuedFrames = 0;
+                IsStarted = true;
+                LastError = "";
+                _player.Play();
+                return true;
+            } catch (Exception e) {
+                LastError = $"{e.GetType().Name}: {e.Message}";
+                AudioWorld.WarnOnce("motorvoice-start:" + LastError,
+                    $"generic motor generator failed to start: {LastError}");
+                Stop();
+                return false;
+            }
+        }
+
+        /// <summary>推进一个渲染帧：按容量水位补水，同时把 rpm/负载写入 DSP 控制值。</summary>
+        public void Tick(float rpm, float load01) {
+            if (!IsStarted || _synth == null || _player == null || !GodotObject.IsInstanceValid(_player)) {
+                return;
+            }
+            try {
+                if (_playback == null) {
+                    if (!_player.HasStreamPlayback()) {
+                        if (!_player.Playing) {
+                            LastError = "player stopped before playback was ready";
+                            Stop();
+                        }
+                        return;
+                    }
+                    if (_player.GetStreamPlayback() is not AudioStreamGeneratorPlayback playback) {
+                        LastError = "stream playback is not AudioStreamGeneratorPlayback";
+                        Stop();
+                        return;
+                    }
+                    _playback = playback;
+                    _capacityFrames = Math.Max(0, playback.GetFramesAvailable());
+                    _targetQueuedFrames = Math.Max(256, _capacityFrames / 2);
+                }
+
+                AudioStreamGeneratorPlayback? pb = _playback;
+                if (pb == null || !GodotObject.IsInstanceValid(pb)) {
+                    return;
+                }
+
+                _synth.SetControl(rpm, load01);
+                int capacity = _capacityFrames;
+                int target = _targetQueuedFrames;
+                int blockFrames = _block.Length;
+
+                for (int i = 0; i < MaxBlocksPerTick; i++) {
+                    int free = pb.GetFramesAvailable();
+                    if (free <= 0) {
+                        return;
+                    }
+                    int queued = capacity > 0 ? Math.Max(0, capacity - free) : 0;
+                    if (queued >= target) {
+                        return;
+                    }
+                    int frames = Math.Min(Math.Max(1, target - queued), Math.Min(blockFrames, free));
+                    if (frames <= 0) {
+                        return;
+                    }
+                    if (!pb.CanPushBuffer(frames)) {
+                        return;
+                    }
+                    Span<float> interleaved = MemoryMarshal.Cast<Vector2, float>(_block.AsSpan(0, frames));
+                    _synth.Render(interleaved);
+                    if (!pb.PushBuffer(_block.AsSpan(0, frames))) {
+                        return;
+                    }
+                    _framesPushed += frames;
+                    if (_mixRate > 0) {
+                        _renderedSeconds += frames / (double)_mixRate;
+                    }
+                }
+            } catch (Exception e) {
+                LastError = $"{e.GetType().Name}: {e.Message}";
+                AudioWorld.WarnOnce("motorvoice-tick:" + LastError,
+                    $"generic motor generator tick failed: {LastError}");
+                Stop();
+            }
+        }
+
+        /// <summary>停止、断开生成器流并丢弃 playback；可再次 Start。不抛异常。</summary>
+        public void Stop() {
+            IsStarted = false;
+            try {
+                if (_player != null && GodotObject.IsInstanceValid(_player)) {
+                    _player.Stop();
+                    _player.Stream = null;
+                }
+            } catch {
+                // best effort teardown
+            }
+            _playback = null;
+            _generator = null;
+            _synth = null;
+            _capacityFrames = 0;
+            _targetQueuedFrames = 0;
+        }
+
+        /// <summary>清空合成器相位/滤波/噪声状态（重生/传送/恢复播放后调用）。不停止播放。</summary>
+        public void ResetDsp() {
+            _synth?.Reset();
+            _renderedSeconds = 0.0;
+        }
+
+        public string BuildDebugLine() {
+            double secondsPerSecond = _capacityFrames > 0 ? (double)((_capacityFrames - (_playback?.GetFramesAvailable() ?? _capacityFrames))) / _capacityFrames : 0.0;
+            return $"genericMotor started={IsStarted} playing={IsPlaying} cap={_capacityFrames}f" +
+                   $" ({(int)(secondsPerSecond * 100)}% full) pushed={_framesPushed}f rendered={_renderedSeconds:0.00}s" +
+                   $" err='{LastError}'";
+        }
     }
 
     private VehicleController? _vehicle;
@@ -78,6 +276,10 @@ public partial class VehicleAudioController : Node3D {
     private AudioStream? _doorOpenStream;
     private AudioStream? _doorCloseStream;
     private EngineGeneratorVoice? _generatorVoice;
+    private MotorGeneratorVoice? _motorVoice;
+    private bool _motorCapable;
+    private bool _motorOnly;
+    private float _motorGain;
 
     private AudioVoiceTicket _primaryTicket;
     private AudioVoiceTicket _hornTicket;
@@ -157,6 +359,24 @@ public partial class VehicleAudioController : Node3D {
 
     /// <summary>发动机层音高倍率（1 = 原始）。</summary>
     public float LastEnginePitch { get; private set; } = 1f;
+
+    /// <summary>P3 电机层：声学模型使用的电机转速（rpm，平滑前取步末权威值）。</summary>
+    public float MotorRpm { get; private set; }
+
+    /// <summary>P3 电机层：合成器负载代理 0..1（由 |扭矩|/|功率| 归一化，generic 口径）。</summary>
+    public float MotorLoad01 { get; private set; }
+
+    /// <summary>P3 电机层线性增益（0..1，含淡入淡出）。</summary>
+    public float LastMotorGain => _motorGain;
+
+    /// <summary>P3 电机层生成器是否已启动（BEV 在声音可用时应为 true）。</summary>
+    public bool IsMotorVoiceStarted => _motorVoice is { IsStarted: true };
+
+    /// <summary>P3 电机层播放器当前是否在播放。</summary>
+    public bool IsMotorVoicePlaying => _motorVoice?.IsPlaying ?? false;
+
+    /// <summary>P3 电机层是否可用（BEV/混动；柴油为 false，不创建电机声部）。</summary>
+    public bool MotorLayerCapable => _motorCapable;
 
     /// <summary>喇叭循环当前是否在播放。</summary>
     public bool IsHornPlaying { get; private set; }
@@ -375,14 +595,27 @@ public partial class VehicleAudioController : Node3D {
         if (_generatorVoice != null) {
             sb.Append("  ").Append(_generatorVoice.BuildDebugLine()).AppendLine();
         }
+        if (_motorCapable) {
+            sb.Append("  motor: rpm=").Append(MotorRpm.ToString("0"))
+              .Append(" load=").Append(MotorLoad01.ToString("0.000"))
+              .Append(" gain=").Append(_motorGain.ToString("0.000"))
+              .Append(" frameAvailable=").Append(_frame.Motor.IsAvailable)
+              .Append(" state=").Append(_frame.Motor.State)
+              .Append(" playing=").Append(IsMotorVoicePlaying)
+              .AppendLine();
+            if (_motorVoice != null) {
+                sb.Append("  ").Append(_motorVoice.BuildDebugLine()).AppendLine();
+            }
+        }
         if (_degradeReasons.Count > 0) {
             sb.Append("  degraded: ").Append(string.Join("; ", _degradeReasons)).AppendLine();
         }
         sb.AppendLine("  limits: headless Dummy driver has no physical audio output (captured-PCM/mixing and " +
                       "continuous consumption were observed in this environment; real-device " +
                       "audibility/latency are unverified); 3D players need a current Camera3D listener " +
-                      "(AudioListener3D-only produced silence); mount points are generic P0 approximations " +
-                      "(engine/horn/door), not verified locators.");
+                      "(AudioListener3D-only produced silence); mount points are generic P0/P3 approximations " +
+                      "(engine/horn/door/motor), not verified locators; the motor layer is a generic project " +
+                      "synth, not a vehicle-specific motor sound.");
         return sb.ToString();
     }
 
@@ -415,6 +648,7 @@ public partial class VehicleAudioController : Node3D {
             UpdateEnginePlayers(dt, allow);
             UpdateHorn(dt, allow);
             UpdateGenerator(dt, allow);
+            UpdateMotor(dt, allow);
             MaybeReleasePrimaryVoice();
         } catch (Exception e) {
             AudioWorld.WarnOnce("ctrl-process:" + GetInstanceId(), $"audio controller process failed (vehicle muted): {e.Message}");
@@ -460,6 +694,14 @@ public partial class VehicleAudioController : Node3D {
                 SetState(PlaybackState.Unbound, "not attached to a VehicleController");
                 return;
             }
+
+            // P3 capability: BEV/hybrid get the generic motor layer. A battery-electric profile is
+            // motor-only: it must not build diesel layers or the generic diesel fallback.
+            _motorOnly = IsBatteryElectricVehicle(_vehicle);
+            _motorCapable = _motorOnly
+                            || _vehicle.Electric != null
+                            || _vehicle.Hybrid != null
+                            || _vehicle.Preset?.Electrified != null;
 
             _world = _worldOverride ?? AudioWorld.EnsureFor(this);
             _world.RegisterController(this);
@@ -514,27 +756,34 @@ public partial class VehicleAudioController : Node3D {
         CompiledVehicleAudioProfile profile = _profile;
         string bus = AudioWorld.VehiclesBusName;
 
-        _engineModel = new EngineAudioModel(profile.Engine);
-        _engineRoot = new Node3D { Name = "EngineMount", Position = EngineMountLocal };
-        AddChild(_engineRoot);
+        if (_motorOnly) {
+            // Battery-electric: the diesel loop layers and the generic diesel fallback must not exist,
+            // otherwise a BEV would fabricate a combustion idle (P1 rule). Only horn/door body sounds
+            // and the P3 motor layer remain.
+            AddDegradeReason("battery-electric powertrain: diesel engine layers/fallback disabled");
+        } else {
+            _engineModel = new EngineAudioModel(profile.Engine);
+            _engineRoot = new Node3D { Name = "EngineMount", Position = EngineMountLocal };
+            AddChild(_engineRoot);
 
-        for (int i = 0; i < profile.Engine.Layers.Count; i++) {
-            CompiledEngineAudioLayer layer = profile.Engine.Layers[i];
-            AudioStream? stream = ResolveSampleStream(layer.SampleId, null, $"engine layer {layer.Id}");
-            _engineModel.SetLayerAvailable(i, stream != null);
-            var player = new AudioStreamPlayer3D {
-                Name = $"EngineLayer{i}",
-                Bus = bus,
-                Stream = stream,
-                VolumeDb = -80f,
-                PitchScale = 1f,
-                MaxPolyphony = 1,
-                DopplerTracking = AudioStreamPlayer3D.DopplerTrackingEnum.Disabled,
-                UnitSize = 10f,
-                MaxDistance = 150f,
-            };
-            _engineRoot.AddChild(player);
-            _layers.Add(new EngineLayerVoice { Config = layer, Player = player, Stream = stream });
+            for (int i = 0; i < profile.Engine.Layers.Count; i++) {
+                CompiledEngineAudioLayer layer = profile.Engine.Layers[i];
+                AudioStream? stream = ResolveSampleStream(layer.SampleId, null, $"engine layer {layer.Id}");
+                _engineModel.SetLayerAvailable(i, stream != null);
+                var player = new AudioStreamPlayer3D {
+                    Name = $"EngineLayer{i}",
+                    Bus = bus,
+                    Stream = stream,
+                    VolumeDb = -80f,
+                    PitchScale = 1f,
+                    MaxPolyphony = 1,
+                    DopplerTracking = AudioStreamPlayer3D.DopplerTrackingEnum.Disabled,
+                    UnitSize = 10f,
+                    MaxDistance = 150f,
+                };
+                _engineRoot.AddChild(player);
+                _layers.Add(new EngineLayerVoice { Config = layer, Player = player, Stream = stream });
+            }
         }
 
         // Horn sustain loop.
@@ -564,17 +813,20 @@ public partial class VehicleAudioController : Node3D {
         (_doorOpenStream, _doorOpenPlayer) = CreateDoorVoice(profile.Door.OpenSampleId, "DoorOpen");
         (_doorCloseStream, _doorClosePlayer) = CreateDoorVoice(profile.Door.CloseSampleId, "DoorClose");
 
-        // Optional generic synth fallback when every engine loop sample is missing.
-        bool anyEngineLayer = false;
-        foreach (EngineLayerVoice voice in _layers) {
-            anyEngineLayer |= voice.Stream != null;
-        }
-        if (!anyEngineLayer) {
-            if (profile.AllowGenericEngineFallback) {
-                _generatorVoice = new EngineGeneratorVoice(this, bus, EngineMountLocal);
-                AddDegradeReason("no engine loop samples -> generic synth fallback (not a real engine voice)");
-            } else if (_layers.Count > 0) {
-                AddDegradeReason("all engine loop samples missing -> engine silent");
+        // Optional generic synth fallback when every engine loop sample is missing (diesel/hybrid
+        // only; the BEV is handled exclusively by the motor layer).
+        if (!_motorOnly) {
+            bool anyEngineLayer = false;
+            foreach (EngineLayerVoice voice in _layers) {
+                anyEngineLayer |= voice.Stream != null;
+            }
+            if (!anyEngineLayer) {
+                if (profile.AllowGenericEngineFallback) {
+                    _generatorVoice = new EngineGeneratorVoice(this, bus, EngineMountLocal);
+                    AddDegradeReason("no engine loop samples -> generic synth fallback (not a real engine voice)");
+                } else if (_layers.Count > 0) {
+                    AddDegradeReason("all engine loop samples missing -> engine silent");
+                }
             }
         }
     }
@@ -729,6 +981,7 @@ public partial class VehicleAudioController : Node3D {
             StopHornPlayback(true);
         }
         _generatorVoice?.ResetDsp();
+        _motorVoice?.ResetDsp();
     }
 
     private void UpdatePlaybackState(float dt) {
@@ -756,8 +1009,10 @@ public partial class VehicleAudioController : Node3D {
             SetState(PlaybackState.Virtualized, "muted");
             return;
         }
-        if (!HasPlayableEngineSource()) {
-            SetState(PlaybackState.Virtualized, "no playable engine samples");
+        if (!HasPlayablePrimarySource()) {
+            SetState(PlaybackState.Virtualized, _motorCapable
+                ? "no playable motor source"
+                : "no playable engine samples");
             return;
         }
 
@@ -938,11 +1193,96 @@ public partial class VehicleAudioController : Node3D {
         }
     }
 
+    /// <summary>
+    /// P3 motor layer: own one generic synth voice while the step-end frame carries authoritative
+    /// motor data. Gain follows |torque|/|power| and rpm; fade/pause/mute/virtualization follow the
+    /// same conventions as the engine layers. Failures degrade silently with a recorded reason.
+    /// </summary>
+    private void UpdateMotor(float dt, bool allow) {
+        if (!_motorCapable) {
+            _motorGain = 0f;
+            return;
+        }
+
+        ElectricMotorAudioFrame motor = _frame.Motor;
+        bool available = motor.IsAvailable;
+        MotorRpm = available ? AudioSmoothing.Finite(motor.Rpm.OrZero, 0f) : 0f;
+        MotorLoad01 = available ? MotorLoadFromFrame(motor) : 0f;
+
+        float fade = _profile != null ? MathF.Max(_profile.Mix.LayerFadeSeconds, 0.02f) : 0.12f;
+        if (_paused || _muted) {
+            // Pause/mute must actually stop playback, so fade fast instead of the mix fade.
+            fade = MathF.Min(fade, FastFadeSeconds);
+        }
+        float masterGainDb = _profile?.Mix.MasterGainDb ?? 0f;
+
+        bool want = allow
+                    && IsAudible
+                    && available
+                    && _primaryTicket.IsValid
+                    && MotorRpm > 0.5f;
+
+        if (want) {
+            _motorVoice ??= new MotorGeneratorVoice(this, AudioWorld.VehiclesBusName, MotorMountLocal);
+            if (!_motorVoice.IsStarted) {
+                int rate = (int)MathF.Round(AudioServer.GetMixRate());
+                if (!_motorVoice.Start(rate > 0 ? rate : 48000)) {
+                    AddDegradeReasonOnce($"generic motor synth failed: {_motorVoice.LastError}");
+                    _motorGain = 0f;
+                    return;
+                }
+                _motorGain = 0f;
+            }
+            _motorGain = AudioSmoothing.Toward(_motorGain, 1f, dt, fade);
+            _motorVoice.Tick(MotorRpm, MotorLoad01);
+            AudioStreamPlayer3D? player = _motorVoice.Player;
+            if (player != null && GodotObject.IsInstanceValid(player)) {
+                player.VolumeDb = Math.Clamp(
+                    AudioSmoothing.LinearToDbClamped(_motorGain) + masterGainDb + MotorGainDb,
+                    -80f, 6f);
+            }
+        } else {
+            _motorGain = AudioSmoothing.Toward(_motorGain, 0f, dt, fade);
+            AudioStreamPlayer3D? player = _motorVoice?.Player;
+            if (player != null && GodotObject.IsInstanceValid(player)) {
+                player.VolumeDb = Math.Clamp(
+                    AudioSmoothing.LinearToDbClamped(_motorGain) + masterGainDb + MotorGainDb,
+                    -80f, 6f);
+            }
+            if (_motorGain <= EngineStopGain && _motorVoice is { IsStarted: true }) {
+                _motorVoice.Stop();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Generic motor-load proxy for the synth: max(|torque| / generic torque ref, |power| / generic
+    /// power ref). The references are explicit synth calibration, not a vehicle specification.
+    /// </summary>
+    private static float MotorLoadFromFrame(in ElectricMotorAudioFrame motor) {
+        float torqueLoad = MathF.Abs(motor.TorqueNm.OrZero) / MotorLoadReferenceTorqueNm;
+        float powerLoad = MathF.Abs(motor.PowerKw.OrZero) / MotorLoadReferencePowerKw;
+        float load = MathF.Max(torqueLoad, powerLoad);
+        return float.IsFinite(load) ? Math.Clamp(load, 0f, 1f) : 0f;
+    }
+
+    /// <summary>BEV detection: no combustion engine at all, so only the motor layer may sound.</summary>
+    private static bool IsBatteryElectricVehicle(VehicleController vehicle) {
+        if (vehicle.Electric != null) {
+            return true;
+        }
+        ElectrifiedPowertrainPreset? profile = vehicle.Preset?.Electrified;
+        return profile != null && profile.Kind == PowertrainKind.BatteryElectric;
+    }
+
     private void MaybeReleasePrimaryVoice() {
         if (!_primaryTicket.IsValid || _state == PlaybackState.Audible) {
             return;
         }
-        if (AnyEngineGainAbove(EngineStopGain) || _generatorVoice is { IsStarted: true }) {
+        if (AnyEngineGainAbove(EngineStopGain)
+            || _generatorVoice is { IsStarted: true }
+            || _motorGain > EngineStopGain
+            || _motorVoice is { IsStarted: true }) {
             return;
         }
         ReleasePrimaryVoice();
@@ -961,6 +1301,12 @@ public partial class VehicleAudioController : Node3D {
         }
         return false;
     }
+
+    /// <summary>
+    /// At least one primary source exists: diesel/hybrid engine layers (or the generic engine
+    /// fallback), or an electrified motor layer. A BEV is audible through the motor layer alone.
+    /// </summary>
+    private bool HasPlayablePrimarySource() => HasPlayableEngineSource() || _motorCapable;
 
     private bool AnyEngineGainAbove(float threshold) {
         foreach (EngineLayerVoice voice in _layers) {
@@ -1012,9 +1358,14 @@ public partial class VehicleAudioController : Node3D {
                 (reason.Length > 0 ? $" ({reason})" : ""));
         }
         if (next != PlaybackState.Audible) {
-            // Generator voice only runs while audible; engine/horn players fade then stop.
-            if (_generatorVoice is { IsStarted: true } && next is PlaybackState.Disposed or PlaybackState.Releasing) {
-                _generatorVoice.Stop();
+            // Generator/motor voices only run while audible; engine/horn players fade then stop.
+            if (next is PlaybackState.Disposed or PlaybackState.Releasing) {
+                if (_generatorVoice is { IsStarted: true }) {
+                    _generatorVoice.Stop();
+                }
+                if (_motorVoice is { IsStarted: true }) {
+                    _motorVoice.Stop();
+                }
             }
         }
     }
@@ -1108,6 +1459,8 @@ public partial class VehicleAudioController : Node3D {
         StopHornPlayback(releaseVoices);
         StopDoorPlayback(releaseVoices);
         _generatorVoice?.Stop();
+        _motorVoice?.Stop();
+        _motorGain = 0f;
         if (releaseVoices) {
             ReleasePrimaryVoice();
         }

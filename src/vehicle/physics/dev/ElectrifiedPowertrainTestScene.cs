@@ -2220,8 +2220,42 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         }
         bool coastLampOff = !coastLampSeen && !ev.BrakeLampActive;
         _input.Throttle = 1f; // keep some speed for the remaining checks
-        await StepSeconds(0.5f);
+        await StepSeconds(0.4f);
+
+        // Motor/engine audio during a drive window: the BEV motor frame must be authoritative and the
+        // engine frame must stay Unknown (no fabricated diesel idle).
+        var driveAudio = new PlayerVehicleAudioSource(
+            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 1, 0));
+        await StepFrames(1);
+        VehicleAudioFrame driveAudioFrame = default;
+        bool audioCaptured = driveAudio.TryCapture(ref driveAudioFrame);
+        bool noDieselAudio = audioCaptured
+                             && driveAudioFrame.Engine.State != EngineOperatingState.Running
+                             && !driveAudioFrame.Engine.Rpm.IsAvailable;
+        bool motorDriveFrameOk = audioCaptured
+                                 && driveAudioFrame.Motor.State == ElectricMotorAudioState.Active
+                                 && driveAudioFrame.Motor.Rpm.IsAvailable
+                                 && driveAudioFrame.Motor.TorqueNm.IsAvailable
+                                 && driveAudioFrame.Motor.PowerKw.IsAvailable
+                                 && driveAudioFrame.Motor.IsDriving
+                                 && driveAudioFrame.Motor.PowerKw.Value > 0f;
+        driveAudio.Dispose();
         _input.Throttle = 0f;
+        await StepSeconds(0.4f);
+
+        // Coast/regen window: the same motor frame must report negative power (regenerating).
+        var regenAudio = new PlayerVehicleAudioSource(
+            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 4, 0));
+        await StepFrames(1);
+        VehicleAudioFrame regenAudioFrame = default;
+        bool regenAudioCaptured = regenAudio.TryCapture(ref regenAudioFrame);
+        bool motorRegenFrameOk = regenAudioCaptured
+                                 && regenAudioFrame.Motor.State == ElectricMotorAudioState.Active
+                                 && regenAudioFrame.Motor.Rpm.IsAvailable
+                                 && regenAudioFrame.Motor.PowerKw.IsAvailable
+                                 && regenAudioFrame.Motor.IsRegenerating
+                                 && regenAudioFrame.Motor.PowerKw.Value < 0f;
+        regenAudio.Dispose();
 
         // No diesel engine: no powertrain object, no engine preset, dashboard reports none.
         VehicleDashboardData finalData = _hud.Refresh();
@@ -2230,18 +2264,6 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                         && _vehicle.IsElectrified
                         && finalData.EngineRpm <= 0.01f
                         && finalData.PowertrainKind == PowertrainKind.BatteryElectric;
-
-        // Audio contract: a BEV must not fabricate a diesel idle frame. The source only captures after
-        // a physics step, so subscribe first, advance one frame, then read the authoritative frame.
-        var audioSource = new PlayerVehicleAudioSource(
-            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 1, 0));
-        await StepFrames(1);
-        VehicleAudioFrame audioFrame = default;
-        bool audioCaptured = audioSource.TryCapture(ref audioFrame);
-        bool noDieselAudio = audioCaptured
-                             && audioFrame.Engine.State != EngineOperatingState.Running
-                             && !audioFrame.Engine.Rpm.IsAvailable;
-        audioSource.Dispose();
 
         // The HUD must be stable across refreshes in the same frame (one authoritative snapshot).
         VehicleDashboardData refreshAgain = _hud.Refresh();
@@ -2258,7 +2280,16 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         result.Actual("no_diesel", noDiesel);
         result.Actual("no_diesel_audio", noDieselAudio);
         result.Actual("audio_captured", audioCaptured);
-        result.Actual("audio_engine_state", (int)audioFrame.Engine.State);
+        result.Actual("audio_engine_state", (int)driveAudioFrame.Engine.State);
+        result.Actual("motor_audio_state", (int)driveAudioFrame.Motor.State);
+        result.Actual("motor_audio_rpm", driveAudioFrame.Motor.Rpm.OrZero, "F1");
+        result.Actual("motor_audio_power_kw", driveAudioFrame.Motor.PowerKw.OrZero, "F2");
+        result.Actual("motor_audio_drive_frame_ok", motorDriveFrameOk);
+        result.Actual("motor_audio_regen_captured", regenAudioCaptured);
+        result.Actual("motor_audio_regen_power_kw", regenAudioFrame.Motor.PowerKw.OrZero, "F2");
+        result.Actual("motor_audio_regen_frame_ok", motorRegenFrameOk);
+        // A frame with no authoritative motor source (diesel / default) must not advertise a motor.
+        result.Actual("default_frame_motor_unavailable", !default(VehicleAudioFrame).Motor.IsAvailable);
         result.Actual("hud_stable", hudStable);
         result.Actual("hud_soc", finalData.Soc, "F5");
         result.Actual("electric_soc", ev.Soc, "F5");
@@ -2302,7 +2333,21 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         }
         if (!noDieselAudio) {
             result.Fail($"audio fabricated a running diesel engine for the BEV "
-                        + $"(state={audioFrame.Engine.State}, rpm available={audioFrame.Engine.Rpm.IsAvailable})");
+                        + $"(state={driveAudioFrame.Engine.State}, "
+                        + $"rpm available={driveAudioFrame.Engine.Rpm.IsAvailable})");
+        }
+        if (!motorDriveFrameOk) {
+            result.Fail("BEV motor audio frame is not Active/driving with authoritative rpm/torque/power "
+                        + $"(state={driveAudioFrame.Motor.State}, rpm={driveAudioFrame.Motor.Rpm.OrZero:F0}, "
+                        + $"power={driveAudioFrame.Motor.PowerKw.OrZero:F1})");
+        }
+        if (!motorRegenFrameOk) {
+            result.Fail("BEV motor audio frame does not report regeneration (negative power) while "
+                        + $"coasting (captured={regenAudioCaptured}, state={regenAudioFrame.Motor.State}, "
+                        + $"power={regenAudioFrame.Motor.PowerKw.OrZero:F1} kW)");
+        }
+        if (default(VehicleAudioFrame).Motor.IsAvailable) {
+            result.Fail("a default (no powertrain) audio frame advertises an available motor frame");
         }
         if (!hudStable) {
             result.Fail("the dashboard snapshot changed between two refreshes in the same frame");
@@ -2467,6 +2512,11 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         bool noDieselPowertrain = loaded.Powertrain == null;
         bool noEnginePreset = loaded.Preset.Engine == null;
         bool isElectrified = loaded.IsElectrified;
+        // Loader assembly must attach the vehicle audio for an electrified profile even though the BEV
+        // has no diesel engine (Preset.Engine == null), and the controller must be motor-layer capable.
+        VehicleAudioController? audioController = VehicleAudioController.Find(loaded);
+        bool audioAttached = audioController != null;
+        bool motorLayerCapable = audioController?.MotorLayerCapable ?? false;
 
         result.Actual("sii", sii);
         result.Actual("loaded", true);
@@ -2478,7 +2528,17 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         result.Actual("soc_start", socStart, "F4");
         result.Actual("soc_end", loaded.Electric?.Soc ?? -1f, "F4");
         result.Actual("hv_state", (int)(loaded.Electric?.HvState ?? HighVoltageState.Off));
+        result.Actual("audio_attached", audioAttached);
+        result.Actual("motor_layer_capable", motorLayerCapable);
         result.Actual("base", baseMessage);
+
+        if (!audioAttached) {
+            result.Fail($"the loader did not attach a VehicleAudioController to the BEV (sii=\"{sii}\")");
+        }
+        if (!motorLayerCapable) {
+            result.Fail("the loaded BEV audio controller is not motor-layer capable "
+                        + "(electric motor synth must replace the missing diesel layers)");
+        }
 
         if (!hasElectric) {
             result.Fail($"loaded vehicle has no Electric adapter (sii=\"{sii}\")");
@@ -3269,6 +3329,30 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         float assistMotorAvgKw = assistMotorSumKw / Mathf.Max(assistSamples, 1);
 
         // ---- (c) hybrid consumers read the one authoritative snapshot (task-8 acceptance) ------
+        // Motor + engine audio during a drive window: engine running, motor assisting (positive
+        // mechanical power), so the motor frame must be Active/driving and the engine frame Running.
+        _input.Throttle = 0.4f;
+        await StepSeconds(0.3f);
+        var audioSource = new PlayerVehicleAudioSource(
+            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 2, 0));
+        await StepFrames(1);
+        VehicleAudioFrame audioFrame = default;
+        bool audioCaptured = audioSource.TryCapture(ref audioFrame);
+        EngineRunState audioEngineState = hybrid.EngineState;
+        bool audioStateOk = audioCaptured
+                            && audioFrame.Engine.State == MapAudioEngineState(audioEngineState);
+        if (audioStateOk && audioEngineState == EngineRunState.Running) {
+            audioStateOk = audioFrame.Engine.Rpm.IsAvailable
+                           && Mathf.Abs(audioFrame.Engine.Rpm.Value - hybrid.EngineRpm) <= 100f;
+        }
+        bool motorAudioOk = audioCaptured
+                            && audioFrame.Motor.State == ElectricMotorAudioState.Active
+                            && audioFrame.Motor.Rpm.IsAvailable
+                            && audioFrame.Motor.PowerKw.IsAvailable
+                            && audioFrame.Motor.IsDriving
+                            && audioFrame.Motor.PowerKw.Value > 0f;
+        audioSource.Dispose();
+
         _input.Throttle = 0f;
         VehicleDashboardData hudAssist = _hud!.Refresh();
         string hudMismatchAssist = HybridHudMismatch(hybrid, hudAssist);
@@ -3294,21 +3378,6 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             coastBrakeLampSeen |= hybrid.BrakeLampActive;
         }
         bool coastLampOff = !coastLampSeen && !coastBrakeLampSeen;
-
-        // Audio: the engine is running here; the frame state must follow the mapped engine run state.
-        var audioSource = new PlayerVehicleAudioSource(
-            _vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 2, 0));
-        await StepFrames(1);
-        VehicleAudioFrame audioFrame = default;
-        bool audioCaptured = audioSource.TryCapture(ref audioFrame);
-        EngineRunState audioEngineState = hybrid.EngineState;
-        bool audioStateOk = audioCaptured
-                            && audioFrame.Engine.State == MapAudioEngineState(audioEngineState);
-        if (audioStateOk && audioEngineState == EngineRunState.Running) {
-            audioStateOk = audioFrame.Engine.Rpm.IsAvailable
-                           && Mathf.Abs(audioFrame.Engine.Rpm.Value - hybrid.EngineRpm) <= 100f;
-        }
-        audioSource.Dispose();
 
         // Telemetry: the generic vehicle telemetry sample must carry the same hybrid state.
         var telemetry = new VehicleTelemetry(_vehicle, Engine.PhysicsTicksPerSecond);
@@ -3351,6 +3420,9 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         result.Actual("hybrid_audio_captured", audioCaptured);
         result.Actual("hybrid_audio_state", (int)audioFrame.Engine.State);
         result.Actual("hybrid_audio_ok", audioStateOk);
+        result.Actual("hybrid_motor_audio_state", (int)audioFrame.Motor.State);
+        result.Actual("hybrid_motor_audio_power_kw", audioFrame.Motor.PowerKw.OrZero, "F2");
+        result.Actual("hybrid_motor_audio_ok", motorAudioOk);
         result.Actual("hybrid_telemetry_ok", telemetryOk);
         result.Actual("hybrid_telemetry_mode", (int)telemetrySample.HybridMode);
         result.Actual("hybrid_telemetry_engine_rpm", telemetrySample.EngineRpm, "F1");
@@ -3432,6 +3504,11 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             result.Fail($"hybrid audio engine state does not match the adapter "
                         + $"(frame={audioFrame.Engine.State}, adapter={audioEngineState}, "
                         + $"rpm available={audioFrame.Engine.Rpm.IsAvailable})");
+        }
+        if (!motorAudioOk) {
+            result.Fail("hybrid motor audio frame is not Active/driving with authoritative power "
+                        + $"(state={audioFrame.Motor.State}, "
+                        + $"power={audioFrame.Motor.PowerKw.OrZero:F1} kW)");
         }
         if (!telemetryOk) {
             result.Fail("VehicleTelemetry hybrid sample does not match the live adapter state");

@@ -1,6 +1,7 @@
 using System;
 using BusDriver.Audio;
 using BusDriver.Core.Audio;
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -211,15 +212,20 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
         _current.ServiceBrake01 = AudioValue.Simulated(Clamp01(vehicle.Input.Brake));
 
         Powertrain? powertrain = vehicle.Powertrain;
-        _current.Gear = powertrain?.Gear ?? 0;
+        HybridPowertrain? hybrid = vehicle.Hybrid;
+        _current.Gear = CurrentGear(powertrain, hybrid);
         _current.GearRatio = powertrain != null
             ? AudioValue.Simulated(powertrain.Transmission.CurrentRatio)
-            : AudioValue.Unavailable;
-        _current.IsShifting = powertrain?.Transmission.IsShifting ?? false;
-        // A battery-electric bus has no diesel Powertrain, so this stays Unknown/Unavailable below
-        // (never a fabricated idle). P2: the parallel-hybrid engine state is mapped here when the
-        // HybridPowertrain adapter lands.
-        _current.Engine = BuildEngineFrame(vehicle, powertrain);
+            : AudioValue.Unavailable; // hybrid AMT/direct-drive ratio is not published as a ratio
+        _current.IsShifting = powertrain != null
+            ? powertrain.Transmission.IsShifting
+            : hybrid != null && hybrid.Mode == HybridMode.AmtShift;
+        // A battery-electric bus has no diesel Powertrain, so the BEV frame stays
+        // Unknown/Unavailable below (never a fabricated idle). The hybrid maps its real
+        // EngineRunState; the diesel path is unchanged.
+        _current.Engine = BuildEngineFrame(vehicle, powertrain, hybrid);
+        // P3 motor layer: available for BEV and hybrid only, always from the step-end adapter state.
+        _current.Motor = BuildMotorFrame(vehicle);
 
         if (vehicle.Doors != null) {
             _current.DoorState = MapDoorState(vehicle.Doors.State);
@@ -232,13 +238,20 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
         _current.HornHeld = vehicle.Commands != null && vehicle.Commands.Horn;
     }
 
-    private static EngineAudioFrame BuildEngineFrame(VehicleController vehicle, Powertrain? powertrain) {
+    private static EngineAudioFrame BuildEngineFrame(
+        VehicleController vehicle,
+        Powertrain? powertrain,
+        HybridPowertrain? hybrid) {
         // Pure electric: a BEV has no diesel Powertrain (Preset.Engine == null is required by the
         // assembly rules), so the frame stays Unknown/Unavailable and the audio model cannot fabricate
         // a diesel idle. This guard keeps that true even if a profile ever wrongly keeps an Engine
-        // resource around. (P3 adds a separate motor layer; P2 maps the hybrid engine state here.)
+        // resource around. (P3 adds a separate motor layer.)
         if (vehicle.Electric != null) {
             return default;
+        }
+
+        if (hybrid != null) {
+            return BuildHybridEngineFrame(vehicle, hybrid);
         }
 
         EngineComponent? engine = powertrain?.Engine;
@@ -264,6 +277,86 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
         return frame;
     }
 
+    /// <summary>
+    /// Parallel hybrid: the adapter publishes the real engine run state, so map
+    /// Off/Cranking/Running/Stopping onto the audio enum instead of assuming a running diesel. Only
+    /// a running engine receives the throttle signal (while off/cranking the combustion load stays
+    /// zero, otherwise the diesel layers would "rev" for an electrically launched bus); the net
+    /// engine torque comes from the common-shaft ledger, and the governor/drag split is not published,
+    /// so it is intentionally left Unavailable rather than fabricated.
+    /// </summary>
+    private static EngineAudioFrame BuildHybridEngineFrame(VehicleController vehicle, HybridPowertrain hybrid) {
+        EngineOperatingState state = MapEngineState(hybrid.EngineState);
+        EnginePreset? presetEngine = vehicle.Preset?.Engine;
+        float engineRpm = state == EngineOperatingState.Off ? 0f : hybrid.EngineRpm;
+        float outputTorque = state is EngineOperatingState.Off or EngineOperatingState.Unknown or EngineOperatingState.Stopping
+            ? (state == EngineOperatingState.Stopping ? hybrid.EngineTorqueNm : 0f)
+            : hybrid.EngineTorqueNm;
+
+        var frame = new EngineAudioFrame {
+            State = state,
+            Rpm = AudioValue.Simulated(engineRpm),
+            OutputTorqueNm = AudioValue.Simulated(outputTorque),
+            AvailableTorqueNm = presetEngine != null && engineRpm > 1f
+                ? AudioValue.Derived(presetEngine.GetTorqueAtRpm(engineRpm))
+                : AudioValue.Unavailable,
+            IdleRpm = presetEngine != null ? AudioValue.Simulated(presetEngine.IdleRpm) : AudioValue.Unavailable,
+            MaxRpm = presetEngine != null ? AudioValue.Simulated(presetEngine.MaxRpm) : AudioValue.Unavailable,
+            Throttle01 = AudioValue.Simulated(
+                state == EngineOperatingState.Running ? Clamp01(vehicle.Input.Throttle) : 0f),
+            ServiceBrake01 = AudioValue.Simulated(Clamp01(vehicle.Input.Brake)),
+        };
+        return frame;
+    }
+
+    /// <summary>Core engine run state → audio state (the audio enum keeps Unknown = no authority).</summary>
+    private static EngineOperatingState MapEngineState(EngineRunState state) => state switch {
+        EngineRunState.Cranking => EngineOperatingState.Cranking,
+        EngineRunState.Running => EngineOperatingState.Running,
+        EngineRunState.Stopping => EngineOperatingState.Stopping,
+        EngineRunState.Off => EngineOperatingState.Off,
+        _ => EngineOperatingState.Unknown,
+    };
+
+    /// <summary>
+    /// P3 electric-motor sub-frame. Filled from the electrified adapter's live state (never a
+    /// proposal): rpm/torque are motor-shaft values, power is signed (positive = drive, negative =
+    /// regen) by combining the adapter's split drive/regen magnitudes. Diesel has no motor source, so
+    /// the frame stays Unknown and the audio controller creates no motor voice.
+    /// </summary>
+    private static ElectricMotorAudioFrame BuildMotorFrame(VehicleController vehicle) {
+        ElectricPowertrain? electric = vehicle.Electric;
+        if (electric != null) {
+            return new ElectricMotorAudioFrame {
+                State = ElectricMotorAudioState.Active,
+                Rpm = AudioValue.Simulated(electric.MotorRpm),
+                TorqueNm = AudioValue.Simulated(electric.MotorTorqueNm),
+                PowerKw = AudioValue.Simulated(
+                    electric.DrivePowerKw - electric.RegenPowerKw),
+            };
+        }
+
+        HybridPowertrain? hybrid = vehicle.Hybrid;
+        if (hybrid != null) {
+            return new ElectricMotorAudioFrame {
+                State = ElectricMotorAudioState.Active,
+                Rpm = AudioValue.Simulated(hybrid.MotorRpm),
+                TorqueNm = AudioValue.Simulated(hybrid.MotorTorqueNm),
+                PowerKw = AudioValue.Simulated(hybrid.DrivePowerKw - hybrid.RegenPowerKw),
+            };
+        }
+
+        return default; // State = Unknown, all AudioValue = Unavailable (diesel / trailer).
+    }
+
+    /// <summary>Gear shown to the audio layer: diesel gearbox, else the hybrid AMT gear (0 on a BEV).</summary>
+    private static int CurrentGear(Powertrain? powertrain, HybridPowertrain? hybrid) {
+        if (powertrain != null) {
+            return powertrain.Gear;
+        }
+        return hybrid?.MechanicalGear ?? 0;
+    }
+
     // ---------------------------------------------------------------- events
 
     private void EmitTransitionEvents(VehicleController vehicle) {
@@ -276,7 +369,7 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
             }
         }
 
-        int gear = vehicle.Powertrain?.Gear ?? 0;
+        int gear = CurrentGear(vehicle.Powertrain, vehicle.Hybrid);
         if (gear != _lastGear) {
             Enqueue(VehicleAudioEventKind.GearChanged, gear);
         }
@@ -291,7 +384,7 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
 
     private void RecordStates(VehicleController vehicle) {
         _lastDoorState = vehicle.Doors?.State ?? DoorState.Closed;
-        _lastGear = vehicle.Powertrain?.Gear ?? 0;
+        _lastGear = CurrentGear(vehicle.Powertrain, vehicle.Hybrid);
         _lastHorn = vehicle.Commands?.Horn ?? false;
     }
 

@@ -122,6 +122,10 @@ internal static class Program {
             return PowertrainCoreTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--electric-audio-tests") {
+            return ElectricAudioTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--terrain-audit") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {
