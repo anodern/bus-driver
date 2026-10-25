@@ -118,6 +118,10 @@ internal static class Program {
             return VegetationCoreTests.Run() == 0 ? 0 : 6;
         }
 
+        if (args.Length > 0 && args[0] == "--powertrain-tests") {
+            return PowertrainCoreTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--terrain-audit") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {
