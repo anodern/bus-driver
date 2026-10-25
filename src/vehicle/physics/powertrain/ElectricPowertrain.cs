@@ -60,6 +60,8 @@ public sealed class ElectricPowertrain {
     private bool _chargePlugInserted;
     private bool _powerOnRequested = true;
     private DriveSelector _selector = DriveSelector.Neutral;
+    private float _ambientTempC;
+    private bool _externalChargingSuppressed;
 
     private float _lastThrottle;
     private float _lastBrakePedal;
@@ -89,6 +91,7 @@ public sealed class ElectricPowertrain {
 
         _definition = profile.ToDefinition();
         _controller = new ElectrifiedPowertrainController(_definition);
+        _ambientTempC = _definition.Motor.AmbientTempC;
         BuildDrivetrain();
     }
 
@@ -205,6 +208,42 @@ public sealed class ElectricPowertrain {
     /// <summary>HV power-on request (key on). True by default once the vehicle is spawned.</summary>
     public bool PowerOnRequested => _powerOnRequested;
 
+    /// <summary>
+    /// Ambient temperature used by the core thermal/accessory model, °C. Defaults to the profile's
+    /// motor ambient; override with <see cref="SetAmbientTemperature"/> for cold/hot tests and depots.
+    /// </summary>
+    public float AmbientTemperatureC => _ambientTempC;
+
+    /// <summary>Core charging model shared with the depot charging state machine (P3).</summary>
+    public ChargingModel ChargingModel => _controller.ChargingModel;
+
+    /// <summary>
+    /// Creates an independent charging model from the same profile (depot charging uses its own
+    /// plug-in session timer; the adapter's model keeps the normal driving/HV session state).
+    /// </summary>
+    public ChargingModel CreateChargingModel() => new(_definition.Charging, _definition.Battery);
+
+    /// <summary>Core battery model (authoritative energy state; diagnostics and depot charging).</summary>
+    public BatteryModel Battery => _controller.Battery;
+
+    /// <summary>Seconds the charging plug has been engaged in the current charging session.</summary>
+    public float ChargingSessionSeconds => _controller.ChargingSessionSeconds;
+
+    /// <summary>Cumulative battery terminal energy discharged, kWh.</summary>
+    public float TotalConsumedKwh => _controller.TotalConsumedKwh;
+
+    /// <summary>Cumulative regen mechanical work at the motor shaft, kWh.</summary>
+    public float TotalRegenKwh => _controller.TotalRegenKwh;
+
+    /// <summary>Cumulative battery terminal energy charged (regen/charger), kWh.</summary>
+    public float TotalChargedKwh => _controller.TotalChargedKwh;
+
+    /// <summary>Cumulative auxiliary load energy (excluding compressor), kWh.</summary>
+    public float TotalAuxKwh => _controller.TotalAuxKwh;
+
+    /// <summary>Cumulative air-compressor energy, kWh.</summary>
+    public float TotalCompressorKwh => _controller.TotalCompressorKwh;
+
     // ---------------------------------------------------------------------------------------------
     // Driver / external commands
     // ---------------------------------------------------------------------------------------------
@@ -224,12 +263,61 @@ public sealed class ElectricPowertrain {
     }
 
     /// <summary>
+    /// Debug/test hook: set the ambient temperature (°C) fed into the core thermal/accessory model
+    /// (battery/motor cooling, cabin heating request). Non-finite values are ignored.
+    /// </summary>
+    public void SetAmbientTemperature(float celsius) {
+        if (!float.IsFinite(celsius)) {
+            return;
+        }
+        _ambientTempC = celsius;
+    }
+
+    /// <summary>
+    /// P3 depot hook: while enabled, the route/depot layer owns the charger settlement through the
+    /// core depot charging controller, so this adapter must not settle the same charger energy again
+    /// in <see cref="BeginStep"/>. Default false (normal charging is settled by this adapter).
+    /// </summary>
+    public void SetExternalChargingSuppressed(bool suppressed) {
+        _externalChargingSuppressed = suppressed;
+    }
+
+    /// <summary>Debug/test hook: clamp and set the battery SOC (0..1), reseeding the core battery state.</summary>
+    public void SetBatterySoc(float soc) {
+        _controller.Battery.Reset(Mathf.Clamp(soc, 0f, 1f), _controller.Battery.TemperatureC);
+        GD.Print($"{_preset.DisplayName}: battery SOC forced to {_controller.Soc:F3}.");
+    }
+
+    /// <summary>
+    /// P3 session persistence: capture the authoritative energy/distance/totals snapshot.
+    /// <paramref name="simTimeSeconds"/> is the caller's simulated clock, never wall-clock time.
+    /// </summary>
+    public ElectrifiedSessionState CaptureSession(float simTimeSeconds, bool paused) =>
+        _controller.CaptureSession(simTimeSeconds, paused);
+
+    /// <summary>
+    /// P3 session persistence: restore energy/distance/totals (respawn, save-game load, teleport).
+    /// Call between physics steps. Energy is authoritative on load; a teleport adds no travel.
+    /// </summary>
+    public void RestoreSession(ElectrifiedSessionState state) {
+        _controller.RestoreSession(state);
+        _proposal = null;
+        _snapshot = null;
+        _hasBegun = false;
+        GD.Print($"{_preset.DisplayName}: electrified session restored " +
+                 $"(energy {state.EnergyKwh:F4} kWh, SOC {state.Soc:F4}, " +
+                 $"distance {state.DistanceTravelledM:F1} m).");
+    }
+
+    /// <summary>
     /// Resets the runtime state: SOC back to <see cref="BatteryDefinition.InitialSoc"/>, temperature to
     /// ambient, timers and the torque slew cleared. The selector, plug and power-request state are
     /// driver state and are kept.
     /// </summary>
     public void Reset() {
         _controller = new ElectrifiedPowertrainController(_definition);
+        _ambientTempC = _definition.Motor.AmbientTempC;
+        _externalChargingSuppressed = false;
         _proposal = null;
         _snapshot = null;
         _nextStepIndex = 0L;
@@ -284,7 +372,7 @@ public sealed class ElectricPowertrain {
             Selector = _selector,
             ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
             DoorOpen = vehicle.Doors is { IsOpenOrMoving: true },
-            ChargingPlugInserted = _chargePlugInserted,
+            ChargingPlugInserted = !_externalChargingSuppressed && _chargePlugInserted,
             PowerOnRequested = _powerOnRequested,
             PowerOffRequested = !_powerOnRequested,
             Grounded = _lastGrounded,
@@ -293,7 +381,7 @@ public sealed class ElectricPowertrain {
             AbsActive = vehicle.Aids != null && vehicle.Aids.AbsActive,
             ShiftInProgress = false,
             MechanicalPathEngaged = _selector != DriveSelector.Neutral,
-            AmbientTempC = _definition.Motor.AmbientTempC,
+            AmbientTempC = _ambientTempC,
             ReservoirPressureBar = vehicle.Brakes?.ReservoirPressureBar ?? 0f,
             CompressorPowerAvailable = CompressorPowerAvailable(),
             HvacOn = vehicle.HvacOn || _definition.Accessories.HvacAlwaysOn,
@@ -301,6 +389,11 @@ public sealed class ElectricPowertrain {
         };
 
         _proposal = _controller.BeginStep(in request);
+        // P3: settle the external charger energy for this step (CommitStep excludes it from P_terminal
+        // so it is never counted twice). Suppressed while the depot charging controller owns the plug.
+        if (!_externalChargingSuppressed) {
+            _controller.ApplyExternalCharging(dt, in request);
+        }
         _begunStepIndex = request.StepIndex;
         _hasBegun = true;
         _nextStepIndex = request.StepIndex + 1;

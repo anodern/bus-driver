@@ -8,6 +8,7 @@ using BusDriver.ConsoleHosts;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.Game;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Vehicle;
 using BusDriver.World;
 using Godot;
@@ -85,6 +86,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         GD.Print($"RouteDriveTest: mission '{_route.MissionId}' stops={_route.StopCount} " +
                  $"map='{_route.MapPath}' vehicle='{_route.VehicleSiiPath}' " +
                  $"timetable={( _route.TimetableAvailable ? "countdown" : "none")}");
+        PrepareSelfTestEnergyEnvironment(selfTest);
 
         var mapRoot = new Node3D { Name = "MapRoot" };
         AddChild(mapRoot);
@@ -234,6 +236,40 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
     }
 
+    /// <summary>
+    /// Headless self-test environment: deterministic save directory, an electrified default profile
+    /// (so the energy/depot assertions have a battery ledger) and the energy sidecar load switch.
+    /// Runs before the map/vehicle setup so the real loader chain sees the profile and save dir.
+    /// </summary>
+    void PrepareSelfTestEnergyEnvironment(bool selfTest) {
+        if (!selfTest) {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN"))) {
+            System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", "bev");
+            GD.Print("RouteDriveTest self-test: BUSDRIVER_POWERTRAIN unset -> bev " +
+                     "(energy/depot assertions need an electrified adapter)");
+        }
+        if (string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable(RouteDriveController.EnergyLoadEnv))) {
+            System.Environment.SetEnvironmentVariable(RouteDriveController.EnergyLoadEnv, "1");
+            GD.Print("RouteDriveTest self-test: BUSDRIVER_ROUTE_ENERGY_LOAD=1 (session sidecar round-trip)");
+        }
+
+        string saveDirectory = Path.Combine(ProjectSettings.GlobalizePath("res://"), "save", "selftest");
+        Directory.CreateDirectory(saveDirectory);
+        System.Environment.SetEnvironmentVariable(MissionResultStore.SaveDirectoryEnv, saveDirectory);
+        string staleSave = Path.Combine(saveDirectory, _route.MissionId + MissionSaveStore.SaveFileExtension);
+        if (File.Exists(staleSave)) {
+            File.Delete(staleSave);
+        }
+        string staleEnergy = RouteDriveController.ResolveEnergySavePath(_route.MissionId);
+        if (File.Exists(staleEnergy)) {
+            File.Delete(staleEnergy);
+        }
+        GD.Print($"RouteDriveTest self-test: save dir='{saveDirectory}' energy sidecar='{staleEnergy}'");
+    }
+
     void ApplyLighting() {
         if (ApplyMissionEnvironment && _route.Suns.Length > 0 && _route.Skies.Length > 0) {
             _appliedSunIndex = _route.SunIndices.Length > 0 ? _route.SunIndices[0] : 0;
@@ -247,6 +283,11 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     public override void _ExitTree() {
+        // Debug pause/quit hook: the mission energy sidecar is written when the scene goes away after
+        // the debriefing (idempotent; the mission finish/depot paths already write it once).
+        if (_controller != null) {
+            _controller.SaveEnergySessionNow();
+        }
         DebugConsole.Instance?.UnregisterVehicleHost(this);
         DebugConsole.Instance?.UnregisterWorldHost(this);
     }
@@ -295,6 +336,10 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         Vector3 oldPosition = _vehicle.GlobalPosition;
         Vector3 oldRotation = _vehicle.Rotation;
         VehicleController oldVehicle = _vehicle;
+        // Respawn policy: the electrified energy/distance/totals survive a vehicle switch (the new unit
+        // continues the same mission session; a teleport-like position change adds no distance).
+        ElectrifiedSessionState? carriedSession = oldVehicle.CaptureElectrifiedSession(
+            _controller?.Session?.ElapsedSeconds ?? 0f, paused: false);
 
         VehicleController newVehicle;
         try {
@@ -313,6 +358,9 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         newVehicle.Rotation = oldRotation;
         newVehicle.LinearVelocity = Vector3.Zero;
         newVehicle.AngularVelocity = Vector3.Zero;
+        if (carriedSession != null) {
+            newVehicle.RestoreElectrifiedSession(carriedSession);
+        }
         _vehicle = newVehicle;
         _vehicleSiiPath = path;
 
@@ -1019,6 +1067,10 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             }
         }
 
+        // P3: drive briefly so the electrified energy ledger and odometer see real travel before the
+        // teleport-based stop loop (which must not add distance).
+        failures += await DriveEnergyEvidenceAsync();
+
         for (int stop = 1; stop < _route.StopCount; stop++) {
             if (_controller.Session.NextStopIndex != stop) {
                 GD.PushError($"RouteDriveTest self-test: expected next stop {stop}, got {_controller.Session.NextStopIndex}");
@@ -1027,6 +1079,30 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             }
 
             RouteStopDefinition definition = _route.Stops[stop];
+            if (stop == _route.StopCount - 1) {
+                // P3: pick a nearby depot target for the self-test so the end-of-route charge completes
+                // quickly (normal play uses the 0.90 default or BUSDRIVER_ROUTE_CHARGE_TARGET).
+                float target = Mathf.Clamp(_controller.EnergyEndSoc + 0.002f, 0.05f, 1f);
+                System.Environment.SetEnvironmentVariable(RouteDriveController.DepotTargetSocEnv,
+                    target.ToString("R", CultureInfo.InvariantCulture));
+                GD.Print($"RouteDriveTest self-test depot: target SOC {target:F4} " +
+                         $"(current {_controller.EnergyEndSoc:F4})");
+            }
+            if (stop == 1) {
+                // Teleport safety: HoldBusAt moves the bus with zero velocity; the adapter odometer must
+                // not count the jump as travel.
+                float distanceBeforeTeleport = _controller.EnergyDistanceKm;
+                for (int i = 0; i < 5; i++) {
+                    HoldBusAt(definition);
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                float teleportDelta = _controller.EnergyDistanceKm - distanceBeforeTeleport;
+                GD.Print($"RouteDriveTest self-test energy: teleport distance delta={teleportDelta:0.000000} km");
+                if (teleportDelta > 0.01f) {
+                    GD.PushError($"RouteDriveTest self-test energy: teleport added {teleportDelta:0.000000} km");
+                    failures++;
+                }
+            }
             Node3D? targetNode = await WaitForMapStopHeldAsync(definition, 300);
             if (targetNode == null) {
                 GD.PushError($"RouteDriveTest self-test: target stop {stop} node " +
@@ -1178,7 +1254,31 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                 GD.PushError($"RouteDriveTest self-test: arrived stops {debriefing.ArrivedStops} != {expectedArrivals}");
                 failures++;
             }
+
+            // P3 energy summary: the mission must report the electrified ledger and the tracked window.
+            if (!debriefing.Electrified) {
+                GD.PushError("RouteDriveTest self-test energy: debriefing is not flagged electrified");
+                failures++;
+            }
+            if (debriefing.EnergyDistanceKm <= 0.01f) {
+                GD.PushError($"RouteDriveTest self-test energy: debriefing distance " +
+                             $"{debriefing.EnergyDistanceKm:0.000} km too small");
+                failures++;
+            }
+            if (debriefing.EnergyConsumedKwh <= 0f) {
+                GD.PushError($"RouteDriveTest self-test energy: debriefing consumed " +
+                             $"{debriefing.EnergyConsumedKwh:0.000000} kWh");
+                failures++;
+            }
+            GD.Print($"RouteDriveTest self-test energy debriefing: consumed={debriefing.EnergyConsumedKwh:0.000} kWh " +
+                     $"regen={debriefing.EnergyRegenKwh:0.000} charged={debriefing.EnergyChargedKwh:0.000} " +
+                     $"distance={debriefing.EnergyDistanceKm:0.000} km " +
+                     $"soc={debriefing.EnergyStartSoc:F4}->{debriefing.EnergyEndSoc:F4}");
         }
+
+        // P3: end-of-route depot charge, then read the energy sidecar back and restore it.
+        failures += await WaitForDepotChargingAsync();
+        failures += CheckEnergySessionRoundTrip();
 
         // The original game asks for the player name on the result screen; the file must not be
         // written before the player confirms. The self-test types a deterministic name.
@@ -1215,6 +1315,194 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         } else {
             GD.PushError($"RouteDriveTest FAIL ({failures})");
             GetTree().Quit(1);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // P3 energy / depot / session self-test helpers
+    // ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Short scripted drive so the energy ledger and the adapter odometer track real driving (the rest
+    /// of the self-test teleports between stops, which must not count as travel).
+    /// </summary>
+    async Task<int> DriveEnergyEvidenceAsync() {
+        int failures = 0;
+        if (!_controller.Electrified) {
+            GD.PushError("RouteDriveTest self-test energy: vehicle has no electrified adapter");
+            return 1;
+        }
+
+        float startSoc = _controller.EnergyEndSoc;
+        float startConsumed = _controller.EnergyConsumedKwh;
+        float startDistance = _controller.EnergyDistanceKm;
+
+        // Drive with the D selector selected (the mission vehicle reads no player input in self-test,
+        // so the scripted state must include the direction selection) and wait for HV READY first.
+        _vehicle.Selector = DriveSelector.Drive;
+        int readyFrames = 0;
+        while (readyFrames < 300 && _vehicle.ElectrifiedHvState is not HighVoltageState.Ready) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            readyFrames++;
+        }
+        _vehicle.Input.Throttle = 0.6f;
+        int frames = 0;
+        while (frames < 300 && _controller.EnergyDistanceKm < startDistance + 0.01f) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+        }
+        _vehicle.Input.Throttle = 0f;
+        _vehicle.Input.Brake = 1f;
+
+        int brakeFrames = 0;
+        while (brakeFrames < 300 && Mathf.Abs(_vehicle.ForwardSpeed) > 0.1f) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            brakeFrames++;
+        }
+        _vehicle.Input.Brake = 0f;
+        for (int i = 0; i < 5; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        float endSoc = _controller.EnergyEndSoc;
+        float consumed = _controller.EnergyConsumedKwh - startConsumed;
+        float distance = _controller.EnergyDistanceKm - startDistance;
+        float regen = _controller.EnergyRegenKwh;
+        GD.Print($"RouteDriveTest self-test energy: drove {frames} frames, braked {brakeFrames}, " +
+                 $"distance={distance:0.000} km, consumed={consumed:0.000} kWh, " +
+                 $"SOC {startSoc:F4}->{endSoc:F4}, regen={regen:0.000} kWh");
+
+        if (distance <= 0.01f) {
+            GD.PushError($"RouteDriveTest self-test energy: drive distance {distance:0.000} km too small");
+            failures++;
+        }
+        if (consumed <= 1e-4f) {
+            GD.PushError($"RouteDriveTest self-test energy: consumed {consumed:0.000000} kWh is not positive");
+            failures++;
+        }
+        if (!(endSoc < startSoc - 1e-6f)) {
+            GD.PushError($"RouteDriveTest self-test energy: SOC did not drop while driving " +
+                         $"({startSoc:F5} -> {endSoc:F5})");
+            failures++;
+        }
+        if (regen < 0f || !float.IsFinite(regen)) {
+            GD.PushError($"RouteDriveTest self-test energy: regen {regen} kWh is invalid");
+            failures++;
+        }
+        return failures;
+    }
+
+    /// <summary>Waits for the end-of-route depot charge and asserts plug/charge/SOC/unplug behaviour.</summary>
+    async Task<int> WaitForDepotChargingAsync() {
+        if (!_controller.Electrified) {
+            GD.PushError("RouteDriveTest self-test depot: vehicle has no electrified adapter");
+            return 1;
+        }
+
+        float socBefore = _controller.EnergyEndSoc;
+        bool sawCharging = false;
+        bool plugSeen = false;
+        int frames = 0;
+        while (frames < 3600 && !_controller.DepotChargingDone) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+            if (!_controller.DepotChargingActive) {
+                continue;
+            }
+            plugSeen |= _vehicle.ChargingPlugInserted;
+            sawCharging |= _controller.DepotState == DepotChargingState.Charging;
+        }
+
+        if (_controller.DepotChargeDisabled) {
+            GD.Print("RouteDriveTest self-test depot: disabled by BUSDRIVER_ROUTE_DEPOT_CHARGE, assertions skipped");
+            return 0;
+        }
+
+        int failures = 0;
+        GD.Print($"RouteDriveTest self-test depot: done={_controller.DepotChargingDone} frames={frames} " +
+                 $"state={_controller.DepotState} target={_controller.DepotTargetSoc:F3} " +
+                 $"startSoc={_controller.DepotStartSoc:F4} endSoc={_controller.EnergyEndSoc:F4} " +
+                 $"charged={_controller.DepotChargedKwh:0.000} kWh plugSeen={plugSeen} " +
+                 $"chargingSeen={sawCharging} savePath='{_controller.EnergySavePath}'");
+
+        if (!_controller.DepotChargingDone) {
+            GD.PushError("RouteDriveTest self-test depot: charge did not complete within the frame budget");
+            failures++;
+        }
+        if (!plugSeen) {
+            GD.PushError("RouteDriveTest self-test depot: charging plug was never observed inserted");
+            failures++;
+        }
+        if (!sawCharging) {
+            GD.PushError("RouteDriveTest self-test depot: depot state never reached Charging");
+            failures++;
+        }
+        if (_controller.DepotChargedKwh <= 0f) {
+            GD.PushError($"RouteDriveTest self-test depot: charged {_controller.DepotChargedKwh:0.000000} kWh");
+            failures++;
+        }
+        if (!(_controller.EnergyEndSoc > socBefore + 1e-6f)) {
+            GD.PushError($"RouteDriveTest self-test depot: SOC did not rise during the depot charge " +
+                         $"({socBefore:F5} -> {_controller.EnergyEndSoc:F5})");
+            failures++;
+        }
+        if (_vehicle.ChargingPlugInserted) {
+            GD.PushError("RouteDriveTest self-test depot: plug was not removed after the charge completed");
+            failures++;
+        }
+        if (!File.Exists(_controller.EnergySavePath)) {
+            GD.PushError($"RouteDriveTest self-test depot: energy sidecar '{_controller.EnergySavePath}' missing");
+            failures++;
+        }
+        return failures;
+    }
+
+    /// <summary>Reads the energy sidecar back, validates the schema and restores it (round-trip).</summary>
+    int CheckEnergySessionRoundTrip() {
+        // Persist the current state first so the comparison is not skewed by a few frames of auxiliary
+        // drain between the finish/depot save and this check.
+        if (!_controller.SaveEnergySession(out _, out string saveError)) {
+            GD.PushError($"RouteDriveTest self-test energy save: save failed ({saveError})");
+            return 1;
+        }
+
+        string path = _controller.EnergySavePath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) {
+            GD.PushError($"RouteDriveTest self-test energy save: sidecar '{path}' missing");
+            return 1;
+        }
+
+        try {
+            string json = File.ReadAllText(path);
+            if (!ElectrifiedSessionState.TryFromJson(json, out ElectrifiedSessionState? state, out string error)) {
+                GD.PushError($"RouteDriveTest self-test energy save: '{path}' rejected: {error}");
+                return 1;
+            }
+
+            float energyBefore = _vehicle.Battery!.EnergyKwh;
+            if (Mathf.Abs(state!.EnergyKwh - energyBefore) > 1e-6f) {
+                GD.PushError($"RouteDriveTest self-test energy save: serialized energy {state.EnergyKwh:F6} " +
+                             $"!= live {energyBefore:F6} kWh");
+                return 1;
+            }
+            if (!_vehicle.RestoreElectrifiedSession(state)) {
+                GD.PushError("RouteDriveTest self-test energy save: RestoreSession returned false");
+                return 1;
+            }
+            float energyAfter = _vehicle.Battery.EnergyKwh;
+            if (Mathf.Abs(energyAfter - energyBefore) > 1e-6f) {
+                GD.PushError($"RouteDriveTest self-test energy save: restored energy {energyAfter:F6} " +
+                             $"!= saved {energyBefore:F6} kWh");
+                return 1;
+            }
+
+            GD.Print($"RouteDriveTest self-test energy save: round-trip OK path='{path}' " +
+                     $"energy={energyBefore:F6} kWh soc={state.Soc:F5} " +
+                     $"distance={state.DistanceTravelledM:0.0} m");
+            return 0;
+        } catch (Exception exception) {
+            GD.PushError($"RouteDriveTest self-test energy save: failed to read '{path}': {exception.Message}");
+            return 1;
         }
     }
 

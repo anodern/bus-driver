@@ -292,6 +292,12 @@ public sealed class HybridPowertrain {
     /// <summary>Core charging model shared with the depot charging state machine (P3).</summary>
     public ChargingModel ChargingModel => _controller.ChargingModel;
 
+    /// <summary>
+    /// Creates an independent charging model from the same profile (depot charging uses its own
+    /// plug-in session timer; the adapter's model keeps the normal driving/HV session state).
+    /// </summary>
+    public ChargingModel CreateChargingModel() => new(_definition.Charging, _definition.Battery);
+
     /// <summary>Core battery model (authoritative energy state; diagnostics and depot charging).</summary>
     public BatteryModel Battery => _controller.Battery;
 
@@ -620,7 +626,7 @@ public sealed class HybridPowertrain {
             Selector = coreSelector,
             ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
             DoorOpen = vehicle.Doors is { IsOpenOrMoving: true },
-            ChargingPlugInserted = _chargePlugInserted,
+            ChargingPlugInserted = !_externalChargingSuppressed && _chargePlugInserted,
             PowerOnRequested = _powerOnRequested,
             PowerOffRequested = !_powerOnRequested,
             Grounded = _lastGrounded,

@@ -156,6 +156,13 @@ public partial class VehicleController : RigidBody3D {
     /// <summary>Core charging model of the active electrified adapter (null on diesel).</summary>
     public ChargingModel? ChargingModel => Electric?.ChargingModel ?? Hybrid?.ChargingModel;
 
+    /// <summary>
+    /// Creates an independent charging model from the active adapter's profile (depot charging session
+    /// timer), or null on diesel.
+    /// </summary>
+    public ChargingModel? CreateChargingModel() =>
+        Electric?.CreateChargingModel() ?? Hybrid?.CreateChargingModel();
+
     /// <summary>Core battery model of the active electrified adapter (null on diesel).</summary>
     public BatteryModel? Battery => Electric?.Battery ?? Hybrid?.Battery;
 

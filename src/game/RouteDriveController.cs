@@ -1,6 +1,9 @@
 using System;
+using System.Globalization;
+using System.IO;
 using BusDriver.Core;
 using BusDriver.Core.Game;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Vehicle;
 using Godot;
 
@@ -78,6 +81,117 @@ public partial class RouteDriveController : Node {
     bool _closingDoors;
     bool _serviceParkingBrakeOwned;
 
+    // ---- P3 energy tracking / depot charging / session persistence ------------------------------
+    /// <summary>Environment switch for the end-of-route depot charge ("0"/"false" disables it).</summary>
+    public const string DepotChargeEnv = "BUSDRIVER_ROUTE_DEPOT_CHARGE";
+    /// <summary>Environment override for the depot target SOC (fraction, default 0.90).</summary>
+    public const string DepotTargetSocEnv = "BUSDRIVER_ROUTE_CHARGE_TARGET";
+    /// <summary>Environment switch for restoring the energy sidecar at route start (default off).</summary>
+    public const string EnergyLoadEnv = "BUSDRIVER_ROUTE_ENERGY_LOAD";
+
+    bool _energyTrackingInitialized;
+    bool _energyRestored;
+    float _energyBaseConsumedKwh;
+    float _energyBaseRegenKwh;
+    float _energyBaseChargedKwh;
+    float _energyBaseAuxKwh;
+    float _energyBaseDistanceM;
+    float _energyBaseSoc;
+    float _energySocNow;
+
+    bool _depotStarted;
+    bool _depotFinished;
+    bool _depotDisabled;
+    DepotChargingController? _depotController;
+    float _depotTargetSoc = DepotChargingController.DefaultTargetSoc;
+    float _depotStartSoc;
+    float _depotChargedKwh;
+    string _energySaveError = "";
+    bool _energySaved;
+
+    /// <summary>
+    /// Sidecar file for the electrified session snapshot: <c>&lt;saveDir&gt;/&lt;mission&gt;.energy.json</c>.
+    /// </summary>
+    public string EnergySavePath { get; private set; } = "";
+
+    /// <summary>True when the mission vehicle has an electrified adapter (BEV or parallel hybrid).</summary>
+    public bool Electrified => Vehicle != null && Vehicle.SupportsCharging;
+
+    /// <summary>True when the energy sidecar was restored at route start.</summary>
+    public bool EnergyRestored => _energyRestored;
+
+    /// <summary>True when the energy sidecar was written at least once this mission.</summary>
+    public bool EnergySaved => _energySaved;
+
+    /// <summary>Last energy-save error (empty when the last save succeeded).</summary>
+    public string EnergySaveError => _energySaveError;
+
+    /// <summary>Battery SOC at the start of the tracked mission window, [0,1].</summary>
+    public float EnergyStartSoc => _energyBaseSoc;
+
+    /// <summary>Live battery SOC, [0,1].</summary>
+    public float EnergyEndSoc => Electrified ? _energySocNow : 0f;
+
+    /// <summary>Battery terminal energy consumed since the tracked mission window started, kWh.</summary>
+    public float EnergyConsumedKwh => Electrified
+        ? Mathf.Max(0f, Vehicle.TotalConsumedKwh - _energyBaseConsumedKwh)
+        : 0f;
+
+    /// <summary>Regen mechanical work recovered at the motor shaft since the tracked window started, kWh.</summary>
+    public float EnergyRegenKwh => Electrified
+        ? Mathf.Max(0f, Vehicle.TotalRegenKwh - _energyBaseRegenKwh)
+        : 0f;
+
+    /// <summary>Battery terminal energy charged since the tracked window started, kWh.</summary>
+    public float EnergyChargedKwh => Electrified
+        ? Mathf.Max(0f, Vehicle.TotalChargedKwh - _energyBaseChargedKwh)
+        : 0f;
+
+    /// <summary>Auxiliary load energy since the tracked window started, kWh.</summary>
+    public float EnergyAuxKwh => Electrified
+        ? Mathf.Max(0f, Vehicle.TotalAuxKwh - _energyBaseAuxKwh)
+        : 0f;
+
+    /// <summary>Distance driven by the electrified adapter since the tracked window started, km.</summary>
+    public float EnergyDistanceKm => Electrified
+        ? Mathf.Max(0f, Vehicle.ElectrifiedDistanceTravelledM - _energyBaseDistanceM) / 1000f
+        : 0f;
+
+    /// <summary>Average battery-terminal consumption per travelled km, kWh/km (0 without travel).</summary>
+    public float EnergyKwhPerKm => EnergyDistanceKm > 1e-5f
+        ? EnergyConsumedKwh / EnergyDistanceKm
+        : 0f;
+
+    /// <summary>True once the first physics tick captured the mission energy baseline.</summary>
+    public bool EnergyTrackingReady => _energyTrackingInitialized;
+
+    /// <summary>Depot charging state machine (null before the end-of-route charge starts).</summary>
+    public DepotChargingController? DepotController => _depotController;
+
+    /// <summary>Current depot charging state (Idle when not charging).</summary>
+    public DepotChargingState DepotState => _depotController?.State ?? DepotChargingState.Idle;
+
+    /// <summary>True while the end-of-route depot charge is in progress (plug inserted, not yet complete).</summary>
+    public bool DepotChargingActive => _depotStarted && !_depotFinished;
+
+    /// <summary>True once the end-of-route depot charge finished (or was disabled).</summary>
+    public bool DepotChargingDone => _depotFinished;
+
+    /// <summary>True when depot charging was disabled by <see cref="DepotChargeEnv"/>.</summary>
+    public bool DepotChargeDisabled => _depotDisabled;
+
+    /// <summary>Configured depot target SOC, [0,1].</summary>
+    public float DepotTargetSoc => _depotTargetSoc;
+
+    /// <summary>SOC when the depot charge started, [0,1].</summary>
+    public float DepotStartSoc => _depotStartSoc;
+
+    /// <summary>Energy accepted during the depot charge, kWh.</summary>
+    public float DepotChargedKwh => _depotChargedKwh;
+
+    /// <summary>True while the charging plug is inserted (drive is inhibited by the adapters).</summary>
+    public bool ChargingPlugInserted => Vehicle != null && Vehicle.ChargingPlugInserted;
+
     /// <summary>Horizontal distance to the next route stop (metres), or -1 when finished.</summary>
     public float DistanceToNextStop { get; private set; } = -1f;
 
@@ -119,9 +233,12 @@ public partial class RouteDriveController : Node {
         Vehicle = vehicle ?? throw new ArgumentNullException(nameof(vehicle));
         Session = new RouteSession(route);
         Session.Start();
+        EnergySavePath = ResolveEnergySavePath(route.MissionId);
+        ResetEnergyTracking();
         LastMessage = $"Mission '{route.MissionId}' started: {route.StopCount} stops, " +
                       $"next stop #{Session.NextStopIndex} ({StopLabel(Session.NextStopIndex)})";
         GD.Print($"RouteDriveController: {LastMessage}");
+        TryLoadEnergySessionOnStart();
     }
 
     /// <summary>
@@ -142,6 +259,7 @@ public partial class RouteDriveController : Node {
         }
 
         float dt = (float)delta * Mathf.Max(DebugTimeScale, 0.001f);
+        TrackEnergy();
         float speed = Mathf.Abs(Vehicle.ForwardSpeed);
         Session.Tick(dt, speed);
 
@@ -161,6 +279,7 @@ public partial class RouteDriveController : Node {
                 if (Debriefing == null) {
                     CompleteMission();
                 }
+                UpdateDepotCharging(dt);
                 break;
         }
     }
@@ -358,6 +477,10 @@ public partial class RouteDriveController : Node {
         foreach (string line in Debriefing.Lines) {
             GD.Print($"  {line}");
         }
+        ApplyEnergySummaryToDebriefing(Debriefing);
+        // Write the energy sidecar at mission finish (the depot-complete path overwrites it with the
+        // post-charge state). This also covers missions with depot charging disabled.
+        SaveEnergySession();
 
         // The original game asks the player to type a name for the new high-score row on the
         // mission-result screen (empty input becomes "NoName"). Do not save yet: the HUD shows the
@@ -373,6 +496,340 @@ public partial class RouteDriveController : Node {
             PendingResultScore = -1;
             LastMessage = $"Mission finished - score {finalScore} is not recorded (original rule: only positive scores are saved)";
             GD.Print($"RouteDriveController: mission result not saved (score {finalScore} <= 0)");
+        }
+    }
+
+    // =============================================================================================
+    // P3 energy tracking, depot charging and session persistence
+    // =============================================================================================
+
+    /// <summary>Captures the mission energy baseline on the first physics tick (after any restore).</summary>
+    void TrackEnergy() {
+        if (Vehicle == null) {
+            return;
+        }
+        if (!_energyTrackingInitialized) {
+            _energyBaseConsumedKwh = Vehicle.TotalConsumedKwh;
+            _energyBaseRegenKwh = Vehicle.TotalRegenKwh;
+            _energyBaseChargedKwh = Vehicle.TotalChargedKwh;
+            _energyBaseAuxKwh = Vehicle.TotalAuxKwh;
+            _energyBaseDistanceM = Vehicle.ElectrifiedDistanceTravelledM;
+            _energyBaseSoc = Vehicle.ElectrifiedSoc;
+            _energySocNow = _energyBaseSoc;
+            _energyTrackingInitialized = true;
+            if (Electrified) {
+                GD.Print($"RouteDriveController: energy tracking started (SOC {_energyBaseSoc:F4}, " +
+                         $"odometer {_energyBaseDistanceM:F0} m, consumed {_energyBaseConsumedKwh:F3} kWh).");
+            }
+            return;
+        }
+        if (Electrified) {
+            _energySocNow = Vehicle.ElectrifiedSoc;
+        }
+    }
+
+    /// <summary>Clears the tracked window and depot state (route start / session restore).</summary>
+    public void ResetEnergyTracking() {
+        _energyTrackingInitialized = false;
+        _energyRestored = false;
+        _energyBaseConsumedKwh = 0f;
+        _energyBaseRegenKwh = 0f;
+        _energyBaseChargedKwh = 0f;
+        _energyBaseAuxKwh = 0f;
+        _energyBaseDistanceM = 0f;
+        _energyBaseSoc = 0f;
+        _energySocNow = 0f;
+        _depotStarted = false;
+        _depotFinished = false;
+        _depotDisabled = false;
+        _depotController = null;
+        _depotTargetSoc = DepotChargingController.DefaultTargetSoc;
+        _depotStartSoc = 0f;
+        _depotChargedKwh = 0f;
+        _energySaved = false;
+        _energySaveError = "";
+    }
+
+    /// <summary>Fills the debriefing energy fields and appends the human-readable energy lines.</summary>
+    void ApplyEnergySummaryToDebriefing(RouteDebriefing debriefing) {
+        debriefing.Electrified = Electrified;
+        debriefing.EnergyRestored = _energyRestored;
+        if (!Electrified) {
+            AppendDebriefingLine(debriefing, "Energy: diesel powertrain (no battery ledger)");
+            return;
+        }
+
+        debriefing.EnergyStartSoc = EnergyStartSoc;
+        debriefing.EnergyEndSoc = EnergyEndSoc;
+        debriefing.EnergyConsumedKwh = EnergyConsumedKwh;
+        debriefing.EnergyRegenKwh = EnergyRegenKwh;
+        debriefing.EnergyChargedKwh = EnergyChargedKwh;
+        debriefing.EnergyAuxKwh = EnergyAuxKwh;
+        debriefing.EnergyDistanceKm = EnergyDistanceKm;
+        debriefing.EnergyKwhPerKm = EnergyKwhPerKm;
+
+        AppendDebriefingLine(debriefing,
+            $"Energy: {EnergyConsumedKwh:0.000} kWh consumed, {EnergyRegenKwh:0.000} kWh regen, " +
+            $"{EnergyChargedKwh:0.000} kWh charged");
+        AppendDebriefingLine(debriefing,
+            $"SOC {EnergyStartSoc:P1} -> {EnergyEndSoc:P1} over {EnergyDistanceKm:0.000} km " +
+            $"({EnergyKwhPerKm:0.000} kWh/km)");
+        GD.Print($"RouteDriveController: energy {EnergyConsumedKwh:0.000} kWh consumed, " +
+                 $"{EnergyRegenKwh:0.000} kWh regen, {EnergyChargedKwh:0.000} kWh charged, " +
+                 $"{EnergyDistanceKm:0.000} km, SOC {EnergyStartSoc:P1} -> {EnergyEndSoc:P1}");
+    }
+
+    static void AppendDebriefingLine(RouteDebriefing debriefing, string line) {
+        string[] lines = new string[debriefing.Lines.Length + 1];
+        Array.Copy(debriefing.Lines, lines, debriefing.Lines.Length);
+        lines[^1] = line;
+        debriefing.Lines = lines;
+    }
+
+    /// <summary>Final route stop zone test (horizontal distance, same radius as docking).</summary>
+    bool AtFinalStopZone() {
+        if (Route == null || Vehicle == null || Route.StopCount == 0) {
+            return false;
+        }
+        RouteStopDefinition last = Route.Stops[Route.StopCount - 1];
+        Vector3 target = ToGodot(last.Position);
+        Vector3 position = Vehicle.GlobalPosition;
+        float distance = new Vector2(position.X - target.X, position.Z - target.Z).Length();
+        return distance <= Mathf.Max(ArrivalRadius, 1f);
+    }
+
+    /// <summary>
+    /// End-of-route depot charge: parks (stopped + parking brake + final stop zone), plugs in, drives the
+    /// core <see cref="DepotChargingController"/> to the target SOC while the adapter settles energy, then
+    /// unplugs and writes the session sidecar. Disabled with <c>BUSDRIVER_ROUTE_DEPOT_CHARGE=0</c>.
+    /// </summary>
+    void UpdateDepotCharging(float dt) {
+        if (_depotFinished) {
+            return;
+        }
+
+        if (!Electrified) {
+            _depotFinished = true;
+            GD.Print("RouteDriveController: depot charging skipped (vehicle is not electrified)");
+            return;
+        }
+
+        if (!ReadEnvBool(DepotChargeEnv, true)) {
+            _depotDisabled = true;
+            _depotFinished = true;
+            LastMessage = "Depot charging disabled (BUSDRIVER_ROUTE_DEPOT_CHARGE)";
+            GD.Print($"RouteDriveController: {LastMessage}");
+            if (Debriefing != null) {
+                Debriefing.DepotChargeCompleted = false;
+                AppendDebriefingLine(Debriefing, LastMessage);
+            }
+            SaveEnergySession();
+            return;
+        }
+
+        if (!_depotStarted) {
+            if (!AtFinalStopZone()) {
+                return;
+            }
+            if (Vehicle.SpeedKmh > 0.5f) {
+                return;
+            }
+            if (!Vehicle.Aids.ParkingBrakeEngaged && !Vehicle.Brakes.ParkingBrakeEngaged) {
+                return;
+            }
+            if (Vehicle.ChargingModel == null || Vehicle.Battery == null) {
+                _depotFinished = true;
+                GD.PushError("RouteDriveController: electrified vehicle has no charging/battery model; depot charge skipped");
+                return;
+            }
+
+            _depotTargetSoc = Mathf.Clamp(
+                ReadEnvFloat(DepotTargetSocEnv, DepotChargingController.DefaultTargetSoc), 0.01f, 1f);
+            // The depot controller gets its own charging model: the adapter's model is stepped by the
+            // normal HV path (and suppressed here), so sharing the session timer would keep resetting it.
+            ChargingModel depotModel = Vehicle.CreateChargingModel() ?? Vehicle.ChargingModel;
+            _depotController = new DepotChargingController(depotModel);
+            _depotStartSoc = Vehicle.ElectrifiedSoc;
+            _depotChargedKwh = 0f;
+            Vehicle.SetExternalChargingSuppressed(true);
+            Vehicle.SetChargePlugInserted(true);
+            _depotStarted = true;
+            LastMessage = $"Depot charging: plug inserted, SOC {_depotStartSoc:P1}, target {_depotTargetSoc:P1}";
+            GD.Print($"RouteDriveController: {LastMessage}");
+        }
+
+        DepotChargingInput input = new() {
+            Parked = true,
+            Stopped = Mathf.Abs(Vehicle.ForwardSpeed) <= StoppedSpeedMs,
+            ParkingBrakeEngaged = true,
+            ChargingPlugInserted = Vehicle.ChargingPlugInserted,
+            DepartureRequested = false,
+            ChargerPowerAvailable = true,
+            HvReady = Vehicle.ElectrifiedHvState is HighVoltageState.Ready or HighVoltageState.Charging,
+            TargetSoc = _depotTargetSoc,
+        };
+
+        DepotChargingStepResult result = _depotController!.Step(dt, Vehicle.Battery!, in input);
+        _depotChargedKwh += result.AcceptedEnergyKwh;
+        LastMessage = $"Depot charging ({result.State}): SOC {result.Soc:P1} -> target {_depotTargetSoc:P1}, " +
+                      $"{result.AcceptedPowerKw:0.0} kW, +{_depotChargedKwh:0.000} kWh";
+
+        if (result.State != DepotChargingState.Complete) {
+            return;
+        }
+
+        Vehicle.SetChargePlugInserted(false);
+        Vehicle.SetExternalChargingSuppressed(false);
+        _depotFinished = true;
+        float endSoc = Vehicle.ElectrifiedSoc;
+        LastMessage = $"Depot charging complete: +{_depotChargedKwh:0.000} kWh, " +
+                      $"SOC {_depotStartSoc:P1} -> {endSoc:P1}";
+        GD.Print($"RouteDriveController: {LastMessage}");
+        if (Debriefing != null) {
+            Debriefing.DepotChargedKwh = _depotChargedKwh;
+            Debriefing.DepotChargeCompleted = true;
+            AppendDebriefingLine(Debriefing,
+                $"Depot charge: +{_depotChargedKwh:0.000} kWh, SOC {_depotStartSoc:P1} -> {endSoc:P1}");
+        }
+        SaveEnergySession();
+    }
+
+    /// <summary>Save directory sidecar path for the mission's electrified session snapshot.</summary>
+    public static string ResolveEnergySavePath(string missionId) {
+        string safeMission = string.IsNullOrWhiteSpace(missionId) ? "mission" : missionId;
+        return Path.Combine(MissionResultStore.ResolveSaveDirectory(), safeMission + ".energy.json");
+    }
+
+    /// <summary>
+    /// Restores the energy sidecar at route start when <c>BUSDRIVER_ROUTE_ENERGY_LOAD</c> is enabled
+    /// and the mission has a valid, schema-matching snapshot. Logs the explicit path or the error.
+    /// </summary>
+    public bool TryLoadEnergySessionOnStart() {
+        if (!ReadEnvBool(EnergyLoadEnv, false)) {
+            GD.Print("RouteDriveController: energy session load disabled (BUSDRIVER_ROUTE_ENERGY_LOAD)");
+            return false;
+        }
+        if (!Electrified) {
+            GD.Print("RouteDriveController: energy session load skipped (vehicle is not electrified)");
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(EnergySavePath) || !File.Exists(EnergySavePath)) {
+            GD.Print($"RouteDriveController: no energy session file to restore ('{EnergySavePath}')");
+            return false;
+        }
+
+        try {
+            string json = File.ReadAllText(EnergySavePath);
+            if (!ElectrifiedSessionState.TryFromJson(json, out ElectrifiedSessionState? state, out string error)) {
+                GD.PushError($"RouteDriveController: energy session '{EnergySavePath}' rejected: {error}");
+                return false;
+            }
+            bool restored = Vehicle.RestoreElectrifiedSession(state!);
+            _energyRestored = restored;
+            if (restored) {
+                ResetEnergyTracking();
+                LastMessage = $"Energy restored from '{EnergySavePath}' (SOC {state!.Soc:P1}, " +
+                              $"{state.EnergyKwh:0.000} kWh)";
+                GD.Print($"RouteDriveController: {LastMessage}");
+            }
+            return restored;
+        } catch (Exception exception) {
+            GD.PushError($"RouteDriveController: failed to load energy session '{EnergySavePath}': " +
+                         $"{exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the electrified session sidecar (<c>&lt;saveDir&gt;/&lt;mission&gt;.energy.json</c>).
+    /// Pause state is captured from the debug time scale; errors are logged and reported.
+    /// </summary>
+    public bool SaveEnergySession() => SaveEnergySession(out _, out _);
+
+    public bool SaveEnergySession(out string path, out string error) {
+        path = EnergySavePath;
+        error = "";
+        if (!Electrified) {
+            error = "vehicle is not electrified";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(path)) {
+            error = "energy save path is empty";
+            GD.PushError("RouteDriveController: energy session save failed (empty path)");
+            return false;
+        }
+
+        try {
+            ElectrifiedSessionState? state = Vehicle.CaptureElectrifiedSession(
+                Session?.ElapsedSeconds ?? 0f, paused: DebugTimeScale <= 0f);
+            if (state == null) {
+                error = "adapter returned no session snapshot";
+                GD.PushError($"RouteDriveController: energy session save failed: {error}");
+                return false;
+            }
+            string? directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+            File.WriteAllText(path, state.ToJson());
+            _energySaved = true;
+            _energySaveError = "";
+            if (Debriefing != null) {
+                bool newPath = !string.Equals(Debriefing.EnergySavePath, path, StringComparison.Ordinal);
+                Debriefing.EnergySavePath = path;
+                if (newPath) {
+                    AppendDebriefingLine(Debriefing, $"Energy session saved: '{path}'");
+                }
+            }
+            GD.Print($"RouteDriveController: energy session saved to '{path}' " +
+                     $"(energy {state.EnergyKwh:F4} kWh, SOC {state.Soc:F4}, " +
+                     $"distance {state.DistanceTravelledM:F1} m)");
+            return true;
+        } catch (Exception exception) {
+            _energySaveError = exception.Message;
+            error = exception.Message;
+            GD.PushError($"RouteDriveController: failed to save energy session '{path}': {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Debug pause/quit hook: write the energy sidecar if the mission is on an electrified vehicle.</summary>
+    public void SaveEnergySessionNow() {
+        if (Session == null || Debriefing == null) {
+            return;
+        }
+        SaveEnergySession();
+    }
+
+    static float ReadEnvFloat(string name, float fallback) {
+        string? raw = System.Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrWhiteSpace(raw)) {
+            return fallback;
+        }
+        return float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture,
+            out float value) && float.IsFinite(value)
+            ? value
+            : fallback;
+    }
+
+    static bool ReadEnvBool(string name, bool fallback) {
+        string? raw = System.Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrWhiteSpace(raw)) {
+            return fallback;
+        }
+        switch (raw.Trim().ToLowerInvariant()) {
+            case "1":
+            case "true":
+            case "yes":
+            case "on":
+                return true;
+            case "0":
+            case "false":
+            case "no":
+            case "off":
+                return false;
+            default:
+                return fallback;
         }
     }
 
