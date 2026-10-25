@@ -20,8 +20,10 @@ namespace BusDriver.Traffic.Dev.Asset;
 /// car (the cars are laid out in a grid; the image is saved at frame ~150 and the scene exits).
 /// The preview attaches the wheels named by <c>wheel_f</c>/<c>wheel_r</c> through the same
 /// <see cref="TrafficWheelVisuals"/> path the game uses (the high model has no wheel geometry).
-/// <c>BUSDRIVER_ASSET_FOCUS=&lt;index&gt;</c> frames one car, and <c>BUSDRIVER_ASSET_SIDE=1</c> takes a
-/// side view of it — useful to check that the wheels sit in the wheel arches.</para>
+/// <c>BUSDRIVER_ASSET_FOCUS=&lt;index&gt;</c> frames one car, and <c>BUSDRIVER_ASSET_SIDE=1|-1</c> takes a
+/// side view of it from the +X or -X side — useful to check that the wheels sit in the wheel arches and
+/// that their rims face outwards. <c>BUSDRIVER_ASSET_LOW=1</c> renders the LOD model instead (its baked
+/// wheels are the ground truth for the wheel orientation).</para>
 /// </summary>
 public partial class TrafficAssetTestScene : Node3D {
     [Export] public int CaptureFrame = 150;
@@ -228,17 +230,21 @@ public partial class TrafficAssetTestScene : Node3D {
             _carRoot.AddChild(anchor);
             _anchors.Add(anchor);
 
-            string path = model.HighModelPath;
-            if (!model.High.Exists) {
+            // 取证开关：BUSDRIVER_ASSET_LOW=1 渲染 LOD（自带烘进网格的轮子），用于对比轮子内外侧朝向。
+            bool renderLow = OS.GetEnvironment("BUSDRIVER_ASSET_LOW") == "1";
+            string path = renderLow ? model.LowModelPath : model.HighModelPath;
+            if (!renderLow && !model.High.Exists) {
                 path = model.LowModelPath;
             }
 
             Node3D node = PmgMeshBuilder.BuildWithReport(path, false, out PmgMeshBuilder.BuildReport report);
             anchor.AddChild(node);
             // 高模车体不含轮子：按 !desc.sii 的 wheel_f/wheel_r 挂 4 个轮子（与游戏内同一条加载路径）。
-            Node3D? wheels = _wheels.Attach(anchor, model);
-            Check(wheels is not null,
-                $"{model.VehicleName}: preview wheels attached (wheel_f/r = {model.FrontWheel.ModelIndex}/{model.RearWheel.ModelIndex})");
+            Node3D? wheels = renderLow ? null : _wheels.Attach(anchor, model);
+            if (!renderLow) {
+                Check(wheels is not null,
+                    $"{model.VehicleName}: preview wheels attached (wheel_f/r = {model.FrontWheel.ModelIndex}/{model.RearWheel.ModelIndex})");
+            }
             Check(report.PmdFileExists && report.PmgFileExists,
                 $"{model.VehicleName}: built node from {path} (pmd={report.PmdFileExists} pmg={report.PmgFileExists})");
             Check(report.VisualMeshInstances > 0,
@@ -289,13 +295,18 @@ public partial class TrafficAssetTestScene : Node3D {
         if (int.TryParse(focusEnv, out int focusIndex) && focusIndex >= 0 && focusIndex < _anchors.Count) {
             Node3D anchor = _anchors[focusIndex];
             Vector3 center = anchor.GlobalPosition + new Vector3(0f, 0.8f, 0f);
-            bool side = OS.GetEnvironment("BUSDRIVER_ASSET_SIDE") == "1";
-            Vector3 offset = side ? new Vector3(7f, 1.2f, 2.5f) : new Vector3(4f, 1.8f, 6.5f);
+            // BUSDRIVER_ASSET_SIDE=1 从 +X 看、-1 从 -X 看（检查左右两侧轮子的内外侧面朝向）。
+            string sideEnv = OS.GetEnvironment("BUSDRIVER_ASSET_SIDE");
+            float sideSign = sideEnv == "-1" ? -1f : 1f;
+            bool side = sideEnv.Length > 0;
+            Vector3 offset = side
+                ? new Vector3(7f * sideSign, 1.2f, 2.5f)
+                : new Vector3(4f, 1.8f, 6.5f);
             _camera.Fov = 50f;
             _camera.Position = center + offset;
             _camera.LookAt(center + new Vector3(0f, 0.1f, 0f), Vector3.Up);
             GD.Print($"TrafficAssetTest: focus camera car#{focusIndex} {_models[focusIndex].VehicleName} " +
-                     $"side={side} pos={_camera.Position}");
+                     $"side={sideEnv} pos={_camera.Position}");
             return;
         }
 

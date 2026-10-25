@@ -20,11 +20,15 @@ namespace BusDriver.Traffic;
 /// <c>Visible = false</c>, which made every AI car render wheel-less while the node counters still looked
 /// healthy.)</para>
 ///
-/// <para><b>Frames</b>: the asset library gives axle positions in vehicle space (+Z front, +Y up, -X physical
-/// right). <see cref="Attach"/> inserts a holder rotated 180° about Y so its children land in the render
-/// root's space (root -Z = forward, +X = physical right); without that rotation the front wheels end up at
-/// the tail. The right-hand wheels additionally use a Y-180° mirrored prototype (same convention as
-/// <c>VehicleWheelVisualBuilder</c>).</para>
+/// <para><b>Frames and inner/outer faces</b>: the asset library gives axle positions in vehicle space
+/// (+Z front, +Y up, -X physical right). <see cref="Attach"/> inserts a holder rotated 180° about Y so its
+/// children land in the render root's space (root -Z = forward, +X = physical right); without that rotation
+/// the front wheels end up at the tail. The shared wheel model's rim/outer face points <b>+X in model
+/// space</b> (verified against the LOD model, whose baked wheels show the rim outwards), and the holder
+/// already flips X — so the wheel that lands on the root +X (physical right) side is the one that needs an
+/// extra 180° yaw to keep the rim outwards. Getting this wrong shows the axle/hub side outwards on both
+/// sides (user-reported 2026-10-25); the integration test asserts every wheel's world +X axis points away
+/// from the car.</para>
 /// </summary>
 public sealed class TrafficWheelVisuals {
     /// <summary>One wheel node attached to a car, with the radius the asset library measured.</summary>
@@ -110,8 +114,12 @@ public sealed class TrafficWheelVisuals {
                 BuildErrors++;
                 return null;
             }
-            if (!isLeft) {
-                // Right-hand wheel: mirror the shared model (same convention as VehicleWheelVisualBuilder).
+            // The shared wheel model's rim/outer face points +X in model space (verified against the LOD
+            // model, whose baked wheels show the rim outwards). The "Wheels" holder already turns the car
+            // 180° about Y (vehicle space -> render-root space, which flips X), so the wheel that ends up
+            // on the root +X (physical right) side needs its own 180° yaw to put the rim outwards — that is
+            // the `isLeft` entry of the asset table (AxlePreset naming: "Left" sits at vehicle -X).
+            if (isLeft) {
                 prototype.RotationDegrees = new Vector3(0f, 180f, 0f);
             }
             prototype.Name = key;

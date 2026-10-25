@@ -531,6 +531,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         _director.FillLiveCarIds(ids);
         int sampled = 0, missing = 0, hidden = 0, wrongCount = 0, offGround = 0, wrongEnd = 0, wrongTrack = 0;
         int defaultAxleAssets = 0;
+        int wrongFacing = 0;
         float worstBottom = 0f;
         string worst = "-";
         for (int i = 0; i < ids.Count; i++) {
@@ -578,6 +579,21 @@ public partial class TrafficIntegrationTestScene : Node3D {
                 if (asset.AxlePositionsAreDefaults) {
                     defaultAxleAssets++;
                 }
+                // 轮子模型的外侧面朝模型空间 +X：每个轮子的世界 +X 轴必须指向车外（防止内外侧再翻反）。
+                if (pool.TryGetWheelAxes(id, out Vector3[] wheelAxes)
+                    && pool.GetVisualTransform(id) is { } carTransform) {
+                    for (int w = 0; w < centers.Length; w++) {
+                        Vector3 local = carTransform.Basis.Inverse() * (centers[w] - carTransform.Origin);
+                        float sideSign = Mathf.Sign(local.X);
+                        if (sideSign == 0f) {
+                            continue;
+                        }
+                        Vector3 outward = (carTransform.Basis * new Vector3(sideSign, 0f, 0f)).Normalized();
+                        if (wheelAxes[w].Dot(outward) < 0.9f) {
+                            wrongFacing++;
+                        }
+                    }
+                }
             }
         }
         pool.ForceNearTier = previousForce;
@@ -601,10 +617,12 @@ public partial class TrafficIntegrationTestScene : Node3D {
                                                 $"wrongEnd={wrongEnd} wrongTrack={wrongTrack})");
         Check(defaultAxleAssets == 0, $"wheel positions come from PMG wheel locators ({phase}: " +
                                       $"defaultAssets={defaultAxleAssets} sampled={sampled})");
+        Check(wrongFacing == 0, $"wheel rims face outwards ({phase}: wrongFacing={wrongFacing})");
         GD.Print($"TrafficIntegrationTest: wheels {phase} near={sampled} missing={missing} hidden={hidden} " +
                  $"wrongCount={wrongCount} offGround={offGround} worstBottom={worstBottom:F3}m " +
                  $"wrongEnd={wrongEnd} wrongTrack={wrongTrack} defaultAxles={defaultAxleAssets} " +
-                 $"protos={pool.WheelPrototypeBuildCount} errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
+                 $"wrongFacing={wrongFacing} protos={pool.WheelPrototypeBuildCount} " +
+                 $"errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
     }
 
     private float CarWheelRadius(int serialId) {

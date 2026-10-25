@@ -408,6 +408,22 @@ public partial class TrafficRenderPool : Node3D {
         return true;
     }
 
+    /// <summary>
+    /// 每个轮子节点的世界 **+X** 轴（顺序同 <see cref="TryGetWheelDebug"/>）。共享轮模型的轮辋/外侧面
+    /// 朝模型空间 +X，所以这个轴应指向车外；回归测试用它防止内外侧再被翻反。
+    /// </summary>
+    public bool TryGetWheelAxes(int serialId, out Vector3[] worldXAxes) {
+        worldXAxes = [];
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual) || visual.WheelsRoot is null) {
+            return false;
+        }
+        worldXAxes = new Vector3[visual.Wheels.Count];
+        for (int i = 0; i < worldXAxes.Length; i++) {
+            worldXAxes[i] = visual.Wheels[i].Node.GlobalBasis.X.Normalized();
+        }
+        return true;
+    }
+
     private Node3D? BuildMesh(CarVisual visual, TrafficModelInfo? asset, bool high) {
         TrafficModelInfo? info = asset ?? (_modelByName.TryGetValue(visual.ModelName, out TrafficModelInfo? byName) ? byName : null);
         if (info is null) {

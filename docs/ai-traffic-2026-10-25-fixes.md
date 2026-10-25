@@ -93,16 +93,20 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
   高模最低点 >0.06 m、轮模型原点 = 轮毂中心、18/19 LOD 自带轮子、每车预览挂上轮子、
   轮位来自 PMG 标记点（前轴在车头侧、轮距/轴距合理、标记高度与轮半径匹配）；
   `BUSDRIVER_ASSET_FOCUS=<n>` + `BUSDRIVER_ASSET_SIDE=1` 可拍单车侧视检查轮位。
-- 集成测试新增车轮硬指标（总 **78 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
-  轮距/轴距与资产库标记点一致、`defaultAxles=0`（轮位非默认）、LOD 车隐藏额外轮子；
+- **轮子内外侧修正**：共享轮模型的轮辋/外侧面在模型空间朝 **+X**（用 LOD 自带烘进网格的轮子做对照核实：
+  从车外看应看到轮辋辐条而不是轮毂/轮轴那半边）。`Wheels` 父节点绕 Y 180° 已把 X 翻一次，所以落在渲染根
+  +X 侧（物理右侧、资产表 `Left` 项）的轮子还要自己再转 180°；漏掉这步会让两侧都把轮轴那半边朝外
+  （2026-10-25 用户实测反馈后修正）。集成测试新增 `wrongFacing=0` 断言：每个轮子节点的世界 +X 轴与车外方向点积 >0.9。
+- 集成测试新增车轮硬指标（总 **80 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
+  轮距/轴距与资产库标记点一致、`defaultAxles=0`（轮位非默认）、轮辋朝外（`wrongFacing=0`）、LOD 车隐藏额外轮子；
   `BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1` 强制近档截图（默认车流在 170–220 m 只显示 LOD）。
 
 ### 3.3 验证
 
 - `TrafficAssetTest` PASS（19 款；LOD 自带轮子 18/19；预览轮子原型 16、错误 0；**19/19 款轮位来自 PMG 标记点**，
   轮距 1.34–2.12 m、轴距 2.44–4.99 m、标记高度与轮半径差 <0.015 m）。
-- `TrafficIntegrationTest` PASS **78 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
-  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0 defaultAxles=0`；重生成 6 辆同样通过）。
+- `TrafficIntegrationTest` PASS **80 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
+  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0`；重生成 6 辆同样通过）。
 - 截图更新：`artifacts/traffic-assets-preview.png`（19 款高模带轮）、
   `artifacts/traffic-integration-anchor.png` / `-closeup.png`（强制近档实机取景）。
 - 轮半径取共享轮模型实测（0.30–0.50 m）；质量/惯量仍是项目默认值（`base` 无该数据）。
@@ -124,7 +128,7 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
 | `--traffic-graph-tests` | 93/93 checks |
 | `--realmabench`（N=200/500/1000 × w=1/2/4） | 四门禁 PASS：build+SoA 180.3 ms、N=500 w4 p95 0.131 ms、overlap 0、hash 全等 |
 | `--directorpolicy`（cap 120/200/500 × w=1/4） | combined p95 最差 0.113 ms，视窗 stopped 7.3–7.6% |
-| `TrafficIntegrationTest`（headless） | PASS，78 checks（含朝向/行进方向/车轮/轮位标记断言） |
+| `TrafficIntegrationTest`（headless） | PASS，80 checks（含朝向/行进方向/车轮/轮位标记/轮辋朝向断言） |
 | `TrafficPhysicsBridgeTest` / `TrafficPhysicsRealMapTest` | PASS，55 / 36 checks |
 | `TrafficChunkBridgeTest` / `TrafficAssetTest` | PASS，37 checks / PASS（19 款；LOD 自带轮子 18/19） |
 | `VehicleDynamicsTest` / `VehicleSystemsTest` | PASS 8/8；PASS 40 项 |
