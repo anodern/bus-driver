@@ -2,7 +2,7 @@
 
 最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest / MapTest 默认开启调试车流）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
-**2026-10-25 用户实测两个 bug 已修复并提交**：AI 车头朝向（`e11ee8d`）、无信号路口无故停车（`4c99fa6` + `30ef554` + `cbe18c4`）。根因、修复、数字与复盘命令见 `docs/ai-traffic-2026-10-25-fixes.md`。
+**2026-10-25 用户实测 bug 已修复并提交**：AI 车头朝向（`e11ee8d`）、无信号路口无故停车（`4c99fa6` + `30ef554` + `cbe18c4`）、AI 车高模车轮（`54f3f27`）。根因、修复、数字与复盘命令见 `docs/ai-traffic-2026-10-25-fixes.md`。
 
 ## 阶段状态
 
@@ -17,7 +17,7 @@
 | P4 前置：区块桥接 | ✅ 完成（37 checks） | `scene-bridge` / task-3A | `TrafficChunkBridgeTest PASS` exit 0；MapStreamTest PASS；Lead 复跑 |
 | P4 前置：资产库 | ✅ 完成（19 款） | `scene-bridge` / task-3B | `TrafficAssetTest PASS` exit 0；`artifacts/traffic-assets-preview.png` |
 | P4 物理桥接 | ✅ 完成（55 checks + 真实图 30 checks） | `p0-collision` / task-7、task-10 | `TrafficPhysicsBridgeTest PASS`；`TrafficPhysicsRealMapTest PASS`；Lead 复跑 |
-| P4 渲染/场景集成 | ✅ 完成（真实图 66 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、车头朝前进方向（min 运动点积 0.9998）、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6、task-15 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/traffic-integration-anchor.png` |
+| P4 渲染/场景集成 | ✅ 完成（真实图 76 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、车头朝前进方向（min 运动点积 0.9998）、高模 4 轮可见且轮底贴地、LOD 不叠轮、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6、task-15 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/traffic-integration-anchor.png` |
 | P4 物理收尾（出生贴地/建筑重叠） | ✅ 完成（出生穿透 3/20→0；R7 建筑 20/20 clear） | `p0-collision` / task-13 | `TrafficPhysicsRealMapTest` 36 checks PASS |
 | P4 真实图基准 | ✅ 完成（四门禁 PASS，N=1000 重叠 0） | `sim-core` / task-8 | `--realmabench` PASS；`docs/ai-traffic-p4-realmbench.md` |
 | P4 人口政策标定 | ✅ 完成（cap 120/200/500 感知一致 → 推荐 120 / 170–220 m / 300 m / 650 m / cell 8） | `sim-core` / task-14 | `--directorpolicy` PASS；`docs/ai-traffic-p4-director-policy.md` |
@@ -30,7 +30,7 @@
 - 基站/基线（Lead 复跑通过）：两处 build 0 错；`VehicleDynamicsTest` 8/8；`VehicleSystemsTest` 40 项；`MapDriveTest` + `BUSDRIVER_MAP_STREAM_TEST=1` PASS。
 - 交通资产实际 19 款（不是 25；`police1` 只有贴图无 `!desc.sii`），全部解析成功。
 - 玩家 mask 已加 Traffic 层（`src/vehicle/physics/VehicleController.cs:173-176`，M6）：改后 Lead 复跑 8/8 动力学 + 40 项系统回归均 PASS；AI 壳 layer=Traffic(16)、mask=Road|Terrain|Traffic|Vehicle。
-- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 66 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、前轮在车头侧）与 `-closeup.png`。
+- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 76 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998；含"高模 4 轮可见/轮底贴地/LOD 不叠轮"断言）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、四个轮子由 `!desc.sii` 加载）与 `-closeup.png`。
 - 出生位姿必须过 `TryResolveSpawnPose`（5 点 raycast + 法线 + 4 cm 余量 + 1 cm 求解器余量）与 `IsSpawnPoseClear`（分类 road/terrain/building-or-prop/vehicle/traffic）；修前 3/20 出生首帧即 INITIAL_OVERLAP（最大 362.2 N·s），修后 0/20。
 
 ## 提交记录
@@ -55,6 +55,7 @@
 | `e11ee8d` | fix(traffic): 车头朝前进方向（`ModelYawDegrees=0`、车轮挂点绕 Y 180°、集成测试改判据并加运动方向断言 + 截图） |
 | `30ef554` | feat(traffic): 冲突净距改固定 2 m + denial 原因拆分 + 冲突表统计/bench A/B（109/109） |
 | `cbe18c4` | feat(traffic): director 冲突净距按车队宽（2.81 m）+ 生成车道表排除路口内 lane（视窗 stopped 14% → 7.3–7.6%） |
+| `54f3f27` | fix(traffic): AI 车高模车轮（`TrafficWheelVisuals` 按 `!desc.sii` 的 `wheel_f`/`wheel_r` 加载；修 `Duplicate` 继承 `Visible=false` 导致全车无轮；LOD 自带轮子不叠轮；集成测试 66→76 checks） |
 
 未提交的业务改动（路线停站/存档/高分，34 文件）始终留在工作区。
 
@@ -93,3 +94,5 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-25：AI 车头朝向 bug 的教训：SCS PMD/PMG 模型车头 **-Z**，恰好等于 `BasisFrom` 渲染根的前向，`ModelYawDegrees=180` 是多余的 180° 翻转。**测试断言必须用与渲染根一致的车头轴（-Z）**，旧测试用车身 +Z 当车头，把这 180° 误转断言成了绿。
 - 2026-10-25：生成位姿排除路口内部 lane（`LaneJunction >= 0`）：在路口中间凭空出现既不合逻辑也会放大冲突（N=500 stopped 7.4%→5.2%）；`TrafficDirector` 冲突净距取车队最宽车体 +0.1 m（fire_dep 2.71 m → 2.81 m，夹 [2,3] m），本图 1.0–3.0 m 冲突表基本相同，取宽车值不损吞吐。
 - 2026-10-25：冲突细分后的剩余停驶主要是**下游排队**（N=1000：downstreamQueue 9.3% / waitingPermit 4.6% / holder 0.1%）与出口容量（denial 的 11%，防 block-the-box 的应有行为）；继续细分路口冲突收益 <5%，下一步应做 director 按目的地路由均衡，而不是继续细化冲突矩阵。
+- 2026-10-25：**AI 车高模轮子按 `!desc.sii` 加载**（`wheel_f`/`wheel_r` → `/vehicle/wheel/<idx>/wheel.pmd`）。根因是渲染池把轮子原型设 `Visible=false`，而 `Node.Duplicate()` 连 `Visible` 一起复制 → 所有车轮副本不可见（节点计数/贴地断言仍然全绿）。教训：**池化模板 + Duplicate 必须显式恢复可见性，并加"渲染出来"的断言**（现有断言只看节点/几何，看不到"不可见"）。LOD 在 18/19 款自带轮子（`TrafficModelInfo.LowIncludesWheels`，由最低顶点是否落地判定），轮子只在近档高模显示，否则 8 轮。
+- 2026-10-25：渲染池档位计数必须在 `Release` 里归零（`SetTier(Hidden)`）——只设 `Root.Visible=false` 会让 `Near/Mid/Hidden` 滞留，`Describe()` 与基于计数的测试判断失真（近档车轮断言因此在窗口模式偶发 sampled=0）。
