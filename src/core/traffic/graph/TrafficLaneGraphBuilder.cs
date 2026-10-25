@@ -22,8 +22,15 @@ public sealed class TrafficLaneGraphBuilder {
     readonly List<List<int>> _predecessors = new();
     readonly List<int> _left = new();
     readonly List<int> _right = new();
+    readonly List<TrafficSignalPlan> _signalPlans = new();
 
     public int LaneCount => _lanes.Count;
+
+    /// <summary>Registers one traffic-signal plan (prefab PDD light data).</summary>
+    public void AddSignalPlan(TrafficSignalPlan plan) {
+        ArgumentNullException.ThrowIfNull(plan);
+        _signalPlans.Add(plan);
+    }
 
     /// <summary>
     /// Appends one lane and returns its id. The samples are copied; later mutation of the input span
@@ -197,7 +204,8 @@ public sealed class TrafficLaneGraphBuilder {
 
         LaneSample[] samples = _samples.ToArray();
         LaneSpatialIndex index = LaneSpatialIndex.Build(lanes, samples);
-        return new TrafficLaneGraph(lanes, samples, successorValues.ToArray(), predecessorValues.ToArray(), index);
+        return new TrafficLaneGraph(lanes, samples, successorValues.ToArray(), predecessorValues.ToArray(), index,
+            _signalPlans.ToArray());
     }
 
     void ValidateLane(int lane) {

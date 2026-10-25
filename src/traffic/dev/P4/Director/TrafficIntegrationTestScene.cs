@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using BusDriver.Core.traffic.graph;
 using BusDriver.Core.traffic.simulation;
 using BusDriver.World;
 using Godot;
@@ -198,6 +199,9 @@ public partial class TrafficIntegrationTestScene : Node3D {
         await CheckWheelVisualsAsync("respawn");
         await SampleMotionAsync(90);
         CheckLaneAlignment("respawn");
+        CheckSignals("respawn");
+        await CheckSignalRendererAsync("respawn");
+        await CaptureSignalsAsync();
 
         // ---------------------------------------------------------------- 4) 物理接管
         // 壳只在玩家 60 m 内生成：先把玩家移到最近一辆车的车顶附近，让它的壳出现，再用探针撞。
@@ -695,6 +699,160 @@ public partial class TrafficIntegrationTestScene : Node3D {
                  $"wrongMag={spinWrongMagnitude} wrongAxis={spinWrongAxis} worstError={spinWorstError:F3}rad) " +
                  $"protos={pool.WheelPrototypeBuildCount} errors={pool.WheelBuildErrors} " +
                  $"nodes={pool.WheelNodeCount} spinNodes={pool.WheelSpinNodeUpdates}");
+    }
+
+    /// <summary>
+    /// 红绿灯计划/相位断言：真实图必须从 prefab PDD 生成信号计划，且同一时刻既有绿灯入口也有红灯入口
+    /// （否则说明控制器没有按相位组轮转）。
+    /// </summary>
+    private void CheckSignals(string phase) {
+        TrafficSignalController? controller = _director.SignalController;
+        Check(_director.SignalPlanCount > 0,
+            $"prefab signal plans baked ({phase}: plans={_director.SignalPlanCount})");
+        Check(controller is not null, $"signal controller active ({phase})");
+        if (controller is null) {
+            return;
+        }
+
+        int allow = 0;
+        int stop = 0;
+        foreach (JunctionSignal signal in controller.Signals) {
+            if (signal.State == JunctionSignalState.Allow) {
+                allow++;
+            } else {
+                stop++;
+            }
+        }
+        Check(allow > 0 && stop > 0,
+            $"signal cycle shows green and red approaches ({phase}: allow={allow} stop={stop})");
+
+        int changing = 0;
+        for (int p = 0; p < controller.PlanCount; p++) {
+            if (!controller.TryGetPlan(p, out TrafficSignalPlan plan) || plan.GroupCount < 2
+                || plan.Lights.Length == 0) {
+                continue;
+            }
+
+            float shift = controller.CycleSeconds(plan.GroupCount) / plan.GroupCount;
+            TrafficLightState atGreen = controller.GetLightState(p, 0, 0f);
+            TrafficLightState later = controller.GetLightState(p, 0, shift);
+            if (atGreen != later) {
+                changing++;
+            }
+        }
+        Check(changing > 0, $"light colours change across phase groups ({phase}: changingPlans={changing})");
+        GD.Print($"TrafficIntegrationTest: signals {phase} plans={controller.PlanCount} " +
+                 $"junctions={controller.SignalCount} allow={allow} stop={stop} changingPlans={changing}");
+    }
+
+    private async Task CheckSignalRendererAsync(string phase) {
+        TrafficSignalRenderer? renderer = _director.SignalRenderer;
+        Check(renderer is not null, $"signal renderer created ({phase})");
+        if (renderer is null) {
+            return;
+        }
+
+        await WaitFramesAsync(300, () => renderer.VisibleLightCount > 0, "signal light poles visible", quiet: true);
+        if (renderer.VisibleLightCount == 0 && TryFindNearestSignalLight(out Vector3 lightPosition)) {
+            // 玩家位置可能离有灯路口较远：挪到最近灯杆附近，覆盖懒创建/显隐路径。
+            _player.GlobalPosition = lightPosition + new Vector3(0f, 0f, 24f);
+            await WaitFramesAsync(240, () => renderer.VisibleLightCount > 0, "signal lights after teleport",
+                quiet: true);
+        }
+
+        Check(renderer.BuiltLightCount > 0,
+            $"signal light poles built ({phase}: built={renderer.BuiltLightCount})");
+        Check(renderer.VisibleLightCount > 0,
+            $"signal light poles visible near player ({phase}: visible={renderer.VisibleLightCount})");
+        Check(renderer.VisibleLampCount == renderer.VisibleLightCount,
+            $"each visible pole shows exactly one lamp ({phase}: lamps={renderer.VisibleLampCount} " +
+            $"poles={renderer.VisibleLightCount})");
+        Check(renderer.BuildErrors == 0, $"signal renderer build errors = 0 ({phase}: {renderer.BuildErrors})");
+        GD.Print($"TrafficIntegrationTest: signalRenderer {phase} built={renderer.BuiltLightCount} " +
+                 $"visible={renderer.VisibleLightCount} lamps={renderer.VisibleLampCount} " +
+                 $"errors={renderer.BuildErrors}");
+    }
+
+    private bool TryFindNearestSignalLight(out Vector3 position) {
+        position = Vector3.Zero;
+        TrafficSignalController? controller = _director.SignalController;
+        if (controller is null) {
+            return false;
+        }
+
+        Vector3 player = _player.GlobalPosition;
+        float best = float.MaxValue;
+        for (int p = 0; p < controller.PlanCount; p++) {
+            if (!controller.TryGetPlan(p, out TrafficSignalPlan plan)) {
+                continue;
+            }
+
+            for (int i = 0; i < plan.Lights.Length; i++) {
+                TrafficSignalLight light = plan.Lights[i];
+                var pos = new Vector3(light.Position.x, light.Position.y, light.Position.z);
+                float distance = XzDistance(pos, player);
+                if (distance < best) {
+                    best = distance;
+                    position = pos;
+                }
+            }
+        }
+        return best < float.MaxValue;
+    }
+
+    /// <summary>
+    /// 取证截图（非 headless）：<c>BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS=&lt;png&gt;</c> 把相机对准最近的
+    /// 红绿灯，验证灯杆模型 + 红/黄/绿灯头。
+    /// </summary>
+    private async Task CaptureSignalsAsync() {
+        string path = OS.GetEnvironment("BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS");
+        if (string.IsNullOrWhiteSpace(path)) {
+            return;
+        }
+        if (DisplayServer.GetName() == "headless") {
+            GD.PrintErr("TrafficIntegrationTest: BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS set but headless; drop --headless");
+            return;
+        }
+        if (!TryFindNearestSignalLight(out Vector3 lightPosition)) {
+            GD.PrintErr("TrafficIntegrationTest: signal capture skipped (no signal lights)");
+            return;
+        }
+
+        TrafficSignalController controller = _director.SignalController!;
+        Vector3 facing = Vector3.Back;
+        bool found = false;
+        for (int p = 0; p < controller.PlanCount && !found; p++) {
+            if (!controller.TryGetPlan(p, out TrafficSignalPlan plan)) {
+                continue;
+            }
+
+            for (int i = 0; i < plan.Lights.Length; i++) {
+                TrafficSignalLight light = plan.Lights[i];
+                var pos = new Vector3(light.Position.x, light.Position.y, light.Position.z);
+                if (XzDistance(pos, lightPosition) < 0.01f) {
+                    facing = new Vector3(light.Direction.x, 0f, light.Direction.z).Normalized();
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        EnsureCaptureLighting();
+        Camera3D? camera = _camera ?? new Camera3D { Name = "CaptureCamera" };
+        if (camera.GetParent() is null) {
+            AddChild(camera);
+        }
+        SuppressChunkCamera = true;
+        camera.GlobalPosition = lightPosition + facing * 16f + new Vector3(0f, 3.2f, 0f);
+        camera.Fov = 55f;
+        camera.Current = true;
+        camera.LookAt(lightPosition + new Vector3(0f, 5.6f, 0f));
+        await WaitFramesAsync(40, () => false, "signal capture warmup", quiet: true);
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(path);
+        GD.Print($"TRAFFIC_SIGNAL_CAPTURE path={path} error={error} " +
+                 $"light=({lightPosition.X:F1},{lightPosition.Y:F1},{lightPosition.Z:F1})");
+        SuppressChunkCamera = false;
     }
 
     private float CarWheelRadius(int serialId) {

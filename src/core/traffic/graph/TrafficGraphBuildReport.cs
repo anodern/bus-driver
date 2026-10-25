@@ -44,6 +44,18 @@ public sealed class TrafficGraphBuildReport {
     public int ConnectorForbiddenDuplicate;
     public int ConnectorForbiddenOther;
 
+    /// <summary>Prefab placements that produced a traffic-signal plan (PDD light records present).</summary>
+    public int SignalPlans;
+
+    /// <summary>Traffic-light heads placed by the plans (world-space light records).</summary>
+    public int SignalLights;
+
+    /// <summary>Signalised junctions (prefab port nodes) covered by the plans.</summary>
+    public int SignalJunctions;
+
+    /// <summary>Largest number of phase groups on one plan (authored 0/2/4 → 1..3).</summary>
+    public int SignalMaxGroups;
+
     /// <summary>Distinct physical junctions (dense ids) carried by connector lanes.</summary>
     public int Junctions;
 
@@ -122,6 +134,8 @@ public sealed class TrafficGraphBuildReport {
         Console.WriteLine($"ports unmatched={UnmatchedPorts} ambiguous={AmbiguousPorts} duplicateConnectors={DuplicateConnectors} continuations={ContinuationLinks} ambiguousContinuations={AmbiguousContinuations}");
         Console.WriteLine($"oneWay forward={OneWayForward} backward={OneWayBackward} unverified={OneWayUnverified} ambiguous={OneWayAmbiguous}");
         Console.WriteLine($"junctions={Junctions} maxJunctionLanes={MaxJunctionLanes} connectorsWithoutJunction={ConnectorsWithoutJunction}");
+        Console.WriteLine($"signals plans={SignalPlans} junctions={SignalJunctions} lights={SignalLights} " +
+                          $"maxGroups={SignalMaxGroups}");
         Console.WriteLine($"junctionInterior propagated={InteriorConnectorsMarked} ambiguous={AmbiguousInteriorJunctions} unresolved={InteriorConnectorsUnresolved}");
         Console.WriteLine($"linkContinuity brokenLinksDropped={BrokenLinksDropped} brokenLinkMaxGap={BrokenLinkMaxGap:F2}");
         for (int i = 0; i < LanesPerLook.Length; i++) {

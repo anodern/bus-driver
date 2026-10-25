@@ -38,6 +38,8 @@ static class TrafficGraphTests {
         RunTest("realmap/forbidden-rules", RealMapForbiddenRules);
         RunTest("realmap/no-silent-ambiguity", RealMapNoSilentAmbiguity);
         RunTest("realmap/one-way-conclusive", RealMapOneWayConclusive);
+        RunTest("realmap/signal-plans", RealMapSignalPlans);
+        RunTest("synthetic/signal-controller-cycle", SignalControllerCycle);
 
         Console.WriteLine($"checks={_checks} failures={_failures} skipped={_skipped}");
         Console.WriteLine(_failures == 0 ? "TrafficGraphTests PASS" : "TrafficGraphTests FAIL");
@@ -461,6 +463,144 @@ static class TrafficGraphTests {
         Check(result.Report.AmbiguousContinuations == 0, "no ambiguous road continuations");
         TrafficGraphAuditResult audit = TrafficGraphAudit.Run(result.Graph, result.Report);
         Check(audit.AmbiguousOrUnmatchedEnabled == 0, "zero silently enabled ambiguous connectors");
+    }
+
+    static void RealMapSignalPlans() {
+        TrafficGraphBuildResult? result = RealGraph();
+        if (result == null) {
+            Skip("real map not mounted");
+            return;
+        }
+
+        TrafficGraphBuildReport report = result.Report;
+        TrafficLaneGraph graph = result.Graph;
+        // Debug: how many loaded PDDs carry light records, and how many map prefab placements reference them.
+        int pddWithLights = 0;
+        int pddCount = (int)Cache.GetPddCount();
+        for (uint i = 0; i < Cache.GetPddCount(); i++) {
+            PddFile? pdd = Cache.GetPdd(i);
+            if (pdd is { lightCount: > 0 }) {
+                pddWithLights++;
+            }
+        }
+        Console.WriteLine($"    debug: pddCount={pddCount} pddWithLights={pddWithLights} " +
+                          $"placements={report.PrefabPlacements}");
+        Check(report.SignalPlans > 0, "real map has prefab signal plans");
+        Check(report.SignalLights > 0, "signal plans carry light heads");
+        Check(report.SignalJunctions > 0, "signal plans cover junction ports");
+        Check(report.SignalMaxGroups is >= 1 and <= 3,
+            $"signal group count within 1..3 ({report.SignalMaxGroups})");
+        Check(graph.SignalPlans.Length == report.SignalPlans, "graph exposes every signal plan");
+
+        var seenJunctions = new HashSet<int>();
+        int badGroup = 0;
+        int badJunction = 0;
+        int duplicateJunction = 0;
+        int badLight = 0;
+        for (int p = 0; p < graph.SignalPlans.Length; p++) {
+            TrafficSignalPlan plan = graph.SignalPlans[p];
+            if (plan.JunctionIds.Length == 0 || plan.GroupCount < 1 || plan.Lights.Length == 0) {
+                badJunction++;
+                continue;
+            }
+
+            for (int i = 0; i < plan.JunctionIds.Length; i++) {
+                if (!seenJunctions.Add(plan.JunctionIds[i])) {
+                    duplicateJunction++;
+                }
+
+                if (plan.JunctionGroups[i] < 0 || plan.JunctionGroups[i] >= plan.GroupCount) {
+                    badGroup++;
+                }
+
+                bool junctionExists = false;
+                for (int lane = 0; lane < graph.LaneCount; lane++) {
+                    if (graph.Lanes[lane].JunctionId == plan.JunctionIds[i]) {
+                        junctionExists = true;
+                        break;
+                    }
+                }
+
+                if (!junctionExists) {
+                    badJunction++;
+                }
+            }
+
+            for (int i = 0; i < plan.Lights.Length; i++) {
+                TrafficSignalLight light = plan.Lights[i];
+                if (light.Group < 0 || light.Group >= plan.GroupCount || !float.IsFinite(light.Position.x)
+                    || !float.IsFinite(light.Position.z)) {
+                    badLight++;
+                }
+            }
+        }
+
+        Check(badGroup == 0, $"every junction group is within the plan group count ({badGroup} bad)");
+        Check(badJunction == 0, $"every plan junction exists on a connector lane ({badJunction} bad)");
+        Check(duplicateJunction == 0, $"each junction belongs to exactly one plan ({duplicateJunction} dupes)");
+        Check(badLight == 0, $"every light head has a valid group/position ({badLight} bad)");
+        Console.WriteLine($"    signals plans={report.SignalPlans} junctions={report.SignalJunctions} " +
+                          $"lights={report.SignalLights} maxGroups={report.SignalMaxGroups}");
+    }
+
+    static void SignalControllerCycle() {
+        var plan = new TrafficSignalPlan {
+            PlacementOrigin = 0,
+            JunctionIds = [10, 11, 12, 13],
+            JunctionGroups = [0, 1, 0, 1],
+            GroupCount = 2,
+            Lights = [
+                new TrafficSignalLight { Group = 0, Position = new Vec3(0f, 0f, 0f), Direction = new Vec3(1f, 0f, 0f) },
+                new TrafficSignalLight { Group = 1, Position = new Vec3(1f, 0f, 0f), Direction = new Vec3(1f, 0f, 0f) },
+            ],
+        };
+        var controller = new TrafficSignalController(new[] { plan }, greenSeconds: 2f, yellowSeconds: 1f,
+            allRedSeconds: 0.5f);
+        Check(controller.PlanCount == 1 && controller.SignalCount == 4, "controller registers plan + junctions");
+
+        controller.Update(0.5f);
+        Check(SignalStateOf(controller, 10) == JunctionSignalState.Allow, "group 0 green at t=0.5 s");
+        Check(SignalStateOf(controller, 11) == JunctionSignalState.Stop, "group 1 red at t=0.5 s");
+        Check(controller.GetLightState(0, 0, 0.5f) == TrafficLightState.Green, "light group 0 shows green");
+        Check(controller.GetLightState(0, 1, 0.5f) == TrafficLightState.Red, "light group 1 shows red");
+
+        controller.Update(2.5f);
+        Check(SignalStateOf(controller, 10) == JunctionSignalState.Stop, "group 0 yellow stops entry");
+        Check(controller.GetLightState(0, 0, 2.5f) == TrafficLightState.Yellow, "light group 0 shows yellow");
+
+        controller.Update(3.2f);
+        Check(SignalStateOf(controller, 11) == JunctionSignalState.Stop, "all-red keeps group 1 stopped");
+        Check(controller.GetLightState(0, 1, 3.2f) == TrafficLightState.Red, "all-red shows red");
+
+        controller.Update(4.0f);
+        Check(SignalStateOf(controller, 11) == JunctionSignalState.Allow, "group 1 green at t=4.0 s");
+        Check(SignalStateOf(controller, 10) == JunctionSignalState.Stop, "group 0 red while group 1 green");
+
+        controller.Update(7.2f);
+        Check(SignalStateOf(controller, 10) == JunctionSignalState.Allow, "cycle wraps back to group 0");
+
+        var single = new TrafficSignalPlan {
+            PlacementOrigin = 1,
+            JunctionIds = [20],
+            JunctionGroups = [0],
+            GroupCount = 1,
+            Lights = [new TrafficSignalLight { Group = 0 }],
+        };
+        var singleController = new TrafficSignalController(new[] { single }, 2f, 1f, 0.5f);
+        singleController.Update(100f);
+        Check(SignalStateOf(singleController, 20) == JunctionSignalState.Allow,
+            "single-group junction never stops (nothing conflicts)");
+    }
+
+    static JunctionSignalState SignalStateOf(TrafficSignalController controller, int junctionId) {
+        ReadOnlySpan<JunctionSignal> signals = controller.Signals;
+        for (int i = 0; i < signals.Length; i++) {
+            if (signals[i].JunctionId == junctionId) {
+                return signals[i].State;
+            }
+        }
+
+        throw new InvalidOperationException($"junction {junctionId} not in controller");
     }
 
     static void RealMapOneWayConclusive() {

@@ -84,12 +84,32 @@ public partial class TrafficDirector : Node3D {
     [Export] public NodePath PlayerNodePath = new("");
     [Export] public NodePath ChunkManagerPath = new("");
 
+    /// <summary>
+    /// 红绿灯总开关：真实图上有 prefab 灯记录时自动生成信号计划并驱动模拟 + 场景灯杆。
+    /// 关掉即回到"无信号路口按冲突让行"的行为（旧基线）。
+    /// </summary>
+    [Export] public bool EnableTrafficSignals = true;
+    /// <summary>每相位组绿灯时长（秒）。原版取证默认 20 s（见 TrafficSignalController 注释）。</summary>
+    [Export] public float SignalGreenSeconds = TrafficSignalController.DefaultGreenSeconds;
+    /// <summary>每相位组黄灯时长（秒）。原版取证默认 2 s。</summary>
+    [Export] public float SignalYellowSeconds = TrafficSignalController.DefaultYellowSeconds;
+    /// <summary>相位组之间的全红清空时长（秒）。项目默认 1 s（原版常量未取证）。</summary>
+    [Export] public float SignalAllRedSeconds = TrafficSignalController.DefaultAllRedSeconds;
+
     // ------------------------------------------------------------------ public state
 
     public TrafficWorld? World => _world;
     public TrafficPhysicsBridge? PhysicsBridge => _bridge;
     public TrafficRenderPool? RenderPool => _renderPool;
     public TrafficLaneGraph? LaneGraph => _laneGraph;
+    /// <summary>信号周期控制器（真实图有 prefab 灯记录时非空；见 <see cref="EnableTrafficSignals"/>）。</summary>
+    public TrafficSignalController? SignalController => _signalController;
+    /// <summary>路口红绿灯渲染器（与控制器同时创建）。</summary>
+    public TrafficSignalRenderer? SignalRenderer => _signalRenderer;
+    /// <summary>信号计划数（每个带灯记录的 prefab placement 一个）。</summary>
+    public int SignalPlanCount => _signalController?.PlanCount ?? 0;
+    /// <summary>模拟时间（秒），信号相位与渲染共用。</summary>
+    public float SimTime => _simTime;
 
     public int GraphLaneCount => _laneGraph?.LaneCount ?? _world?.Lanes.LaneCount ?? 0;
     public int GraphSampleCount => _laneGraph?.Samples.Length ?? 0;
@@ -202,6 +222,9 @@ public partial class TrafficDirector : Node3D {
     private float _junctionConflictClearance = 2f;
     private TrafficPhysicsBridge? _bridge;
     private TrafficRenderPool? _renderPool;
+    private TrafficSignalController? _signalController;
+    private TrafficSignalRenderer? _signalRenderer;
+    private float _simTime;
     private List<TrafficModelInfo> _assets = [];
     private TrafficModelInfo[] _assetByName = [];
 
@@ -341,6 +364,23 @@ public partial class TrafficDirector : Node3D {
             };
             _world = new TrafficWorld(source, settings);
             WorldBuildMs = (float)worldWatch.Elapsed.TotalMilliseconds;
+
+            // 红绿灯：prefab PDD 的灯记录 + 每入口 lightTime 相位组 → 模拟控制器 + 场景渲染器。
+            if (EnableTrafficSignals && _laneGraph is not null && _laneGraph.SignalPlans.Length > 0) {
+                _signalController = new TrafficSignalController(_laneGraph.SignalPlans,
+                    SignalGreenSeconds, SignalYellowSeconds, SignalAllRedSeconds);
+                if (_signalRenderer is null) {
+                    _signalRenderer = new TrafficSignalRenderer { Name = "TrafficSignalRenderer" };
+                    AddChild(_signalRenderer);
+                    _signalRenderer.Configure(_signalController);
+                }
+                GD.Print($"TrafficDirector: signals plans={_signalController.PlanCount} " +
+                         $"junctions={_signalController.SignalCount} " +
+                         $"cycle(green/yellow/allRed)={SignalGreenSeconds}/{SignalYellowSeconds}/" +
+                         $"{SignalAllRedSeconds}s");
+            } else {
+                _signalController = null;
+            }
 
             _random = new Random(Seed);
             BuildSpawnLaneTable();
@@ -583,6 +623,14 @@ public partial class TrafficDirector : Node3D {
         _input.ObstacleCount = FillObstacles();
         _input.IncidentCount = incidentCount;
         _input.DespawnCount = despawnCount;
+        if (_signalController is { SignalCount: > 0 }) {
+            _simTime += dt;
+            _signalController.Update(_simTime);
+            _input.Signals = _signalController.SignalsArray;
+            _input.SignalCount = _signalController.SignalCount;
+        } else {
+            _input.SignalCount = 0;
+        }
 
         var watch = Stopwatch.StartNew();
         TrafficTickOutput output = world.Tick(_input, dt);
@@ -610,6 +658,7 @@ public partial class TrafficDirector : Node3D {
 
         // 5) 位姿 → 渲染池 + 壳命令 + 距离回收统计。
         SyncCars(dt, player);
+        _signalRenderer?.UpdateView(player, _simTime);
 
         // 6) 生成。
         TrySpawn(player, dt);

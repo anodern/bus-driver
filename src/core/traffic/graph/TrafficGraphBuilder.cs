@@ -78,6 +78,9 @@ public static class TrafficGraphBuilder {
             }
         }
 
+        // Phase 1a: traffic-signal plans from the same prefab PDDs (lights + per-approach lightTime).
+        BuildSignalPlans(placements, junctionIds, builder, report);
+
         // Phase 1b (junction identity writeback) runs after Phase 4c/4d, once the ids have been propagated
         // to the interior connector segments.
 
@@ -1348,6 +1351,147 @@ public static class TrafficGraphBuilder {
         rotation[0] * value.x + rotation[1] * value.y + rotation[2] * value.z,
         rotation[3] * value.x + rotation[4] * value.y + rotation[5] * value.z,
         rotation[6] * value.x + rotation[7] * value.y + rotation[8] * value.z);
+
+    // ------------------------------------------------------------------ traffic signals
+
+    /// <summary>
+    /// Builds one <see cref="TrafficSignalPlan"/> per prefab placement that carries PDD light records.
+    ///
+    /// <para>Data layout recovered from the shipped <c>.pdd</c> files: every incoming lane curve stores a
+    /// <c>lightTime</c> value (0/2/4 = phase group id; normalised here to 0/1/2), and the prefab carries up
+    /// to four light heads (<c>pos</c>, <c>dir</c>, <c>uData0</c>, <c>lightNum</c>). The sim's junction key
+    /// is the (placement, PDD port node) pair, and all incoming lanes of one port share one group on every
+    /// shipped prefab (checked across all 29 light-bearing prefabs), so each port maps to exactly one group.
+    /// A light head is assigned to the port whose approach direction it faces
+    /// (dot(light.dir, approach) negative and near in prefab space).</para>
+    /// </summary>
+    static void BuildSignalPlans(
+        List<Placement> placements,
+        Dictionary<long, int> junctionIds,
+        TrafficLaneGraphBuilder builder,
+        TrafficGraphBuildReport report) {
+        foreach (Placement placement in placements) {
+            PddFile pdd = placement.Pdd;
+            if (pdd.light == null || pdd.lightCount <= 0 || pdd.curve == null || pdd.node == null) {
+                continue;
+            }
+
+            // Ports with incoming lanes: (junction id, group, world approach direction, world position).
+            var portNodes = new List<(int Node, int Group, Vec3 Approach, Vec3 Position)>();
+            int groupCount = 0;
+            for (int j = 0; j < pdd.nodeCount; j++) {
+                PddFile.PNode pnode = pdd.node[j];
+                if (pnode.inLane == null) {
+                    continue;
+                }
+
+                int group = -1;
+                Vec3 sum = default;
+                int count = 0;
+                for (int k = 0; k < pnode.inLane.Length; k++) {
+                    int ci = pnode.inLane[k];
+                    if (ci < 0 || ci >= pdd.curveCount) {
+                        continue;
+                    }
+
+                    int authored = pdd.curve[ci].lightTime;
+                    if (authored < 0) {
+                        continue;
+                    }
+
+                    int normalised = authored / 2;
+                    if (group < 0) {
+                        group = normalised;
+                    }
+
+                    sum = GraphMath.Add(sum, GraphMath.NormalizeOr(pdd.curve[ci].startDir, new Vec3(0f, 0f, 1f)));
+                    count++;
+                }
+
+                if (group < 0 || count == 0) {
+                    continue;
+                }
+
+                long key = ((long)placement.OriginIndex << 32) | (uint)j;
+                if (!junctionIds.TryGetValue(key, out int junctionId)) {
+                    continue;
+                }
+
+                Vec3 approachWorld = GraphMath.NormalizeOr(Apply(placement.Rotation, sum), new Vec3(0f, 0f, 1f));
+                Vec3 portWorld = GraphMath.Add(Apply(placement.Rotation, pnode.pos), placement.Translation);
+                portNodes.Add((j, group, approachWorld, portWorld));
+                if (group + 1 > groupCount) {
+                    groupCount = group + 1;
+                }
+            }
+
+            if (portNodes.Count == 0) {
+                continue;
+            }
+
+            var lights = new TrafficSignalLight[pdd.lightCount];
+            int lightCount = 0;
+            for (int i = 0; i < pdd.lightCount; i++) {
+                PddFile.Light light = pdd.light[i];
+                Vec3 worldPosition = GraphMath.Add(Apply(placement.Rotation, light.pos), placement.Translation);
+                Vec3 worldDirection = GraphMath.NormalizeOr(Apply(placement.Rotation, light.dir), new Vec3(0f, 0f, 1f));
+                int bestPort = -1;
+                float bestScore = float.MinValue;
+                for (int p = 0; p < portNodes.Count; p++) {
+                    Vec3 approach = portNodes[p].Approach;
+                    float dot = GraphMath.Dot(worldDirection, approach);
+                    if (dot > 0.35f) {
+                        continue; // faces away from that approach
+                    }
+
+                    float dx = worldPosition.x - portNodes[p].Position.x;
+                    float dz = worldPosition.z - portNodes[p].Position.z;
+                    float distance = MathF.Sqrt(dx * dx + dz * dz);
+                    float score = -dot - 0.02f * distance;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestPort = p;
+                    }
+                }
+
+                if (bestPort < 0) {
+                    continue;
+                }
+
+                lights[lightCount++] = new TrafficSignalLight {
+                    Position = worldPosition,
+                    Direction = worldDirection,
+                    Group = portNodes[bestPort].Group,
+                    StyleIndex = light.lightNum,
+                };
+            }
+
+            if (lightCount == 0) {
+                continue;
+            }
+
+            var plan = new TrafficSignalPlan {
+                PlacementOrigin = placement.OriginIndex,
+                JunctionIds = new int[portNodes.Count],
+                JunctionGroups = new int[portNodes.Count],
+                GroupCount = groupCount,
+                Lights = new TrafficSignalLight[lightCount],
+            };
+            for (int p = 0; p < portNodes.Count; p++) {
+                plan.JunctionIds[p] = junctionIds[((long)placement.OriginIndex << 32) | (uint)portNodes[p].Node];
+                plan.JunctionGroups[p] = portNodes[p].Group;
+            }
+
+            Array.Copy(lights, plan.Lights, lightCount);
+            builder.AddSignalPlan(plan);
+            report.SignalPlans++;
+            report.SignalLights += lightCount;
+            report.SignalJunctions += portNodes.Count;
+            if (groupCount > report.SignalMaxGroups) {
+                report.SignalMaxGroups = groupCount;
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ draft types
 

@@ -15,15 +15,18 @@ public sealed class TrafficLaneGraph {
     readonly int[] _successors;
     readonly int[] _predecessors;
     readonly LaneSpatialIndex _index;
+    readonly TrafficSignalPlan[] _signalPlans;
     readonly int[] _queryBuffer = new int[QueryBufferSize];
     readonly int _version;
 
-    internal TrafficLaneGraph(Lane[] lanes, LaneSample[] samples, int[] successors, int[] predecessors, LaneSpatialIndex index) {
+    internal TrafficLaneGraph(Lane[] lanes, LaneSample[] samples, int[] successors, int[] predecessors,
+        LaneSpatialIndex index, TrafficSignalPlan[]? signalPlans = null) {
         _lanes = lanes;
         _samples = samples;
         _successors = successors;
         _predecessors = predecessors;
         _index = index;
+        _signalPlans = signalPlans ?? Array.Empty<TrafficSignalPlan>();
         _version = ComputeVersion(lanes, samples);
     }
 
@@ -97,6 +100,12 @@ public sealed class TrafficLaneGraph {
 
     /// <summary>CSR predecessor values; slice with <see cref="Lane.PredecessorStart"/> / <see cref="Lane.PredecessorCount"/>.</summary>
     public ReadOnlySpan<int> Predecessors => _predecessors;
+
+    /// <summary>
+    /// Traffic-signal plans parsed from the prefab PDDs (one per prefab placement that carries light
+    /// records). Empty for synthetic test graphs. Consumed by the signal controller and the light renderer.
+    /// </summary>
+    public ReadOnlySpan<TrafficSignalPlan> SignalPlans => _signalPlans;
 
     /// <summary>Occupied spatial cells (diagnostics).</summary>
     public int SpatialCellCount => _index.CellCount;

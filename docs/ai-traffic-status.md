@@ -3,6 +3,7 @@
 最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest / MapTest 默认开启调试车流）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
 **2026-10-25 用户实测 bug 已修复并提交**：AI 车头朝向（`e11ee8d`）、无信号路口无故停车（`4c99fa6` + `30ef554` + `cbe18c4`）、AI 车高模车轮（`54f3f27`）。根因、修复、数字与复盘命令见 `docs/ai-traffic-2026-10-25-fixes.md`。
+**2026-10-25 路口红绿灯**：prefab PDD 灯记录 + 相位组 → 信号周期（20/2/1 s）+ 灯杆渲染（on/off 灯头切换）已落地，见 `docs/ai-traffic-p4-signals.md`。
 
 ## 阶段状态
 
@@ -21,6 +22,7 @@
 | P4 物理收尾（出生贴地/建筑重叠） | ✅ 完成（出生穿透 3/20→0；R7 建筑 20/20 clear） | `p0-collision` / task-13 | `TrafficPhysicsRealMapTest` 36 checks PASS |
 | P4 真实图基准 | ✅ 完成（四门禁 PASS，N=1000 重叠 0） | `sim-core` / task-8 | `--realmabench` PASS；`docs/ai-traffic-p4-realmbench.md` |
 | P4 人口政策标定 | ✅ 完成（cap 120/200/500 感知一致 → 推荐 120 / 170–220 m / 300 m / 650 m / cell 8） | `sim-core` / task-14 | `--directorpolicy` PASS；`docs/ai-traffic-p4-director-policy.md` |
+| P4 路口红绿灯 | ✅ 完成（prefab PDD 灯记录 + 每入口 `lightTime` 相位组 → 70 个信号计划 / 222 个信号路口 / 222 个灯头；20 s 绿 / 2 s 黄 / 1 s 全红；模拟按相位组 Stop/Allow，场景灯杆按距离懒渲染 + on/off 灯头切换） | Lead / task-17 | `docs/ai-traffic-p4-signals.md`；`--traffic-graph-tests` 115 checks PASS；`TrafficIntegrationTest` 93 checks PASS |
 | 2026-10-25 实测 bug 修复 | ✅ 完成（车头朝向；无信号路口停车：stopped 15.5/36.2/50.6% → 0.0/7.4/21.7%，视窗内 14.0–14.3% → 7.3–7.6%） | Lead | `docs/ai-traffic-2026-10-25-fixes.md`；全量门禁 PASS（见该文档 §4） |
 
 ## 已验证的既定事实
@@ -30,7 +32,8 @@
 - 基站/基线（Lead 复跑通过）：两处 build 0 错；`VehicleDynamicsTest` 8/8；`VehicleSystemsTest` 40 项；`MapDriveTest` + `BUSDRIVER_MAP_STREAM_TEST=1` PASS。
 - 交通资产实际 19 款（不是 25；`police1` 只有贴图无 `!desc.sii`），全部解析成功。
 - 玩家 mask 已加 Traffic 层（`src/vehicle/physics/VehicleController.cs:173-176`，M6）：改后 Lead 复跑 8/8 动力学 + 40 项系统回归均 PASS；AI 壳 layer=Traffic(16)、mask=Road|Terrain|Traffic|Vehicle。
-- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 86 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998；含"高模 4 轮可见/轮底贴地/轮位取 PMG wheel locator/轮辋朝外/车轮按车速滚动/LOD 不叠轮"断言）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、四个轮子按 `!desc.sii` 加载、位置取 PMG 标记点、轮辋朝外）与 `-closeup.png`。
+- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 93 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998；含"高模 4 轮可见/轮底贴地/轮位取 PMG wheel locator/轮辋朝外/车轮按车速滚动/LOD 不叠轮"断言 + 红绿灯计划/相位/灯杆渲染断言）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、四个轮子按 `!desc.sii` 加载、位置取 PMG 标记点、轮辋朝外）与 `-closeup.png`。
+- 红绿灯（Lead 复跑）：真实图 `signals plans=70 junctions=222 lights=222 maxGroups=3`；同一时刻 `allow=87 / stop=135`、27 个计划跨相位变色；场景 `signalRenderer built=8 visible=8 lamps=8 errors=0`（每个可见灯杆恰好一盏灯亮）；截图 `artifacts/traffic-signals-closeup.png`（灯杆悬臂 + 红灯亮、黄/绿灯灭）。
 - 出生位姿必须过 `TryResolveSpawnPose`（5 点 raycast + 法线 + 4 cm 余量 + 1 cm 求解器余量）与 `IsSpawnPoseClear`（分类 road/terrain/building-or-prop/vehicle/traffic）；修前 3/20 出生首帧即 INITIAL_OVERLAP（最大 362.2 N·s），修后 0/20。
 
 ## 提交记录
@@ -102,3 +105,4 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-25：**轮位改为读 PMG 内的 wheel locator**（原版游戏自己的轴位），不再用"车长 29% / 车宽 82%"推算：每轮一个匿名 locator，`rotation=(0.707,0,±0.707,0)`、`position`=轮心；模型空间车头 -Z → 车辆空间 x/z 取反；19/19 款车都有正好 4 个（`ambulance` 另有 2 个匿名后门标记，按 rotation 过滤）。教训：**模型里已有标记点的事实不要用尺寸百分比猜**；默认推算只保留为 mod 车缺标记时的兜底。
 - 2026-10-25：**轮子内外侧**：共享轮模型的轮辋/外侧面在模型空间朝 +X（对照 LOD 烘进网格的轮子核实）。`Wheels` 父节点 Y180 已翻一次 X，所以渲染根 +X 侧的轮子要再转 180° 才能轮辋朝外；漏掉会让两侧都把轮毂/轮轴那半边朝外（用户实测反馈）。教训：**"看得见"的断言要针对可见面（法线/轴朝向），不能只断言节点存在与位置**；集成测试新增 `wrongFacing=0`。
 - 2026-10-25：**车轮随车速滚动（表现层）**：θ = 本帧位移/半径（前/后轴各自半径），方向由实际位移符号决定（倒车自动正确），前进时 holder-X 正转角 = 轮子顶部朝车头滚；角度 wrap 防长跑漂移。性能约束：只在近档轮子可见时算（中远档 LOD 自带轮子零成本），每车每帧 ≤2 四元数 + 4 次旋转赋值、无分配，低速/瞬移不推进；实测 render update p95 0.032→0.054 ms（强制近档 12 车/48 轮节点），约 60 fps 帧预算 0.1%。集成测试用"转角=位移/半径 + 方向 + 角速度轴"三条断言防回归。
+- 2026-10-25：**路口红绿灯数据在 prefab `.pdd` 里**（不在 SII/def 时序表里）：每个带灯 prefab 有 2–4 条 Light 记录（pos/dir/lightNum），每条入口 lane 曲线带 `lightTime` = 相位组 id（0/2/4 → 0/1/2）；同一 port 的入口 lane 组一致（29/29），所以图里"每 port = 一个 sim junction"天然对应"一个相位组"，**模拟核心无需改**，现有整路口 Stop/Allow 即红灯。周期常量在 exe `.data 0x6FD2AC`（20,2,20 / 20,2,20 / 15,2,18 → 绿 20 s / 黄 2 s / 下一组绿 20/18 s），全红 1 s 是项目默认。灯模型（city1.pmd）灯头是 on/off 双份 mesh（on_r/on_o/on_g + off_*），原版靠切可见性显示红黄绿，渲染照做；灯杆按 260 m 距离懒创建，灯头状态只在变化时写。

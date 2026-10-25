@@ -314,6 +314,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 | `BUSDRIVER_TRAFFIC_GROUND_DEBUG=1` | 逐车打印贴地诊断 |
 | `BUSDRIVER_TRAFFIC_CAPTURE` / `BUSDRIVER_TRAFFIC_CAPTURE_CLOSEUP` | AI 车流截图（非 headless） |
 | `BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1` | 截图取证：强制近档高模（默认车流在 170–220 m 只显示 LOD），用来拍"高模 + `!desc.sii` 轮子" |
+| `BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS=<png>` | 截图取证：相机对准最近的 prefab 红绿灯（非 headless），见 `docs/ai-traffic-p4-signals.md` |
 | `BUSDRIVER_ASSET_FOCUS=<n>` / `BUSDRIVER_ASSET_SIDE=1` | TrafficAssetTest 取证：把相机拉近某一辆车（可侧视），检查轮位 |
 | `BUSDRIVER_MAP_CAPTURE` / `BUSDRIVER_MAP_CAPTURE_FRAMES` | MapDriveTest 截图（非 headless） |
 
