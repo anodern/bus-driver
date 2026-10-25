@@ -28,12 +28,61 @@ public static class GameDataMount {
         layers.Add(baseCandidate.Vfs);
         layerDescriptions.Add(baseCandidate.Description);
 
+        // Project configuration overlay (additive data only): mounted as the LOWEST-priority layer so
+        // game data/mods always win on path collisions. It carries the data-driven powertrain profile
+        // catalog and optional vehicle-definition overlays; it never replaces base resources.
+        string? configDirectory = DiscoverConfigDirectory();
+        if (configDirectory != null) {
+            layers.Add(new DirectoryFs(configDirectory));
+            layerDescriptions.Add($"config dir: {configDirectory}");
+        }
+
         var composite = layers.Count == 1 ? layers[0] : new CompositeFs(layers);
         return new MountResult {
             Vfs = composite,
             PhysicalBasePath = baseCandidate.PhysicalPath,
             LayerDescriptions = layerDescriptions,
+            ConfigDirectory = configDirectory,
         };
+    }
+
+    /// <summary>
+    /// First existing project configuration directory: explicit override
+    /// (<see cref="GamePaths.ConfigPathOverride"/>), <c>BUS_DRIVER_CONFIG</c>, then <c>./config</c>,
+    /// the executable directory and its parent. Returns null when none exists (the game then runs on
+    /// base data only).
+    /// </summary>
+    static string? DiscoverConfigDirectory() {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(GamePaths.ConfigPathOverride)) {
+            candidates.Add(GamePaths.ConfigPathOverride.Trim());
+        }
+
+        var env = Environment.GetEnvironmentVariable("BUS_DRIVER_CONFIG");
+        if (!string.IsNullOrWhiteSpace(env)) {
+            candidates.Add(env.Trim());
+        }
+
+        candidates.Add(Path.Combine(Environment.CurrentDirectory, "config"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "config"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "..", "config"));
+
+        foreach (var candidate in candidates) {
+            if (string.IsNullOrWhiteSpace(candidate)) {
+                continue;
+            }
+
+            try {
+                string full = Path.GetFullPath(candidate);
+                if (Directory.Exists(full)) {
+                    return full;
+                }
+            } catch (Exception) {
+                // Invalid path (bad characters etc.) is not fatal: try the next candidate.
+            }
+        }
+
+        return null;
     }
 
     static (IVirtualFileSystem Vfs, string PhysicalPath, string Description) ResolveBaseCandidate(string? baseOverride) {

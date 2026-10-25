@@ -608,6 +608,41 @@ public void SetPowertrainPowerRequested(bool on);        // forwards (HV power o
 - 纯电 profile：`Preset.Engine = null`，不创建柴油 `Powertrain`/变矩器/离合；`Transmission` 仅作为固定减速比占位语义，实际减速比来自 `Drivetrain.ReductionRatio`。
 - 电池质量：profile 的 `BatteryMassKg` 计入整车质量一次（装配层加到 `Preset.Mass`），不得与现有车身质量重复。
 
+### 5.8 数据驱动车型配置（config/ 覆盖层，P3 追加）
+
+除 Inspector/代码 profile 外，动力类型现在可以**从数据文件按车辆绑定**，无需改代码或环境变量。base 游戏数据保持只读、原版 SII 定义不被修改。
+
+- **挂载**：`GameDataMount` 把项目 `config/` 目录作为**最低优先级** VFS 层挂入（base 与 mods 优先；同路径冲突时游戏数据胜出）。目录发现顺序：`GamePaths.ConfigPathOverride`（GameBootstrap 设为 `res://config`）→ `BUS_DRIVER_CONFIG` → `./config` → `{exe}/config` → `{exe}/../config`；都不存在时行为与以前完全一致。
+- **目录布局**：
+  - `config/powertrain/profiles.json`：动力 profile 目录（JSON，核心解析、无 IO）。
+  - `config/vehicle/driveable/*.sii`：可选的**增量**车辆定义（例如 `bydbus2.sii` 复用 bydbus 车身）。
+- **绑定优先级**（`VehicleLoader.TryResolveElectrifiedProfile`）：调用方显式传入的 profile（开发场景 / `BUSDRIVER_POWERTRAIN`）＞ 目录绑定（`vehicle_path` ＞ `vehicle_unit` ＞ `vehicle_stem`）＞ 无绑定 → 原版柴油链。绑定只影响列出的车辆；其他车辆与以前逐字节一致。
+- **目录 JSON 结构**（`schema_version: 1`；snake_case；允许 `//` 注释与尾逗号）：
+  ```json
+  {"schema_version":1,"profiles":[
+    {"id":"bydbus1-bev","kind":"battery_electric",
+     "vehicle_path":"vehicle/driveable/bydbus1.sii","vehicle_unit":"vehicle.bydbus1","vehicle_stem":"bydbus1",
+     "display_name":"BYD Bus 1 (Battery Electric)","source_note":"...",
+     "motor":{"peak_torque_nm":2200,"peak_power_kw":250,"max_speed_rpm":6000},
+     "battery":{"usable_capacity_kwh":350,"initial_soc":0.90,"max_discharge_power_kw":300,"max_charge_power_kw":200},
+     "drivetrain":{"reduction_ratio":6.2},"traction":{"...":0},"charging":{"...":0},
+     "battery_mass_kg":2000,"motor_mass_kg":350},
+    {"id":"bydbus2-hybrid","kind":"parallel_hybrid","vehicle_path":"vehicle/driveable/bydbus2.sii",
+     "display_name":"BYD Bus 2 (Parallel Hybrid)", "...": "definition fields (同上)",
+     "engine_idle_rpm":600,"engine_start_rpm":500,"engine_start_seconds":0.7,"engine_stop_seconds":0.5,
+     "engine_crank_torque_nm":550,"engine_inertia_kg_m2":2.5,"c0_capacity_nm":1200,
+     "soc_start_engine_below":0.35,"soc_stop_engine_above":0.55,"soc_force_start_below":0.15,
+     "min_engine_run_seconds":45,"min_engine_off_seconds":10,"engine_start_min_speed_ms":0,
+     "assist_soc_floor":0.25,"charge_soc_ceiling":0.70,"amt_shift_seconds":0.45,"amt_torque_ramp_seconds":0.6}
+  ]}
+  ```
+  省略的字段保留核心定义的标定默认值；每个 profile 必须有非空 `id`、`kind`（`battery_electric`/`parallel_hybrid`）和至少一个绑定键；同一绑定键/同一 id 重复是配置错误（不做 first-wins）。`display_name` 覆盖装配层自动追加的 `[BEV]`/`[HYBRID]` 名称。
+- **车辆 SII 覆盖**：`config/vehicle/driveable/bydbus2.sii` 是标准 `SiiNunit` 文档（`driveable_vehicle_data` + `engine_data` + `transmission_data`，共 3 个单元），复用 bydbus 的 PMD/PMC/wheel/camera 资源，只提供混动专用的发动机与 6 挡 AMT 传动。base 文件不变；原版游戏不读取本项目 `config/`，所以原版逻辑不受影响；模组/工具可按原版 SII 语法读取该文件。
+  - **SII 解析兼容注意**：旧版 SII 扫描器用「body 花括号前最后一个 `:`」推导 unit 类名。因此**单元之间的注释会被拼进类名**（导致 unknown class）。增量 SII 的文档注释必须写在第一个 unit body 内部（行首 `#`，body 内会被正确剥离），或写在独立 README；不要在 `SiiNunit {` 与第一个 unit 之间、或两个 unit 之间放注释。
+- **绑定/验证失败行为**：目录缺失/无法读取 → 仅打印一行日志，车辆继续走柴油；目录 JSON 非法/某个 profile 非法 → 打印 id 限定的配置错误（`catalog '<source>': profile '<id>': ...`），**不绑定**（车辆回退柴油，但错误是显式可见的）；如果目录有效但某车辆的 runtime preset 校验失败，则该车辆加载直接失败（绝不静默柴油）。
+- **选择方式**：调试控制台 `vehicle list` 会列出 config 覆盖层里的 `bydbus2`，`vehicle bydbus1` / `vehicle bydbus2` 切换即可；MapDrive/RouteDrive 通过任务/控制台选择车辆时自动按目录绑定；`BUSDRIVER_POWERTRAIN=diesel|bev|hybrid` 仍可强制覆盖目录（调试用）。
+- **与原版逻辑的兼容边界**：基础 SII 文件的读取/合并路径未改（`SiiNunit`、`VehiclePresetBuilder` 的 legacy 标定、柴油 `Powertrain`）；`config/` 是纯增量层且优先级最低；未绑定车辆行为不变（回归 `VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40 checks 保持）。
+
 ## 6. 验收命令与阶段看板
 
 ### 6.1 P0
@@ -675,5 +710,6 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
   - Godot：两适配器在插枪+HV Charging 时每步调用一次 `ApplyExternalCharging` 结算能量（CommitStep 排除充电机避免双计）；场站补能由 DepotChargingController 独立结算并抑制适配器自身充电结算；`SetAmbientTemperature`、`Electric.SetBatterySoc`、`CaptureSession/RestoreSession` 钩子；`VehicleController` 暴露 `SupportsCharging/ChargingModel/Battery/ElectrifiedSoc/Total*Kwh/CaptureElectrifiedSession/RestoreElectrifiedSession`。
   - 线路：RouteDriveController 逐 tick 累计消耗/回收/充电/附件电量、SOC 起止、适配器里程（传送不计）、kWh/km，RouteDebriefing 增加能量摘要；终点停稳+驻车后自动插枪补能（`BUSDRIVER_ROUTE_CHARGE_TARGET` 默认 0.90，`BUSDRIVER_ROUTE_DEPOT_CHARGE=0` 关闭）并自动拔枪；`<saveDir>/<mission>.energy.json` sidecar 存档/读档（`BUSDRIVER_ROUTE_ENERGY_LOAD=1`），读档恢复电量/累计量/距离。
   - 声音（`5f583a7`）：`ElectricMotorFallbackSynth`（确定性、预分配、0 rpm 静音）、`ElectricMotorAudioFrame`、BEV 仅电机声部（无柴油怠速/回退引擎声）、混动引擎层+电机层、Loader 对 `Engine!=null || Electrified!=null` 挂载；`--electric-audio-tests` 20 checks PASS。
-  - 验收：`scenes/dev/ElectrifiedPowertrainTest.tscn` 17/17 PASS（E1–E9、E10 充电、E11 热管理、H1–H6；E10 充入 0.2397 kWh vs 充电积分 0.2500、梢部 4.46 kW≈3% CC、拔枪后 READY 且可行驶；E11 −5°C 附件 +2.25 kW/SOC 降 1.26×、55°C DriveLimit=Hot）；`RouteDriveTest BUSDRIVER_ROUTE_SELFTEST=1` PASS（行驶 0.016 km/耗 0.157 kWh、传送距离增量 0、场站补能 +0.703 kWh/SOC 0.8995→0.9014、存档往返 315.488129 kWh）；`BUSDRIVER_POWERTRAIN=bev|hybrid` 的 RouteDrive/MapDrive 装配链 PASS；柴油 `VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40 checks 不变。
+  - 验收：`ElectrifiedPowertrainTest` 17/17 PASS（E1–E9、E10 充电：充入 0.2397 kWh vs 积分 0.2500、taper 4.46 kW≈3% CC、拔枪 READY 可行驶；E11 −5°C 附件 +2.25 kW / SOC 降 1.26×、55°C DriveLimit=Hot；H1–H6）；`RouteDriveTest BUSDRIVER_ROUTE_SELFTEST=1` PASS（行驶 0.016 km/耗 0.157 kWh、传送距离增量 0、场站补能 +0.703 kWh/SOC 0.8995→0.9014、存档往返 315.488129 kWh）；`BUSDRIVER_POWERTRAIN=bev|hybrid` 的 RouteDrive/MapDrive 装配链 PASS。
+  - 数据驱动车型配置（P3 追加，见 §5.8）：`config/` 作为最低优先级 VFS 层；`config/powertrain/profiles.json` 把 `bydbus1.sii` 绑定为纯电（`bydbus1-bev`）、`config/vehicle/driveable/bydbus2.sii`（增量 SII，复用 bydbus 车身 + 小排量发动机 + 6 挡 AMT）绑定为并联混动（`bydbus2-hybrid`）；未绑定车辆保持原版柴油链。验收：`ElectrifiedPowertrainTest` 扩到 **19/19 PASS**（新增 E12 配置纯电：catalog 2 profiles、DisplayName "BYD Bus 1 (Battery Electric)"、Electric/Powertrain==null、234 kW、0→17.1 km/h、SOC 降；E13 配置混动 + 原版链对照：Hybrid!=null、engine 1610 Nm、6 挡 AMT、DisplayName "BYD Bus 2 (Parallel Hybrid)"、EV 起步→594 rpm 起机、109 kW；remark1 无绑定仍为柴油 Powertrain 600 rpm）；`VehicleSiiLibrary` 通过 VFS 看到 bydbus1/bydbus2；基座缺失时按 skipped 计 PASS。回归：RouteDrive 自检 PASS、柴油 8/8、VehicleSystems 40 checks。
 - 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T8 基线 8/8（2026-10-25 复跑）。

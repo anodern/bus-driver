@@ -80,7 +80,17 @@ public partial class VehiclePhysicsBridge : Node {
             IsTrailer,
             BasePreset);
 
-        ElectrifiedPowertrainPreset profile = ResolveElectrifiedProfile();
+        // Same precedence as VehicleLoader: explicit inspector profile first, then the data-driven
+        // catalog binding, then the legacy diesel chain (a no-binding vehicle keeps it untouched).
+        if (!VehicleLoader.TryResolveElectrifiedProfile(
+                VehicleSiiPath, VehicleData?.UnitName, ResolveElectrifiedProfile(),
+                out ElectrifiedPowertrainPreset profile, out string displayName,
+                out string source, out string resolveError)) {
+            string message = $"Cannot resolve electrified powertrain: {resolveError}";
+            GD.PushError($"VehiclePhysicsBridge: {message}");
+            throw new System.InvalidOperationException(message);
+        }
+
         if (profile != null) {
             if (!profile.Validate(out string error)) {
                 string message = $"Invalid electrified profile '{profile.ProfileId}': {error}";
@@ -103,9 +113,14 @@ public partial class VehiclePhysicsBridge : Node {
                     throw new System.InvalidOperationException(message);
                 }
             }
+            if (!string.IsNullOrWhiteSpace(displayName)) {
+                preset.DisplayName = displayName.Trim();
+            }
             GD.Print($"VehiclePhysicsBridge: electrified profile '{profile.ProfileId}' " +
-                     $"({profile.Kind}) bound, engine={(preset.Engine != null ? "kept" : "none")}, " +
-                     $"mass={preset.Mass:0} kg.");
+                     $"({profile.Kind}) from {source} bound, " +
+                     $"engine={(preset.Engine != null ? "kept" : "none")}, mass={preset.Mass:0} kg.");
+        } else {
+            GD.Print("VehiclePhysicsBridge: no electrified profile bound -> legacy diesel chain.");
         }
 
         return preset;

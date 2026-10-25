@@ -24,6 +24,17 @@ public partial class GameBootstrap : Node {
         }
 
         var baseOverride = string.IsNullOrWhiteSpace(BasePathOverride) ? null : BasePathOverride;
+
+        // Project configuration overlay: mounted read-only as the lowest-priority VFS layer. It adds
+        // the data-driven powertrain profile catalog and optional vehicle-definition overlays without
+        // touching base game data (see docs/electrified-powertrain-impl.md §5.8).
+        if (string.IsNullOrWhiteSpace(Core.GamePaths.ConfigPathOverride)) {
+            string projectConfig = ProjectSettings.GlobalizePath("res://config");
+            if (!string.IsNullOrWhiteSpace(projectConfig)) {
+                Core.GamePaths.ConfigPathOverride = projectConfig;
+            }
+        }
+
         GamePaths.MountGameData(baseOverride);
 
         if (!GamePaths.ValidateBase(out var message)) {

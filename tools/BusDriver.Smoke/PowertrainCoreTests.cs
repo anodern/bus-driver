@@ -1,14 +1,15 @@
 using System;
+using System.Collections.Generic;
+using System.Reflection;
 using BusDriver.Core.Vehicle.Powertrain;
 
 namespace BusDriver.Smoke;
 
 /// <summary>
-/// Headless P0 acceptance tests for the engine-independent electrified powertrain core
-/// (<c>src/core/vehicle/powertrain/</c>). Covers docs/electrified-powertrain-impl.md §6.1 items 1-5:
-/// rate-independent energy settlement, multi-source ledger closure, SOC/temperature bounds with
-/// unfulfilled reporting, motor boundary/efficiency/standstill/regen-direction behaviour, and the
-/// dt-driven HV/charging/interlock state machine plus duplicate-commit rejection.
+/// Headless acceptance tests for the engine-independent electrified powertrain core
+/// (<c>src/core/vehicle/powertrain/</c>): P0 energy/HV/motor contracts (§6.1 items 1-5), P2 hybrid
+/// supervisor + crank/generator settlement, P3 charging/session/thermal/depot operations, and the
+/// data-driven profile catalog (JSON bindings + validation + resolution).
 ///
 /// Real assertions only; no DLC data, no Godot, no file IO. Prints the check/failure counts and a
 /// single PASS/FAIL line; <c>Run</c> returns 0 for PASS and 1 for FAIL.
@@ -35,6 +36,7 @@ internal static class PowertrainCoreTests {
         TestSessionState();
         TestThermalAmbient();
         TestDepotCharging();
+        TestPowertrainProfileCatalog();
 
         Console.WriteLine($"PowertrainCoreTests: {_checks} checks, {_failures} failures");
         if (_failures == 0) {
@@ -1739,6 +1741,262 @@ internal static class PowertrainCoreTests {
     }
 
     // ---------------------------------------------------------------------------------------
+    // Data-driven powertrain profile catalog: JSON bindings, validation and resolution.
+    // ---------------------------------------------------------------------------------------
+
+    static void TestPowertrainProfileCatalog() {
+        const string ValidCatalog = """
+        {
+          // comments and trailing commas are allowed by the catalog parser
+          "schema_version": 1,
+          "profiles": [
+            {
+              "id": "bydbus1-bev",
+              "kind": "battery_electric",
+              "vehicle_path": "/vehicle\\driveable\\bydbus1.sii",
+              "vehicle_unit": "vehicle.bydbus1",
+              "vehicle_stem": "bydbus1",
+              "display_name": "BYD Bus 1 (BEV)",
+              "source_note": "config/vehicles.json",
+              "motor": { "peak_torque_nm": 9999.0, "continuous_torque_nm": 1500.0 },
+              "battery": { "usable_capacity_kwh": 123.0 },
+              "battery_mass_kg": 2200.0,
+              "motor_mass_kg": 380.0,
+            },
+            {
+              "id": "bydbus2-hybrid",
+              "kind": "parallel_hybrid",
+              "vehicle_path": "vehicle/driveable/bydbus2.sii",
+              "vehicle_stem": "bydbus2",
+              "display_name": "BYD Bus 2 (Parallel Hybrid)",
+              "battery": { "usable_capacity_kwh": 42.0 },
+              "c0_capacity_nm": 1234.0,
+              "engine_start_rpm": 510.0,
+            },
+          ],
+        }
+        """;
+
+        Check(PowertrainProfileCatalog.TryParse(ValidCatalog, "vehicles.json",
+                  out PowertrainProfileCatalog? catalog, out string parseError),
+            $"valid BEV+hybrid catalog parses ({parseError})");
+        if (catalog == null) {
+            CheckInline(false, "catalog must not be null after a successful parse");
+            return;
+        }
+
+        Check(catalog.SourceName == "vehicles.json" && catalog.Profiles.Count == 2,
+            "catalog exposes its source name and both profiles");
+        PowertrainProfileBinding bev = catalog.Profiles[0];
+        PowertrainProfileBinding hybrid = catalog.Profiles[1];
+
+        Check(bev.Id == "bydbus1-bev" && bev.Kind == PowertrainKind.BatteryElectric,
+            "BEV profile id and binding kind parse");
+        Check(bev.VehiclePath == "vehicle/driveable/bydbus1.sii",
+            $"vehicle_path is normalized (actual='{bev.VehiclePath}')");
+        Check(bev.VehicleUnit == "vehicle.bydbus1" && bev.VehicleStem == "bydbus1",
+            "binding unit/stem parse");
+        Check(bev.DisplayName == "BYD Bus 1 (BEV)", "display_name parses");
+        Check(bev.SourceNote == "config/vehicles.json", "explicit source_note is kept");
+        Check(bev.Hybrid == null && bev.Definition is ElectricPowertrainDefinition,
+            "BEV profile uses a plain ElectricPowertrainDefinition");
+        CheckNear(bev.Definition.Motor.PeakTorqueNm, 9999f, 1e-3f,
+            "motor peak_torque_nm override deserializes into the definition");
+        CheckNear(bev.Definition.Motor.ContinuousTorqueNm, 1500f, 1e-3f,
+            "second motor field override deserializes");
+        CheckNear(bev.Definition.Battery.UsableCapacityKwh, 123f, 1e-3f,
+            "battery usable_capacity_kwh override deserializes");
+        CheckNear(bev.Definition.BatteryMassKg, 2200f, 1e-3f, "battery_mass_kg parses");
+        CheckNear(bev.Definition.MotorMassKg, 380f, 1e-3f, "motor_mass_kg parses");
+        CheckNear(bev.Definition.Motor.PeakPowerKw, 250f, 1e-6f,
+            "omitted motor field keeps its definition default (peak_power_kw)");
+        CheckNear(bev.Definition.Motor.MaxSpeedRpm, 6000f, 1e-6f,
+            "omitted motor field keeps its definition default (max_speed_rpm)");
+        CheckNear(bev.Definition.Traction.CreepTorqueNm, 400f, 1e-6f,
+            "omitted nested section keeps its definition default (traction.creep_torque_nm)");
+        Check(bev.Definition.Kind == PowertrainKind.BatteryElectric,
+            "definition kind is overridden from the binding kind");
+
+        Check(hybrid.Kind == PowertrainKind.ParallelHybrid && hybrid.Hybrid != null,
+            "hybrid profile uses a HybridDefinition");
+        HybridDefinition hybridDefinition = hybrid.Hybrid!;
+        CheckNear(hybridDefinition.C0CapacityNm, 1234f, 1e-3f,
+            "hybrid c0_capacity_nm override deserializes");
+        CheckNear(hybridDefinition.EngineStartRpm, 510f, 1e-3f,
+            "hybrid engine_start_rpm override deserializes");
+        CheckNear(hybridDefinition.EngineIdleRpm, 600f, 1e-6f,
+            "omitted hybrid field keeps its definition default (engine_idle_rpm)");
+        CheckNear(hybridDefinition.MinEngineRunSeconds, 60f, 1e-6f,
+            "omitted hybrid field keeps its definition default (min_engine_run_seconds)");
+        CheckNear(hybridDefinition.Battery.UsableCapacityKwh, 42f, 1e-3f,
+            "hybrid base battery override deserializes through inheritance");
+        CheckNear(hybridDefinition.Motor.PeakTorqueNm, 2400f, 1e-6f,
+            "hybrid base motor keeps its definition default");
+        Check(hybridDefinition.Kind == PowertrainKind.ParallelHybrid,
+            "hybrid definition kind is set from the binding kind");
+        Check(hybrid.SourceNote == "config: vehicles.json",
+            $"empty source_note defaults to config: <sourceName> (actual='{hybrid.SourceNote}')");
+        Check(hybrid.Definition.SourceNote == hybrid.SourceNote,
+            "definition source note mirrors the effective binding note");
+
+        Check(catalog.TryResolve("vehicle/driveable/bydbus2.sii", null, null,
+                  out PowertrainProfileBinding? byPath, out string resolveError) &&
+              byPath != null && byPath.Id == "bydbus2-hybrid",
+            $"resolve by path ({resolveError})");
+        Check(catalog.TryResolve(null, "VEHICLE.BYDBUS1", null, out var byUnit, out _) &&
+              byUnit != null && byUnit.Id == "bydbus1-bev",
+            "resolve by unit is case-insensitive");
+        Check(catalog.TryResolve(null, null, "bydbus2", out var byStem, out _) &&
+              byStem != null && byStem.Id == "bydbus2-hybrid",
+            "resolve by stem");
+        Check(catalog.TryResolve("\\vehicle\\driveable\\bydbus1.sii", null, null,
+                  out var normalized, out _) &&
+              normalized != null && normalized.Id == "bydbus1-bev",
+            "resolve normalizes backslashes and the leading separator");
+        Check(catalog.TryResolve("vehicle/driveable/bydbus2.sii", "vehicle.bydbus1", "bydbus1",
+                  out var precedence, out _) &&
+              precedence != null && precedence.Id == "bydbus2-hybrid",
+            "path takes precedence over unit and stem");
+        Check(catalog.TryResolve("vehicle/driveable/unknown.sii", "vehicle.bydbus1", null,
+                  out var fallbackUnit, out _) &&
+              fallbackUnit != null && fallbackUnit.Id == "bydbus1-bev",
+            "unmatched path falls through to the unit key");
+        Check(catalog.TryResolve("vehicle/driveable/diesel.sii", "vehicle.diesel", "diesel",
+                  out var noMatch, out string noMatchError) &&
+              noMatch == null && noMatchError.Length == 0,
+            "unconfigured diesel vehicle resolves to null without error");
+        Check(catalog.TryResolve("", "  ", null, out var emptyKeys, out _) && emptyKeys == null,
+            "empty binding keys resolve to null");
+
+        Check(!TryParseCatalog(CatalogJson("", ""), out _, out string missingSchema) &&
+              missingSchema.Contains("schema_version"),
+            $"missing schema_version is rejected ({missingSchema})");
+        Check(!TryParseCatalog(CatalogJson(BevProfile("p1", "vehicle/p1.sii"),
+                                           "\"schema_version\":2,"), out _, out string wrongSchema) &&
+              wrongSchema.Contains("schema_version") && wrongSchema.Contains("2"),
+            $"wrong schema_version is rejected ({wrongSchema})");
+        Check(!TryParseCatalog("{}", out _, out string emptyRoot) &&
+              emptyRoot.Contains("schema_version"),
+            $"empty root object is rejected ({emptyRoot})");
+        Check(!TryParseCatalog("{ \"schema_version\": 1, ", out _, out string malformed) &&
+              malformed.Contains("invalid JSON"),
+            $"malformed JSON is rejected ({malformed})");
+        Check(!TryParseCatalog("", out _, out string blank) && blank.Contains("empty"),
+            $"blank catalog JSON is rejected ({blank})");
+        Check(!TryParseCatalog(CatalogJson(""), out _, out string noProfiles) &&
+              noProfiles.Contains("no profiles"),
+            $"empty profile list is rejected ({noProfiles})");
+
+        Check(!TryParseCatalog(CatalogJson(BevProfile("dup", "vehicle/a.sii") + "," +
+                                           BevProfile("dup", "vehicle/b.sii")),
+                  out _, out string duplicateId) &&
+              duplicateId.Contains("duplicate profile id") && duplicateId.Contains("dup"),
+            $"duplicate profile id is rejected ({duplicateId})");
+        Check(!TryParseCatalog(CatalogJson(BevProfile("a", "vehicle/x.sii") + "," +
+                                           BevProfile("b", "VEHICLE/X.SII")),
+                  out _, out string duplicateBinding) &&
+              duplicateBinding.Contains("vehicle_path") && duplicateBinding.Contains("a") &&
+              duplicateBinding.Contains("b"),
+            $"duplicate binding key is rejected case-insensitively ({duplicateBinding})");
+
+        Check(!TryParseCatalog(CatalogJson(
+                  "{\"id\":\"diesel-1\",\"kind\":\"diesel\",\"vehicle_path\":\"vehicle/d.sii\"}"),
+                  out _, out string dieselKind) &&
+              dieselKind.Contains("diesel-1") && dieselKind.Contains("diesel"),
+            $"diesel kind is rejected ({dieselKind})");
+        Check(!TryParseCatalog(CatalogJson(
+                  "{\"id\":\"steam-1\",\"kind\":\"steam\",\"vehicle_path\":\"vehicle/s.sii\"}"),
+                  out _, out string unknownKind) &&
+              unknownKind.Contains("steam-1") && unknownKind.Contains("steam"),
+            $"unknown kind is rejected ({unknownKind})");
+        Check(!TryParseCatalog(CatalogJson(
+                  "{\"kind\":\"battery_electric\",\"vehicle_path\":\"vehicle/n.sii\"}"),
+                  out _, out string missingId) && missingId.Contains("non-empty id"),
+            $"missing profile id is rejected ({missingId})");
+        Check(!TryParseCatalog(CatalogJson(
+                  "{\"id\":\"no-binding\",\"kind\":\"battery_electric\"}"),
+                  out _, out string noBinding) &&
+              noBinding.Contains("no-binding") && noBinding.Contains("binding key"),
+            $"profile without any binding key is rejected ({noBinding})");
+
+        CheckInvalidProfile(
+            BevProfile("bad-motor", "vehicle/m.sii", "\"motor\":{\"peak_torque_nm\":0}"),
+            "bad-motor", "peak_torque_nm", "zero motor peak torque");
+        CheckInvalidProfile(
+            BevProfile("bad-battery", "vehicle/b.sii", "\"battery\":{\"usable_capacity_kwh\":0}"),
+            "bad-battery", "usable_capacity_kwh", "zero battery capacity");
+        CheckInvalidProfile(
+            BevProfile("bad-soc-window", "vehicle/s.sii",
+                       "\"battery\":{\"min_operating_soc\":0.9,\"max_operating_soc\":0.5}"),
+            "bad-soc-window", "operating_soc", "inverted SOC operating window");
+        CheckInvalidProfile(
+            BevProfile("bad-initial-soc", "vehicle/i.sii",
+                       "\"battery\":{\"initial_soc\":0.99,\"max_operating_soc\":0.98}"),
+            "bad-initial-soc", "initial_soc", "initial SOC outside the operating window");
+        CheckInvalidProfile(
+            BevProfile("bad-efficiency", "vehicle/e.sii",
+                       "\"battery\":{\"charge_efficiency\":1.2}"),
+            "bad-efficiency", "charge_efficiency", "efficiency outside (0,1]");
+        CheckInvalidProfile(
+            BevProfile("bad-drivetrain", "vehicle/d.sii",
+                       "\"drivetrain\":{\"reduction_ratio\":0}"),
+            "bad-drivetrain", "reduction_ratio", "zero reduction ratio");
+        CheckInvalidProfile(
+            BevProfile("bad-mass", "vehicle/mass.sii", "\"battery_mass_kg\":-1"),
+            "bad-mass", "battery_mass_kg", "negative mass");
+        CheckInvalidProfile(
+            HybridProfile("bad-c0", "vehicle/hy.sii", "\"c0_capacity_nm\":0"),
+            "bad-c0", "c0_capacity_nm", "zero hybrid C0 capacity");
+        CheckInvalidProfile(
+            HybridProfile("bad-hybrid-start", "vehicle/h2.sii", "\"engine_start_rpm\":0"),
+            "bad-hybrid-start", "engine_start_rpm", "zero hybrid start rpm");
+        CheckInvalidProfile(
+            HybridProfile("bad-hybrid-thresholds", "vehicle/h3.sii",
+                          "\"soc_force_start_below\":0.60,\"soc_start_engine_below\":0.55"),
+            "bad-hybrid-thresholds", "soc_force_start_below", "inverted hybrid SOC thresholds");
+
+        bool threw = false;
+        string thrownMessage = "";
+        try {
+            PowertrainProfileCatalog.Parse("{ \"schema_version\": 1, ", "vehicles.json");
+        } catch (InvalidOperationException exception) {
+            threw = true;
+            thrownMessage = exception.Message;
+        }
+
+        Check(threw && thrownMessage.Contains("invalid JSON"),
+            "Parse throws InvalidOperationException with the parse error");
+
+        // Defensive ambiguity handling in TryResolve: normal parsing rejects duplicate keys, so build
+        // an ambiguous catalog only through the private constructor to exercise the guard.
+        if (TryParseCatalog(CatalogJson(BevProfile("left", "vehicle/l.sii",
+                                                   "\"vehicle_stem\":\"amb\"")),
+                            out PowertrainProfileCatalog? left, out _) &&
+            TryParseCatalog(CatalogJson(BevProfile("right", "vehicle/r.sii",
+                                                   "\"vehicle_stem\":\"amb\"")),
+                            out PowertrainProfileCatalog? right, out _) &&
+            left != null && right != null) {
+            ConstructorInfo? constructor = typeof(PowertrainProfileCatalog).GetConstructor(
+                BindingFlags.Instance | BindingFlags.NonPublic, binder: null,
+                types: new[] { typeof(string), typeof(IReadOnlyList<PowertrainProfileBinding>) },
+                modifiers: null);
+            Check(constructor != null, "catalog private constructor available for ambiguity test");
+            if (constructor != null) {
+                var merged = new List<PowertrainProfileBinding>(left.Profiles) { right.Profiles[0] };
+                var mergedCatalog = (PowertrainProfileCatalog?)constructor.Invoke(
+                    new object[] { "merged", merged });
+                Check(mergedCatalog != null &&
+                      !mergedCatalog.TryResolve(null, null, "amb", out _, out string ambiguityError) &&
+                      ambiguityError.Contains("ambiguous vehicle_stem") &&
+                      ambiguityError.Contains("left") && ambiguityError.Contains("right"),
+                    "multiple matches at the winning precedence are rejected as ambiguous");
+            }
+        } else {
+            CheckInline(false, "single-profile catalogs needed for the ambiguity test failed to parse");
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------
 
@@ -1766,6 +2024,40 @@ internal static class PowertrainCoreTests {
         ReservoirPressureBar = 8.2f,
         AmbientTempC = 25f,
     };
+
+    static string CatalogJson(string profilesJson, string schemaField = "\"schema_version\":1,") =>
+        "{" + schemaField + "\"profiles\":[" + profilesJson + "]}";
+
+    static string BevProfile(string id, string path, string extraFields = "") {
+        string json = "{\"id\":\"" + id + "\",\"kind\":\"battery_electric\"" +
+                      ",\"vehicle_path\":\"" + path + "\"";
+        if (extraFields.Length > 0) {
+            json += "," + extraFields;
+        }
+
+        return json + "}";
+    }
+
+    static string HybridProfile(string id, string path, string extraFields = "") {
+        string json = "{\"id\":\"" + id + "\",\"kind\":\"parallel_hybrid\"" +
+                      ",\"vehicle_path\":\"" + path + "\"";
+        if (extraFields.Length > 0) {
+            json += "," + extraFields;
+        }
+
+        return json + "}";
+    }
+
+    static bool TryParseCatalog(string json, out PowertrainProfileCatalog? catalog, out string error) =>
+        PowertrainProfileCatalog.TryParse(json, "vehicles.json", out catalog, out error);
+
+    static void CheckInvalidProfile(string profileJson, string expectedId, string expectedField,
+                                    string label) {
+        bool parsed = TryParseCatalog(CatalogJson(profileJson), out _, out string error);
+        Check(!parsed && error.Contains(expectedId, StringComparison.Ordinal) &&
+              error.Contains(expectedField, StringComparison.Ordinal),
+            $"{label} is rejected with the profile id and field ({error})");
+    }
 
     static HybridDefinition HybridTestDefinition() {
         var definition = new HybridDefinition {

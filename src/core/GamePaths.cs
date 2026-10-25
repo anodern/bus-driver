@@ -21,6 +21,15 @@ public static class GamePaths {
     static string? _basePath;
     static string? _dataPath;
 
+    /// <summary>
+    /// Optional project/tool configuration directory mounted read-only into the VFS as the
+    /// **lowest-priority** layer (game data and mods always win). It carries additive data such as
+    /// the data-driven powertrain profile catalog (<c>powertrain/profiles.json</c>) and the
+    /// <c>bydbus2</c> vehicle-definition overlay. The Godot bootstrap sets this to
+    /// <c>res://config</c>; headless tools may set it or use <c>BUS_DRIVER_CONFIG</c> / <c>./config</c>.
+    /// </summary>
+    public static string? ConfigPathOverride { get; set; }
+
     public static void MountGameData(string? overridePath = null) {
         var mount = GameDataMount.Resolve(overridePath);
         Vfs = mount.Vfs;

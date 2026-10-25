@@ -53,6 +53,13 @@ namespace BusDriver.Vehicle;
 /// state/rpm, C0 engagement/slip, AMT mechanical gear, generator/crank powers, plus the
 /// <c>SetBatterySoc</c>/<c>SetMechanicalGear</c> test hooks. They need no <c>base/</c> data either.</para>
 ///
+/// <para><b>E12/E13 data-driven binding</b> load real SII vehicles through <see cref="VehicleLoader"/> with
+/// <c>electrified: null</c> and no <c>BUSDRIVER_POWERTRAIN</c> override, so the only possible source is the
+/// project config overlay (<c>config/powertrain/profiles.json</c>): bydbus1 must bind to the battery-electric
+/// profile, bydbus2 (config SII overlay) to the parallel-hybrid profile, while an unbound vehicle (remark1)
+/// must keep the original diesel chain. Both cases skip with an explicit "skipped: no base data" line
+/// (counted as PASS) when no game data is mounted, and free every extra vehicle afterwards.</para>
+///
 /// <para>Prints one <c>[E#]</c>/<c>[H#]</c> <c>&lt;name&gt; actual=key=value ... PASS/FAIL</c> line per case, a summary,
 /// then <c>ElectrifiedPowertrainTest PASS/FAIL</c> and exits 0/1. The exit path forces a GC first
 /// (quitting with pending Godot.Collections native finalizers can crash the process on shutdown and
@@ -237,6 +244,17 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     private const float E8EnergyToleranceKwh = 0.01f;
     /// <summary>Coasting regen at 25 km/h produces tens of kW; the lamp policy must ignore it.</summary>
     private const float E8CoastRegenEvidenceKw = 5f;
+
+    // ---- E12/E13: data-driven profile binding (config/powertrain/profiles.json) -------------------
+    private const string E12BevSii = "/vehicle/driveable/bydbus1.sii";
+    private const string E12ExpectedName = "BYD Bus 1 (Battery Electric)";
+    private const string E13HybridSii = "/vehicle/driveable/bydbus2.sii";
+    private const string E13ExpectedName = "BYD Bus 2 (Parallel Hybrid)";
+    /// <summary>Unbound vehicle for the original-chain control (catalog has no profile for it).</summary>
+    private const string E13DieselSii = "/vehicle/driveable/remark1.sii";
+    private const float E12ParkZ = 650f;
+    private const float E13HybridParkZ = 700f;
+    private const float E13DieselParkZ = 750f;
 
     // ---- E9: loader assembly path -----------------------------------------------------------------
     private const string E9DefaultSii = "/vehicle/driveable/remark1.sii";
@@ -460,7 +478,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                  + $"physics=1/{Engine.PhysicsTicksPerSecond}s ground={GroundSize:F0}m "
                  + $"hvac={preset.Electrified?.HvacKw:F1}kW traction=EV kind={ev.Definition.Kind}");
         GD.Print(_onlyTests == null
-            ? "ElectrifiedPowertrainTest: running E1..E11 (BEV) then H1..H6 (P2 hybrid)"
+            ? "ElectrifiedPowertrainTest: running E1..E13 (BEV/config) then H1..H6 (P2 hybrid)"
             : $"ElectrifiedPowertrainTest: running selected tests {FormatSelectedTests(_onlyTests)}");
         GD.Print("==================================================");
 
@@ -498,6 +516,13 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         }
         if (Wanted("E11")) {
             await RunE11Async();
+        }
+        // P3+: data-driven config binding (bydbus1 BEV / bydbus2 hybrid) + original diesel control.
+        if (Wanted("E12")) {
+            await RunE12Async();
+        }
+        if (Wanted("E13")) {
+            await RunE13Async();
         }
 
         // P2 hybrid cases run on a second, code-built hybrid vehicle (the BEV bus stays parked at the
@@ -2853,6 +2878,438 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     }
 
     // =============================================================================================
+    // P3+ cases: E12/E13 data-driven profile binding from config/powertrain/profiles.json
+    // =============================================================================================
+
+    /// <summary>
+    /// Config-bound battery-electric vehicle: the project config layer must bind bydbus1 to the
+    /// "BYD Bus 1 (Battery Electric)" profile through the real loader chain with NO env override, and
+    /// the loaded bus must READY + drive. Skipped (still PASS) when no game data is mounted.
+    /// </summary>
+    private async Task RunE12Async() {
+        CaseResult result = Begin(12, "config-bound-bev-vehicle");
+
+        if (!GamePaths.ValidateBase(out string baseMessage)) {
+            GD.Print($"[E12] config-bound-bev-vehicle skipped: no base data ({baseMessage})");
+            result.Actual("skipped", true);
+            result.Actual("base", baseMessage);
+            FinishTest(result, 0);
+            return;
+        }
+
+        string? previousPowertrain = System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN");
+        System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", null);
+        VehicleController? vehicle = null;
+        bool finite = true;
+        try {
+            PowertrainProfileCatalogLoader.Reload();
+            PowertrainProfileCatalog? catalog = PowertrainProfileCatalogLoader.Catalog;
+            bool catalogOk = catalog != null;
+            bool catalogCountOk = catalog != null && catalog.Profiles.Count == 2;
+            bool catalogSourceOk = PowertrainProfileCatalogLoader.SourceDescription.Contains("profiles.json");
+            string catalogError = PowertrainProfileCatalogLoader.LastError;
+            string catalogSource = PowertrainProfileCatalogLoader.SourceDescription;
+
+            vehicle = VehicleLoader.LoadFromSii(E12BevSii, this, groundY: 0f, readPlayerInput: false,
+                electrified: null);
+            ParkLoadedVehicle(vehicle, E12ParkZ);
+            if (vehicle != null) {
+                vehicle.ReadPlayerInput = true;
+                vehicle.InputSource = new ScriptedInputSource();
+                vehicle.SetPowertrainPowerRequested(true);
+            }
+
+            bool hasElectric = vehicle?.Electric != null;
+            bool noDieselPowertrain = vehicle?.Powertrain == null;
+            bool noEnginePreset = vehicle?.Preset.Engine == null;
+            bool noTransmission = vehicle?.Preset.Transmission == null;
+            bool nameOk = vehicle?.Preset.DisplayName == E12ExpectedName;
+            bool kindOk = vehicle?.Electric?.Definition.Kind == PowertrainKind.BatteryElectric;
+            string profileId = vehicle?.Preset.Electrified?.ProfileId ?? "";
+            int wheelCount = vehicle?.GetWheels().Count ?? 0;
+
+            // READY (HV precharge 0.7 + ready 1.0) then a short drive on the flat pad.
+            bool ready = vehicle != null && await WaitVehicleReadyAsync(vehicle, 12f);
+            float speedStartKmh = vehicle?.SpeedKmh ?? 0f;
+            float socStart = vehicle?.Electric?.Soc ?? float.NaN;
+            float maxDriveKw = 0f;
+            float maxSpeedKmh = speedStartKmh;
+            if (vehicle != null) {
+                vehicle.Selector = DriveSelector.Drive;
+                var input = (ScriptedInputSource)vehicle.InputSource;
+                input.Throttle = 1f;
+                int frames = 0;
+                int limit = MaxFrames(3f);
+                while (frames < limit) {
+                    await StepFrames(1);
+                    frames++;
+                    maxDriveKw = Mathf.Max(maxDriveKw, vehicle.Electric?.DrivePowerKw ?? 0f);
+                    maxSpeedKmh = Mathf.Max(maxSpeedKmh, vehicle.SpeedKmh);
+                    finite &= VehicleStateFinite(vehicle);
+                }
+                input.Throttle = 0f;
+            }
+            float socEnd = vehicle?.Electric?.Soc ?? float.NaN;
+
+            result.Actual("catalog_loaded", catalogOk);
+            result.Actual("catalog_profiles", catalog?.Profiles.Count ?? -1);
+            result.Actual("catalog_source", catalogSource);
+            result.Actual("catalog_error", catalogError.Length == 0 ? "none" : catalogError);
+            result.Actual("sii", E12BevSii);
+            result.Actual("loaded", vehicle != null);
+            result.Actual("display_name", vehicle?.Preset.DisplayName ?? "missing");
+            result.Actual("profile_id", profileId.Length == 0 ? "none" : profileId);
+            result.Actual("has_electric", hasElectric);
+            result.Actual("no_diesel_powertrain", noDieselPowertrain);
+            result.Actual("no_engine_preset", noEnginePreset);
+            result.Actual("no_transmission", noTransmission);
+            result.Actual("kind_battery_electric", kindOk);
+            result.Actual("wheels", wheelCount);
+            result.Actual("ready", ready);
+            result.Actual("drive_power_max_kw", maxDriveKw, "F2");
+            result.Actual("speed_start_kmh", speedStartKmh, "F2");
+            result.Actual("speed_max_kmh", maxSpeedKmh, "F2");
+            result.Actual("soc_start", socStart, "F5");
+            result.Actual("soc_end", socEnd, "F5");
+            result.Actual("finite", finite);
+            result.Actual("base", baseMessage);
+
+            if (!finite) {
+                result.Fail("non-finite value while driving the config-bound BEV");
+            }
+            if (!catalogOk) {
+                result.Fail($"powertrain profile catalog not loaded ({catalogError})");
+            }
+            if (!catalogCountOk) {
+                result.Fail($"catalog has {catalog?.Profiles.Count ?? -1} profiles, expected 2 "
+                            + "(bydbus1 BEV + bydbus2 hybrid)");
+            }
+            if (!catalogSourceOk) {
+                result.Fail($"catalog source description '{catalogSource}' does not reference profiles.json");
+            }
+            if (vehicle == null) {
+                result.Fail($"VehicleLoader.LoadFromSii(\"{E12BevSii}\", electrified: null) failed");
+            } else {
+                if (!hasElectric) {
+                    result.Fail("bydbus1 loaded without an Electric adapter (catalog binding not applied)");
+                }
+                if (!noDieselPowertrain) {
+                    result.Fail("config-bound BEV still created a diesel Powertrain");
+                }
+                if (!noEnginePreset) {
+                    result.Fail("config-bound BEV preset still has an Engine");
+                }
+                if (!noTransmission) {
+                    result.Fail("config-bound BEV preset still has a Transmission");
+                }
+                if (!nameOk) {
+                    result.Fail($"display name '{vehicle.Preset.DisplayName}' != '{E12ExpectedName}'");
+                }
+                if (!kindOk) {
+                    result.Fail("bound profile kind is not BatteryElectric");
+                }
+                if (wheelCount == 0) {
+                    result.Fail("loaded BEV has no wheel controllers");
+                }
+                if (!ready) {
+                    result.Fail("config-bound BEV never reached READY");
+                }
+                if (maxDriveKw <= 0f || maxSpeedKmh - speedStartKmh < 1f) {
+                    result.Fail($"config-bound BEV did not drive (drive {maxDriveKw:F2} kW, "
+                                + $"speed {speedStartKmh:F2} -> {maxSpeedKmh:F2} km/h)");
+                }
+                if (!(socEnd < socStart - 1e-6f)) {
+                    result.Fail($"SOC did not decrease while driving ({socStart:F5} -> {socEnd:F5})");
+                }
+            }
+        } catch (Exception e) {
+            result.Fail($"config-bound BEV load/drive threw: {e.Message}");
+        } finally {
+            System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", previousPowertrain);
+        }
+
+        if (vehicle != null) {
+            vehicle.QueueFree();
+            await RawFrames(2);
+        }
+        FinishTest(result, 0);
+    }
+
+    /// <summary>
+    /// Config-bound parallel-hybrid vehicle (bydbus2 overlay) plus the original-chain control: a
+    /// vehicle with no catalog binding (remark1) must still load the legacy diesel chain. Skipped
+    /// (still PASS) when no game data is mounted.
+    /// </summary>
+    private async Task RunE13Async() {
+        CaseResult result = Begin(13, "config-bound-hybrid-and-diesel-control");
+
+        if (!GamePaths.ValidateBase(out string baseMessage)) {
+            GD.Print($"[E13] config-bound-hybrid-and-diesel-control skipped: no base data ({baseMessage})");
+            result.Actual("skipped", true);
+            result.Actual("base", baseMessage);
+            FinishTest(result, 0);
+            return;
+        }
+
+        string? previousPowertrain = System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN");
+        System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", null);
+        VehicleController? hybridVehicle = null;
+        VehicleController? dieselVehicle = null;
+        bool finite = true;
+        try {
+            // ---- config overlay + SII library visibility (the config layer is the lowest VFS layer) --
+            IReadOnlyList<string> driveables = BusDriver.ConsoleHosts.VehicleSiiLibrary.ListDriveableSii();
+            bool listHasBev = driveables.Contains("vehicle/driveable/bydbus1.sii", StringComparer.OrdinalIgnoreCase);
+            bool listHasHybrid = driveables.Contains("vehicle/driveable/bydbus2.sii", StringComparer.OrdinalIgnoreCase);
+            bool resolveHybrid = BusDriver.ConsoleHosts.VehicleSiiLibrary.TryResolve("bydbus2", out string resolvedHybrid);
+
+            // ---- E13a: config-bound parallel hybrid ------------------------------------------------
+            PowertrainProfileCatalogLoader.Reload();
+            hybridVehicle = VehicleLoader.LoadFromSii(E13HybridSii, this, groundY: 0f, readPlayerInput: false,
+                electrified: null);
+            ParkLoadedVehicle(hybridVehicle, E13HybridParkZ);
+            ScriptedInputSource? hybridInput = null;
+            if (hybridVehicle != null) {
+                hybridInput = new ScriptedInputSource();
+                hybridVehicle.ReadPlayerInput = true;
+                hybridVehicle.InputSource = hybridInput;
+                hybridVehicle.SetPowertrainPowerRequested(true);
+            }
+
+            bool hasHybrid = hybridVehicle?.Hybrid != null;
+            bool noElectric = hybridVehicle?.Electric == null;
+            bool noDieselPowertrain = hybridVehicle?.Powertrain == null;
+            bool hasEnginePreset = hybridVehicle?.Preset.Engine != null;
+            int forwardGears = hybridVehicle?.Preset.Transmission?.ForwardGearCount ?? 0;
+            bool hasAmt = hybridVehicle?.Preset.Transmission != null && forwardGears >= 2;
+            bool hybridNameOk = hybridVehicle?.Preset.DisplayName == E13ExpectedName;
+            bool hybridKindOk = hybridVehicle?.Hybrid?.Definition.Kind == PowertrainKind.ParallelHybrid;
+            float engineTorqueNm = hybridVehicle?.Preset.Engine?.MaxTorque ?? 0f;
+            string hybridDisplayName = hybridVehicle?.Preset.DisplayName ?? "missing";
+
+            bool hybridReady = hybridVehicle != null && await WaitVehicleReadyAsync(hybridVehicle, 12f);
+            bool evLaunchFinite = true;
+            float evDriveMaxKw = 0f;
+            float hybridSpeedStartKmh = hybridVehicle?.SpeedKmh ?? 0f;
+            if (hybridVehicle != null && hybridInput != null) {
+                hybridVehicle.Selector = DriveSelector.Drive;
+                // Low-load EV launch below the supervisor's load-start threshold, then full throttle
+                // to trigger the engine start (bounded, no NaN allowed in either phase).
+                hybridInput.Throttle = 0.3f;
+                int frames = 0;
+                int limit = MaxFrames(0.8f);
+                while (frames < limit) {
+                    await StepFrames(1);
+                    frames++;
+                    evDriveMaxKw = Mathf.Max(evDriveMaxKw, hybridVehicle.Hybrid?.DrivePowerKw ?? 0f);
+                    evLaunchFinite &= VehicleStateFinite(hybridVehicle);
+                }
+                hybridInput.Throttle = 1f;
+            }
+            bool engineStarted = false;
+            float engineRpmMax = 0f;
+            float hybridDriveMaxKw = 0f;
+            if (hybridVehicle != null) {
+                int frames = 0;
+                int limit = MaxFrames(10f);
+                while (frames < limit) {
+                    await StepFrames(1);
+                    frames++;
+                    HybridPowertrain? hybrid = hybridVehicle.Hybrid;
+                    engineRpmMax = Mathf.Max(engineRpmMax, hybrid?.EngineRpm ?? 0f);
+                    hybridDriveMaxKw = Mathf.Max(hybridDriveMaxKw, hybrid?.DrivePowerKw ?? 0f);
+                    finite &= VehicleStateFinite(hybridVehicle);
+                    if (hybrid is { EngineRunning: true } && hybrid.EngineRpm > 100f) {
+                        engineStarted = true;
+                        break;
+                    }
+                }
+                if (hybridInput != null) {
+                    hybridInput.Throttle = 0f;
+                }
+            }
+            float hybridSpeedEndKmh = hybridVehicle?.SpeedKmh ?? 0f;
+
+            hybridVehicle?.QueueFree();
+            hybridVehicle = null;
+            await RawFrames(2);
+
+            // ---- E13b: original-chain control (no catalog binding -> legacy diesel) ----------------
+            dieselVehicle = VehicleLoader.LoadFromSii(E13DieselSii, this, groundY: 0f, readPlayerInput: false,
+                electrified: null);
+            ParkLoadedVehicle(dieselVehicle, E13DieselParkZ);
+            bool dieselPowertrain = dieselVehicle?.Powertrain != null;
+            bool dieselNoElectric = dieselVehicle?.Electric == null;
+            bool dieselNoHybrid = dieselVehicle?.Hybrid == null;
+            bool dieselEnginePreset = dieselVehicle?.Preset.Engine != null;
+            bool dieselNoElectrifiedPreset = dieselVehicle?.Preset.Electrified == null;
+            float dieselIdleRpm = dieselVehicle?.Powertrain?.EngineRpm ?? 0f;
+
+            result.Actual("sii", E13HybridSii);
+            result.Actual("display_name", hybridDisplayName);
+            result.Actual("has_hybrid", hasHybrid);
+            result.Actual("no_electric", noElectric);
+            result.Actual("no_diesel_powertrain", noDieselPowertrain);
+            result.Actual("engine_preset_max_torque_nm", engineTorqueNm, "F1");
+            result.Actual("transmission_gears", forwardGears);
+            result.Actual("amt_multigear", hasAmt);
+            result.Actual("kind_parallel_hybrid", hybridKindOk);
+            result.Actual("ready", hybridReady);
+            result.Actual("ev_drive_max_kw", evDriveMaxKw, "F2");
+            result.Actual("engine_started", engineStarted);
+            result.Actual("engine_rpm_max", engineRpmMax, "F0");
+            result.Actual("hybrid_drive_max_kw", hybridDriveMaxKw, "F2");
+            result.Actual("speed_start_kmh", hybridSpeedStartKmh, "F2");
+            result.Actual("speed_end_kmh", hybridSpeedEndKmh, "F2");
+            result.Actual("ev_launch_finite", evLaunchFinite);
+            result.Actual("finite", finite);
+            result.Actual("sii_library_has_bydbus1", listHasBev);
+            result.Actual("sii_library_has_bydbus2", listHasHybrid);
+            result.Actual("sii_resolve_bydbus2", resolveHybrid);
+            result.Actual("resolved_bydbus2", resolvedHybrid);
+            result.Actual("control_sii", E13DieselSii);
+            result.Actual("control_powertrain", dieselPowertrain);
+            result.Actual("control_no_electric", dieselNoElectric);
+            result.Actual("control_no_hybrid", dieselNoHybrid);
+            result.Actual("control_engine_preset", dieselEnginePreset);
+            result.Actual("control_no_electrified_preset", dieselNoElectrifiedPreset);
+            result.Actual("control_engine_rpm", dieselIdleRpm, "F0");
+            result.Actual("base", baseMessage);
+
+            if (!finite || !evLaunchFinite) {
+                result.Fail("non-finite value while driving the config-bound hybrid");
+            }
+            if (!listHasBev || !listHasHybrid) {
+                result.Fail("VehicleSiiLibrary.ListDriveableSii() does not expose both byd vehicles "
+                            + "(config overlay not visible through the VFS)");
+            }
+            if (!resolveHybrid || resolvedHybrid != "vehicle/driveable/bydbus2.sii") {
+                result.Fail($"VehicleSiiLibrary.TryResolve(\"bydbus2\") -> {resolveHybrid} "
+                            + $"('{resolvedHybrid}', expected 'vehicle/driveable/bydbus2.sii')");
+            }
+            if (!hasHybrid) {
+                result.Fail("bydbus2 loaded without a Hybrid adapter (catalog binding not applied)");
+            }
+            if (!noElectric) {
+                result.Fail("config-bound hybrid also created an Electric adapter");
+            }
+            if (!noDieselPowertrain) {
+                result.Fail("config-bound hybrid still created the diesel Powertrain chain");
+            }
+            if (!hasEnginePreset) {
+                result.Fail("config-bound hybrid has no Engine preset (engine kept by the hybrid profile)");
+            }
+            if (!hasAmt) {
+                result.Fail($"config-bound hybrid transmission is not a multi-gear AMT "
+                            + $"({forwardGears} forward gears)");
+            }
+            if (!hybridNameOk) {
+                result.Fail($"display name '{hybridDisplayName}' != '{E13ExpectedName}'");
+            }
+            if (engineTorqueNm <= 0f) {
+                result.Fail("config-bound hybrid engine preset has no MaxTorque calibration");
+            }
+            if (!hybridKindOk) {
+                result.Fail("bound hybrid profile kind is not ParallelHybrid");
+            }
+            if (!hybridReady) {
+                result.Fail("config-bound hybrid never reached READY");
+            }
+            if (evDriveMaxKw <= 0f) {
+                result.Fail("engine-off EV launch produced no drive power");
+            }
+            if (!engineStarted) {
+                result.Fail($"engine did not start under full throttle (max rpm {engineRpmMax:F0})");
+            }
+            if (hybridSpeedEndKmh - hybridSpeedStartKmh < 1f) {
+                result.Fail($"config-bound hybrid did not move (speed {hybridSpeedStartKmh:F2} -> "
+                            + $"{hybridSpeedEndKmh:F2} km/h)");
+            }
+            if (!dieselPowertrain || !dieselNoElectric || !dieselNoHybrid) {
+                result.Fail("original-chain control failed: remark1 is not running the legacy diesel chain "
+                            + $"(Powertrain={dieselPowertrain}, Electric={!dieselNoElectric}, "
+                            + $"Hybrid={!dieselNoHybrid})");
+            }
+            if (!dieselEnginePreset || !dieselNoElectrifiedPreset) {
+                result.Fail("original-chain control preset is not the unmodified diesel preset");
+            }
+            if (!(dieselIdleRpm > 100f)) {
+                result.Fail($"original-chain control engine is not idling ({dieselIdleRpm:F0} rpm)");
+            }
+        } catch (Exception e) {
+            result.Fail($"config-bound vehicle/control load threw: {e.Message}");
+        } finally {
+            System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", previousPowertrain);
+        }
+
+        hybridVehicle?.QueueFree();
+        dieselVehicle?.QueueFree();
+        await RawFrames(2);
+        FinishTest(result, 0);
+    }
+
+    /// <summary>
+    /// Parks a freshly loaded extra vehicle far from the active test bus and zeroes its motion so it
+    /// cannot interact with the BEV/hybrid cases that run in the same scene.
+    /// </summary>
+    private static void ParkLoadedVehicle(VehicleController? vehicle, float z) {
+        if (vehicle == null) {
+            return;
+        }
+        vehicle.Position = new Vector3(0f, vehicle.Position.Y, z);
+        vehicle.LinearVelocity = Vector3.Zero;
+        vehicle.AngularVelocity = Vector3.Zero;
+        vehicle.Sleeping = false;
+        VehicleSpawnHelper.PlaceAtRest(vehicle, 0f);
+    }
+
+    /// <summary>Waits for an arbitrary (extra) vehicle's electrified adapter to reach READY.</summary>
+    private async Task<bool> WaitVehicleReadyAsync(VehicleController vehicle, float timeoutSeconds) {
+        int frames = 0;
+        int limit = MaxFrames(timeoutSeconds);
+        while (frames < limit) {
+            if (vehicle.Electric is { Ready: true } || vehicle.Hybrid is { Ready: true }) {
+                return true;
+            }
+            await StepFrames(1);
+            frames++;
+        }
+        return vehicle.Electric is { Ready: true } || vehicle.Hybrid is { Ready: true };
+    }
+
+    /// <summary>Finite-state check for an arbitrary vehicle (extra loaded vehicles are not the active one).</summary>
+    private static bool VehicleStateFinite(VehicleController vehicle) {
+        if (!IsFinite(vehicle.GlobalPosition) || !IsFinite(vehicle.LinearVelocity)
+            || !IsFinite(vehicle.AngularVelocity) || !IsFinite(vehicle.SpeedKmh)
+            || !IsFinite(vehicle.ForwardSpeed)) {
+            return false;
+        }
+        if (vehicle.Electric != null) {
+            ElectricPowertrain electric = vehicle.Electric;
+            if (!IsFinite(electric.Soc) || !IsFinite(electric.MotorRpm)
+                || !IsFinite(electric.DrivePowerKw) || !IsFinite(electric.RegenPowerKw)
+                || !IsFinite(electric.AuxPowerKw)) {
+                return false;
+            }
+        }
+        if (vehicle.Hybrid != null) {
+            HybridPowertrain hybrid = vehicle.Hybrid;
+            if (!IsFinite(hybrid.Soc) || !IsFinite(hybrid.EngineRpm) || !IsFinite(hybrid.EngineTorqueNm)
+                || !IsFinite(hybrid.MotorRpm) || !IsFinite(hybrid.DrivePowerKw)
+                || !IsFinite(hybrid.C0Slip) || !IsFinite(hybrid.GeneratorPowerKw)
+                || !IsFinite(hybrid.CrankPowerKw)) {
+                return false;
+            }
+        }
+        foreach (WheelController wheel in vehicle.GetWheels()) {
+            if (!IsFinite(wheel.Load) || !IsFinite(wheel.AngularVelocity) || !IsFinite(wheel.ForwardSlip)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // =============================================================================================
     // P2 hybrid cases H1–H6 (docs/electrified-powertrain-impl.md §6.3)
     // =============================================================================================
 
@@ -4224,7 +4681,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
 
     /// <summary>
     /// Optional subset selection via <c>BUSDRIVER_ELECTRIC_TESTS</c>. Accepts BEV ids
-    /// (<c>E1..E11</c>, or a bare <c>1..11</c> meaning E#), P2 hybrid ids (<c>H1..H6</c>) and mixed
+    /// (<c>E1..E13</c>, or a bare <c>1..13</c> meaning E#), P2 hybrid ids (<c>H1..H6</c>) and mixed
     /// lists such as <c>E1,H3</c>. <c>ALL</c>/<c>*</c>/unset runs everything.
     /// </summary>
     private static HashSet<string>? ParseTestFilter() {
@@ -4240,12 +4697,12 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             }
             if (token.Length >= 2 && token[0] is 'E' or 'H'
                 && int.TryParse(token[1..], out int number)) {
-                if (token[0] == 'E' && number >= 1 && number <= 11) {
+                if (token[0] == 'E' && number >= 1 && number <= 13) {
                     selected.Add($"E{number}");
                 } else if (token[0] == 'H' && number >= 1 && number <= 6) {
                     selected.Add($"H{number}");
                 }
-            } else if (int.TryParse(token, out int bevNumber) && bevNumber >= 1 && bevNumber <= 11) {
+            } else if (int.TryParse(token, out int bevNumber) && bevNumber >= 1 && bevNumber <= 13) {
                 selected.Add($"E{bevNumber}");
             }
         }

@@ -41,10 +41,26 @@ public static class VehicleLoader {
         VehicleLoadLog.Section("VehiclePreset");
         VehiclePreset preset = VehiclePresetBuilder.BuildFromSii(data, geometry.Axles);
 
-        // Explicit electrified profile binding after the legacy diesel merge: a BEV never keeps the
-        // diesel engine/transmission and an invalid profile aborts the load (no silent diesel).
-        if (electrified != null) {
-            ApplyElectrifiedProfile(preset, electrified);
+        // Powertrain binding after the legacy diesel merge, in precedence order:
+        //   1) explicit profile passed by the caller (dev scene / BUSDRIVER_POWERTRAIN env override),
+        //   2) data-driven catalog binding from config/powertrain/profiles.json (VFS),
+        //   3) no binding -> the original diesel chain, byte-for-byte unchanged.
+        // An invalid bound profile aborts the load; a BEV never keeps the diesel engine/transmission.
+        if (!TryResolveElectrifiedProfile(
+                siiPath, data.UnitName, electrified,
+                out ElectrifiedPowertrainPreset? resolvedProfile,
+                out string? displayNameOverride,
+                out string profileSource,
+                out string profileError)) {
+            string message = $"Cannot resolve electrified powertrain for '{siiPath}': {profileError}";
+            GD.PushError($"VehicleLoader: {message}");
+            throw new InvalidOperationException(message);
+        }
+
+        if (resolvedProfile != null) {
+            ApplyElectrifiedProfile(preset, resolvedProfile, displayNameOverride, profileSource);
+        } else {
+            VehicleLoadLog.Info("powertrain profile: none bound -> legacy diesel chain (original logic).");
         }
 
         VehicleLoadLog.Info(
@@ -106,18 +122,77 @@ public static class VehicleLoader {
     }
 
     /// <summary>
+    /// Resolves the electrified profile for a vehicle: explicit caller profile (dev scene /
+    /// <c>BUSDRIVER_POWERTRAIN</c> override) wins, then the data-driven catalog binding from
+    /// <see cref="PowertrainProfileCatalogLoader"/>. A null profile means "no binding": the vehicle
+    /// keeps the original diesel chain. Returns false only for a configuration error that must abort
+    /// the load (invalid/ambiguous bound profile), never as a silent diesel fallback.
+    /// </summary>
+    /// <param name="siiPath">Vehicle SII path (any spelling; normalised for matching).</param>
+    /// <param name="unitName">SII unit name, e.g. <c>vehicle.bydbus1</c> (may be null).</param>
+    /// <param name="explicitProfile">Caller-supplied profile override, or null.</param>
+    /// <param name="profile">Resolved profile, or null for the legacy diesel chain.</param>
+    /// <param name="displayName">Optional display name from the catalog binding.</param>
+    /// <param name="source">Human-readable profile source for logs.</param>
+    /// <param name="error">Configuration error text when this returns false.</param>
+    public static bool TryResolveElectrifiedProfile(
+        string? siiPath,
+        string? unitName,
+        ElectrifiedPowertrainPreset? explicitProfile,
+        out ElectrifiedPowertrainPreset? profile,
+        out string? displayName,
+        out string source,
+        out string error) {
+        profile = null;
+        displayName = null;
+        source = "";
+        error = "";
+
+        if (explicitProfile != null) {
+            profile = explicitProfile;
+            source = "explicit (scene/env override)";
+            return true;
+        }
+
+        bool resolved = PowertrainProfileCatalogLoader.TryCreateProfile(
+            siiPath, unitName, out profile, out displayName, out source, out error);
+        if (!resolved) {
+            // Surface the catalog-level problem too: an unreadable/invalid catalog is logged there
+            // and leaves the vehicle on diesel, which is why the caller still loads.
+            string catalogError = PowertrainProfileCatalogLoader.LastError;
+            if (error.Length == 0 && catalogError.Length > 0) {
+                error = catalogError;
+            }
+            return false;
+        }
+
+        if (profile == null) {
+            source = "none (legacy diesel)";
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Validates and binds an electrified powertrain profile to a preset built from SII data. Invalid
     /// profiles are configuration errors (logged and thrown), never a silent diesel fallback. A
     /// battery-electric profile removes the diesel engine/transmission; a parallel-hybrid profile keeps
     /// the engine and the AMT. The profile masses are added to the chassis mass exactly once by
     /// <see cref="VehiclePresetBuilder.ApplyElectrifiedProfile"/>.
     /// </summary>
-    static void ApplyElectrifiedProfile(VehiclePreset preset, ElectrifiedPowertrainPreset profile) {
+    static void ApplyElectrifiedProfile(
+        VehiclePreset preset,
+        ElectrifiedPowertrainPreset profile,
+        string? displayNameOverride = null,
+        string source = "") {
         if (!profile.Validate(out string error)) {
             string message =
                 $"Invalid electrified profile '{profile.ProfileId}' for '{preset.DisplayName}': {error}";
             GD.PushError($"VehicleLoader: {message}");
             throw new InvalidOperationException(message);
+        }
+
+        if (!string.IsNullOrWhiteSpace(source)) {
+            VehicleLoadLog.Info($"powertrain profile source: {source}");
         }
 
         float massBefore = preset.Mass;
@@ -174,6 +249,12 @@ public static class VehicleLoader {
                              $"('{profile.ProfileId}').";
             GD.PushError($"VehicleLoader: {message}");
             throw new InvalidOperationException(message);
+        }
+
+        // A catalog display name wins over the generated "[BEV]"/"[HYBRID]" suffix so configs can
+        // present e.g. "BYD Bus 1 (BEV)" / "BYD Bus 2 (Parallel Hybrid)" without renaming the SII.
+        if (!string.IsNullOrWhiteSpace(displayNameOverride)) {
+            preset.DisplayName = displayNameOverride.Trim();
         }
 
         VehicleLoadLog.Info(

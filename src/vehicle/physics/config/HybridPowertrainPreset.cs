@@ -126,6 +126,39 @@ public partial class HybridPowertrainPreset : ElectrifiedPowertrainPreset {
     }
 
     /// <summary>
+    /// Builds a runtime hybrid preset from an engine-independent <see cref="HybridDefinition"/>
+    /// (e.g. a data-driven profile loaded from <c>config/powertrain/profiles.json</c>). The base
+    /// electrified fields are copied by <see cref="ElectrifiedPowertrainPreset.ApplyDefinition"/>;
+    /// this method copies the engine / C0 / SOC-threshold / AMT fields on top.
+    /// </summary>
+    public static HybridPowertrainPreset FromHybridDefinition(
+        HybridDefinition definition,
+        string profileId) {
+        var preset = new HybridPowertrainPreset();
+        preset.ApplyDefinition(definition, profileId);
+        if (definition != null) {
+            preset.EngineIdleRpm = definition.EngineIdleRpm;
+            preset.EngineStartRpm = definition.EngineStartRpm;
+            preset.EngineStartSeconds = definition.EngineStartSeconds;
+            preset.EngineStopSeconds = definition.EngineStopSeconds;
+            preset.EngineCrankTorqueNm = definition.EngineCrankTorqueNm;
+            preset.EngineInertiaKgM2 = definition.EngineInertiaKgM2;
+            preset.C0CapacityNm = definition.C0CapacityNm;
+            preset.SocStartEngineBelow = definition.SocStartEngineBelow;
+            preset.SocStopEngineAbove = definition.SocStopEngineAbove;
+            preset.SocForceStartBelow = definition.SocForceStartBelow;
+            preset.MinEngineRunSeconds = definition.MinEngineRunSeconds;
+            preset.MinEngineOffSeconds = definition.MinEngineOffSeconds;
+            preset.EngineStartMinSpeedMs = definition.EngineStartMinSpeedMs;
+            preset.AssistSocFloor = definition.AssistSocFloor;
+            preset.ChargeSocCeiling = definition.ChargeSocCeiling;
+            preset.AmtShiftSeconds = definition.AmtShiftSeconds;
+            preset.AmtTorqueRampSeconds = definition.AmtTorqueRampSeconds;
+        }
+        return preset;
+    }
+
+    /// <summary>
     /// Validates a parallel-hybrid profile. The base-class checks are repeated here (the base
     /// validator deliberately rejects <see cref="PowertrainKind.ParallelHybrid"/>) and extended with
     /// the engine / C0 / SOC-threshold / AMT constraints. Missing values are configuration errors —

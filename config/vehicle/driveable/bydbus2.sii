@@ -1,0 +1,83 @@
+SiiNunit
+{
+driveable_vehicle_data: vehicle.bydbus2
+{
+	# -------------------------------------------------------------------------------------
+	# bydbus2 — parallel-hybrid alternative for the original bydbus1 body.
+	#
+	# ADDITIVE project configuration: mounted read-only from config/ as the lowest-priority VFS
+	# layer. It does not modify base/ game data, so original game logic and every original vehicle
+	# definition stay untouched. The unit layout follows the original SII schema (the same
+	# driveable_vehicle_data / engine_data / transmission_data units used by base/), so original-data
+	# tools and mods can read it the same way.
+	#
+	# Powertrain identity comes from config/powertrain/profiles.json (profile bydbus2-hybrid). The
+	# loader binds the parallel-hybrid profile to vehicle.bydbus2 and keeps this SII engine + AMT.
+	#
+	# NOTE: the legacy SII scanner derives the unit class name from the text before the body brace,
+	# so documentation comments are kept INSIDE the first unit body (and between-unit comments are
+	# avoided) to stay parse-compatible with the original data format.
+	# -------------------------------------------------------------------------------------
+
+	# Same body / collider / wheel models as bydbus1 — the hybrid is a powertrain alternative, not a
+	# new visual asset. Replace these paths here if a dedicated body is added later.
+	model: "/vehicle/driveable/bydbus/bydbus.pmd"
+	animated_model: "/vehicle/driveable/bydbus/anim.pmd"
+	collision: "/vehicle/driveable/bydbus/bydbus.pmc"
+
+	fwheel_model: "/vehicle/wheel/10/wheel.pmd"
+	rwheel_model: "/vehicle/wheel/10r/wheel.pmd"
+
+	wheel_mass: 75.0
+
+	chasis_data: chasis.remark
+	wheel_data: wheel.0.0
+
+	# Hybrid-specific child units, defined below in this file (additive).
+	engine_data: engine.bydbus2
+	transmission_data: trans.bydbus2
+	brakes_data: brakes.byd
+
+	sdata_ext: sound.byd.ext
+	sdata_int: sound.0.int
+
+	camera_behind: camera.behind1
+	camera_front: camera.front1
+	camera_door: camera.door1
+	camera_start: camera.start1
+	camera_driver: camera.driver1
+
+	capacity_sitting: 25
+	capacity_standing: 35
+}
+engine_data: engine.bydbus2
+{
+	# Small compression-ignition engine for the parallel hybrid. The legacy SII unit calibration maps
+	# torque 300 to about 1610 Nm at the engine preset; the electric motor and C0 add the hybrid
+	# capability. Front-wheel-engine false matches the bydbus rear-driven geometry and the adapter.
+	torque: 300.0
+	front_wheel_engine: false
+
+	game_points: 0
+	price: 0
+}
+transmission_data: trans.bydbus2
+{
+	# 6-speed AMT gear path behind the C0/motor common shaft. ratios[0] is reverse (negative), the
+	# remaining entries are forward gears (original SII convention). BuildFromSii keeps them because
+	# there are at least 2 forward gears; differential_ratio is the final drive used by the AMT adapter.
+	differential_ratio: 4.8
+	rpm_limit: 2400
+
+	ratios[0]: -4.0
+	ratios[1]: 4.2
+	ratios[2]: 2.8
+	ratios[3]: 2.0
+	ratios[4]: 1.5
+	ratios[5]: 1.15
+	ratios[6]: 0.9
+
+	game_points: 0
+	price: 0
+}
+}

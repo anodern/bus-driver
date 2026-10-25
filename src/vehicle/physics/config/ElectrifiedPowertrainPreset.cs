@@ -86,9 +86,17 @@ public partial class ElectrifiedPowertrainPreset : Resource {
     [Export] public float CompressorOnPressureBar = 7.4f;
     [Export] public float CompressorOffPressureBar = 8.1f;
     [Export] public bool CompressorRequiresHv = true;
+    /// <summary>Cabin heating electrical load while ambient is below <see cref="HvacHeatingBelowC"/>, kW.</summary>
+    [Export] public float HvacHeatingKw = 4.0f;
+    [Export] public float HvacHeatingBelowC = 10.0f;
+    /// <summary>Battery heater load while the pack is below <see cref="BatteryHeaterBelowC"/>, kW.</summary>
+    [Export] public float BatteryHeaterKw = 1.5f;
+    [Export] public float BatteryHeaterBelowC = 5.0f;
 
     [ExportGroup("Fixed reduction / driven axle")]
     [Export] public float ReductionRatio = 6.2f;
+    [Export] public float WheelRadiusM = 0.52f;
+    [Export] public int DrivenAxleCount = 1;
     [Export(PropertyHint.Range, "0.5,1,0.005")] public float DrivelineDriveEfficiency = 0.96f;
     [Export(PropertyHint.Range, "0.5,1,0.005")] public float DrivelineRegenEfficiency = 0.95f;
 
@@ -181,12 +189,17 @@ public partial class ElectrifiedPowertrainPreset : Resource {
                 CompressorOnPressureBar = CompressorOnPressureBar,
                 CompressorOffPressureBar = CompressorOffPressureBar,
                 CompressorRequiresHv = CompressorRequiresHv,
+                HvacHeatingKw = HvacHeatingKw,
+                HvacHeatingBelowC = HvacHeatingBelowC,
+                BatteryHeaterKw = BatteryHeaterKw,
+                BatteryHeaterBelowC = BatteryHeaterBelowC,
             },
             Drivetrain = new ElectricDrivetrainDefinition {
                 ReductionRatio = ReductionRatio,
                 DriveEfficiency = DrivelineDriveEfficiency,
                 RegenEfficiency = DrivelineRegenEfficiency,
-                DrivenAxleCount = 1,
+                DrivenAxleCount = DrivenAxleCount,
+                WheelRadiusM = WheelRadiusM,
             },
             Traction = new TractionControlDefinition {
                 MaxTorqueSlopeNmPerSecond = MaxTorqueSlopeNmPerSecond,
@@ -272,5 +285,125 @@ public partial class ElectrifiedPowertrainPreset : Resource {
 
         error = "";
         return true;
+    }
+
+    /// <summary>
+    /// Builds a runtime preset from an engine-independent definition, e.g. a data-driven profile
+    /// loaded from <c>config/powertrain/profiles.json</c>. The definition is copied field by field, so
+    /// the runtime state still lives in the adapter and the config file stays the single source of
+    /// truth. <paramref name="profileId"/> is the catalog binding id (logged/used for motor ids).
+    /// </summary>
+    public static ElectrifiedPowertrainPreset FromDefinition(
+        ElectricPowertrainDefinition definition,
+        string profileId) {
+        var preset = new ElectrifiedPowertrainPreset();
+        preset.ApplyDefinition(definition, profileId);
+        return preset;
+    }
+
+    /// <summary>Copies an engine-independent definition into this preset (shared by both factories).</summary>
+    public void ApplyDefinition(ElectricPowertrainDefinition definition, string profileId) {
+        if (definition == null) {
+            throw new System.ArgumentNullException(nameof(definition));
+        }
+
+        if (!string.IsNullOrWhiteSpace(profileId)) {
+            ProfileId = profileId;
+        }
+
+        Kind = definition.Kind;
+        SourceNote = string.IsNullOrWhiteSpace(definition.SourceNote)
+            ? $"config profile '{ProfileId}'"
+            : definition.SourceNote;
+
+        ElectricMotorDefinition motor = definition.Motor ?? new ElectricMotorDefinition();
+        PeakTorqueNm = motor.PeakTorqueNm;
+        ContinuousTorqueNm = motor.ContinuousTorqueNm;
+        PeakPowerKw = motor.PeakPowerKw;
+        MaxSpeedRpm = motor.MaxSpeedRpm;
+        MotorInertiaKgM2 = motor.InertiaKgM2;
+        DriveEfficiency = motor.DriveEfficiency;
+        RegenEfficiency = motor.RegenEfficiency;
+        TorqueResponseTauSeconds = motor.TorqueResponseTauSeconds;
+        IdleElectronicsKw = motor.IdleElectronicsKw;
+        StandstillLossKwAtPeak = motor.StandstillLossKwAtPeak;
+        MotorThermalCapacityKjPerKelvin = motor.ThermalCapacityKjPerKelvin;
+        MotorCoolingKwPerKelvin = motor.CoolingKwPerKelvin;
+        DerateStartC = motor.DerateStartC;
+        DerateEndC = motor.DerateEndC;
+        MaxRegenTorqueNm = motor.MaxRegenTorqueNm;
+
+        BatteryDefinition battery = definition.Battery ?? new BatteryDefinition();
+        UsableCapacityKwh = battery.UsableCapacityKwh;
+        InitialSoc = battery.InitialSoc;
+        MinOperatingSoc = battery.MinOperatingSoc;
+        MaxOperatingSoc = battery.MaxOperatingSoc;
+        MaxDischargePowerKw = battery.MaxDischargePowerKw;
+        MaxChargePowerKw = battery.MaxChargePowerKw;
+        DischargeEfficiency = battery.DischargeEfficiency;
+        ChargeEfficiency = battery.ChargeEfficiency;
+        BatteryThermalCapacityKjPerKelvin = battery.ThermalCapacityKjPerKelvin;
+        BatteryCoolingKwPerKelvin = battery.CoolingKwPerKelvin;
+        DischargeDerateStartC = battery.DischargeDerateStartC;
+        DischargeDerateEndC = battery.DischargeDerateEndC;
+        ChargeDerateStartC = battery.ChargeDerateStartC;
+        ChargeDerateEndC = battery.ChargeDerateEndC;
+        ChargeDerateStartLowC = battery.ChargeDerateStartLowC;
+        ChargeDerateEndLowC = battery.ChargeDerateEndLowC;
+
+        HighVoltageDefinition hv = definition.HighVoltage ?? new HighVoltageDefinition();
+        PrechargeSeconds = hv.PrechargeSeconds;
+        ReadySeconds = hv.ReadySeconds;
+        ShutdownSeconds = hv.ShutdownSeconds;
+        FaultResetSeconds = hv.FaultResetSeconds;
+        PlugEngageSeconds = hv.PlugEngageSeconds;
+        PlugReleaseSeconds = hv.PlugReleaseSeconds;
+
+        AccessoryDefinition accessories = definition.Accessories ?? new AccessoryDefinition();
+        SteadyLowVoltageKw = accessories.SteadyLowVoltageKw;
+        PowerSteeringKw = accessories.PowerSteeringKw;
+        HvacKw = accessories.HvacKw;
+        HvacAlwaysOn = accessories.HvacAlwaysOn;
+        CoolingFanBaseKw = accessories.CoolingFanBaseKw;
+        CoolingFanPerKelvinKw = accessories.CoolingFanPerKelvinKw;
+        AirCompressorKw = accessories.AirCompressorKw;
+        CompressorOnPressureBar = accessories.CompressorOnPressureBar;
+        CompressorOffPressureBar = accessories.CompressorOffPressureBar;
+        CompressorRequiresHv = accessories.CompressorRequiresHv;
+        HvacHeatingKw = accessories.HvacHeatingKw;
+        HvacHeatingBelowC = accessories.HvacHeatingBelowC;
+        BatteryHeaterKw = accessories.BatteryHeaterKw;
+        BatteryHeaterBelowC = accessories.BatteryHeaterBelowC;
+
+        ElectricDrivetrainDefinition drivetrain = definition.Drivetrain ?? new ElectricDrivetrainDefinition();
+        ReductionRatio = drivetrain.ReductionRatio;
+        WheelRadiusM = drivetrain.WheelRadiusM;
+        DrivenAxleCount = drivetrain.DrivenAxleCount;
+        DrivelineDriveEfficiency = drivetrain.DriveEfficiency;
+        DrivelineRegenEfficiency = drivetrain.RegenEfficiency;
+
+        TractionControlDefinition traction = definition.Traction ?? new TractionControlDefinition();
+        MaxTorqueSlopeNmPerSecond = traction.MaxTorqueSlopeNmPerSecond;
+        CreepTorqueNm = traction.CreepTorqueNm;
+        CreepFullTorqueSpeedMs = traction.CreepFullTorqueSpeedMs;
+        CreepMaxSpeedMs = traction.CreepMaxSpeedMs;
+        DirectionChangeMaxSpeedMs = traction.DirectionChangeMaxSpeedMs;
+        RegenCoastTorqueNm = traction.RegenCoastTorqueNm;
+        RegenPedalTorqueNm = traction.RegenPedalTorqueNm;
+        RegenBlendStartFraction = traction.RegenBlendStartFraction;
+        RegenBlendFullFraction = traction.RegenBlendFullFraction;
+        RegenMinSpeedMs = traction.RegenMinSpeedMs;
+        RegenFadeSpeedMs = traction.RegenFadeSpeedMs;
+        MaxRegenPowerKw = traction.MaxRegenPowerKw;
+
+        ChargingDefinition charging = definition.Charging ?? new ChargingDefinition();
+        ChargerMaxPowerKw = charging.MaxChargePowerKw;
+        ChargerPlugInSeconds = charging.PlugInSeconds;
+        ChargerPlateauSoc = charging.PlateauSoc;
+        ChargerCutoffSoc = charging.CutoffSoc;
+        ChargerTaperExponent = charging.TaperExponent;
+
+        BatteryMassKg = definition.BatteryMassKg;
+        MotorMassKg = definition.MotorMassKg;
     }
 }

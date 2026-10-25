@@ -341,17 +341,25 @@ public static class VehiclePresetFactory {
     }
 
     /// <summary>
-    /// Resolves the dev powertrain selected by the <c>BUSDRIVER_POWERTRAIN</c> environment variable
-    /// (<c>diesel</c> — the default — <c>bev</c>, or <c>hybrid</c>) and logs the explicit choice. The
-    /// returned profile is passed through the real loader assembly chain; <c>null</c> means the legacy
-    /// diesel path. Unknown values are reported and fall back to diesel (never guessed silently).
+    /// Resolves the dev powertrain override selected by the <c>BUSDRIVER_POWERTRAIN</c> environment
+    /// variable (<c>diesel</c>, <c>bev</c>, or <c>hybrid</c>). When the variable is unset this returns
+    /// null so the loader can apply the data-driven catalog binding from
+    /// <c>config/powertrain/profiles.json</c>; an explicit value always wins over the catalog. The
+    /// returned profile is passed through the real loader assembly chain; <c>null</c> means "no
+    /// explicit override". Unknown values are reported and fall back to the catalog/diesel path
+    /// (never guessed silently).
     /// </summary>
     public static ElectrifiedPowertrainPreset? ResolveDevElectrifiedProfile() {
         string raw = System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN");
-        string mode = string.IsNullOrWhiteSpace(raw) ? "diesel" : raw.Trim().ToLowerInvariant();
+        string mode = string.IsNullOrWhiteSpace(raw) ? "" : raw.Trim().ToLowerInvariant();
         switch (mode) {
+            case "":
+                GD.Print("[Powertrain] BUSDRIVER_POWERTRAIN unset -> data-driven catalog binding " +
+                         "(config/powertrain/profiles.json); unbound vehicles keep the diesel chain.");
+                return null;
+
             case "diesel":
-                GD.Print("[Powertrain] BUSDRIVER_POWERTRAIN: diesel (default) -> legacy diesel chain.");
+                GD.Print("[Powertrain] BUSDRIVER_POWERTRAIN=diesel -> explicit diesel (catalog ignored).");
                 return null;
 
             case "bev":

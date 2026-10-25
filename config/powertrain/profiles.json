@@ -1,0 +1,150 @@
+{
+  // Bus Driver — data-driven powertrain profile catalog.
+  //
+  // Loaded through the virtual file system (GamePaths.Vfs) from "powertrain/profiles.json".
+  // The project config/ directory is mounted read-only as the LOWEST-priority VFS layer, so base
+  // game data and mods can override this file (or add their own) without touching the project.
+  //
+  // How a profile is bound:
+  //   vehicle_path : game-relative SII path, e.g. "vehicle/driveable/bydbus1.sii"  (highest priority)
+  //   vehicle_unit : SII unit name,         e.g. "vehicle.bydbus1"
+  //   vehicle_stem : file stem,             e.g. "bydbus1"                        (lowest priority)
+  // A vehicle with no profile keeps the original diesel chain. Duplicate/ambiguous bindings are a
+  // configuration error (reported, never first-wins).
+  //
+  // kind: "battery_electric" or "parallel_hybrid". All unit-tagged numeric fields below are
+  // optional: omitted fields keep the calibrated defaults of the core model
+  // (docs/electrified-powertrain-impl.md §3.2). Fields are SI: s, m/s, rad/s, N·m, kW, kWh, °C;
+  // SOC is a fraction [0,1]; torque fields are at the MOTOR SHAFT unless the name says otherwise.
+  //
+  // NOTE: these are project development-substitute calibrations, not manufacturer specifications.
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "bydbus1-bev",
+      "kind": "battery_electric",
+      "vehicle_path": "vehicle/driveable/bydbus1.sii",
+      "vehicle_unit": "vehicle.bydbus1",
+      "vehicle_stem": "bydbus1",
+      "display_name": "BYD Bus 1 (Battery Electric)",
+      "source_note": "project dev BEV calibration for the original bydbus1 body; not a manufacturer spec",
+
+      "motor": {
+        "peak_torque_nm": 2200.0,
+        "continuous_torque_nm": 1500.0,
+        "peak_power_kw": 250.0,
+        "max_speed_rpm": 6000.0,
+        "drive_efficiency": 0.94,
+        "regen_efficiency": 0.92,
+        "max_regen_torque_nm": 2200.0
+      },
+      "battery": {
+        "usable_capacity_kwh": 350.0,
+        "initial_soc": 0.90,
+        "min_operating_soc": 0.05,
+        "max_operating_soc": 0.98,
+        "max_discharge_power_kw": 300.0,
+        "max_charge_power_kw": 200.0,
+        "discharge_efficiency": 0.97,
+        "charge_efficiency": 0.97
+      },
+      "drivetrain": {
+        "reduction_ratio": 6.2,
+        "drive_efficiency": 0.96,
+        "regen_efficiency": 0.95,
+        "driven_axle_count": 1,
+        "wheel_radius_m": 0.52
+      },
+      "traction": {
+        "regen_coast_torque_nm": 700.0,
+        "regen_pedal_torque_nm": 2200.0,
+        "regen_min_speed_ms": 1.5,
+        "regen_fade_speed_ms": 4.0,
+        "max_regen_power_kw": 200.0,
+        "creep_torque_nm": 400.0
+      },
+      "charging": {
+        "max_charge_power_kw": 150.0,
+        "plug_in_seconds": 2.0,
+        "plateau_soc": 0.80,
+        "cutoff_soc": 0.98,
+        "taper_exponent": 1.6
+      },
+      "battery_mass_kg": 2000.0,
+      "motor_mass_kg": 350.0
+    },
+    {
+      "id": "bydbus2-hybrid",
+      "kind": "parallel_hybrid",
+      "vehicle_path": "vehicle/driveable/bydbus2.sii",
+      "vehicle_unit": "vehicle.bydbus2",
+      "vehicle_stem": "bydbus2",
+      "display_name": "BYD Bus 2 (Parallel Hybrid)",
+      "source_note": "project dev parallel-hybrid calibration; bydbus2 reuses the bydbus1 body via config/vehicle overlay, not a manufacturer spec",
+
+      "motor": {
+        "peak_torque_nm": 1200.0,
+        "continuous_torque_nm": 800.0,
+        "peak_power_kw": 160.0,
+        "max_speed_rpm": 6000.0,
+        "drive_efficiency": 0.94,
+        "regen_efficiency": 0.92,
+        "max_regen_torque_nm": 1200.0
+      },
+      "battery": {
+        "usable_capacity_kwh": 120.0,
+        "initial_soc": 0.70,
+        "min_operating_soc": 0.10,
+        "max_operating_soc": 0.95,
+        "max_discharge_power_kw": 180.0,
+        "max_charge_power_kw": 120.0,
+        "discharge_efficiency": 0.97,
+        "charge_efficiency": 0.97
+      },
+      "drivetrain": {
+        "reduction_ratio": 1.0,
+        "drive_efficiency": 0.96,
+        "regen_efficiency": 0.95,
+        "driven_axle_count": 1,
+        "wheel_radius_m": 0.52
+      },
+      "traction": {
+        "regen_coast_torque_nm": 300.0,
+        "regen_pedal_torque_nm": 1200.0,
+        "regen_min_speed_ms": 1.5,
+        "regen_fade_speed_ms": 4.0,
+        "max_regen_power_kw": 120.0,
+        "creep_torque_nm": 250.0
+      },
+      "charging": {
+        "max_charge_power_kw": 80.0,
+        "plug_in_seconds": 2.0,
+        "plateau_soc": 0.80,
+        "cutoff_soc": 0.95,
+        "taper_exponent": 1.6
+      },
+      "battery_mass_kg": 900.0,
+      "motor_mass_kg": 220.0,
+
+      // Engine / C0 / AMT / energy-management thresholds (HybridDefinition §3.5). The combustion
+      // engine itself comes from the vehicle SII (engine_data) through the legacy calibration.
+      "engine_idle_rpm": 600.0,
+      "engine_start_rpm": 500.0,
+      "engine_start_seconds": 0.7,
+      "engine_stop_seconds": 0.5,
+      "engine_crank_torque_nm": 550.0,
+      "engine_inertia_kg_m2": 2.5,
+      "c0_capacity_nm": 1200.0,
+      "soc_start_engine_below": 0.35,
+      "soc_stop_engine_above": 0.55,
+      "soc_force_start_below": 0.15,
+      "min_engine_run_seconds": 45.0,
+      "min_engine_off_seconds": 10.0,
+      "engine_start_min_speed_ms": 0.0,
+      "assist_soc_floor": 0.25,
+      "charge_soc_ceiling": 0.70,
+      "amt_shift_seconds": 0.45,
+      "amt_torque_ramp_seconds": 0.6
+    }
+  ]
+}
