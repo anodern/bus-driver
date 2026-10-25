@@ -56,6 +56,7 @@
 | `30ef554` | feat(traffic): 冲突净距改固定 2 m + denial 原因拆分 + 冲突表统计/bench A/B（109/109） |
 | `cbe18c4` | feat(traffic): director 冲突净距按车队宽（2.81 m）+ 生成车道表排除路口内 lane（视窗 stopped 14% → 7.3–7.6%） |
 | `54f3f27` | fix(traffic): AI 车高模车轮（`TrafficWheelVisuals` 按 `!desc.sii` 的 `wheel_f`/`wheel_r` 加载；修 `Duplicate` 继承 `Visible=false` 导致全车无轮；LOD 自带轮子不叠轮；集成测试 66→76 checks） |
+| `77f51c1` | feat(traffic): 轮位改读 PMG 内的 wheel locator 标记点（匿名 locator，模型空间车头 -Z → 车辆空间 x/z 取反；19/19 款车；默认"29%/82%"仅作 mod 兜底）；集成测试 76→78 checks |
 
 未提交的业务改动（路线停站/存档/高分，34 文件）始终留在工作区。
 
