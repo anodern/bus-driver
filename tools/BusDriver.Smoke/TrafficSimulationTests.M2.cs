@@ -14,6 +14,7 @@ internal static partial class TrafficSimulationTests {
     private static void RunIntegrationTests() {
         TestCrossLaneSpan();
         TestRedLightGate();
+        TestJunctionConflictTable();
         TestJunctionConcurrency();
         TestCrossingJunctionConflict();
         TestJunctionNoStopAb();
@@ -131,6 +132,46 @@ internal static partial class TrafficSimulationTests {
         }
         Check("green-granted", allowGrants > 0, $"grants={allowGrants}");
         Check("green-passes-junction", maxLane >= 2, $"maxLane={maxLane} (0=approach,1=connector,2=exit)");
+    }
+
+    /// <summary>
+    /// The junction conflict table is the safety input of the multi-holder arbiter. Check the two
+    /// synthetic extremes plus the criterion itself: the fixed ~2 m clearance keeps close-but-parallel
+    /// lanes concurrent, while the old lane-width formula (half widths * 0.9 ≈ 3.2 m) marks them
+    /// conflicting and degenerates back to a near-mutex.
+    /// </summary>
+    private static void TestJunctionConflictTable() {
+        Console.WriteLine("[junction-conflict-table]");
+        LaneTable wideLanes = LaneTable.Build(SyntheticGraphs.CrossJunction(120f, 14f, 200f));
+        JunctionConflicts wide = JunctionConflicts.Build(wideLanes);
+        Check("conflict-parallel-nonconflicting",
+            wide.MovementCount == 4 && wide.ConflictingPairs == 0 && wide.NonConflictingPairs == 6,
+            $"movements={wide.MovementCount} conflicting={wide.ConflictingPairs} nonConflicting={wide.NonConflictingPairs} (40 m apart)");
+
+        LaneTable crossLanes = LaneTable.Build(SyntheticGraphs.CrossingJunction(120f, 14f, 200f));
+        JunctionConflicts cross = JunctionConflicts.Build(crossLanes);
+        Check("conflict-crossing-serialised",
+            cross.MovementCount == 2 && cross.ConflictingPairs == 1 && cross.NonConflictingPairs == 0,
+            $"movements={cross.MovementCount} conflicting={cross.ConflictingPairs} nonConflicting={cross.NonConflictingPairs} (perpendicular)");
+
+        // Two parallel approaches 3 m apart: bodies (1.9 m) pass but the old lane-width threshold does not.
+        var builder = new SyntheticGraphBuilder();
+        for (int i = 0; i < 2; i++) {
+            float offset = i * 3f;
+            int approach = builder.AddStraightLane(new Vec3(offset, 0f, -120f), new Vec3(0f, 0f, 1f), 120f);
+            int connector = builder.AddStraightLane(new Vec3(offset, 0f, 0f), new Vec3(0f, 0f, 1f), 14f,
+                3.5f, 20f, TrafficLaneKind.Connector, 900);
+            int exit = builder.AddStraightLane(new Vec3(offset, 0f, 14f), new Vec3(0f, 0f, 1f), 200f);
+            builder.AddSuccessor(approach, connector);
+            builder.AddSuccessor(connector, exit);
+        }
+        LaneTable closeLanes = LaneTable.Build(builder.Build());
+        JunctionConflicts closeClearance = JunctionConflicts.Build(closeLanes);
+        JunctionConflicts closeWidths = JunctionConflicts.Build(closeLanes, 2f, useLaneWidths: true);
+        Check("conflict-clearance-vs-lanewidth",
+            closeClearance.NonConflictingPairs == 1 && closeWidths.ConflictingPairs == 1,
+            $"3m parallel pair: clearance mode nonConflicting={closeClearance.NonConflictingPairs} " +
+            $"laneWidth mode conflicting={closeWidths.ConflictingPairs} (clearance={closeClearance.Clearance:F1}m)");
     }
 
     /// <summary>

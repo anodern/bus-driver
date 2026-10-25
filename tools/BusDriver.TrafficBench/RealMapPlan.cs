@@ -91,6 +91,9 @@ internal sealed class RealMapPlan {
     /// <summary>Spawnable lanes dropped because another lane traces the same start/end.</summary>
     public int SpawnLanesSkippedDuplicate;
 
+    /// <summary>Spawnable lanes dropped because they sit inside a junction (option: avoid junction spawns).</summary>
+    public int SpawnLanesSkippedJunction;
+
     /// <summary>Enabled lane → successor links audited for geometric contiguity.</summary>
     public int ChainLinks;
 
@@ -114,7 +117,8 @@ internal sealed class RealMapPlan {
     /// AI-forbidden flags (the benchmark passes a <see cref="CleanedGraphSource"/> to plan on well-formed
     /// geometry); the lane ids and geometry always come from <paramref name="graph"/>.
     /// </summary>
-    public static RealMapPlan Build(TrafficLaneGraph graph, ITrafficGraphSource? view = null) {
+    public static RealMapPlan Build(TrafficLaneGraph graph, ITrafficGraphSource? view = null,
+        bool excludeJunctionLanes = false) {
         ArgumentNullException.ThrowIfNull(graph);
         ITrafficGraphSource source = view ?? new TrafficLaneGraphSource(graph);
         ReadOnlySpan<Lane> lanes = graph.Lanes;
@@ -261,6 +265,7 @@ internal sealed class RealMapPlan {
         int enabled = 0;
         int spawnableAll = 0;
         int skippedDuplicates = 0;
+        int skippedJunctionLanes = 0;
 
         // Chain-contiguity audit: the simulation maps a body's along-lane span from one lane into the next,
         // which assumes laneLink end == next lane start. Baked overlapping chain geometry breaks that mapping
@@ -363,6 +368,10 @@ internal sealed class RealMapPlan {
                 skippedDuplicates++;
                 continue;
             }
+            if (excludeJunctionLanes && lanes[i].JunctionId >= 0) {
+                skippedJunctionLanes++;
+                continue;
+            }
             int slots = SlotCount(lanes[i].Length);
             if (slots <= 0) {
                 continue;
@@ -440,6 +449,7 @@ internal sealed class RealMapPlan {
             DuplicateGeometryLanes = duplicateLanes,
             DuplicateGeometryGroups = duplicateGroups,
             SpawnLanesSkippedDuplicate = skippedDuplicates,
+            SpawnLanesSkippedJunction = skippedJunctionLanes,
             ChainLinks = chainLinks,
             ChainLinkMismatches = chainLinkMismatches,
             ChainLinkMaxGap = chainLinkMaxGap,

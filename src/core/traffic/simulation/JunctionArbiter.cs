@@ -65,6 +65,15 @@ public sealed class JunctionArbiter {
     /// <summary>Denials caused by a movement conflict with an existing holder or a same-tick grant.</summary>
     public int ConflictDenials { get; private set; }
 
+    /// <summary>Denials because the junction already had the maximum number of holders.</summary>
+    public int BusyDenials { get; private set; }
+
+    /// <summary>Denials because the exit lane did not offer room for the whole vehicle + margin.</summary>
+    public int ExitDenials { get; private set; }
+
+    /// <summary>Denials because a junction lane held a body that is not an arbiter holder (conservative).</summary>
+    public int UnknownOccupantDenials { get; private set; }
+
     public int MaxHoldersPerJunction => _maxHolders;
 
     public JunctionArbiter(LaneTable lanes, TrafficSimSettings settings) {
@@ -74,7 +83,8 @@ public sealed class JunctionArbiter {
         _maxHolders = settings.WholeJunctionMutex
             ? 1
             : Math.Max(1, Math.Min(conflictHolderCap, settings.JunctionMaxHolders));
-        _conflicts = JunctionConflicts.Build(lanes);
+        _conflicts = JunctionConflicts.Build(lanes, settings.JunctionConflictClearance,
+            settings.JunctionConflictUsesLaneWidths);
         _holderCount = new int[count];
         _holderIds = new TrafficId[count * _maxHolders];
         _holderMovements = new int[count * _maxHolders];
@@ -103,6 +113,9 @@ public sealed class JunctionArbiter {
         MaxConcurrentHolders = 0;
         ConcurrentGrants = 0;
         ConflictDenials = 0;
+        BusyDenials = 0;
+        ExitDenials = 0;
+        UnknownOccupantDenials = 0;
     }
 
     public bool IsOccupied(int junction) =>
@@ -148,6 +161,9 @@ public sealed class JunctionArbiter {
         MaxConcurrentHolders = 0;
         ConcurrentGrants = 0;
         ConflictDenials = 0;
+        BusyDenials = 0;
+        ExitDenials = 0;
+        UnknownOccupantDenials = 0;
         if (input.Signals is null || input.SignalCount <= 0) {
             return;
         }
@@ -347,21 +363,26 @@ public sealed class JunctionArbiter {
             int baseIndex = j * _maxHolders;
             if (holders >= _maxHolders) {
                 DenialCount += count;
+                BusyDenials += count;
                 continue;
             }
             if (_unknownOccupant[j]) {
                 DenialCount += count;
+                UnknownOccupantDenials += count;
                 continue;
             }
             SortRequests(store, start, count);
             for (int k = 0; k < count; k++) {
                 if (holders >= _maxHolders) {
-                    DenialCount += count - k;
+                    int remaining = count - k;
+                    DenialCount += remaining;
+                    BusyDenials += remaining;
                     break;
                 }
                 int slot = _requestSlots[start + k];
                 if (!HasExitRoom(store, occupancy, slot)) {
                     DenialCount++;
+                    ExitDenials++;
                     continue;
                 }
                 int movement = -1;

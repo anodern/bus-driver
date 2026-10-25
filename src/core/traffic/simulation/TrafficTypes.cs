@@ -129,6 +129,12 @@ public struct TrafficTickStats {
     public int JunctionConcurrentGrants;
     /// <summary>Denials caused by a movement conflict (crossing / merging paths), not by exit capacity.</summary>
     public int JunctionConflictDenials;
+    /// <summary>Denials because the junction already had its maximum number of concurrent holders.</summary>
+    public int JunctionBusyDenials;
+    /// <summary>Denials because the exit lane lacked room for the whole vehicle plus the exit margin.</summary>
+    public int JunctionExitDenials;
+    /// <summary>Denials because a junction lane carried a body that is not an arbiter holder (conservative).</summary>
+    public int JunctionUnknownOccupantDenials;
     public int ObstacleBlocks;
     /// <summary>Vehicles whose body already overlaps an obstacle interval (never clipped backwards).</summary>
     public int ObstacleOverlaps;
@@ -351,6 +357,17 @@ public sealed class TrafficSimSettings {
 
     /// <summary>Upper bound of concurrent holders inside a single junction (ignored by the mutex mode).</summary>
     public int JunctionMaxHolders = 8;
+
+    /// <summary>
+    /// Lateral clearance (metres) below which two junction centre lines are considered conflicting.
+    /// Vehicle bodies are ~1.9 m wide, so ~2 m is the physical threshold; the old lane-width formula
+    /// (sum of half widths * 0.9 ≈ 3.2 m for 3.5 m lanes) marks most parallel connectors of one prefab as
+    /// conflicting and degenerates back to an almost junction-wide mutex.
+    /// </summary>
+    public float JunctionConflictClearance = 2f;
+
+    /// <summary>Use the old lane-width-based threshold instead of <see cref="JunctionConflictClearance"/> (A/B).</summary>
+    public bool JunctionConflictUsesLaneWidths = false;
 
     // Parallelism (P3). Workers = 0 means auto: min(4, max(1, ProcessorCount - 2)), the impl-plan
     // §4.6 default (16 logical cores -> 4). A value <= 1 pins the sequential reference executor,

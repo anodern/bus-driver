@@ -70,6 +70,24 @@ public sealed class JunctionConflicts {
 
     public int MaxConflictDegree { get; private set; }
 
+    /// <summary>Junctions where every movement pair conflicts (no concurrency possible).</summary>
+    public int FullySerialisedJunctions { get; private set; }
+
+    /// <summary>Junctions with at least one conflict-free movement pair.</summary>
+    public int ConcurrentJunctions { get; private set; }
+
+    /// <summary>Junctions with a single movement (nothing to compare).</summary>
+    public int SingleMovementJunctions { get; private set; }
+
+    /// <summary>Conflict-degree histogram: index = number of movements a lane conflicts with.</summary>
+    public int[] DegreeHistogram { get; private set; } = Array.Empty<int>();
+
+    /// <summary>Distance threshold used for the geometric test (metres, diagnostic).</summary>
+    public float Clearance { get; private set; }
+
+    /// <summary>True when the old lane-width-based threshold was used instead of a fixed clearance.</summary>
+    public bool UsesLaneWidths { get; private set; }
+
     public double BuildMs { get; private set; }
 
     private JunctionConflicts(LaneTable lanes) {
@@ -77,15 +95,20 @@ public sealed class JunctionConflicts {
         JunctionCount = Math.Max(0, lanes.JunctionCount);
     }
 
-    public static JunctionConflicts Build(LaneTable lanes) {
+    public static JunctionConflicts Build(LaneTable lanes, float clearance = 2f, bool useLaneWidths = false) {
         if (lanes is null) {
             throw new ArgumentNullException(nameof(lanes));
         }
+        clearance = float.IsFinite(clearance) ? MathF.Max(0.2f, clearance) : 2f;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        JunctionConflicts conflicts = new(lanes);
+        JunctionConflicts conflicts = new(lanes) {
+            Clearance = clearance,
+            UsesLaneWidths = useLaneWidths,
+        };
         conflicts.BuildTable();
         watch.Stop();
         conflicts.BuildMs = watch.Elapsed.TotalMilliseconds;
+        conflicts.DegreeHistogram = conflicts.BuildDegreeHistogram();
         return conflicts;
     }
 
@@ -274,6 +297,12 @@ public sealed class JunctionConflicts {
             if (n == 0) {
                 continue;
             }
+            if (n == 1) {
+                SingleMovementJunctions++;
+                ConflictMask[rowBase] = true;
+                continue;
+            }
+            int conflictingInJunction = 0;
             for (int a = 0; a < n; a++) {
                 int movementA = MovementStart[j] + a;
                 // Diagonal: a movement always conflicts with itself (one vehicle per movement).
@@ -285,6 +314,7 @@ public sealed class JunctionConflicts {
                     bool conflict = MovementsConflict(j, movementA, movementB, pairStamp, markReach, markExit);
                     if (conflict) {
                         ConflictingPairs++;
+                        conflictingInJunction++;
                         degree++;
                         ConflictMask[rowBase + a * n + b] = true;
                         ConflictMask[rowBase + b * n + a] = true;
@@ -296,7 +326,33 @@ public sealed class JunctionConflicts {
                     MaxConflictDegree = degree;
                 }
             }
+            if (conflictingInJunction == n * (n - 1) / 2) {
+                FullySerialisedJunctions++;
+            } else {
+                ConcurrentJunctions++;
+            }
         }
+    }
+
+    private int[] BuildDegreeHistogram() {
+        int max = 1;
+        for (int lane = 0; lane < _lanes.LaneCount; lane++) {
+            if (LaneLocal[lane] < 0) {
+                continue;
+            }
+            int degree = ConflictDegreeOf(lane);
+            if (degree > max) {
+                max = degree;
+            }
+        }
+        var histogram = new int[max + 1];
+        for (int lane = 0; lane < _lanes.LaneCount; lane++) {
+            if (LaneLocal[lane] < 0) {
+                continue;
+            }
+            histogram[ConflictDegreeOf(lane)]++;
+        }
+        return histogram;
     }
 
     private bool MovementsConflict(int junction, int movementA, int movementB, int stamp,
@@ -337,7 +393,12 @@ public sealed class JunctionConflicts {
         return false;
     }
 
-    /// <summary>Minimum XZ distance between the centre lines below the half-width threshold (and same height).</summary>
+    /// <summary>
+    /// True when the two centre lines come closer than the lateral clearance (and are at the same height).
+    /// Vehicle bodies are ~1.9 m wide, so a fixed clearance of ~2 m is the physically relevant test; the
+    /// lane-width mode (<c>(w_i + w_j) / 2 * 0.9</c>) is kept for A/B because it marks most connector pairs
+    /// of one prefab as conflicting and degenerates back to a near-mutex.
+    /// </summary>
     private bool LanesConflict(int laneA, int laneB) {
         if (laneA == laneB) {
             return true;
@@ -346,14 +407,21 @@ public sealed class JunctionConflicts {
         int samplesB = _lanes.LaneSampleCount[laneB];
         float lengthA = _lanes.LaneLength[laneA];
         float lengthB = _lanes.LaneLength[laneB];
-        float widthA = _lanes.LaneWidth[laneA];
-        float widthB = _lanes.LaneWidth[laneB];
-        if (samplesA < 2 || samplesB < 2 || !(lengthA > 0.05f) || !(lengthB > 0.05f)
-            || !(widthA > 0.05f) || !(widthB > 0.05f)) {
+        if (samplesA < 2 || samplesB < 2 || !(lengthA > 0.05f) || !(lengthB > 0.05f)) {
             // Missing / degenerate geometry: conservative.
             return true;
         }
-        float threshold = (widthA + widthB) * 0.5f * ConflictWidthFactor + SegmentMargin;
+        float widthA = _lanes.LaneWidth[laneA];
+        float widthB = _lanes.LaneWidth[laneB];
+        float threshold;
+        if (UsesLaneWidths) {
+            if (!(widthA > 0.05f) || !(widthB > 0.05f)) {
+                return true;
+            }
+            threshold = (widthA + widthB) * 0.5f * ConflictWidthFactor + SegmentMargin;
+        } else {
+            threshold = Clearance + SegmentMargin;
+        }
         float thresholdSq = threshold * threshold;
         int startA = _lanes.LaneSampleStart[laneA];
         int startB = _lanes.LaneSampleStart[laneB];

@@ -143,6 +143,9 @@ public sealed class TrafficWorld {
 
     public ref readonly TrafficTickStats LastStats => ref _stats;
 
+    /// <summary>Junction arbiter (read-only diagnostics: conflict table stats, holder counts).</summary>
+    public JunctionArbiter Arbiter => _arbiter;
+
     /// <summary>Per-stage wall clock of the most recent tick (zeros unless stage timing is enabled).</summary>
     public ref readonly TrafficStageTimes LastStageTimes => ref _times;
 
@@ -999,6 +1002,9 @@ public sealed class TrafficWorld {
         _stats.JunctionMaxConcurrentHolders = _arbiter.MaxConcurrentHolders;
         _stats.JunctionConcurrentGrants = _arbiter.ConcurrentGrants;
         _stats.JunctionConflictDenials = _arbiter.ConflictDenials;
+        _stats.JunctionBusyDenials = _arbiter.BusyDenials;
+        _stats.JunctionExitDenials = _arbiter.ExitDenials;
+        _stats.JunctionUnknownOccupantDenials = _arbiter.UnknownOccupantDenials;
     }
 
     private void PublishPoses() {

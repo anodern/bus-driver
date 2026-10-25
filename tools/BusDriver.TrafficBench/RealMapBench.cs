@@ -46,6 +46,9 @@ internal static class RealMapBench {
         Console.WriteLine($"machine: {Environment.ProcessorCount} logical cores, {Environment.OSVersion}, sim={IntPtr.Size * 8}-bit, release build");
         Console.WriteLine($"vehicles=[{string.Join(",", options.Vehicles)}] workers=[{string.Join(",", options.Workers)}] ticks={options.Ticks} warmup={options.Warmup} seed=0x{options.Seed:X8} " +
                           $"respawn={options.Respawn} churnPerSecond={options.ChurnPerSecond} cleanedGraph={options.CleanedGraph} stageTiming={options.StageTiming} dt={Dt:F5}s");
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"junctionArbiter: wholeMutex={options.WholeJunctionMutex} conflictClearance={options.ConflictClearance:F2}m " +
+            $"laneWidthThresholds={options.ConflictLaneWidths}"));
         Console.WriteLine();
 
         // ---------------------------------------------------------------- load + bake (frozen P1 entry points only)
@@ -84,9 +87,10 @@ internal static class RealMapBench {
             }
         }
 
-        RealMapPlan plan = RealMapPlan.Build(graph, cleaned);
+        RealMapPlan plan = RealMapPlan.Build(graph, cleaned, options.AvoidJunctionSpawns);
         Console.WriteLine($"plan: enabledLanes={plan.EnabledLanes} spawnableLanes(component)={plan.SpawnableLanes} " +
-                          $"components={plan.ComponentCount} largestComponentEnabled={plan.LargestComponentEnabledLanes} totalSlots={plan.TotalSlots}");
+                          $"components={plan.ComponentCount} largestComponentEnabled={plan.LargestComponentEnabledLanes} totalSlots={plan.TotalSlots} " +
+                          $"skippedJunctionLanes={plan.SpawnLanesSkippedJunction}");
         Console.WriteLine($"plan routing: connectorWithJunctionId={plan.ConnectorWithJunctionId} distinctJunctions={plan.DistinctJunctions} " +
                           $"lanesWithConnectorSuccessor={plan.LanesWithConnectorSuccessor} " +
                           $"lanesWhoseDefaultSuccessorIsConnector={plan.LanesWhoseDefaultSuccessorIsConnector}");
@@ -266,6 +270,9 @@ internal static class RealMapBench {
             EnableStageTiming = options.StageTiming,
             ViewDistance = 0f, // benchmark has no player: never reject a spawn as "inside player view"
             AutoRecycleSink = true,
+            WholeJunctionMutex = options.WholeJunctionMutex,
+            JunctionConflictUsesLaneWidths = options.ConflictLaneWidths,
+            JunctionConflictClearance = options.ConflictClearance,
         };
 
         // SoA materialisation: adapter snapshot + LaneTable columns + scratch buffers (the "graph -> sim"
@@ -276,6 +283,20 @@ internal static class RealMapBench {
         soaWatch.Stop();
         soaMs = soaWatch.Elapsed.TotalMilliseconds;
 
+        if (workers == options.Workers[0]) {
+            JunctionConflicts conflicts = world.Arbiter.Conflicts;
+            int pairs = conflicts.ConflictingPairs + conflicts.NonConflictingPairs;
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"junction-conflicts: junctions={conflicts.JunctionCount} movements={conflicts.MovementCount} " +
+                $"lanesPerJunctionMax={conflicts.MaxLanesPerJunction} pairs={pairs} conflicting={conflicts.ConflictingPairs} " +
+                $"nonConflicting={conflicts.NonConflictingPairs} " +
+                $"ratio={(pairs > 0 ? (double)conflicts.ConflictingPairs / pairs : 0):P1} " +
+                $"serialisedJunctions={conflicts.FullySerialisedJunctions} concurrentJunctions={conflicts.ConcurrentJunctions} " +
+                $"singleMovementJunctions={conflicts.SingleMovementJunctions} maxDegree={conflicts.MaxConflictDegree} " +
+                $"clearance={conflicts.Clearance:F2}m usesLaneWidths={conflicts.UsesLaneWidths} " +
+                $"buildMs={conflicts.BuildMs:F1}"));
+            Console.WriteLine($"junction-conflicts degreeHistogram=[{string.Join(",", conflicts.DegreeHistogram)}] (index=conflict degree incl. self)");
+        }
         var spawnWatch = Stopwatch.StartNew();
         int spawned = 0;
         var spawnRejects = new int[5];
@@ -321,6 +342,13 @@ internal static class RealMapBench {
         int junctionGrants = 0;
         int junctionDenials = 0;
         int junctionHeldMax = 0;
+        int junctionHoldersMax = 0;
+        int junctionConcurrentGrants = 0;
+        int junctionConflictDenials = 0;
+        int junctionExitDenials = 0;
+        int junctionBusyDenials = 0;
+        int junctionUnknownDenials = 0;
+        StoppedComposition stoppedComposition = default;
         int emergencyTicks = 0;
         int obstacleBlockTicks = 0;
         int staleTicks = 0;
@@ -364,6 +392,14 @@ internal static class RealMapBench {
             if (output.Stats.JunctionsHeld > junctionHeldMax) {
                 junctionHeldMax = output.Stats.JunctionsHeld;
             }
+            if (output.Stats.JunctionHolders > junctionHoldersMax) {
+                junctionHoldersMax = output.Stats.JunctionHolders;
+            }
+            junctionConcurrentGrants += output.Stats.JunctionConcurrentGrants;
+            junctionConflictDenials += output.Stats.JunctionConflictDenials;
+            junctionExitDenials += output.Stats.JunctionExitDenials;
+            junctionBusyDenials += output.Stats.JunctionBusyDenials;
+            junctionUnknownDenials += output.Stats.JunctionUnknownOccupantDenials;
             if (output.Stats.EmergencyBrakes > 0) {
                 emergencyTicks++;
             }
@@ -426,6 +462,7 @@ internal static class RealMapBench {
 
             if (tick % options.ReportEvery == 0) {
                 SamplePoses(world, speedBuffer);
+                AccumulateStoppedComposition(world, ref stoppedComposition);
                 curve.Add(new TelemetryPoint {
                     Tick = tick,
                     Active = world.ActiveVehicleCount,
@@ -486,6 +523,21 @@ internal static class RealMapBench {
             JunctionGrants = junctionGrants,
             JunctionDenials = junctionDenials,
             JunctionHeldMax = junctionHeldMax,
+            JunctionHoldersMax = junctionHoldersMax,
+            JunctionConcurrentGrants = junctionConcurrentGrants,
+            JunctionConflictDenials = junctionConflictDenials,
+            JunctionExitDenials = junctionExitDenials,
+            JunctionBusyDenials = junctionBusyDenials,
+            JunctionUnknownDenials = junctionUnknownDenials,
+            StoppedHolderShare = stoppedComposition.Active > 0
+                ? (double)stoppedComposition.StoppedHolders / stoppedComposition.Active
+                : 0,
+            StoppedCandidateShare = stoppedComposition.Active > 0
+                ? (double)stoppedComposition.StoppedCandidates / stoppedComposition.Active
+                : 0,
+            StoppedOtherShare = stoppedComposition.Active > 0
+                ? (double)stoppedComposition.StoppedOther / stoppedComposition.Active
+                : 0,
             EmergencyBrakeTicks = emergencyTicks,
             ObstacleBlockTicks = obstacleBlockTicks,
             StaleTicks = staleTicks,
@@ -649,6 +701,37 @@ internal static class RealMapBench {
         }
     }
 
+    /// <summary>Which stopped cars are waiting for a junction permit vs stuck in a downstream queue.</summary>
+    private struct StoppedComposition {
+        public int Samples;
+        public int Active;
+        public int Stopped;
+        public int StoppedHolders;
+        public int StoppedCandidates;
+        public int StoppedOther;
+    }
+
+    private static void AccumulateStoppedComposition(TrafficWorld world, ref StoppedComposition composition) {
+        composition.Samples++;
+        for (int slot = 0; slot < world.Vehicles.Count; slot++) {
+            if (world.Vehicles.State[slot] != TrafficEntityState.Active) {
+                continue;
+            }
+            composition.Active++;
+            if (world.Vehicles.Speed[slot] >= 0.5f) {
+                continue;
+            }
+            composition.Stopped++;
+            if (world.Vehicles.JunctionHeld[slot] >= 0) {
+                composition.StoppedHolders++;
+            } else if (world.Vehicles.CandidateJunction[slot] >= 0) {
+                composition.StoppedCandidates++;
+            } else {
+                composition.StoppedOther++;
+            }
+        }
+    }
+
     private static double Mean(List<float> values) {
         if (values.Count == 0) {
             return 0;
@@ -723,8 +806,15 @@ internal static class RealMapBench {
                 $"stopped={row.StoppedFraction * 100f,5:F1}%  gap p10={row.GapP10,5:F2}p50={row.GapP50,5:F2} p90={row.GapP90,5:F2}m"));
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"            junction grants={row.JunctionGrants,7} denials={row.JunctionDenials,7} heldMax={row.JunctionHeldMax,3} " +
+                $"holdersMax={row.JunctionHoldersMax,3} concurrentGrants={row.JunctionConcurrentGrants,7} " +
+                $"conflictDenials={row.JunctionConflictDenials,7} exitDenials={row.JunctionExitDenials,7} " +
+                $"busyDenials={row.JunctionBusyDenials,7} unknownDenials={row.JunctionUnknownDenials,5} " +
                 $"emergencyTicks={row.EmergencyBrakeTicks,5} obstacleTicks={row.ObstacleBlockTicks,5} stale={row.StaleTicks} " +
                 $"maxStalled={row.MaxStalledTicks}t"));
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"            stopped composition: holder={row.StoppedHolderShare * 100:F1}% " +
+                $"waitingPermit={row.StoppedCandidateShare * 100:F1}% downstreamQueue={row.StoppedOtherShare * 100:F1}% " +
+                $"(share of active vehicles)"));
             if (row.Curve.Length > 0) {
                 var sb = new StringBuilder("            curve active: ");
                 for (int i = 0; i < row.Curve.Length; i += Math.Max(1, row.Curve.Length / 10)) {
@@ -762,7 +852,10 @@ internal static class RealMapBench {
                       "wall_p50_ms,wall_p95_ms,wall_p99_ms,wall_max_ms,stage_total_p95,stage_decisions_p95,stage_commit_p95," +
                       "stage_occupancy_p95,alloc_bytes_per_tick,thread_alloc_bytes_per_tick," +
                       "speed_mean,speed_p10,speed_p50,speed_p90,stopped_fraction,gap_p10,gap_p50,gap_p90," +
-                      "junction_grants,junction_denials,junction_held_max,emergency_ticks,obstacle_ticks,stale_ticks,max_stalled_ticks,hash,equivalent");
+                      "junction_grants,junction_denials,junction_held_max,junction_holders_max,junction_concurrent_grants," +
+                      "junction_conflict_denials,junction_exit_denials,junction_busy_denials,junction_unknown_denials," +
+                      "stopped_holder_share,stopped_candidate_share,stopped_other_share," +
+                      "emergency_ticks,obstacle_ticks,stale_ticks,max_stalled_ticks,hash,equivalent");
         foreach (RealMapRow r in rows) {
             sb.Append(r.Vehicles).Append(',')
               .Append(r.Workers).Append(',')
@@ -803,6 +896,15 @@ internal static class RealMapBench {
               .Append(r.JunctionGrants).Append(',')
               .Append(r.JunctionDenials).Append(',')
               .Append(r.JunctionHeldMax).Append(',')
+              .Append(r.JunctionHoldersMax).Append(',')
+              .Append(r.JunctionConcurrentGrants).Append(',')
+              .Append(r.JunctionConflictDenials).Append(',')
+              .Append(r.JunctionExitDenials).Append(',')
+              .Append(r.JunctionBusyDenials).Append(',')
+              .Append(r.JunctionUnknownDenials).Append(',')
+              .Append(F(r.StoppedHolderShare)).Append(',')
+              .Append(F(r.StoppedCandidateShare)).Append(',')
+              .Append(F(r.StoppedOtherShare)).Append(',')
               .Append(r.EmergencyBrakeTicks).Append(',')
               .Append(r.ObstacleBlockTicks).Append(',')
               .Append(r.StaleTicks).Append(',')
@@ -911,6 +1013,15 @@ internal static class RealMapBench {
                 junctionGrants = r.JunctionGrants,
                 junctionDenials = r.JunctionDenials,
                 junctionHeldMax = r.JunctionHeldMax,
+                junctionHoldersMax = r.JunctionHoldersMax,
+                junctionConcurrentGrants = r.JunctionConcurrentGrants,
+                junctionConflictDenials = r.JunctionConflictDenials,
+                junctionExitDenials = r.JunctionExitDenials,
+                junctionBusyDenials = r.JunctionBusyDenials,
+                junctionUnknownDenials = r.JunctionUnknownDenials,
+                stoppedHolderShare = r.StoppedHolderShare,
+                stoppedCandidateShare = r.StoppedCandidateShare,
+                stoppedOtherShare = r.StoppedOtherShare,
                 emergencyTicks = r.EmergencyBrakeTicks,
                 obstacleTicks = r.ObstacleBlockTicks,
                 staleTicks = r.StaleTicks,
@@ -987,6 +1098,15 @@ internal static class RealMapBench {
         public int JunctionGrants;
         public int JunctionDenials;
         public int JunctionHeldMax;
+        public int JunctionHoldersMax;
+        public int JunctionConcurrentGrants;
+        public int JunctionConflictDenials;
+        public int JunctionExitDenials;
+        public int JunctionBusyDenials;
+        public int JunctionUnknownDenials;
+        public double StoppedHolderShare;
+        public double StoppedCandidateShare;
+        public double StoppedOtherShare;
         public int EmergencyBrakeTicks;
         public int ObstacleBlockTicks;
         public int StaleTicks;
@@ -1063,6 +1183,10 @@ internal sealed class RealMapBenchOptions {
           --cleaned-graph               run on the filtered subgraph: drops lanes whose samples run against their
                                         forward and prunes links that are not geometrically contiguous
           --no-stage-timing             disable per-stage sampling (wall clock only)
+          --mutex-junction              A/B: restore the old whole-junction single-holder arbiter
+          --conflict-lanewidth          A/B: use the lane-width conflict threshold instead of the fixed clearance
+          --conflict-clearance 2.0      lateral clearance (m) for the junction conflict test (default 2.0)
+          --avoid-junction-spawns       do not seed the initial population on lanes inside a junction
           --help                        show this text
         """;
 
@@ -1083,6 +1207,19 @@ internal sealed class RealMapBenchOptions {
 
     /// <summary>Run on the cleaned subgraph instead of the raw baked graph (see <see cref="CleanedGraphSource"/>).</summary>
     public bool CleanedGraph;
+
+    /// <summary>Restore the old whole-junction mutex (A/B for the conflict-aware arbiter).</summary>
+    public bool WholeJunctionMutex;
+
+    /// <summary>Use the lane-width-based conflict threshold instead of the fixed clearance (A/B).</summary>
+    public bool ConflictLaneWidths;
+
+    /// <summary>Lateral clearance for the junction conflict test (metres).</summary>
+    public float ConflictClearance = 2f;
+
+    /// <summary>Do not seed the initial population on junction connector lanes (they block the junction).</summary>
+    public bool AvoidJunctionSpawns;
+
     public string? Out = "bench-output/real-map-bench";
     public bool Help;
 
@@ -1134,6 +1271,18 @@ internal sealed class RealMapBenchOptions {
                 case "--no-stage-timing":
                     options.StageTiming = false;
                     break;
+                case "--mutex-junction":
+                    options.WholeJunctionMutex = true;
+                    break;
+                case "--conflict-lanewidth":
+                    options.ConflictLaneWidths = true;
+                    break;
+                case "--conflict-clearance":
+                    options.ConflictClearance = ParseFloat(Next(args, ref i, arg), arg, 0.2f);
+                    break;
+                case "--avoid-junction-spawns":
+                    options.AvoidJunctionSpawns = true;
+                    break;
                 default:
                     throw new ArgumentException($"unknown argument '{arg}' (try --realmabench --help)");
             }
@@ -1173,6 +1322,16 @@ internal sealed class RealMapBenchOptions {
     private static int ParseInt(string value, string name, int min) {
         if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)) {
             throw new ArgumentException($"invalid integer '{value}' for {name}");
+        }
+        if (parsed < min) {
+            throw new ArgumentException($"{name} must be >= {min}");
+        }
+        return parsed;
+    }
+
+    private static float ParseFloat(string value, string name, float min) {
+        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)) {
+            throw new ArgumentException($"invalid number '{value}' for {name}");
         }
         if (parsed < min) {
             throw new ArgumentException($"{name} must be >= {min}");
