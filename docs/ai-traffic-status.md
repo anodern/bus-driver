@@ -2,7 +2,7 @@
 
 最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest / MapTest 默认开启调试车流）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
-**在途 WIP（明天继续）**：`docs/ai-traffic-wip-2026-10-25.md` —— 用户实测两个 bug（AI 车头朝后、无信号路口无故停车）的根因、task-15/task-16 状态、未提交改动与复核命令。
+**2026-10-25 用户实测两个 bug 已修复并提交**：AI 车头朝向（`e11ee8d`）、无信号路口无故停车（`4c99fa6` + `30ef554` + `cbe18c4`）。根因、修复、数字与复盘命令见 `docs/ai-traffic-2026-10-25-fixes.md`。
 
 ## 阶段状态
 
@@ -12,15 +12,16 @@
 | P0.0 引擎门禁（4.8/Jolt custom_integrator 时序） | ✅ 可行 | `p0-collision` / task-2 | `docs/ai-traffic-p0-collision.md` §2（6 run 数值表） |
 | P0 碰撞接管原型 | ✅ 完成（44/44） | `p0-collision` / task-2 | `TrafficCollisionTest PASS` exit 0；Lead 独立复跑通过 |
 | P1 车道图 | ✅ 完成（5779 lanes；三处几何缺陷修完后 audit 全绿、93 checks） | `lane-graph` / task-1、task-11、task-12 | `--traffic-graph-audit PASS`（opposed=0、broken=0、unmarkedInterior=0）；`--traffic-graph-tests` 93/93；`TrafficGraphTest PASS`；Lead + sim-core 交叉复核 |
-| P2 顺序模拟 | ✅ 完成（94/94 checks） | `sim-core` / task-4 | `--traffic-sim-tests PASS` exit 0；Lead 复跑 94/94 |
-| P3 并行 + 基准 | ✅ 完成（真实图 N=500 w4 p95 0.234 ms，余量 8.5×；跨 worker hash 全等） | `sim-core` / task-5、task-8 | `TrafficBench PASS`（合成 + `--realmabench` 四门禁）；顺序 0 B/tick |
+| P2 顺序模拟 | ✅ 完成（109/109 checks；含冲突感知路口仲裁） | `sim-core` / task-4、task-16 | `--traffic-sim-tests PASS` exit 0；Lead 复跑 109/109 |
+| P3 并行 + 基准 | ✅ 完成（真实图 N=500 w4 p95 0.234 ms（P3 口径；task-16 后 0.131 ms），余量 8.5×；跨 worker hash 全等） | `sim-core` / task-5、task-8 | `TrafficBench PASS`（合成 + `--realmabench` 四门禁）；顺序 0 B/tick |
 | P4 前置：区块桥接 | ✅ 完成（37 checks） | `scene-bridge` / task-3A | `TrafficChunkBridgeTest PASS` exit 0；MapStreamTest PASS；Lead 复跑 |
 | P4 前置：资产库 | ✅ 完成（19 款） | `scene-bridge` / task-3B | `TrafficAssetTest PASS` exit 0；`artifacts/traffic-assets-preview.png` |
 | P4 物理桥接 | ✅ 完成（55 checks + 真实图 30 checks） | `p0-collision` / task-7、task-10 | `TrafficPhysicsBridgeTest PASS`；`TrafficPhysicsRealMapTest PASS`；Lead 复跑 |
-| P4 渲染/场景集成 | ✅ 完成（真实图 32 车 62 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/lead-traffic-anchor.png` |
+| P4 渲染/场景集成 | ✅ 完成（真实图 66 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、车头朝前进方向（min 运动点积 0.9998）、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6、task-15 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/traffic-integration-anchor.png` |
 | P4 物理收尾（出生贴地/建筑重叠） | ✅ 完成（出生穿透 3/20→0；R7 建筑 20/20 clear） | `p0-collision` / task-13 | `TrafficPhysicsRealMapTest` 36 checks PASS |
 | P4 真实图基准 | ✅ 完成（四门禁 PASS，N=1000 重叠 0） | `sim-core` / task-8 | `--realmabench` PASS；`docs/ai-traffic-p4-realmbench.md` |
 | P4 人口政策标定 | ✅ 完成（cap 120/200/500 感知一致 → 推荐 120 / 170–220 m / 300 m / 650 m / cell 8） | `sim-core` / task-14 | `--directorpolicy` PASS；`docs/ai-traffic-p4-director-policy.md` |
+| 2026-10-25 实测 bug 修复 | ✅ 完成（车头朝向；无信号路口停车：stopped 15.5/36.2/50.6% → 0.0/7.4/21.7%，视窗内 14.0–14.3% → 7.3–7.6%） | Lead | `docs/ai-traffic-2026-10-25-fixes.md`；全量门禁 PASS（见该文档 §4） |
 
 ## 已验证的既定事实
 
@@ -29,7 +30,7 @@
 - 基站/基线（Lead 复跑通过）：两处 build 0 错；`VehicleDynamicsTest` 8/8；`VehicleSystemsTest` 40 项；`MapDriveTest` + `BUSDRIVER_MAP_STREAM_TEST=1` PASS。
 - 交通资产实际 19 款（不是 25；`police1` 只有贴图无 `!desc.sii`），全部解析成功。
 - 玩家 mask 已加 Traffic 层（`src/vehicle/physics/VehicleController.cs:173-176`，M6）：改后 Lead 复跑 8/8 动力学 + 40 项系统回归均 PASS；AI 壳 layer=Traffic(16)、mask=Road|Terrain|Traffic|Vehicle。
-- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 62 checks PASS；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/lead-traffic-anchor.png`（5 车贴地、朝向与车道一致）与 `lead-traffic-closeup.png`。
+- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 66 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、前轮在车头侧）与 `-closeup.png`。
 - 出生位姿必须过 `TryResolveSpawnPose`（5 点 raycast + 法线 + 4 cm 余量 + 1 cm 求解器余量）与 `IsSpawnPoseClear`（分类 road/terrain/building-or-prop/vehicle/traffic）；修前 3/20 出生首帧即 INITIAL_OVERLAP（最大 362.2 N·s），修后 0/20。
 
 ## 提交记录
@@ -50,6 +51,10 @@
 | `1c73cde` | feat(traffic): 出生贴地（5 点探测）+ 出生 clearance 查询（出生穿透 3/20→0） |
 | `004afd9` | feat(traffic): director 人口政策标定（推荐 cap 120 / 生成 170–220 m / 回收 300 m / 事故 650 m / cell 8） |
 | `911dc8b` | feat(traffic): P4 场景集成（Director + 渲染池 + MapDriveTest 挂载 + 玩家 Traffic mask + 62 checks） |
+| `4c99fa6` | wip(traffic): 冲突感知路口仲裁（每路口多 holder + `JunctionConflicts` 冲突矩阵 + 106 项模拟测试 + 交通脚本 `.uid`） |
+| `e11ee8d` | fix(traffic): 车头朝前进方向（`ModelYawDegrees=0`、车轮挂点绕 Y 180°、集成测试改判据并加运动方向断言 + 截图） |
+| `30ef554` | feat(traffic): 冲突净距改固定 2 m + denial 原因拆分 + 冲突表统计/bench A/B（109/109） |
+| `cbe18c4` | feat(traffic): director 冲突净距按车队宽（2.81 m）+ 生成车道表排除路口内 lane（视窗 stopped 14% → 7.3–7.6%） |
 
 未提交的业务改动（路线停站/存档/高分，34 文件）始终留在工作区。
 
@@ -84,3 +89,7 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-25：`scenes/dev/MapDriveTest.tscn` 的 `TrafficIntegration` 节点改为**默认开启**（`Enabled=true`），便于在编辑器里直接调试车流；`BUSDRIVER_TRAFFIC=0` 可一键关回基线，`BUSDRIVER_BENCH=1` 时自动休眠以保持既有性能基准口径（显式设 `BUSDRIVER_TRAFFIC` 仍可覆盖）。
 - 2026-10-25：新增调试旋钮 `BUSDRIVER_TRAFFIC_NEAR=1`（或 attachment 的 `DebugCloseSpawns`）：生成带压到 40–160 m、"视距内不生成"放宽到 20 m，让车流立刻出现在视野里；代价是车辆会在视野内凭空出现，只用于调试。MapDriveTest 默认出生点距最近车道 111 m（桥面高差），不驱动到路网上时车流天然稀疏——attach 日志会打印 `nearestLane=...` 与 `nearest lane id=<id> at (x,y,z)` 便于判断/改出生点；NEAR 模式下若玩家仍离车道 >30 m，会把巴士挪到最近车道（打印 `snapped player onto lane ...`）。
 - 2026-10-25：`scenes/MapTest.tscn` 也挂上 `TrafficIntegration`（`Enabled=true`）：该场景没有 `VehicleController`，attachment 退化为**用自由相机当玩家**（车流围绕相机生成/回收，飞到哪跟到哪）；区块管理器由 `MbdSceneBuilder` 内部创建、自动接上就绪门控。`BUSDRIVER_TRAFFIC_NEAR=1` 可把生成带压到 40–160 m 近距离观察。
+- 2026-10-25：**整路口互斥被冲突感知并发授予取代**（`WholeJunctionMutex` 默认 `false`，仅 A/B 用）。原因：烘焙图没有信号相位数据，整路口单 holder 会让 308 个路口全部退化成 all-way stop。教训：**"无信号"不等于"全停"**——无相位数据时路口按轨迹冲突让行。旧"车道宽"判据把 69.5% 运动对判冲突、退化回近似单 holder；改固定净距 2 m（≈车身宽）后冲突比 34.4%，真实图 stopped 15.5/36.2/50.6% → 0.0/7.4/21.7%（N=200/500/1000）。
+- 2026-10-25：AI 车头朝向 bug 的教训：SCS PMD/PMG 模型车头 **-Z**，恰好等于 `BasisFrom` 渲染根的前向，`ModelYawDegrees=180` 是多余的 180° 翻转。**测试断言必须用与渲染根一致的车头轴（-Z）**，旧测试用车身 +Z 当车头，把这 180° 误转断言成了绿。
+- 2026-10-25：生成位姿排除路口内部 lane（`LaneJunction >= 0`）：在路口中间凭空出现既不合逻辑也会放大冲突（N=500 stopped 7.4%→5.2%）；`TrafficDirector` 冲突净距取车队最宽车体 +0.1 m（fire_dep 2.71 m → 2.81 m，夹 [2,3] m），本图 1.0–3.0 m 冲突表基本相同，取宽车值不损吞吐。
+- 2026-10-25：冲突细分后的剩余停驶主要是**下游排队**（N=1000：downstreamQueue 9.3% / waitingPermit 4.6% / holder 0.1%）与出口容量（denial 的 11%，防 block-the-box 的应有行为）；继续细分路口冲突收益 <5%，下一步应做 director 按目的地路由均衡，而不是继续细化冲突矩阵。
