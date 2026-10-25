@@ -58,6 +58,12 @@ public partial class TrafficIntegrationTestScene : Node3D {
     private int _popTicksBaseline;
     private string? _capturePath;
     private bool _groundDebug;
+    /// <summary>朝向断言用：每辆车上一帧采样时的视觉位置（用于"视觉前向 · 实际位移方向"检查）。</summary>
+    private readonly System.Collections.Generic.Dictionary<int, Vector3> _lastVisualPositions = new();
+    private readonly List<int> _motionIds = new();
+    private int _motionSamples;
+    private float _worstMotionDot = 1f;
+    private int _worstMotionId = -1;
     private bool SuppressChunkCamera;
 
     public override async void _Ready() {
@@ -146,6 +152,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         // 渲染贴合：车道采样点的 y 来自 MBD/PDD 曲线，不一定等于道路网格实际路面 y。
         await WaitForRoadSurfaceAsync();
         CheckGroundFit("spawn");
+        await SampleMotionAsync(90);
         CheckLaneAlignment("spawn");
         await CaptureTrafficAsync();
         await CaptureTrafficCloseUpAsync();
@@ -187,6 +194,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         await WaitFramesAsync(1200, () => _director.VehicleCount >= 6, "respawned cars before ground fit");
         await WaitForRoadSurfaceAsync();
         CheckGroundFit("respawn");
+        await SampleMotionAsync(90);
         CheckLaneAlignment("respawn");
 
         // ---------------------------------------------------------------- 4) 物理接管
@@ -793,7 +801,8 @@ public partial class TrafficIntegrationTestScene : Node3D {
     }
 
     /// <summary>
-    /// 朝向硬断言（比截图硬）：把"渲染出来的车身"前向（模型节点 +Z）与核心侧 lane Forward 对比。
+    /// 朝向硬断言（比截图硬）：把"渲染出来的车身"前向（车身节点局部 **-Z**，SCS 模型 -Z 即车头）与核心侧
+    /// lane Forward 对比；再用两轮采样之间的**实际位移方向**与视觉前向点积，直接证明车不是倒着开。
     /// 同时统计同路段对向车的 yaw 差（应≈180°），以及车与车之间的纵向/横向间距（运动学壳不得重叠）。
     /// </summary>
     private void CheckLaneAlignment(string phase) {
@@ -828,8 +837,8 @@ public partial class TrafficIntegrationTestScene : Node3D {
                 missingVisual++;
                 continue;
             }
-            // 车体节点带 ModelYawDegrees=180：模型 +Z 是车头，必须与 lane Forward 同向。
-            Vector3 visualForward = bodyBasis.Z.Normalized();
+            // SCS 模型车头朝 -Z；车身节点默认不额外旋转（ModelYawDegrees=0），所以视觉车头 = 车身 -Z。
+            Vector3 visualForward = (-bodyBasis.Z).Normalized();
             float visualAngle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(visualForward.Dot(forward), -1f, 1f)));
             // 根节点 -Z 才是 Director 下发的世界前向（对照用，判断朝向是不是只有车体翻转错了）。
             Vector3 rootForward = (-rootBasis.Z).Normalized();
@@ -883,6 +892,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         if (sampled > 0) {
             GD.Print($"laneAlign {phase} sampled={sampled} missingLane={missingLane} missingVisual={missingVisual} " +
                      $"visualYaw(max={worstAngle:F3}deg worst=#{worstId}) rootYaw(max={worstRootAngle:F3}deg) " +
+                     $"motionDot(min={_worstMotionDot:F4} samples={_motionSamples} worst=#{_worstMotionId}) " +
                      $"opposingPairs={opposingPairs} opposingYawDeviation(max={worstOpposingDeviation:F3}deg) " +
                      $"spacingViolations={spacingViolations} minAlong={(minLongitudinal == float.MaxValue ? -1f : minLongitudinal):F2}m " +
                      $"minLateral={(minLateral == float.MaxValue ? -1f : minLateral):F2}m");
@@ -895,6 +905,10 @@ public partial class TrafficIntegrationTestScene : Node3D {
                             $"missingLane={missingLane} missingVisual={missingVisual} cars={ids.Count})");
         Check(worstAngle <= 8f, $"rendered car heading matches lane forward ({phase}: maxYaw={worstAngle:F3}deg " +
                                 $"worst=#{worstId} rootYaw={worstRootAngle:F3}deg)");
+        Check(_motionSamples >= 3, $"visual heading vs actual motion sampled ({phase}: samples={_motionSamples})");
+        Check(_worstMotionDot >= 0.95f,
+            $"visual forward matches actual motion direction ({phase}: minDot={_worstMotionDot:F4} " +
+            $"worst=#{_worstMotionId} samples={_motionSamples}; reversed cars would be ~-1)");
         if (opposingPairs > 0) {
             Check(worstOpposingDeviation <= 20f,
                 $"opposing lanes differ by ~180deg ({phase}: pairs={opposingPairs} " +
@@ -910,6 +924,42 @@ public partial class TrafficIntegrationTestScene : Node3D {
 
     private const float MinSpawnLongitudinalGapTest = 6.5f;
     private const float MinSpawnLateralGapTest = 2.4f;
+
+    /// <summary>
+    /// 逐帧采样"视觉前向 · 实际位移方向"，给 <see cref="CheckLaneAlignment"/> 的"不是倒车"断言提供数据。
+    /// 倒着开的车 dot ≈ -1；正常行驶 dot ≈ +1；曲线段因弦向与切线差异会略低。
+    /// </summary>
+    private async Task SampleMotionAsync(int frames) {
+        _motionSamples = 0;
+        _worstMotionDot = 1f;
+        _worstMotionId = -1;
+        _lastVisualPositions.Clear();
+        for (int frame = 0; frame < frames; frame++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            _motionIds.Clear();
+            _director.FillLiveCarIds(_motionIds);
+            for (int i = 0; i < _motionIds.Count; i++) {
+                int id = _motionIds[i];
+                if (!_director.TryGetCarVisualBases(id, out _, out Basis bodyBasis)) {
+                    continue;
+                }
+                Vector3 position = _director.RenderPool!.GetVisualPosition(id);
+                if (_lastVisualPositions.TryGetValue(id, out Vector3 previous)) {
+                    Vector3 delta = position - previous;
+                    if (delta.LengthSquared() > 0.04f) {
+                        Vector3 visualForward = (-bodyBasis.Z).Normalized();
+                        float dot = visualForward.Dot(delta.Normalized());
+                        _motionSamples++;
+                        if (dot < _worstMotionDot) {
+                            _worstMotionDot = dot;
+                            _worstMotionId = id;
+                        }
+                    }
+                }
+                _lastVisualPositions[id] = position;
+            }
+        }
+    }
 
     private int CountBadPoses() {
         int bad = 0;

@@ -38,10 +38,12 @@ public partial class TrafficRenderPool : Node3D {
     /// <summary>插值外推上限（秒）；超过就停在最后目标。</summary>
     [Export] public float MaxExtrapolationSeconds = 0.15f;
     /// <summary>
-    /// 模型朝向修正（度，绕 Y）。SCS 模型空间 +Z 是车头，而渲染根节点的局部 -Z 才是前向
-    /// （<see cref="TrafficDirector.BasisFrom"/> 的约定），因此默认 180°。
+    /// 模型朝向修正（度，绕 Y）。SCS 的 PMD/PMG 原始模型**车头朝 -Z**（玩家车加载时
+    /// <c>VehicleCoordinateFix.ModelYawCorrection=π</c> 才把它转到 +Z 前），而渲染根节点的局部 **-Z**
+    /// 才是前进方向（<see cref="TrafficDirector.BasisFrom"/> 的约定）——原始模型本来就已经对齐，
+    /// 所以默认 **0°**。保留 export 供个别反向建模的车款覆盖。
     /// </summary>
-    [Export] public float ModelYawDegrees = 180f;
+    [Export] public float ModelYawDegrees = 0f;
     [Export] public bool BuildHighDetail = true;
     [Export] public bool BuildLowDetail = true;
     /// <summary>
@@ -258,9 +260,9 @@ public partial class TrafficRenderPool : Node3D {
     }
 
     /// <summary>
-    /// 取"渲染出的车身朝向"（model +Z = 车头）与根节点基。
-    /// 根节点 -Z 是 Director 下发的世界前向；车体子节点带 <see cref="ModelYawDegrees"/> 修正，
-    /// 所以车头世界方向 = 模型节点 global basis 的 +Z，硬断言必须用这个值而不是根节点。
+    /// 取"渲染出的车身基"与根节点基。渲染根节点局部 **-Z** 是 Director 下发的世界前向；
+    /// 车体节点带 <see cref="ModelYawDegrees"/> 修正（默认 0，因为 SCS 模型本身 -Z 就是车头），
+    /// 所以车头世界方向 = 车体节点 global basis 的 **-Z**（不是 +Z）。
     /// </summary>
     public bool TryGetVisualBases(int serialId, out Basis rootBasis, out Basis bodyBasis) {
         rootBasis = Basis.Identity;
@@ -335,7 +337,9 @@ public partial class TrafficRenderPool : Node3D {
     /// <summary>
     /// 给一辆车挂 4 个轮子（前/后 × 左/右）。轮子模型按 <c>轮模型索引+左右</c> 缓存原型，
     /// 每辆车只做 <see cref="Node.Duplicate"/>（共享 Mesh 资源）。
-    /// 轮位来自 <see cref="TrafficModelInfo"/> 的四轮挂点（车辆空间：+Z 前、+Y 上、-X 左）。
+    /// 轮位来自 <see cref="TrafficModelInfo"/> 的四轮挂点（先按车辆空间：+Z 前、+Y 上、-X 物理右），
+    /// 挂到绕 Y 旋转 180° 的 <c>Wheels</c> 节点下即换到渲染根空间（根空间 -Z 前、+X 物理右），
+    /// 等价于 (x,z) 取反；否则前轮会挂到车尾。
     /// </summary>
     private void EnsureWheels(CarVisual visual, TrafficModelInfo asset) {
         if (!BuildWheels || !asset.FrontWheel.ModelExists || !asset.RearWheel.ModelExists) {
@@ -344,7 +348,10 @@ public partial class TrafficRenderPool : Node3D {
         if (visual.WheelsRoot is not null) {
             return;
         }
-        var root = new Node3D { Name = "Wheels" };
+        var root = new Node3D {
+            Name = "Wheels",
+            RotationDegrees = new Vector3(0f, 180f, 0f),
+        };
         visual.Root.AddChild(root);
         visual.WheelsRoot = root;
         AddWheel(visual, root, asset.FrontWheel.ModelPath, asset.FrontAxleLeft, isLeft: true);
@@ -360,7 +367,8 @@ public partial class TrafficRenderPool : Node3D {
         }
         Node3D wheel = (Node3D)prototype.Duplicate();
         wheel.Name = isLeft ? "Wheel_L" : "Wheel_R";
-        // 挂点坐标已经是渲染根节点局部空间（车体已按 ModelYawDegrees 转到同一空间）。
+        // 挂点坐标是车辆空间（+Z 前、-X 物理右）；父节点 Wheels 已绕 Y 转 180°，
+        // 自动换到渲染根空间（根 -Z 前、+X 物理右）。
         wheel.Position = axlePosition;
         parent.AddChild(wheel);
         WheelNodeCount++;

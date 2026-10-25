@@ -16,7 +16,7 @@
 |------|------|------|
 | `src/traffic/TrafficDirector.cs` | 生产编排：真实车道图烘焙 → `TrafficWorld` 驱动 → 生成/回收 → 壳/接管集成 → 渲染池同步 | 1026 |
 | `src/traffic/TrafficRenderPool.cs` | 距离三级 LOD、节点按车款复用、双缓冲插值 + 外推上限、事故车直写 | 380 |
-| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，62 项断言：生成/回收/接管/租约/贴地/朝向/人口） | 521 |
+| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，66 项断言：生成/回收/接管/租约/贴地/朝向/行进方向/人口） | 1137 |
 | `scenes/dev/TrafficIntegrationTest.tscn` | 回归场景入口 | — |
 | `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（场景默认开启；`BUSDRIVER_TRAFFIC=0` 关，`BUSDRIVER_TRAFFIC_NEAR=1` 近距离调试） | 182 |
 | `scenes/dev/MapDriveTest.tscn` | 新增 `TrafficIntegration` 节点（`Enabled=true`，默认带车流；`BUSDRIVER_BENCH=1` 时自动休眠） | — |
@@ -153,7 +153,9 @@ WorldChunkManager ──ChunkBeforeUnload──┐
 - 事故车（`ApplyShellTransform`）不做插值：直接用壳的物理变换（视觉跟随 Jolt）。
 - **轮子**：AI 车 PMG 只含车身，轮子是 `/vehicle/wheel/<idx>/wheel.pmd`；渲染池按
   `FrontAxleLeft/Right`、`RearAxleLeft/Right` 挂 4 个轮子（原型缓存 + `Duplicate`，右侧镜像 180°）。
-- 车头朝向：`ModelYawDegrees=180`（SCS 模型 +Z 是车头，渲染根节点 -Z 是世界前向）。
+- 车头朝向：SCS 的 PMD/PMG 模型**车头朝 -Z**，渲染根节点局部 -Z 也是世界前进方向 → `ModelYawDegrees=0`
+  （不再额外旋转；旧默认 180° 会让全车队倒着开）。车轮挂点保持资产库的车辆空间坐标（+Z 前、-X 物理右），
+  但挂在绕 Y 旋转 180° 的 `Wheels` 节点下，换到渲染根空间。
 - 节点按车款空闲栈复用（每款上限 `MaxFreePerModel=8`），mesh 首次进档懒构建
   （`PmgMeshBuilder.BuildWithReport(path, false, out report, 0, false)`）。
 - 统计：`ActiveVisualCount/NearCount/MidCount/HiddenCount/Created/Reused/Released/HighMeshBuild/LowMeshBuild/MeshBuildErrors/WheelNodeCount/WheelPrototypeBuildCount/WheelBuildErrors/LastUpdateMs/GetUpdateP95Ms()`。
@@ -211,8 +213,8 @@ void Shutdown();                                     // 解绑事件、释放壳
 `GetVisualPosition/GetVisualTransform/GetTierIndex`、`TryGetVisualBases(serialId, out rootBasis, out bodyBasis)`、
 `Describe()`、计数与 `GetUpdateP95Ms()`。
 
-`TryGetVisualBases` 是朝向断言的入口：`rootBasis` 的 `-Z` 是世界前向，`bodyBasis`（带 `ModelYawDegrees=180`）的
-`+Z` 才是"画出来的车头"。
+`TryGetVisualBases` 是朝向断言的入口：`rootBasis` 的 `-Z` 是世界前向，`bodyBasis` 的 **`-Z`** 才是"画出来的车头"
+（`ModelYawDegrees=0`，SCS 模型本身 -Z 前）。
 
 ### 3.3 TrafficMapAttachment（MapDriveTest / MapTest 挂载点）
 
@@ -304,7 +306,8 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
    `SpawnRejectsVisible == 0`（170 > 150）、拒绝速率 < 500/tick、`SpawnRejectsNoSpace == 0`。
 4. **贴地（硬指标）**：每车向下 raycast 到 Road 层，`|poseDy| ≤ 0.35 m`（实测 max 0.016/0.080 m）、
    无车陷入路面（`sunk == 0`）、车身-路面间隙 ≤ 轮半径+0.25 m（轮腔被轮子撑满）。
-5. **朝向（硬指标）**：渲染出来的车体 +Z vs lane Forward ≤ 8°（实测 0.000–0.048°）；
+5. **朝向（硬指标）**：渲染车体的 **-Z**（`-bodyBasis.Z`）vs lane Forward ≤ 8°（实测 0.000–0.044°）；
+   再用逐帧"视觉前向 · 实际位移方向"点积断言**不是倒着开**（`minDot ≥ 0.95`，实测 0.9998，样本 1700+）；
    同路段对向车 yaw 差偏离 180° ≤ 20°（实测 0.097–3.884°）；车-车间距 `spacingViolations == 0`。
 6. 性能：核 tick p95 < 8 ms（实测 0.12–0.17 ms）。
 7. 瞬移回收/重生：`retired` 增长、`VehicleCount` 下降、回锚点重新生成、视觉数跟随车辆数。
@@ -316,37 +319,31 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 11. 收尾：`all vehicles despawned`、`LiveRigidBodyCount == 0`、`render pool empty`、
     `incident leases all released`、`chunk manager has no leftover retention`。
 
-实测输出（通过，2026-10-24 21:19）：
+实测输出（通过，2026-10-25 09:xx，车头朝向修复后；`checks=66`）：
 
 ```
-TrafficDirector: init graph=5779 lanes samples=317362 build=237.5ms world=28.2ms assets=19 spawnLanes=1922 max=32 tickRate=30 synthetic=False chunks=none
-TrafficIntegrationTest: anchor=(2201.8,50.27,-1454.1) forward=(-0.90,0.00,0.43)
-  ok   population spawn: cars inside view radius (spawn: inView=12 vehicles=12 viewRadius=220m)
-  ok   population spawn: no shell outside interaction domain (spawn: stray=0 shells=0 exitRadius=90m)
-  ok   population spawn: no visible-range spawn rejections (visible=0, minDistance=170m > visibility=150m)
-  ok   population spawn: spawn reject rate bounded (rejects/tick=11.5 delta=23 ticks=2 spawnedDelta=12)
-  ok   population spawn: no core geometry spawn rejections (noSpace=0)
-  ok   ground fit max |pose dy| <= 0.35 m (spawn: max=0.016m mean=0.001m sampled=12)
-  ok   body-to-road gap filled by wheels (spawn: tooLarge=0 gap=[0.152,0.445]m)
-  ok   rendered car heading matches lane forward (spawn: maxYaw=0.000deg sampled=6)
-  ok   traffic tick p95 < 8 ms (p95=0.145ms mean=0.117ms ticks=335 vehicles=32)
-  ok   takeover latched (takeovers 0->1)
-  ok   incident leases all released (acquired=1 released=1 active=0)
-TrafficIntegrationTest: groundFit spawn sampled=12 missing=0 terrainHits=0 poseDy(max|mean|range)=[0.016|0.001|-0.016,0.000]m bodyGap=[0.152,0.445]m wheelNodes=48
-TrafficIntegrationTest: laneAlign spawn sampled=6 missingLane=0 missingVisual=6 visualYaw(max=0.000deg) rootYaw(max=0.000deg) opposingPairs=2 opposingYawDeviation(max=3.884deg) spacingViolations=0
-TrafficIntegrationTest: laneAlign respawn sampled=6 missingLane=0 missingVisual=0 visualYaw(max=0.000deg) opposingPairs=1 opposingYawDeviation(max=0.097deg) spacingViolations=0
-TrafficIntegrationTest: shellSpawn resolve=1 resolveFail=0 unclear=0 ok=1 bridgeSpawned=1
-TrafficIntegrationTest PASS checks=62
+TrafficIntegrationTest: laneAlign spawn sampled=28 missingVisual=0
+  visualYaw(max=0.044deg) rootYaw(max=0.044deg) motionDot(min=0.9998 samples=1754)
+  opposingPairs=12 opposingYawDeviation(max=3.714deg) spacingViolations=0
+TrafficIntegrationTest: laneAlign respawn sampled=28 missingVisual=0
+  visualYaw(max=0.044deg) rootYaw(max=0.044deg) motionDot(min=0.9998 samples=1897)
+  opposingPairs=10 opposingYawDeviation(max=2.407deg) spacingViolations=0
+  ok   rendered car heading matches lane forward
+  ok   visual heading vs actual motion sampled
+  ok   visual forward matches actual motion direction (reversed cars would be ~-1)
+TrafficIntegrationTest: groundFit poseDy(max|mean)=[0.004|0.001]m bodyGap=[0.165,0.243]m wheelNodes=112
+TrafficIntegrationTest PASS checks=66
 ```
 
 > `missingVisual` 是"该车当前档位是 Hidden（远档不渲染）"，不是失败；贴合/朝向只统计有视觉节点的车。
+> `motionDot` 是逐帧"视觉车头(-Z) · 实际位移方向"的最小点积：修复前该值约为 -1（倒着开），修复后 0.9998。
 
 截图（非 headless，`artifacts/` 已 gitignore）：
 
 | 文件 | 命令 | 结果 |
 |------|------|------|
-| `artifacts/traffic-integration-anchor.png` | `BUSDRIVER_TRAFFIC_CAPTURE=D:/Code/Godot/bus-driver/artifacts/traffic-integration-anchor.png` + 去掉 `--headless` | `TRAFFIC_CAPTURE error=Ok cars=28 framed=4 camera=(2141.2,62.3,-1283.8)`；画面 5 辆 AI 车（蓝色跑车、红色消防车、白色皮卡、白色轿车）在高速车道上，贴地、有轮子、朝向沿车道 |
-| `artifacts/traffic-integration-anchor-closeup.png` | 同上（`CaptureTrafficCloseUpAsync` 自动生成 `-closeup.png`） | `TRAFFIC_CAPTURE_CLOSEUP error=Ok cars=28 neighbours=7 camera=(2143.8,51.97,-1254.4)`；低角度近景，车前轮/格栅/尾灯清晰可见 |
+| `artifacts/traffic-integration-anchor.png` | `BUSDRIVER_TRAFFIC_CAPTURE=.../traffic-integration-anchor.png` + 去掉 `--headless` | `TRAFFIC_CAPTURE error=Ok cars=28 framed=8`；高速车道上多辆 AI 车，车头朝行驶方向、贴地有轮 |
+| `artifacts/traffic-integration-anchor-closeup.png` | 同上（自动生成 `-closeup.png`） | `TRAFFIC_CAPTURE_CLOSEUP error=Ok cars=28 neighbours=6`；低角度近景可见车前脸/格栅朝向行驶方向、前轮在车头侧 |
 
 退出码用 `GetTree().Quit(0/1)`（`System.Environment.Exit` 在 Godot 帧内会触发 CLR 断言，shell 只看到 127）。
 
@@ -438,7 +435,10 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
   模型原点落在**接地平面**（车身最低点比原点高 0.12–0.37 m 就是轮腔高度），所以
   ① 资产库 `groundY = wheelRadius`（不是按 AABB 对称推）；② 渲染池必须挂 4 个轮子；③ 贴地硬指标看根节点 y vs 路面，
   再用"车身-路面间隙 ≤ 轮半径 + 0.25 m"辅助断言轮腔被填满。
-- **车头朝向**：SCS 模型空间 +Z 是车头，而渲染根节点局部 -Z 是世界前向 → `ModelYawDegrees=180`；
-  断言要取**车体子节点**的 `+Z`（`TryGetVisualBases` 的 `bodyBasis`），不是根节点的 `-Z`。
+- **车头朝向**：SCS 的 PMD/PMG 原始模型车头朝 **-Z**，渲染根节点局部 -Z 也是世界前向 → `ModelYawDegrees=0`。
+  **旧默认 180° 会让全车队倒着开**（2026-10-25 修复）；断言要取**车体子节点**的 `-Z`（`TryGetVisualBases`
+  的 `bodyBasis` 取负），不是 `+Z`；另加逐帧"视觉前向 · 实际位移方向 > 0.95"断言防回归。
+- **车轮挂点空间**：资产库给的是车辆空间（+Z 前、-X 物理右），挂在绕 Y 转 180° 的 `Wheels` 节点下即可换到
+  渲染根空间（根 -Z 前、+X 物理右）；忘了这步会把前轮挂到车尾。
 - **贴地/朝向断言必须在 `PumpChunks()` 期间做**：chunk 管理器每帧把相机搬回玩家上方，取证相机要先用
   `SuppressChunkCamera=true` 挡掉（否则构图失效）。

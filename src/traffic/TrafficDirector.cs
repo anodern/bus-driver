@@ -1207,7 +1207,9 @@ public partial class TrafficDirector : Node3D {
 
     // ------------------------------------------------------------------ utilities
 
-    /// <summary>由核心前向/上向量构造 Godot 基（模型 +Z 朝向已由渲染池的 yaw 修正处理）。</summary>
+    /// <summary>
+    /// 由核心前向/上向量构造 Godot 基：局部 **-Z** = 前进方向（与 SCS 模型 -Z 车头一致，故渲染池默认不额外旋转）。
+    /// </summary>
     public static Basis BasisFrom(in PoseSnapshot pose) {
         Vector3 forward = new(pose.Forward.x, pose.Forward.y, pose.Forward.z);
         Vector3 up = new(pose.Up.x, pose.Up.y, pose.Up.z);
