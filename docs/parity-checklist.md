@@ -286,9 +286,9 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M6-01 | 反引号（`grave`）开关控制台，行为与原版 `ui t console:system_02` 一致 | ☐ | | |
-| M6-02 | 命令系统：`map` / `exec` / `ui t` / `bind_cmd` / `bind_imp` / cvar 读写；未知命令提示与原版一致 | ☐ | | |
-| M6-03 | 控制台历史（`/home/.history.sii`）与 `g_minicon`/`g_console` 语义 | ☐ | | |
+| M6-01 | 反引号（`grave`）开关控制台，行为与原版 `ui t console:system_02` 一致 | ✅ | [debug-console.md](debug-console.md) §3/§4；`scenes/dev/DebugConsoleTest.tscn` 自检项 3/4/5/15 | 默认 `g_console=0` 时 toggle 不打开并打印原版 `[ui] (t) console:system_02 could not be created/found`；`g_console=1` 时预创建隐藏、反引号切换、打开锁输入/关闭解锁。偏差：默认绑定由项目输入映射提供，非 `controls.def` 内嵌 |
+| M6-02 | 命令系统：`map` / `exec` / `ui t` / `bind_cmd` / `bind_imp` / cvar 读写；未知命令提示与原版一致 | ✅（有偏差） | [debug-console.md](debug-console.md) §5/§7；核心测试 `--console-tests` | 原版 37 条命令全部注册；`exec`/`ui`/`bind_*`/cvar 读写/未知命令文案一致。偏差：`map`/`preview`/`edit`/`g_path` 打印未实现提示（编辑器属 7.3）；`bind_imp`/`imp_alias` 适配命名 impulse；`set`/`s_info` 保持空 stub；`gps`/`sleep`/`wakeup` 不注册 |
+| M6-03 | 控制台历史（`/home/.history.sii`）与 `g_minicon`/`g_console` 语义 | ✅ | [debug-console.md](debug-console.md) §3/§4/§7；自检项 10/11/16 | 25 条、丢最旧、不去重、SII `ui::history_storage` 格式往返；`g_minicon` 依赖 `g_console=1`（`g_console=0` 时 minibar 无效，与原版一致）。偏差：写盘时点为退出/`SaveAll()`（原版触发点未取证） |
 
 ### 6.2 地图编辑器
 

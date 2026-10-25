@@ -124,6 +124,18 @@ public partial class RouteDriveController : Node {
         GD.Print($"RouteDriveController: {LastMessage}");
     }
 
+    /// <summary>
+    /// Debug-only (console <c>vehicle &lt;name&gt;</c>): swaps the driven vehicle without touching the
+    /// route session, score, timetable or stop progress. The caller is responsible for moving the new
+    /// vehicle to the old pose, updating cameras/HUD and freeing the old body.
+    ///
+    /// <para>Do not use this in normal gameplay: passenger capacity and the session were built from
+    /// the mission vehicle, so a different SII can make boarding counts inconsistent.</para>
+    /// </summary>
+    public void SetVehicleForDebug(VehicleController vehicle) {
+        Vehicle = vehicle ?? throw new ArgumentNullException(nameof(vehicle));
+    }
+
     public override void _PhysicsProcess(double delta) {
         if (Session == null) {
             return;

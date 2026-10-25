@@ -79,6 +79,10 @@ internal static class Program {
             return SaveDataTests.RunStandalone() == 0 ? 0 : 10;
         }
 
+        if (args.Length > 0 && args[0] == "--console-tests") {
+            return ConsoleTests.RunStandalone() == 0 ? 0 : 11;
+        }
+
         if (args.Length > 0 && args[0] == "--dump-highscores") {
             return HighScoreCommands.RunDumpHighScores(args);
         }

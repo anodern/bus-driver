@@ -548,11 +548,11 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 | # | 任务 | 说明 |
 |---|------|------|
-| 7.0.1 | 控制台 UI + 开关 | 反引号（原版 `grave`）切换；移植 `console.sii` 的 logview/historyline/version 布局；`g_console`/`g_minicon` 语义 |
-| 7.0.2 | 命令与 cvar 系统 | 命令注册/别名/`exec`/`map`/`ui t`；cvar 读写（`r_*`/`g_*`/`s_*`/`i_*`/`m_*`）；未知命令提示 `[cmd] '%s' - unknown command` |
-| 7.0.3 | 历史与补全 | `/home/.history.sii` 持久化；Tab 补全（原版行为待取证，可先做自有） |
-| 7.0.4 | 开发扩展命令 | 传送/生成/切太阳天空（对齐已有 `BUSDRIVER_*` 调试开关）/任务跳转/性能统计；`privileged` 命令分级 |
-| 7.0.5 | 测试 | 无头命令解析测试；按键开关与历史持久化回归 |
+| 7.0.1 | 控制台 UI + 开关 | **完成（2026-10-25）**：反引号（原版 `grave`）切换；`g_console` 默认 0、面板预创建隐藏、`g_console=0` 时 toggle 打印原版文案 `[ui] (t) console:system_02 could not be created/found`；打开锁输入（`InputLocked`）；布局按 `console.sii` 的 logview/historyline/version（顶部面板、20 px 输入行、右端版本行、半透明黑底 alpha 182）；`g_minicon` 顶部日志小条（依赖 `g_console=1`）。见 [debug-console.md](debug-console.md) §3/§4 |
+| 7.0.2 | 命令与 cvar 系统 | **完成（2026-10-25）**：原版 37 条命令全部注册（`exec`/`ui`/`cvar`/`bind_*`/`mm_*`/`g_*`/`phys_info` 等），60 个静态 cvar 默认值与 flags 对齐；未知命令 `[cmd] '%s' - unknown command`；`map`/`edit`/`preview`/`g_path` 为显式未实现提示，`set`/`s_info` 保持原版空 stub，`gps`/`sleep`/`wakeup` 不注册；`config.cfg` 读/原子写回。见 [debug-console.md](debug-console.md) §5/§7 |
+| 7.0.3 | 历史与补全 | **完成（2026-10-25）**：`/home/.history.sii`（`ui::history_storage`，25 条、丢最旧、不去重）读写；Up/Down 召回；Tab 命令名补全（唯一候选替换、多候选公共前缀+打印候选）。见 [debug-console.md](debug-console.md) §4/§7 |
+| 7.0.4 | 开发扩展命令 | **完成（2026-10-25）**：`IConsoleCommandModule` + `DebugConsole.RegisterCommand(help/usage/privileged)` 运行时扩展；车辆/世界 provider 接口（`IVehicleConsoleHost`/`IWorldConsoleHost`）与 `vehicle`/`unstuck` 扩展命令；`help`/`clear` 移植扩展；`privileged` 命令分级与绑定来源校验。见 [debug-console.md](debug-console.md) §5.3/§6 |
+| 7.0.5 | 测试 | **完成（2026-10-25）**：核心无头测试 `dotnet run --project tools/BusDriver.Smoke -- --console-tests`；`scenes/dev/DebugConsoleTest.tscn` 24 项无头自检（`BUSDRIVER_CONSOLE_SELFTEST=1` → `DebugConsoleTest PASS`，exit 0/1）+ `BUSDRIVER_CONSOLE_CAPTURE=<png>` 可视截图。见 [debug-console.md](debug-console.md) §8 |
 
 #### 7.1 任务结果存档（约 1–2 周，随 Phase 3/4）
 

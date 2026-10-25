@@ -1,3 +1,4 @@
+using BusDriver.ConsoleHosts;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -22,6 +23,26 @@ public sealed class GodotVehicleInputSource : IVehicleInputSource {
     public bool ProvidesAnalogSteering { get; private set; }
 
     public void Poll(VehicleInputState input, VehicleCommandState commands, float delta) {
+        // Defense in depth: while the debug console is open it owns the keyboard. The vehicle
+        // controller already skips polling, but other call sites (debug tools, future AI drivers)
+        // must not latch the console's typing as driving input either.
+        if (ConsoleInputLock.Active) {
+            input.Throttle = 0f;
+            input.Brake = 0f;
+            input.Clutch = 0f;
+            input.Handbrake = 0f;
+            input.Steer = 0f;
+            input.SteerLeft = false;
+            input.SteerRight = false;
+            input.ShiftUp = false;
+            input.ShiftDown = false;
+            input.TrailerAttachDetach = false;
+            commands.ClearEdges();
+            commands.Horn = false;
+            ProvidesAnalogSteering = false;
+            return;
+        }
+
         input.Throttle = Godot.Input.GetActionStrength("throttle");
         input.Brake = Godot.Input.GetActionStrength("brake");
         input.Clutch = Godot.Input.GetActionStrength("clutch");

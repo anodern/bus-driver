@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading.Tasks;
+using BusDriver.ConsoleHosts;
 using BusDriver.Core;
+using BusDriver.Core.fs;
 using BusDriver.Core.Game;
 using BusDriver.Vehicle;
 using BusDriver.World;
@@ -25,7 +28,7 @@ namespace BusDriver.Game;
 /// session finished, printed <c>RouteDriveTest PASS/FAIL</c> and exits 0/1. The time multiplier for
 /// the dwell timer comes from <c>BUSDRIVER_ROUTE_SELFTEST_SPEED</c> (default 8).</para>
 /// </summary>
-public partial class RouteDriveTestScene : Node3D {
+public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldConsoleHost {
     [Export] public string MissionId = "airport1";
     [Export] public Vector3 CockpitLocalPosition = new(0.7f, 1.5f, 2.0f);
     [Export] public Vector3 CockpitLocalRotationDegrees = Vector3.Zero;
@@ -47,6 +50,10 @@ public partial class RouteDriveTestScene : Node3D {
     VehicleController _vehicle = null!;
     WorldChunkManager _manager = null!;
     RouteDriveController _controller = null!;
+    VehicleDashboardHud? _dashboard;
+    string _vehicleSiiPath = "";
+    int _appliedSunIndex;
+    int _appliedSkyIndex;
     readonly List<MeshInstance3D> _beacons = new();
     Node3D? _highlightedStopRoot;
     int _highlightedStopIndex = -1;
@@ -129,6 +136,7 @@ public partial class RouteDriveTestScene : Node3D {
             readPlayerInput: !selfTest);
         _vehicle.Position = new Vector3(spawnPosition.X, _vehicle.Position.Y, spawnPosition.Z);
         _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(_route.Spawn.HeadingDegrees), 0f);
+        _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(_route.VehicleSiiPath);
 
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_STOP_MARKERS") == "0") {
             SpawnStopMarkers = false;
@@ -179,11 +187,17 @@ public partial class RouteDriveTestScene : Node3D {
         _manager.SetStreamingCamera(camera);
         _manager.StreamingEnabled = true;
 
-        AddChild(new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle });
+        _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
+        AddChild(_dashboard);
 
         _controller = new RouteDriveController { Name = "RouteDrive" };
         AddChild(_controller);
         _controller.Configure(_route, _vehicle);
+
+        // Console extension providers: `vehicle` / `unstuck` (vehicle host) and the original
+        // g_info / g_set_sun / g_set_sky / g_bus_stop_dump / g_find_stop (world host).
+        DebugConsole.Instance?.RegisterVehicleHost(this);
+        DebugConsole.Instance?.RegisterWorldHost(this);
 
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
@@ -218,6 +232,8 @@ public partial class RouteDriveTestScene : Node3D {
 
     void ApplyLighting() {
         if (ApplyMissionEnvironment && _route.Suns.Length > 0 && _route.Skies.Length > 0) {
+            _appliedSunIndex = _route.SunIndices.Length > 0 ? _route.SunIndices[0] : 0;
+            _appliedSkyIndex = _route.SkyIndices.Length > 0 ? _route.SkyIndices[0] : 0;
             EnvironmentLighting.Apply(this, _route.Suns[0], _route.Skies[0]);
             return;
         }
@@ -225,6 +241,179 @@ public partial class RouteDriveTestScene : Node3D {
         AddChild(OutdoorSceneLighting.CreateSun());
         AddChild(OutdoorSceneLighting.CreateWorldEnvironment());
     }
+
+    public override void _ExitTree() {
+        DebugConsole.Instance?.UnregisterVehicleHost(this);
+        DebugConsole.Instance?.UnregisterWorldHost(this);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // IVehicleConsoleHost : `vehicle` (list / switch) and `unstuck`
+    // ------------------------------------------------------------------------------------------
+
+    public string CurrentVehicle =>
+        _vehicle != null && GodotObject.IsInstanceValid(_vehicle) ? _vehicle.Name.ToString() : "";
+
+    public string CurrentVehiclePath => _vehicleSiiPath;
+
+    public string CurrentVehiclePose {
+        get {
+            if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+                return "";
+            }
+            Vector3 position = _vehicle.GlobalPosition;
+            return $"pos=({position.X:F1},{position.Y:F1},{position.Z:F1}) " +
+                   $"yaw={Mathf.RadToDeg(_vehicle.Rotation.Y):F1}deg";
+        }
+    }
+
+    public IReadOnlyList<string> ListVehicles() => VehicleSiiLibrary.ListDriveableSii();
+
+    /// <summary>
+    /// Debug-only vehicle swap (console `vehicle &lt;name&gt;`): respawns at the old pose and keeps the
+    /// mission session running. The controller keeps the route state; the new SII may have a different
+    /// body/capacity, so the HUD and the session totals can disagree — this is a developer tool.
+    /// </summary>
+    public bool SwitchVehicle(string argument, out string message) {
+        if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+            message = "vehicle: no vehicle to replace";
+            return false;
+        }
+        if (!VehicleSiiLibrary.TryResolve(argument, out string path)) {
+            message = $"vehicle: unknown vehicle '{argument}' (try 'vehicle list')";
+            return false;
+        }
+        if (string.Equals(path, _vehicleSiiPath, StringComparison.OrdinalIgnoreCase)) {
+            message = $"vehicle: '{VehicleSiiLibrary.Stem(path)}' is already active";
+            return true;
+        }
+
+        Vector3 oldPosition = _vehicle.GlobalPosition;
+        Vector3 oldRotation = _vehicle.Rotation;
+        VehicleController oldVehicle = _vehicle;
+
+        VehicleController newVehicle;
+        try {
+            newVehicle = VehicleLoader.LoadFromSii("/" + path, this, groundY: oldPosition.Y, readPlayerInput: true);
+        } catch (Exception e) {
+            message = $"vehicle: failed to load '{path}': {e.Message}";
+            return false;
+        }
+
+        newVehicle.GlobalPosition = oldPosition;
+        newVehicle.Rotation = oldRotation;
+        newVehicle.LinearVelocity = Vector3.Zero;
+        newVehicle.AngularVelocity = Vector3.Zero;
+        _vehicle = newVehicle;
+        _vehicleSiiPath = path;
+
+        _controller.SetVehicleForDebug(newVehicle);
+        if (_vehicleCamera != null && GodotObject.IsInstanceValid(_vehicleCamera)) {
+            _vehicleCamera.Target = newVehicle;
+            _vehicleCamera.Profile = newVehicle.CameraProfile;
+        }
+        if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
+            _dashboard.Target = newVehicle;
+        }
+
+        oldVehicle.QueueFree();
+        message = $"vehicle: debug-switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}; " +
+                  "route session, score and passengers were not reset";
+        GD.PushWarning("RouteDriveTest: " + message);
+        return true;
+    }
+
+    /// <summary>Lifts the bus 2.5 m and zeroes its velocities (console `unstuck`).</summary>
+    public bool Unstuck(out string message) {
+        if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+            message = "unstuck: no active vehicle";
+            return false;
+        }
+        _vehicle.Unstuck();
+        message = $"unstuck: {_vehicle.Name} lifted to {_vehicle.GlobalPosition}";
+        GD.Print("RouteDriveTest: " + message);
+        return true;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // IWorldConsoleHost : g_info / g_set_sun / g_set_sky / g_bus_stop_dump / g_find_stop
+    // ------------------------------------------------------------------------------------------
+
+    public string GetWorldStats() =>
+        $"chunks={_manager?.LoadedChunkCount ?? 0}/{_manager?.TotalChunkCount ?? 0} " +
+        $"origins={_manager?.LoadedOriginCount ?? 0}/{_manager?.TotalOriginCount ?? 0}";
+
+    public bool ApplySun(int index, out string message) {
+        if (_route.Suns.Length == 0) {
+            message = "g_set_sun: the active route has no sun presets";
+            return false;
+        }
+        if (!SunSkyDatabase.TryGetSun(index, out _)) {
+            message = $"g_set_sun: sun_data.def has no preset {index} ({SunSkyDatabase.LastError})";
+            return false;
+        }
+        EnvironmentLighting.Apply(this, index, _appliedSkyIndex);
+        _appliedSunIndex = index;
+        message = $"g_set_sun: applied sun preset {index} (sky {_appliedSkyIndex})";
+        return true;
+    }
+
+    public bool ApplySky(int index, out string message) {
+        if (_route.Skies.Length == 0) {
+            message = "g_set_sky: the active route has no sky presets";
+            return false;
+        }
+        if (!SunSkyDatabase.TryGetSky(index, out _)) {
+            message = $"g_set_sky: sky_data.def has no preset {index} ({SunSkyDatabase.LastError})";
+            return false;
+        }
+        EnvironmentLighting.Apply(this, _appliedSunIndex, index);
+        _appliedSkyIndex = index;
+        message = $"g_set_sky: applied sky preset {index} (sun {_appliedSunIndex})";
+        return true;
+    }
+
+    public string DumpBusStops() {
+        if (_route.StopCount == 0) {
+            return "g_bus_stop_dump: the active route has no stops";
+        }
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture,
+            $"g_bus_stop_dump: {_route.StopCount} stop(s) of mission '{_route.MissionId}'");
+        foreach (RouteStopDefinition stop in _route.Stops) {
+            bool served = _servedStopIds.Contains(stop.StopId) ||
+                          (_controller?.Session != null && _controller.Session.NextStopIndex > stop.Order);
+            text.Append('\n').Append(CultureInfo.InvariantCulture,
+                $"  #{stop.Order} stopID={stop.StopId} node={stop.MbdNodeIndex} " +
+                $"name={DisplayStopName(stop)} served={(served ? "yes" : "no")}");
+        }
+        return text.ToString();
+    }
+
+    public string FindStop(string argument) {
+        string query = (argument ?? "").Trim();
+        if (query.Length == 0) {
+            return "g_find_stop: missing stop id/name (usage: g_find_stop <id|name>)";
+        }
+
+        bool numeric = uint.TryParse(query, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint stopId);
+        foreach (RouteStopDefinition stop in _route.Stops) {
+            bool match = numeric
+                ? stop.StopId == stopId
+                : DisplayStopName(stop).Contains(query, StringComparison.OrdinalIgnoreCase);
+            if (!match) {
+                continue;
+            }
+            bool served = _servedStopIds.Contains(stop.StopId) ||
+                          (_controller?.Session != null && _controller.Session.NextStopIndex > stop.Order);
+            return $"g_find_stop: #{stop.Order} stopID={stop.StopId} node={stop.MbdNodeIndex} " +
+                   $"name={DisplayStopName(stop)} served={(served ? "yes" : "no")} pos={stop.Position}";
+        }
+        return $"g_find_stop: '<not found>' for '{query}'";
+    }
+
+    string DisplayStopName(RouteStopDefinition stop) =>
+        string.IsNullOrWhiteSpace(stop.BusStopDefName) ? StopNodeName(stop) : stop.BusStopDefName;
 
     void SpawnRouteStops() {
         if (!SpawnStopMarkers) {

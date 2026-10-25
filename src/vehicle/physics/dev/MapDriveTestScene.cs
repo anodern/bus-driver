@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+using BusDriver.ConsoleHosts;
 using Godot;
 using BusDriver.Vehicle;
 using BusDriver.World;
@@ -24,7 +26,7 @@ namespace BusDriver;
 /// （数据驱动 sun/sky 预设，用于白昼/夜景 + 路灯/hybrid 天空的完整地图开销）。
 /// <c>BUSDRIVER_MAP_CAPTURE=&lt;png&gt;</c> 可在第 N 帧截图并退出（非 headless）。</para>
 /// </summary>
-public partial class MapDriveTestScene : Node3D {
+public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     [Export] public string MapPath = "/map/bus1.mbd";
     [Export] public string SiiPath = "/vehicle/driveable/remark1.sii";
     [Export] public Vector3 SpawnPosition = new(0f, 0f, 0f);
@@ -47,6 +49,9 @@ public partial class MapDriveTestScene : Node3D {
     WorldChunkManager? _manager;
     VehicleController? _vehicle;
     VehicleMultiViewCamera? _camera;
+    VehicleDashboardHud? _dashboard;
+    VehicleDebugHud? _debugHud;
+    string _vehicleSiiPath = "";
     bool _streaming;
     int _streamLogFrame;
 
@@ -110,6 +115,7 @@ public partial class MapDriveTestScene : Node3D {
             groundY: spawnGroundY,
             readPlayerInput: true);
         _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
+        _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(SiiPath);
 
         _camera = new VehicleMultiViewCamera {
             Name = "MultiViewCamera",
@@ -127,21 +133,25 @@ public partial class MapDriveTestScene : Node3D {
             _manager.StreamingEnabled = true;
         }
 
-        var dash = new VehicleDashboardHud {
+        _dashboard = new VehicleDashboardHud {
             Name = "Dashboard",
             Target = _vehicle,
         };
-        AddChild(dash);
+        AddChild(_dashboard);
 
         // The old text HUD is still useful when debugging physics, opt in with BUSDRIVER_DEBUG_HUD=1.
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD") == "1") {
-            var hud = new VehicleDebugHud {
+            _debugHud = new VehicleDebugHud {
                 Name = "Hud",
                 Target = _vehicle,
                 Camera = _camera,
             };
-            AddChild(hud);
+            AddChild(_debugHud);
         }
+
+        // Port-extension console commands (`vehicle`, `unstuck`) are driven through the active host.
+        // DebugConsole is an autoload, so Instance already exists by the time this scene is ready.
+        DebugConsole.Instance?.RegisterVehicleHost(this);
 
         GD.Print($"MapDriveTest: streaming={_streaming} loadRadius={_manager.LoadRadius} " +
                  $"unloadRadius={_manager.UnloadRadius} chunks={_manager.LoadedChunkCount}/{_manager.TotalChunkCount} " +
@@ -156,6 +166,96 @@ public partial class MapDriveTestScene : Node3D {
         if (_streaming && System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_STREAM_TEST") == "1") {
             _ = RunStreamTestAsync();
         }
+    }
+
+    public override void _ExitTree() {
+        DebugConsole.Instance?.UnregisterVehicleHost(this);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // IVehicleConsoleHost : the port-extension `vehicle` / `unstuck` commands.
+    // ------------------------------------------------------------------------------------------
+
+    public string CurrentVehicle =>
+        _vehicle != null && GodotObject.IsInstanceValid(_vehicle) ? _vehicle.Name.ToString() : "";
+
+    public string CurrentVehiclePath => _vehicleSiiPath;
+
+    public string CurrentVehiclePose {
+        get {
+            if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+                return "";
+            }
+            Vector3 position = _vehicle.GlobalPosition;
+            return $"pos=({position.X:F1},{position.Y:F1},{position.Z:F1}) " +
+                   $"yaw={Mathf.RadToDeg(_vehicle.Rotation.Y):F1}deg";
+        }
+    }
+
+    public IReadOnlyList<string> ListVehicles() => VehicleSiiLibrary.ListDriveableSii();
+
+    /// <summary>Respawns the driven bus at its current pose (dev/console only).</summary>
+    public bool SwitchVehicle(string argument, out string message) {
+        if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+            message = "vehicle: no vehicle to replace";
+            return false;
+        }
+        if (!VehicleSiiLibrary.TryResolve(argument, out string path)) {
+            message = $"vehicle: unknown vehicle '{argument}' (try 'vehicle list')";
+            return false;
+        }
+        if (string.Equals(path, _vehicleSiiPath, StringComparison.OrdinalIgnoreCase)) {
+            message = $"vehicle: '{VehicleSiiLibrary.Stem(path)}' is already active";
+            return true;
+        }
+
+        Vector3 oldPosition = _vehicle.GlobalPosition;
+        Vector3 oldRotation = _vehicle.Rotation;
+        VehicleController oldVehicle = _vehicle;
+
+        VehicleController newVehicle;
+        try {
+            newVehicle = VehicleLoader.LoadFromSii("/" + path, this, groundY: oldPosition.Y, readPlayerInput: true);
+        } catch (Exception e) {
+            // Old vehicle was never touched, so the scene keeps driving it.
+            message = $"vehicle: failed to load '{path}': {e.Message}";
+            return false;
+        }
+
+        newVehicle.GlobalPosition = oldPosition;
+        newVehicle.Rotation = oldRotation;
+        newVehicle.LinearVelocity = Vector3.Zero;
+        newVehicle.AngularVelocity = Vector3.Zero;
+        _vehicle = newVehicle;
+        _vehicleSiiPath = path;
+
+        if (_camera != null && GodotObject.IsInstanceValid(_camera)) {
+            _camera.Target = newVehicle;
+            _camera.Profile = newVehicle.CameraProfile;
+        }
+        if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
+            _dashboard.Target = newVehicle;
+        }
+        if (_debugHud != null && GodotObject.IsInstanceValid(_debugHud)) {
+            _debugHud.Target = newVehicle;
+        }
+
+        oldVehicle.QueueFree();
+        message = $"vehicle: switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}";
+        GD.Print("MapDriveTest: " + message);
+        return true;
+    }
+
+    /// <summary>Lifts the bus 2.5 m and zeroes its velocities (console `unstuck`).</summary>
+    public bool Unstuck(out string message) {
+        if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+            message = "unstuck: no active vehicle";
+            return false;
+        }
+        _vehicle.Unstuck();
+        message = $"unstuck: {_vehicle.Name} lifted to {_vehicle.GlobalPosition}";
+        GD.Print("MapDriveTest: " + message);
+        return true;
     }
 
     /// <summary>

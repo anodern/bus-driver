@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BusDriver.ConsoleHosts;
 using Godot;
 using BusDriver.World;
 
@@ -300,7 +301,11 @@ public partial class VehicleController : RigidBody3D {
         }
 
         if (ReadPlayerInput) {
-            if (InputSource != null) {
+            if (ConsoleInputLock.Active) {
+                // The debug console owns the keyboard/mouse: do not latch gameplay keys (the
+                // console types into a LineEdit, but `Input` would still report its keys).
+                ClearDriverInput();
+            } else if (InputSource != null) {
                 InputSource.Poll(Input, Commands, dt);
             } else {
                 ReadInput();
@@ -501,6 +506,10 @@ public partial class VehicleController : RigidBody3D {
     }
 
     private void ReadInput() {
+        if (ConsoleInputLock.Active) {
+            ClearDriverInput();
+            return;
+        }
         Input.Throttle = Godot.Input.GetActionStrength("throttle");
         Input.Brake = Godot.Input.GetActionStrength("brake");
         Input.Clutch = Godot.Input.GetActionStrength("clutch");
@@ -517,6 +526,39 @@ public partial class VehicleController : RigidBody3D {
         if (Godot.Input.IsActionJustPressed("rapid_action")) {
             Input.TrailerAttachDetach = true;
         }
+    }
+
+    /// <summary>
+    /// Console input-lock gate: drops every cached analog input and pending command edge so the
+    /// next physics step does not act on keystrokes typed into the debug console.
+    /// </summary>
+    public void ClearDriverInput() {
+        Input.Throttle = 0f;
+        Input.Brake = 0f;
+        Input.Clutch = 0f;
+        Input.Handbrake = 0f;
+        Input.Steer = 0f;
+        Input.SteerLeft = false;
+        Input.SteerRight = false;
+        Input.ShiftUp = false;
+        Input.ShiftDown = false;
+        Input.TrailerAttachDetach = false;
+        Commands.ClearEdges();
+        Commands.Horn = false;
+    }
+
+    /// <summary>
+    /// Console <c>unstuck</c> (port extension): lifts the vehicle, zeroes both velocities and levels
+    /// roll/pitch while keeping the current heading. Used to recover when the bus spawns inside
+    /// geometry or falls through a not-yet-streamed chunk.
+    /// </summary>
+    public void Unstuck(float lift = 2.5f) {
+        GlobalPosition += Vector3.Up * Mathf.Max(lift, 0f);
+        LinearVelocity = Vector3.Zero;
+        AngularVelocity = Vector3.Zero;
+        Rotation = new Vector3(0f, Rotation.Y, 0f);
+        Sleeping = false;
+        ClearDriverInput();
     }
 
     /// <summary>Adds a body RID to the wheel ground-cast exclusion list (e.g. an attached unit).</summary>
