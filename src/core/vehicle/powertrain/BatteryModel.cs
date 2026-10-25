@@ -99,28 +99,8 @@ public sealed class BatteryModel {
     }
 
     /// <summary>Charge derate factor from both the cold and the hot side, [0,1].</summary>
-    public float ChargeTemperatureFactor {
-        get {
-            float t = (float)_temperatureC;
-            float high = 1f;
-            if (t >= _definition.ChargeDerateEndC) {
-                high = 0f;
-            } else if (t > _definition.ChargeDerateStartC) {
-                high = (_definition.ChargeDerateEndC - t) /
-                       MathF.Max(1e-3f, _definition.ChargeDerateEndC - _definition.ChargeDerateStartC);
-            }
-
-            float low = 1f;
-            if (t <= _definition.ChargeDerateStartLowC) {
-                low = 0f;
-            } else if (t < _definition.ChargeDerateEndLowC) {
-                low = (t - _definition.ChargeDerateStartLowC) /
-                      MathF.Max(1e-3f, _definition.ChargeDerateEndLowC - _definition.ChargeDerateStartLowC);
-            }
-
-            return MathF.Min(Math.Clamp(high, 0f, 1f), Math.Clamp(low, 0f, 1f));
-        }
-    }
+    public float ChargeTemperatureFactor =>
+        ChargingModel.ChargeTemperatureDerateFactor(_definition, (float)_temperatureC);
 
     /// <summary>Cumulative terminal energy discharged, kWh.</summary>
     public float TotalDischargedKwh => (float)_totalDischargedKwh;
@@ -232,6 +212,20 @@ public sealed class BatteryModel {
         _totalDischargedKwh = 0.0;
         _totalChargedKwh = 0.0;
         _totalLossKwh = 0.0;
+    }
+
+    /// <summary>
+    /// Restore a serialized operating point (session load / respawn): energy, temperature and the
+    /// cumulative terminal-energy counters. Energy is clamped into the usable window.
+    /// </summary>
+    public void RestoreState(float energyKwh, float temperatureC, float totalDischargedKwh,
+                             float totalChargedKwh, float totalLossKwh) {
+        _energyKwh = Math.Clamp(float.IsFinite(energyKwh) ? energyKwh : 0f, 0f, UsableCapacityKwh);
+        _temperatureC = float.IsFinite(temperatureC) ? temperatureC : AmbientTempC;
+        ClampTemperature();
+        _totalDischargedKwh = Math.Max(0f, float.IsFinite(totalDischargedKwh) ? totalDischargedKwh : 0f);
+        _totalChargedKwh = Math.Max(0f, float.IsFinite(totalChargedKwh) ? totalChargedKwh : 0f);
+        _totalLossKwh = Math.Max(0f, float.IsFinite(totalLossKwh) ? totalLossKwh : 0f);
     }
 
     /// <summary>Apply external thermal load to the pack (used by external charger paths), kJ.</summary>

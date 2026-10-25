@@ -27,6 +27,7 @@ public sealed class ElectrifiedPowertrainController {
     readonly HighVoltageController _hv;
     readonly ElectricTractionController _traction;
     readonly AccessoryLoadModel _accessories;
+    readonly ChargingModel _chargingModel;
 
     PowertrainProposal? _proposal;
     PowertrainStepResult? _lastResult;
@@ -54,8 +55,10 @@ public sealed class ElectrifiedPowertrainController {
     long _lastCommittedStepIndex = long.MinValue;
     double _distanceM;
     double _rangeEnergyKwh;
+    double _totalRegenKwh;
+    double _totalAuxKwh;
+    double _totalCompressorKwh;
 
-    double _chargingSessionSeconds;
     bool _externalChargeApplied;
     long _externalChargeStepIndex = long.MinValue;
     double _externalTerminalKwh;
@@ -70,6 +73,7 @@ public sealed class ElectrifiedPowertrainController {
         _hv = new HighVoltageController(_definition.HighVoltage);
         _traction = new ElectricTractionController(_definition.Traction, _definition.Drivetrain.ReductionRatio);
         _accessories = new AccessoryLoadModel(_definition.Accessories);
+        _chargingModel = new ChargingModel(_definition.Charging, _definition.Battery);
         _battery.AmbientTempC = _definition.Battery.AmbientTempC;
     }
 
@@ -90,6 +94,9 @@ public sealed class ElectrifiedPowertrainController {
 
     /// <summary>High-voltage state machine.</summary>
     public HighVoltageController Hv => _hv;
+
+    /// <summary>DC charging model (P3; shared with the depot charging state machine).</summary>
+    public ChargingModel ChargingModel => _chargingModel;
 
     /// <summary>Last accepted end-of-step snapshot, or null before the first commit.</summary>
     public PowertrainStepResult? LastResult => _lastResult;
@@ -122,7 +129,22 @@ public sealed class ElectrifiedPowertrainController {
     }
 
     /// <summary>Seconds the charging plug has been engaged in the current session.</summary>
-    public float ChargingSessionSeconds => (float)_chargingSessionSeconds;
+    public float ChargingSessionSeconds => _chargingModel.SessionSeconds;
+
+    /// <summary>Cumulative battery terminal energy discharged (traction/aux/compressor/crank), kWh.</summary>
+    public float TotalConsumedKwh => _battery.TotalDischargedKwh;
+
+    /// <summary>Cumulative regen mechanical work at the motor shaft, kWh.</summary>
+    public float TotalRegenKwh => (float)_totalRegenKwh;
+
+    /// <summary>Cumulative battery terminal energy charged (regen/generator/charger), kWh.</summary>
+    public float TotalChargedKwh => _battery.TotalChargedKwh;
+
+    /// <summary>Cumulative auxiliary load energy (excluding compressor), kWh.</summary>
+    public float TotalAuxKwh => (float)_totalAuxKwh;
+
+    /// <summary>Cumulative air-compressor energy, kWh.</summary>
+    public float TotalCompressorKwh => (float)_totalCompressorKwh;
 
     /// <summary>
     /// Phase 1-2: advance HV/charging/accessory/temperature timers and motor boundaries, then return
@@ -171,13 +193,8 @@ public sealed class ElectrifiedPowertrainController {
                             out _begunAuxKw, out _begunCompressorKw);
         _begunCompressorRunning = _accessories.CompressorRunning;
 
-        if (!_begunPaused) {
-            if (_hv.State == HighVoltageState.Charging && request.ChargingPlugInserted) {
-                _chargingSessionSeconds += dt;
-            } else {
-                _chargingSessionSeconds = 0.0;
-            }
-        }
+        _chargingModel.StepSession(dt, request.ChargingPlugInserted,
+                                   _hv.State == HighVoltageState.Charging, _begunPaused);
 
         _begunChargerPowerKw = ComputeChargerPowerKw(request);
 
@@ -542,6 +559,9 @@ public sealed class ElectrifiedPowertrainController {
         double stepDistanceM = distanceSpeed * dtSeconds;
         _distanceM += stepDistanceM;
         _rangeEnergyKwh += Math.Max(0.0, netDepletionKwh);
+        _totalRegenKwh += regenWorkKwh;
+        _totalAuxKwh += auxKwh;
+        _totalCompressorKwh += compressorKwh;
 
         float proposedDrive = MathF.Max(0f, _proposal?.MotorTorqueNm ?? 0f);
         float proposedRegen = MathF.Max(0f, _proposal?.RegenTorqueNm ?? 0f);
@@ -580,6 +600,59 @@ public sealed class ElectrifiedPowertrainController {
 
         _lastResult = result;
         return result;
+    }
+
+    /// <summary>
+    /// Capture an engine-independent serializable session snapshot (P3). <paramref name="simTimeSeconds"/>
+    /// is the caller's simulated clock (never wall-clock time); <paramref name="paused"/> records the
+    /// pause state so a reload can restore it.
+    /// </summary>
+    public ElectrifiedSessionState CaptureSession(float simTimeSeconds, bool paused) => new() {
+        SchemaVersion = ElectrifiedSessionState.CurrentSchemaVersion,
+        EnergyKwh = _battery.EnergyKwh,
+        Soc = _battery.Soc,
+        DistanceTravelledM = DistanceTravelledM,
+        TotalConsumedKwh = TotalConsumedKwh,
+        TotalRegenKwh = TotalRegenKwh,
+        TotalChargedKwh = TotalChargedKwh,
+        TotalAuxKwh = TotalAuxKwh,
+        TotalCompressorKwh = TotalCompressorKwh,
+        Paused = paused,
+        SimTimeSeconds = float.IsFinite(simTimeSeconds) && simTimeSeconds > 0f ? simTimeSeconds : 0f,
+    };
+
+    /// <summary>
+    /// Restore energy/distance/totals from a session snapshot (save load, respawn, teleport). Energy is
+    /// authoritative and preserved; distance is restored verbatim so a teleport/reposition adds no
+    /// travel. Call between physics steps, not between BeginStep and CommitStep. The commit protocol is
+    /// reset so the next step can start at any StepIndex.
+    /// </summary>
+    public void RestoreSession(ElectrifiedSessionState state) {
+        if (state == null) {
+            throw new ArgumentNullException(nameof(state));
+        }
+
+        if (state.SchemaVersion != ElectrifiedSessionState.CurrentSchemaVersion) {
+            throw new ArgumentException(
+                $"unsupported session schema version {state.SchemaVersion} " +
+                $"(expected {ElectrifiedSessionState.CurrentSchemaVersion})", nameof(state));
+        }
+
+        _battery.RestoreState(state.EnergyKwh, _battery.TemperatureC, state.TotalConsumedKwh,
+                              state.TotalChargedKwh, _battery.TotalLossKwh);
+        _distanceM = Math.Max(0f, state.DistanceTravelledM);
+        _totalRegenKwh = Math.Max(0f, state.TotalRegenKwh);
+        _totalAuxKwh = Math.Max(0f, state.TotalAuxKwh);
+        _totalCompressorKwh = Math.Max(0f, state.TotalCompressorKwh);
+        _rangeEnergyKwh = 0.0;
+        _proposal = null;
+        _lastResult = null;
+        _hasBegun = false;
+        _hasCommitted = false;
+        _lastCommittedStepIndex = long.MinValue;
+        _externalChargeApplied = false;
+        _externalChargeStepIndex = long.MinValue;
+        _chargingModel.ResetSession();
     }
 
     /// <summary>
@@ -629,25 +702,12 @@ public sealed class ElectrifiedPowertrainController {
             return 0f;
         }
 
-        if (_chargingSessionSeconds < MathF.Max(0f, _definition.Charging.PlugInSeconds)) {
+        if (!_chargingModel.SessionReady) {
             return 0f;
         }
 
-        float soc = _battery.Soc;
-        float cutoff = _definition.Charging.CutoffSoc;
-        float plateau = _definition.Charging.PlateauSoc;
-        float taper = 1f;
-        if (soc >= cutoff) {
-            taper = 0f;
-        } else if (soc > plateau) {
-            float span = MathF.Max(1e-3f, cutoff - plateau);
-            taper = Math.Clamp((cutoff - soc) / span, 0f, 1f);
-            taper = MathF.Pow(taper, MathF.Max(0.05f, _definition.Charging.TaperExponent));
-        }
-
-        float powerKw = MathF.Max(0f, _definition.Charging.MaxChargePowerKw) * taper;
-        powerKw = MathF.Min(powerKw, _battery.AvailableChargePowerKw);
-        return MathF.Max(0f, powerKw);
+        return _chargingModel.ComputePowerKw(_battery.Soc, _battery.TemperatureC,
+                                             _battery.AvailableChargePowerKw);
     }
 
     PowertrainStepResult BuildStateOnlyResult(long stepIndex, bool accepted) {

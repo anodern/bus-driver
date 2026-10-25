@@ -57,8 +57,18 @@ internal sealed class AccessoryLoadModel {
             auxLoadKw += MathF.Max(0f, _definition.PowerSteeringKw);
         }
 
-        if (_definition.HvacAlwaysOn || request.HvacOn) {
-            auxLoadKw += MathF.Max(0f, _definition.HvacKw);
+        bool hvacRequested = _definition.HvacAlwaysOn || request.HvacOn;
+        if (hvacRequested) {
+            if (request.AmbientTempC < _definition.HvacHeatingBelowC) {
+                // Cold ambience: the heat pump / electric heater draws instead of the cooling load.
+                auxLoadKw += MathF.Max(0f, _definition.HvacHeatingKw);
+            } else {
+                auxLoadKw += MathF.Max(0f, _definition.HvacKw);
+            }
+        }
+
+        if (request.AmbientTempC < _definition.BatteryHeaterBelowC) {
+            auxLoadKw += MathF.Max(0f, _definition.BatteryHeaterKw);
         }
 
         float heatAboveAmbient = MathF.Max(0f, MathF.Max(batteryTempC, motorTempC) - request.AmbientTempC);

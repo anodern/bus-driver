@@ -31,6 +31,10 @@ internal static class PowertrainCoreTests {
         TestHybridSupervisorHysteresis();
         TestHybridSupervisorModesAndShift();
         TestHybridEnergyPaths();
+        TestChargingModel();
+        TestSessionState();
+        TestThermalAmbient();
+        TestDepotCharging();
 
         Console.WriteLine($"PowertrainCoreTests: {_checks} checks, {_failures} failures");
         if (_failures == 0) {
@@ -1251,6 +1255,490 @@ internal static class PowertrainCoreTests {
     }
 
     // ---------------------------------------------------------------------------------------
+    // P3 charging model: CC-CV taper, temperature derate, session timer, rate consistency.
+    // ---------------------------------------------------------------------------------------
+
+    static void TestChargingModel() {
+        var batteryDefinition = ChargingBatteryDefinition();
+        var chargingDefinition = TestChargingDefinition();
+        var model = new ChargingModel(chargingDefinition, batteryDefinition);
+
+        CheckNear(model.CurvePowerKw(0.40f), 200f, 1e-3f,
+            "charging curve is constant-current below the plateau");
+        CheckNear(model.CurvePowerKw(0.80f), 200f, 1e-3f,
+            "charging curve keeps full power at the plateau SOC");
+        float at82 = model.CurvePowerKw(0.82f);
+        float at90 = model.CurvePowerKw(0.90f);
+        float at94 = model.CurvePowerKw(0.94f);
+        Check(at82 < 200f && at90 < at82 && at94 < at90 && at94 > 0f,
+            "charging curve tapers monotonically after the plateau");
+        float expected90 = 200f * MathF.Pow((0.98f - 0.90f) / (0.98f - 0.80f), 1.6f);
+        CheckNear(at90, expected90, 1e-3f,
+            "taper follows ((Cutoff-SOC)/(Cutoff-Plateau))^TaperExponent");
+        Check(model.CurvePowerKw(0.98f) == 0f && model.CurvePowerKw(0.99f) == 0f,
+            "charging curve is zero at and beyond the cutoff SOC");
+
+        var battery = new BatteryModel(batteryDefinition);
+        var chargeRun = new ChargingModel(chargingDefinition, batteryDefinition);
+        chargeRun.StepSession(1f, true, true, false);
+        Check(chargeRun.SessionReady, "charging session becomes ready after PlugInSeconds");
+        float simulatedSeconds = 0f;
+        float plateauSeconds = -1f;
+        bool anyUnfulfilled = false;
+        int guard = 0;
+        while (chargeRun.CurvePowerKw(battery.Soc) > 1.0f && guard++ < 1_000_000) {
+            var applied = chargeRun.ApplyToBattery(battery, 0.1f);
+            anyUnfulfilled |= applied.UnfulfilledEnergyKwh > 0f;
+            simulatedSeconds += 0.1f;
+            if (plateauSeconds < 0f && battery.Soc >= chargingDefinition.PlateauSoc) {
+                plateauSeconds = simulatedSeconds;
+            }
+        }
+
+        Check(!anyUnfulfilled, "full-charge step is not clipped before the cutoff");
+        Check(battery.Soc > 0.97f && battery.Soc < chargingDefinition.CutoffSoc + 1e-3f,
+            $"full charge approaches the cutoff SOC (soc={battery.Soc:F4})");
+        Check(plateauSeconds > 0f, "CC plateau completion time is recorded");
+        float expectedPlateauSeconds = (0.30f * 50f) / (200f * 0.97f) * 3600f;
+        CheckNear(plateauSeconds, expectedPlateauSeconds, 3f,
+            "CC plateau time matches energy / power");
+        Check(simulatedSeconds > plateauSeconds * 1.1f,
+            $"taper adds substantial time after the plateau ({simulatedSeconds - plateauSeconds:F0} s)");
+        CheckNear(battery.EnergyKwh, battery.Soc * 50f, 1e-3f,
+            "charged energy matches SOC times capacity");
+
+        var derateBattery = new BatteryModel(batteryDefinition);
+        derateBattery.Reset(0.5f, -5f);
+        Check(model.TemperatureDerateFactor(-5f) == 0f,
+            "charge derate is zero when the pack is cold");
+        Check(model.ComputePowerKw(0.5f, -5f, derateBattery.AvailableChargePowerKw) == 0f,
+            "cold pack accepts no charger power");
+        derateBattery.Reset(0.5f, 5f);
+        CheckNear(model.TemperatureDerateFactor(5f), 0.5f, 1e-3f, "cold charge derate is linear");
+        CheckNear(model.ComputePowerKw(0.5f, 5f, derateBattery.AvailableChargePowerKw), 125f, 1e-2f,
+            "cold charge power is derated by the battery temperature factor");
+        derateBattery.Reset(0.5f, 47.5f);
+        CheckNear(model.TemperatureDerateFactor(47.5f), 0.5f, 1e-3f, "hot charge derate is linear");
+        derateBattery.Reset(0.5f, 60f);
+        Check(model.TemperatureDerateFactor(60f) == 0f,
+            "charge derate is zero when the pack is hot");
+        Check(model.ComputePowerKw(0.5f, 60f, derateBattery.AvailableChargePowerKw) == 0f,
+            "hot pack accepts no charger power");
+
+        var nearFull = new BatteryModel(batteryDefinition);
+        nearFull.Reset(0.975f, 25f);
+        var nearFullCharge = new ChargingModel(chargingDefinition, batteryDefinition);
+        nearFullCharge.StepSession(1f, true, true, false);
+        float energyBeforeClip = nearFull.EnergyKwh;
+        var clipped = nearFullCharge.ApplyToBattery(nearFull, 3600f);
+        Check(clipped.AcceptedPowerKw > 0f && clipped.AcceptedPowerKw < clipped.RequestedPowerKw,
+            "near-full battery accepts less than the requested charge power");
+        Check(clipped.UnfulfilledEnergyKwh > 0f,
+            "battery charge clipping reports unfulfilled energy");
+        Check(nearFull.EnergyKwh > energyBeforeClip && nearFull.Soc <= 0.98f,
+            "near-full charging stays inside the upper operating window");
+
+        const double chargeSeconds = 120.0;
+        float energy30 = RunChargingAtRate(1f / 30f, chargeSeconds, batteryDefinition, chargingDefinition,
+                                           out float accepted30, out float maxUnfulfilled30);
+        float energy60 = RunChargingAtRate(1f / 60f, chargeSeconds, batteryDefinition, chargingDefinition,
+                                           out float accepted60, out float maxUnfulfilled60);
+        float energy120 = RunChargingAtRate(1f / 120f, chargeSeconds, batteryDefinition, chargingDefinition,
+                                            out float accepted120, out float maxUnfulfilled120);
+        float energyMixed = RunMixedCharging(chargeSeconds, batteryDefinition, chargingDefinition,
+                                             out float acceptedMixed, out float maxUnfulfilledMixed);
+        CheckNear(energy60, energy30, 2e-5f, "60 Hz charge energy equals 30 Hz");
+        CheckNear(energy120, energy30, 2e-5f, "120 Hz charge energy equals 30 Hz");
+        CheckNear(energyMixed, energy30, 2e-5f, "mixed-dt charge energy equals fixed rate");
+        CheckNear(accepted30, 200f * (float)chargeSeconds / 3600f, 1e-3f,
+            "accepted charger energy equals P × t");
+        CheckNear(accepted60, accepted30, 1e-3f, "60 Hz accepted charge energy equals 30 Hz");
+        CheckNear(accepted120, accepted30, 1e-3f, "120 Hz accepted charge energy equals 30 Hz");
+        CheckNear(acceptedMixed, accepted30, 1e-3f, "mixed-dt accepted charge energy equals 30 Hz");
+        CheckNear(energy30, 0.4f * 50f + accepted30 * 0.97f, 1e-3f,
+            "stored energy equals accepted terminal energy × charge efficiency");
+        Check(maxUnfulfilled30 < 1e-9f && maxUnfulfilled60 < 1e-9f &&
+              maxUnfulfilled120 < 1e-9f && maxUnfulfilledMixed < 1e-9f,
+            "CC-region charging has no unfulfilled energy at any rate");
+
+        // The BEV facade now computes charger power through the same ChargingModel.
+        var controller = new ElectrifiedPowertrainController(TestDefinition());
+        long step = AdvanceToReady(controller, Dt60, 1);
+        var chargerRequest = BaseRequest(step, Dt60);
+        chargerRequest.ChargingPlugInserted = true;
+        long chargerStep = step;
+        PowertrainProposal proposal = new();
+        for (int i = 0; i < 600; i++) {
+            chargerRequest.StepIndex = chargerStep;
+            proposal = controller.BeginStep(chargerRequest);
+            if (proposal.ChargerPowerKw > 0f) {
+                break;
+            }
+
+            chargerStep++;
+        }
+
+        Check(proposal.ChargerPowerKw > 0f, "facade charger power becomes available after plug-in");
+        float expectedFacadePower = controller.ChargingModel.ComputePowerKw(
+            controller.Soc, controller.Battery.TemperatureC, controller.Battery.AvailableChargePowerKw);
+        CheckNear(proposal.ChargerPowerKw, expectedFacadePower, 1e-3f,
+            "facade charger power is computed by ChargingModel");
+        CheckNear(proposal.ChargerPowerKw, controller.ChargingModel.CurvePowerKw(controller.Soc), 1e-3f,
+            "facade charger power matches the CC-CV curve in the linear region");
+        CheckNear(controller.ChargingSessionSeconds, controller.ChargingModel.SessionSeconds, 1e-6f,
+            "facade exposes the ChargingModel session timer");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // P3 session snapshot: JSON round-trip, pause freeze, teleport/respawn semantics.
+    // ---------------------------------------------------------------------------------------
+
+    static void TestSessionState() {
+        var state = new ElectrifiedSessionState {
+            EnergyKwh = 42.5f,
+            Soc = 0.85f,
+            DistanceTravelledM = 1234.5f,
+            TotalConsumedKwh = 10.25f,
+            TotalRegenKwh = 2.5f,
+            TotalChargedKwh = 3.75f,
+            TotalAuxKwh = 1.2f,
+            TotalCompressorKwh = 0.3f,
+            Paused = true,
+            SimTimeSeconds = 987.5f,
+        };
+        string json = state.ToJson();
+        Check(!string.IsNullOrEmpty(json) && json.Contains("\"SchemaVersion\":1", StringComparison.Ordinal),
+            "session JSON contains the schema version");
+        Check(ElectrifiedSessionState.TryFromJson(json, out var parsed, out string error),
+            $"session JSON round-trips ({error})");
+        Check(parsed != null &&
+              parsed.SchemaVersion == ElectrifiedSessionState.CurrentSchemaVersion &&
+              parsed.EnergyKwh == state.EnergyKwh && parsed.Soc == state.Soc &&
+              parsed.DistanceTravelledM == state.DistanceTravelledM &&
+              parsed.TotalConsumedKwh == state.TotalConsumedKwh &&
+              parsed.TotalRegenKwh == state.TotalRegenKwh &&
+              parsed.TotalChargedKwh == state.TotalChargedKwh &&
+              parsed.TotalAuxKwh == state.TotalAuxKwh &&
+              parsed.TotalCompressorKwh == state.TotalCompressorKwh &&
+              parsed.Paused && parsed.SimTimeSeconds == state.SimTimeSeconds,
+            "session round-trip preserves every field");
+        Check(state.Clone().ToJson() == json, "session clone serializes identically");
+
+        string badVersionJson = json.Replace("\"SchemaVersion\":1", "\"SchemaVersion\":99");
+        Check(!ElectrifiedSessionState.TryFromJson(badVersionJson, out _, out string versionError) &&
+              versionError.Contains("99") && versionError.Contains("schema"),
+            $"schema version mismatch is rejected with a reason ({versionError})");
+        Check(!ElectrifiedSessionState.TryFromJson("{not json", out _, out string malformedError) &&
+              malformedError.Contains("invalid session JSON"),
+            "malformed session JSON is rejected with a reason");
+        Check(!ElectrifiedSessionState.TryFromJson("", out _, out string emptyError) &&
+              emptyError.Contains("empty"), "empty session JSON is rejected with a reason");
+        Check(!ElectrifiedSessionState.TryFromJson(
+                  json.Replace("\"Soc\":0.85", "\"Soc\":1.5"), out _, out string socError) &&
+              socError.Contains("SOC"), "out-of-range SOC is rejected with a reason");
+
+        var controller = new ElectrifiedPowertrainController(TestDefinition());
+        long step = AdvanceToReady(controller, Dt60, 1);
+        DriveStep(controller, ref step, 8f, 1000f);
+        DriveStep(controller, ref step, 8f, 1000f);
+        var snapshot = controller.CaptureSession(12.5f, paused: false);
+        Check(snapshot.EnergyKwh > 0f && snapshot.DistanceTravelledM > 0f &&
+              snapshot.TotalConsumedKwh > 0f && snapshot.TotalAuxKwh > 0f,
+            "session snapshot captures accrued energy/distance/totals");
+        float energyAtPause = controller.EnergyKwh;
+        float distanceAtPause = controller.DistanceTravelledM;
+        float regenAtPause = controller.TotalRegenKwh;
+        float auxAtPause = controller.TotalAuxKwh;
+        float compressorAtPause = controller.TotalCompressorKwh;
+
+        step++;
+        var pausedRequest = BaseRequest(step, Dt60);
+        pausedRequest.Dt = 0f;
+        pausedRequest.Paused = true;
+        pausedRequest.ForwardSpeedMs = 20f;
+        pausedRequest.DrivenAxleAngularVelocityRadPerSec = 20f / 0.52f;
+        controller.BeginStep(pausedRequest);
+        var pausedResult = controller.CommitStep(new PowertrainExecution {
+            StepIndex = step,
+            MotorDriveWorkJ = 5000f,
+            MotorSpeedRadPerSec = 200f,
+            AverageMotorTorqueNm = 300f,
+        });
+        Check(pausedResult.Accepted, "paused commit is accepted");
+        CheckNear(controller.EnergyKwh, energyAtPause, 1e-9f, "pause freezes battery energy");
+        CheckNear(controller.DistanceTravelledM, distanceAtPause, 1e-9f, "pause freezes distance");
+        CheckNear(controller.TotalRegenKwh, regenAtPause, 1e-9f, "pause freezes the regen total");
+        CheckNear(controller.TotalAuxKwh, auxAtPause, 1e-9f, "pause freezes the aux total");
+        CheckNear(controller.TotalCompressorKwh, compressorAtPause, 1e-9f,
+            "pause freezes the compressor total");
+        var pausedSnapshot = controller.CaptureSession(13.0f, paused: true);
+        Check(pausedSnapshot.Paused && pausedSnapshot.EnergyKwh == snapshot.EnergyKwh,
+            "paused session snapshot preserves energy and the pause flag");
+
+        // The Paused flag (not only dt = 0) freezes state-machine timers too.
+        var timerController = new ElectrifiedPowertrainController(new ElectricPowertrainDefinition());
+        var timerRequest = new PowertrainStepRequest {
+            StepIndex = 1,
+            Dt = 0.1f,
+            PowerOnRequested = true,
+            AmbientTempC = 25f,
+            MechanicalPathEngaged = true,
+            Grounded = true,
+        };
+        timerController.BeginStep(timerRequest);
+        timerRequest.StepIndex = 2;
+        timerController.BeginStep(timerRequest);
+        float prechargeBefore = timerController.Hv.PrechargeFraction;
+        var pausedTimerRequest = timerRequest;
+        pausedTimerRequest.StepIndex = 3;
+        pausedTimerRequest.Paused = true;
+        timerController.BeginStep(pausedTimerRequest);
+        CheckNear(timerController.Hv.PrechargeFraction, prechargeBefore, 1e-6f,
+            "paused flag freezes HV state-machine timers");
+
+        DriveStep(controller, ref step, 8f, 1000f);
+        Check(controller.EnergyKwh < energyAtPause, "resumed simulation continues energy use");
+
+        var reload = new ElectrifiedPowertrainController(TestDefinition());
+        reload.RestoreSession(snapshot);
+        CheckNear(reload.EnergyKwh, snapshot.EnergyKwh, 1e-4f,
+            "respawn restores the saved energy");
+        CheckNear(reload.DistanceTravelledM, snapshot.DistanceTravelledM, 1e-3f,
+            "restore keeps the saved distance (teleport adds no distance)");
+        CheckNear(reload.TotalConsumedKwh, snapshot.TotalConsumedKwh, 1e-4f,
+            "restore keeps the consumed energy total");
+        CheckNear(reload.TotalRegenKwh, snapshot.TotalRegenKwh, 1e-4f,
+            "restore keeps the regen total");
+        CheckNear(reload.TotalChargedKwh, snapshot.TotalChargedKwh, 1e-4f,
+            "restore keeps the charged total");
+        CheckNear(reload.TotalAuxKwh, snapshot.TotalAuxKwh, 1e-4f,
+            "restore keeps the aux total");
+        CheckNear(reload.TotalCompressorKwh, snapshot.TotalCompressorKwh, 1e-4f,
+            "restore keeps the compressor total");
+        float distanceAfterRestore = reload.DistanceTravelledM;
+        var reloadCapture = reload.CaptureSession(20f, paused: false);
+        CheckNear(reloadCapture.DistanceTravelledM, distanceAfterRestore, 1e-3f,
+            "teleport/reload round-trip adds no distance");
+        CheckNear(reloadCapture.EnergyKwh, reload.EnergyKwh, 1e-5f,
+            "reloaded session keeps energy stable across capture");
+
+        bool versionRejected = false;
+        string restoreError = "";
+        try {
+            reload.RestoreSession(new ElectrifiedSessionState { SchemaVersion = 99 });
+        } catch (ArgumentException exception) {
+            versionRejected = true;
+            restoreError = exception.Message;
+        }
+
+        Check(versionRejected && restoreError.Contains("schema version"),
+            "RestoreSession rejects an unsupported schema version with a reason");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // P3 thermal/ambient: cold cabin + battery heaters, hot pack derate and fan load.
+    // ---------------------------------------------------------------------------------------
+
+    static void TestThermalAmbient() {
+        var definition = TestDefinition();
+
+        var coldController = new ElectrifiedPowertrainController(definition);
+        long coldStep = AdvanceToReady(coldController, Dt60, 1);
+        var coldRequest = BaseRequest(coldStep, Dt60);
+        coldRequest.AmbientTempC = -10f;
+        coldRequest.HvacOn = true;
+        coldRequest.Throttle = 0.5f;
+        coldRequest.ForwardSpeedMs = 8f;
+        coldRequest.DrivenAxleAngularVelocityRadPerSec = 8f / 0.52f;
+        var coldProposal = coldController.BeginStep(coldRequest);
+        Check(coldProposal.AuxLoadKw >=
+              definition.Accessories.HvacHeatingKw + definition.Accessories.BatteryHeaterKw,
+            "cold ambient adds cabin-heater and battery-heater loads");
+
+        var warmController = new ElectrifiedPowertrainController(definition);
+        long warmStep = AdvanceToReady(warmController, Dt60, 1);
+        var warmRequest = BaseRequest(warmStep, Dt60);
+        warmRequest.AmbientTempC = 25f;
+        warmRequest.HvacOn = true;
+        warmRequest.Throttle = 0.5f;
+        warmRequest.ForwardSpeedMs = 8f;
+        warmRequest.DrivenAxleAngularVelocityRadPerSec = 8f / 0.52f;
+        var warmProposal = warmController.BeginStep(warmRequest);
+        Check(coldProposal.AuxLoadKw > warmProposal.AuxLoadKw + 1.5f,
+            "cold ambient auxiliary load is clearly higher than a temperate ambient");
+
+        var coldResult = coldController.CommitStep(new PowertrainExecution {
+            StepIndex = coldStep,
+            MotorDriveWorkJ = 1000f,
+            MotorSpeedRadPerSec = 95f,
+            AverageMotorTorqueNm = 100f,
+        });
+        var warmResult = warmController.CommitStep(new PowertrainExecution {
+            StepIndex = warmStep,
+            MotorDriveWorkJ = 1000f,
+            MotorSpeedRadPerSec = 95f,
+            AverageMotorTorqueNm = 100f,
+        });
+        Check(coldResult.AuxPowerKw > warmResult.AuxPowerKw + 1.5f,
+            "cold step reports the higher auxiliary power in the ledger");
+        CheckNear(coldResult.EnergyResidualKwh, 0f, 1e-6f,
+            "cold heater load keeps the energy ledger closed");
+        CheckNear(warmResult.EnergyResidualKwh, 0f, 1e-6f,
+            "temperate step energy ledger stays closed");
+
+        var coldRangeController = new ElectrifiedPowertrainController(definition);
+        long coldRangeStep = AdvanceToReady(coldRangeController, Dt60, 1);
+        var coldRange = DriveForRange(coldRangeController, coldRangeStep, 720, -10f, hvacOn: true);
+        var warmRangeController = new ElectrifiedPowertrainController(definition);
+        long warmRangeStep = AdvanceToReady(warmRangeController, Dt60, 1);
+        var warmRange = DriveForRange(warmRangeController, warmRangeStep, 720, 25f, hvacOn: true);
+        Check(coldRange.energyUsed > warmRange.energyUsed,
+            "cold ambient consumes more energy over the same drive");
+        Check(coldRange.rangeKm > 0f && warmRange.rangeKm > 0f &&
+              coldRange.rangeKm < warmRange.rangeKm,
+            "cold ambient reduces the range estimate");
+        Check(coldRange.maxResidual <= 1e-6f && warmRange.maxResidual <= 1e-6f,
+            "thermal loads keep every step's energy residual ~0");
+
+        var normalController = new ElectrifiedPowertrainController(definition);
+        long normalStep = AdvanceToReady(normalController, Dt60, 1);
+        var normalRequest = BaseRequest(normalStep, Dt60);
+        normalRequest.Throttle = 1f;
+        normalRequest.ForwardSpeedMs = 8f;
+        normalRequest.DrivenAxleAngularVelocityRadPerSec = 8f / 0.52f;
+        var normalProposal = normalController.BeginStep(normalRequest);
+
+        var hotController = new ElectrifiedPowertrainController(definition);
+        long hotStep = AdvanceToReady(hotController, Dt60, 1);
+        hotController.Battery.Reset(0.8f, 55f);
+        var hotRequest = BaseRequest(hotStep, Dt60);
+        hotRequest.Throttle = 1f;
+        hotRequest.ForwardSpeedMs = 8f;
+        hotRequest.DrivenAxleAngularVelocityRadPerSec = 8f / 0.52f;
+        var hotProposal = hotController.BeginStep(hotRequest);
+        Check(hotProposal.MaxDriveTorqueNm < normalProposal.MaxDriveTorqueNm * 0.7f,
+            "hot pack derates the available drive torque");
+        Check(hotProposal.AuxLoadKw > normalProposal.AuxLoadKw,
+            "hot pack increases the cooling fan load");
+        Check((hotProposal.DriveLimit & TorqueLimitReason.Hot) != 0,
+            "hot pack derate is reported as Hot");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // P3 depot charging state machine.
+    // ---------------------------------------------------------------------------------------
+
+    static void TestDepotCharging() {
+        var batteryDefinition = ChargingBatteryDefinition();
+        var chargingDefinition = TestChargingDefinition();
+        chargingDefinition.PlugInSeconds = 0.5f;
+        chargingDefinition.MaxChargePowerKw = 100f;
+
+        var battery = new BatteryModel(batteryDefinition);
+        battery.Reset(0.30f, 25f);
+        var model = new ChargingModel(chargingDefinition, batteryDefinition);
+        var depot = new DepotChargingController(model);
+        var input = new DepotChargingInput {
+            Parked = true,
+            Stopped = true,
+            ParkingBrakeEngaged = true,
+            ChargingPlugInserted = true,
+            ChargerPowerAvailable = true,
+            HvReady = true,
+            TargetSoc = 0.60f,
+        };
+
+        float dt = 1f / 30f;
+        double time = 0;
+        bool sawPluggingIn = false;
+        int guard = 0;
+        while (depot.State != DepotChargingState.Complete && guard++ < 200_000) {
+            var result = depot.Step(dt, battery, input);
+            time += dt;
+            if (result.State == DepotChargingState.PluggingIn) {
+                sawPluggingIn = true;
+            }
+        }
+
+        Check(sawPluggingIn, "depot charging observes the plug-in session delay state");
+        Check(depot.State == DepotChargingState.Complete, "depot charging reaches Complete at target SOC");
+        CheckNear(battery.Soc, 0.60f, 5e-3f, "depot charging reaches the target SOC");
+        CheckNear(battery.EnergyKwh, 0.60f * 50f, 0.3f, "depot charge amount matches the target");
+        float expectedSeconds = (0.30f * 50f) / (100f * 0.97f) * 3600f;
+        CheckNear((float)time, expectedSeconds, 5f, "depot charge time matches energy / power");
+        Check(depot.DriveInhibited && depot.PlugConnected,
+            "depot charging inhibits drive while the plug is inserted");
+
+        var completeStep = depot.Step(dt, battery, input);
+        Check(completeStep.State == DepotChargingState.Complete &&
+              completeStep.AcceptedPowerKw == 0f,
+            "Complete keeps the charger off even while the plug remains inserted");
+
+        input.ChargingPlugInserted = false;
+        var unplugResult = depot.Step(dt, battery, input);
+        Check(unplugResult.State == DepotChargingState.Idle && !unplugResult.DriveInhibited,
+            "unplugging after Complete returns to Idle and clears the drive inhibit");
+
+        // Departure stops charging safely while the plug still inhibits drive.
+        var departureBattery = new BatteryModel(batteryDefinition);
+        var departureDepot = new DepotChargingController(
+            new ChargingModel(chargingDefinition, batteryDefinition));
+        var departureInput = input;
+        departureInput.ChargingPlugInserted = true;
+        departureInput.TargetSoc = 0.90f;
+        for (int i = 0; i < 120; i++) {
+            departureDepot.Step(dt, departureBattery, departureInput);
+        }
+
+        Check(departureDepot.State == DepotChargingState.Charging,
+            "depot is charging before the departure request");
+        departureInput.DepartureRequested = true;
+        var departing = departureDepot.Step(dt, departureBattery, departureInput);
+        Check(departing.State == DepotChargingState.Departing && !departing.Charging &&
+              departing.AcceptedPowerKw == 0f,
+            "departure request stops charge power safely");
+        Check(departureDepot.DriveInhibited,
+            "departure keeps the plug interlock until the plug is released");
+        float departureEnergy = departureBattery.EnergyKwh;
+        for (int i = 0; i < 30; i++) {
+            departureDepot.Step(dt, departureBattery, departureInput);
+        }
+
+        CheckNear(departureBattery.EnergyKwh, departureEnergy, 1e-5f,
+            "no energy is accepted while departing");
+        departureInput.ChargingPlugInserted = false;
+        Check(departureDepot.Step(dt, departureBattery, departureInput).State ==
+              DepotChargingState.Idle, "unplug completes the departure to Idle");
+
+        // Charger power loss stops charging safely.
+        var lostBattery = new BatteryModel(batteryDefinition);
+        var lostDepot = new DepotChargingController(new ChargingModel(chargingDefinition, batteryDefinition));
+        var lostInput = input;
+        lostInput.ChargingPlugInserted = true;
+        for (int i = 0; i < 120; i++) {
+            lostDepot.Step(dt, lostBattery, lostInput);
+        }
+
+        Check(lostDepot.State == DepotChargingState.Charging, "depot charging before supply loss");
+        lostInput.ChargerPowerAvailable = false;
+        var lostResult = lostDepot.Step(dt, lostBattery, lostInput);
+        Check(lostResult.State == DepotChargingState.Idle && lostResult.AcceptedPowerKw == 0f,
+            "charger supply loss stops charging safely");
+
+        // Preconditions: not parked/stopped/brake-engaged never charges.
+        var idleBattery = new BatteryModel(batteryDefinition);
+        var idleDepot = new DepotChargingController(new ChargingModel(chargingDefinition, batteryDefinition));
+        var idleInput = input;
+        idleInput.ChargingPlugInserted = true;
+        idleInput.Parked = false;
+        var idleResult = idleDepot.Step(dt, idleBattery, idleInput);
+        Check(idleResult.State == DepotChargingState.Idle && idleResult.AcceptedPowerKw == 0f,
+            "depot charging requires parked + stopped + parking brake preconditions");
+        Check(idleResult.DriveInhibited,
+            "a plugged vehicle still inhibits drive even when charging is not possible");
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------
 
@@ -1330,6 +1818,115 @@ internal static class PowertrainCoreTests {
         AuxLoadKw = 2f,
         HvacOn = false,
     };
+
+    static BatteryDefinition ChargingBatteryDefinition() => new() {
+        UsableCapacityKwh = 50f,
+        InitialSoc = 0.50f,
+        MinOperatingSoc = 0.05f,
+        MaxOperatingSoc = 0.98f,
+        MaxDischargePowerKw = 300f,
+        MaxChargePowerKw = 250f,
+        DischargeEfficiency = 0.97f,
+        ChargeEfficiency = 0.97f,
+        ThermalCapacityKjPerKelvin = 10_000_000f,
+        CoolingKwPerKelvin = 0f,
+    };
+
+    static ChargingDefinition TestChargingDefinition() => new() {
+        MaxChargePowerKw = 200f,
+        PlugInSeconds = 0.1f,
+        PlateauSoc = 0.80f,
+        CutoffSoc = 0.98f,
+        TaperExponent = 1.6f,
+    };
+
+    static float RunChargingAtRate(float dt, double seconds, BatteryDefinition batteryDefinition,
+                                   ChargingDefinition chargingDefinition, out float acceptedKwh,
+                                   out float maxUnfulfilledKwh) {
+        var battery = new BatteryModel(batteryDefinition);
+        battery.Reset(0.40f, 25f);
+        var model = new ChargingModel(chargingDefinition, batteryDefinition);
+        model.StepSession(1f, true, true, false);
+        double elapsed = 0.0;
+        acceptedKwh = 0f;
+        maxUnfulfilledKwh = 0f;
+        int guard = 0;
+        while (elapsed < seconds - 1e-9 && guard++ < 1_000_000) {
+            float step = (float)Math.Min(dt, seconds - elapsed);
+            var applied = model.ApplyToBattery(battery, step);
+            acceptedKwh += applied.AcceptedEnergyKwh;
+            maxUnfulfilledKwh = MathF.Max(maxUnfulfilledKwh, applied.UnfulfilledEnergyKwh);
+            elapsed += step;
+        }
+
+        return battery.EnergyKwh;
+    }
+
+    static float RunMixedCharging(double seconds, BatteryDefinition batteryDefinition,
+                                  ChargingDefinition chargingDefinition, out float acceptedKwh,
+                                  out float maxUnfulfilledKwh) {
+        var battery = new BatteryModel(batteryDefinition);
+        battery.Reset(0.40f, 25f);
+        var model = new ChargingModel(chargingDefinition, batteryDefinition);
+        model.StepSession(1f, true, true, false);
+        float[] pattern = { 1f / 30f, 1f / 60f, 1f / 120f, 1f / 120f, 1f / 60f, 1f / 30f };
+        double elapsed = 0.0;
+        acceptedKwh = 0f;
+        maxUnfulfilledKwh = 0f;
+        int index = 0;
+        int guard = 0;
+        while (elapsed < seconds - 1e-9 && guard++ < 1_000_000) {
+            float step = (float)Math.Min(pattern[index++ % pattern.Length], seconds - elapsed);
+            var applied = model.ApplyToBattery(battery, step);
+            acceptedKwh += applied.AcceptedEnergyKwh;
+            maxUnfulfilledKwh = MathF.Max(maxUnfulfilledKwh, applied.UnfulfilledEnergyKwh);
+            elapsed += step;
+        }
+
+        return battery.EnergyKwh;
+    }
+
+    static void DriveStep(ElectrifiedPowertrainController controller, ref long stepIndex,
+                          float speedMs, float driveWorkJ) {
+        stepIndex++;
+        var request = BaseRequest(stepIndex, Dt60);
+        request.Throttle = 0.5f;
+        request.ForwardSpeedMs = speedMs;
+        request.DrivenAxleAngularVelocityRadPerSec = speedMs / 0.52f;
+        var proposal = controller.BeginStep(request);
+        controller.CommitStep(new PowertrainExecution {
+            StepIndex = stepIndex,
+            MotorDriveWorkJ = driveWorkJ,
+            MotorSpeedRadPerSec = speedMs / 0.52f * 6.2f,
+            AverageMotorTorqueNm = MathF.Max(0f, proposal.MotorTorqueNm),
+        });
+    }
+
+    static (float energyUsed, float maxResidual, float rangeKm) DriveForRange(
+        ElectrifiedPowertrainController controller, long stepIndex, int steps, float ambientC,
+        bool hvacOn) {
+        float startEnergy = controller.EnergyKwh;
+        float maxResidual = 0f;
+        for (int i = 0; i < steps; i++) {
+            stepIndex++;
+            var request = BaseRequest(stepIndex, Dt60);
+            request.AmbientTempC = ambientC;
+            request.HvacOn = hvacOn;
+            request.Throttle = 0.5f;
+            request.ForwardSpeedMs = 10f;
+            request.DrivenAxleAngularVelocityRadPerSec = 10f / 0.52f;
+            var proposal = controller.BeginStep(request);
+            var result = controller.CommitStep(new PowertrainExecution {
+                StepIndex = stepIndex,
+                MotorDriveWorkJ = 2000f,
+                MotorSpeedRadPerSec = 10f / 0.52f * 6.2f,
+                AverageMotorTorqueNm = MathF.Max(0f, proposal.MotorTorqueNm),
+            });
+            maxResidual = MathF.Max(maxResidual, MathF.Abs(result.EnergyResidualKwh));
+        }
+
+        return (startEnergy - controller.EnergyKwh, maxResidual, controller.RangeKmEstimate);
+    }
 
     static long AdvanceToReady(ElectrifiedPowertrainController controller, float dt, long stepIndex) {
         var request = BaseRequest(stepIndex, dt);

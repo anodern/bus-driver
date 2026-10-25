@@ -162,6 +162,18 @@ public sealed class AccessoryDefinition {
     /// <summary>Additional fan power per kelvin above ambient, kW/K.</summary>
     public float CoolingFanPerKelvinKw = 0.06f;
 
+    /// <summary>Cabin electric heater load while HVAC is on and the ambient is cold, kW.</summary>
+    public float HvacHeatingKw = 4.0f;
+
+    /// <summary>Cabin heater is used below this ambient temperature, °C (otherwise HvacKw cooling).</summary>
+    public float HvacHeatingBelowC = 10f;
+
+    /// <summary>Traction battery heater load while the ambient is cold, kW.</summary>
+    public float BatteryHeaterKw = 1.5f;
+
+    /// <summary>Battery heater is switched on below this ambient temperature, °C.</summary>
+    public float BatteryHeaterBelowC = 5f;
+
     /// <summary>Electric air compressor motor-side power at the DC bus, kW.</summary>
     public float AirCompressorKw = 3.5f;
 

@@ -52,6 +52,24 @@ public enum HybridToggle {
     Shift = 3,
 }
 
+/// <summary>Depot charging state machine (P3).</summary>
+public enum DepotChargingState {
+    /// <summary>Not charging (no plug, not parked / stopped, or charger unavailable).</summary>
+    Idle,
+
+    /// <summary>Plug inserted, waiting for the plug-in session delay.</summary>
+    PluggingIn,
+
+    /// <summary>Charge power flowing towards the target SOC.</summary>
+    Charging,
+
+    /// <summary>Target SOC reached; charger off, plug may stay inserted.</summary>
+    Complete,
+
+    /// <summary>Departure requested: charge power stopped, waiting for unplug/release.</summary>
+    Departing,
+}
+
 /// <summary>Why the available drive torque is below the unrestricted motor boundary.</summary>
 [Flags]
 public enum TorqueLimitReason {
