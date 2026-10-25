@@ -85,6 +85,16 @@ public partial class TrafficAssetTestScene : Node3D {
         Check(mustang is not null && !mustang.LowIncludesWheels,
             "mustang lod.pmd is a wheel-less body (like its high model)");
 
+        GD.Print("TrafficAssetTest: axle positions (from PMG wheel locators)");
+        foreach (TrafficModelInfo model in _models) {
+            float track = Mathf.Abs(model.FrontAxleLeft.X - model.FrontAxleRight.X);
+            float wheelbase = model.FrontAxleLeft.Z - model.RearAxleLeft.Z;
+            GD.Print($"  ..   {model.VehicleName}: front=({model.FrontAxleLeft.X:F3},{model.FrontAxleLeft.Y:F3}," +
+                     $"{model.FrontAxleLeft.Z:F3}) rear=({model.RearAxleLeft.X:F3},{model.RearAxleLeft.Y:F3}," +
+                     $"{model.RearAxleLeft.Z:F3}) track={track:F3} wheelbase={wheelbase:F3} " +
+                     $"markers={(model.AxlePositionsAreDefaults ? 0 : model.WheelMarkerCount)}");
+        }
+
         GD.Print("TrafficAssetTest: model table");
         GD.Print(TrafficAssetLibrary.Describe(_models));
     }
@@ -122,7 +132,24 @@ public partial class TrafficAssetTestScene : Node3D {
         Check(model.MassKg is > 900f and < 9000f, $"{tag}: mass={model.MassKg:F0} kg in (900, 9000) [project default]");
         Check(model.InertiaKgM2.X > 100f && model.InertiaKgM2.Y > 100f && model.InertiaKgM2.Z > 100f,
             $"{tag}: inertia=({model.InertiaKgM2.X:F0},{model.InertiaKgM2.Y:F0},{model.InertiaKgM2.Z:F0}) kg·m² > 100");
-        Check(model.AxlePositionsAreDefaults, $"{tag}: axle positions flagged as defaults (SII has no axle data)");
+        // 轮位来自 PMG 内的 wheel locator（原版游戏的标记点）：前/后在车头方向上有正确次序、
+        // 轮距/轴距落在车身尺寸内、高度接近轮半径（轮底贴地）。
+        Check(!model.AxlePositionsAreDefaults && model.WheelMarkerCount == 4,
+            $"{tag}: axle positions from PMG wheel locators ({model.WheelMarkerCount} markers in " +
+            $"{model.WheelMarkerSourcePath})");
+        Check(model.FrontAxleLeft.Z > model.RearAxleLeft.Z,
+            $"{tag}: front axle is ahead of the rear axle (frontZ={model.FrontAxleLeft.Z:F3} " +
+            $"rearZ={model.RearAxleLeft.Z:F3})");
+        float track = Mathf.Abs(model.FrontAxleLeft.X - model.FrontAxleRight.X);
+        Check(track is > 0.9f and < 2.6f, $"{tag}: track from markers = {track:F3} m in [0.9, 2.6]");
+        Check(track < model.BodySize.X + 0.4f,
+            $"{tag}: track {track:F3} m inside body width {model.BodySize.X:F3} m (+0.4)");
+        float wheelbase = model.FrontAxleLeft.Z - model.RearAxleLeft.Z;
+        Check(wheelbase is > 1.6f and < 7.5f, $"{tag}: wheelbase from markers = {wheelbase:F3} m in [1.6, 7.5]");
+        float axleY = model.FrontAxleLeft.Y;
+        Check(axleY is > 0.1f and < 1.2f, $"{tag}: wheel centre height from markers = {axleY:F3} m");
+        Check(Mathf.Abs(axleY - model.FrontWheel.Radius) < 0.08f,
+            $"{tag}: marker height {axleY:F3} m matches wheel radius {model.FrontWheel.Radius:F3} m (±0.08)");
 
         // 高模车体不含轮子：最低顶点比原点高出一个轮腔（0.12–0.45 m），轮子必须按 !desc.sii 单独加载。
         Check(model.High.VehicleAabb.Position.Y > 0.06f,

@@ -17,7 +17,7 @@
 | P4 前置：区块桥接 | ✅ 完成（37 checks） | `scene-bridge` / task-3A | `TrafficChunkBridgeTest PASS` exit 0；MapStreamTest PASS；Lead 复跑 |
 | P4 前置：资产库 | ✅ 完成（19 款） | `scene-bridge` / task-3B | `TrafficAssetTest PASS` exit 0；`artifacts/traffic-assets-preview.png` |
 | P4 物理桥接 | ✅ 完成（55 checks + 真实图 30 checks） | `p0-collision` / task-7、task-10 | `TrafficPhysicsBridgeTest PASS`；`TrafficPhysicsRealMapTest PASS`；Lead 复跑 |
-| P4 渲染/场景集成 | ✅ 完成（真实图 76 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、车头朝前进方向（min 运动点积 0.9998）、高模 4 轮可见且轮底贴地、LOD 不叠轮、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6、task-15 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/traffic-integration-anchor.png` |
+| P4 渲染/场景集成 | ✅ 完成（真实图 78 checks：贴地 Δy≤0.016 m、yaw 偏差 0.000°、车头朝前进方向（min 运动点积 0.9998）、高模 4 轮可见且轮底贴地、轮位取 PMG wheel locator、LOD 不叠轮、220 m 视野 12 辆、无游离壳） | `scene-bridge` / task-6、task-15 | `TrafficIntegrationTest PASS`；`MapDriveTest` + `BUSDRIVER_TRAFFIC=1`；截图 `artifacts/traffic-integration-anchor.png` |
 | P4 物理收尾（出生贴地/建筑重叠） | ✅ 完成（出生穿透 3/20→0；R7 建筑 20/20 clear） | `p0-collision` / task-13 | `TrafficPhysicsRealMapTest` 36 checks PASS |
 | P4 真实图基准 | ✅ 完成（四门禁 PASS，N=1000 重叠 0） | `sim-core` / task-8 | `--realmabench` PASS；`docs/ai-traffic-p4-realmbench.md` |
 | P4 人口政策标定 | ✅ 完成（cap 120/200/500 感知一致 → 推荐 120 / 170–220 m / 300 m / 650 m / cell 8） | `sim-core` / task-14 | `--directorpolicy` PASS；`docs/ai-traffic-p4-director-policy.md` |
@@ -30,7 +30,7 @@
 - 基站/基线（Lead 复跑通过）：两处 build 0 错；`VehicleDynamicsTest` 8/8；`VehicleSystemsTest` 40 项；`MapDriveTest` + `BUSDRIVER_MAP_STREAM_TEST=1` PASS。
 - 交通资产实际 19 款（不是 25；`police1` 只有贴图无 `!desc.sii`），全部解析成功。
 - 玩家 mask 已加 Traffic 层（`src/vehicle/physics/VehicleController.cs:173-176`，M6）：改后 Lead 复跑 8/8 动力学 + 40 项系统回归均 PASS；AI 壳 layer=Traffic(16)、mask=Road|Terrain|Traffic|Vehicle。
-- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 76 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998；含"高模 4 轮可见/轮底贴地/LOD 不叠轮"断言）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、四个轮子由 `!desc.sii` 加载）与 `-closeup.png`。
+- P4 生产链路（Lead 复跑）：`TrafficIntegrationTest` 78 checks PASS（含"车身 -Z = 行进方向"断言，最小运动点积 0.9998；含"高模 4 轮可见/轮底贴地/轮位取 PMG wheel locator/LOD 不叠轮"断言）；`BUSDRIVER_TRAFFIC=1 BUSDRIVER_TRAFFIC_MAX=40` 下 `MapStreamTest` 仍 PASS（交通与区块流共存）；非 headless 截图 `artifacts/traffic-integration-anchor.png`（车头格栅朝行驶方向、四个轮子按 `!desc.sii` 加载且位置取 PMG 标记点）与 `-closeup.png`。
 - 出生位姿必须过 `TryResolveSpawnPose`（5 点 raycast + 法线 + 4 cm 余量 + 1 cm 求解器余量）与 `IsSpawnPoseClear`（分类 road/terrain/building-or-prop/vehicle/traffic）；修前 3/20 出生首帧即 INITIAL_OVERLAP（最大 362.2 N·s），修后 0/20。
 
 ## 提交记录
@@ -96,3 +96,4 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-25：冲突细分后的剩余停驶主要是**下游排队**（N=1000：downstreamQueue 9.3% / waitingPermit 4.6% / holder 0.1%）与出口容量（denial 的 11%，防 block-the-box 的应有行为）；继续细分路口冲突收益 <5%，下一步应做 director 按目的地路由均衡，而不是继续细化冲突矩阵。
 - 2026-10-25：**AI 车高模轮子按 `!desc.sii` 加载**（`wheel_f`/`wheel_r` → `/vehicle/wheel/<idx>/wheel.pmd`）。根因是渲染池把轮子原型设 `Visible=false`，而 `Node.Duplicate()` 连 `Visible` 一起复制 → 所有车轮副本不可见（节点计数/贴地断言仍然全绿）。教训：**池化模板 + Duplicate 必须显式恢复可见性，并加"渲染出来"的断言**（现有断言只看节点/几何，看不到"不可见"）。LOD 在 18/19 款自带轮子（`TrafficModelInfo.LowIncludesWheels`，由最低顶点是否落地判定），轮子只在近档高模显示，否则 8 轮。
 - 2026-10-25：渲染池档位计数必须在 `Release` 里归零（`SetTier(Hidden)`）——只设 `Root.Visible=false` 会让 `Near/Mid/Hidden` 滞留，`Describe()` 与基于计数的测试判断失真（近档车轮断言因此在窗口模式偶发 sampled=0）。
+- 2026-10-25：**轮位改为读 PMG 内的 wheel locator**（原版游戏自己的轴位），不再用"车长 29% / 车宽 82%"推算：每轮一个匿名 locator，`rotation=(0.707,0,±0.707,0)`、`position`=轮心；模型空间车头 -Z → 车辆空间 x/z 取反；19/19 款车都有正好 4 个（`ambulance` 另有 2 个匿名后门标记，按 rotation 过滤）。教训：**模型里已有标记点的事实不要用尺寸百分比猜**；默认推算只保留为 mod 车缺标记时的兜底。

@@ -530,6 +530,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
         await WaitFramesAsync(600, () => CountLiveNear() >= 3, "forcing near tier", quiet: true);
         _director.FillLiveCarIds(ids);
         int sampled = 0, missing = 0, hidden = 0, wrongCount = 0, offGround = 0, wrongEnd = 0, wrongTrack = 0;
+        int defaultAxleAssets = 0;
         float worstBottom = 0f;
         string worst = "-";
         for (int i = 0; i < ids.Count; i++) {
@@ -563,15 +564,19 @@ public partial class TrafficIntegrationTestScene : Node3D {
             }
             if (centers.Length == 4) {
                 float track = centers[0].DistanceTo(centers[1]);
-                float expectedTrack = asset.BodySize.X * TrafficAssetLibrary.TrackWidthFraction;
+                // 轮位来自 PMG 内的 wheel locator（资产库已解析），断言实际挂点与标记点一致。
+                float expectedTrack = Mathf.Abs(asset.FrontAxleLeft.X - asset.FrontAxleRight.X);
                 if (Mathf.Abs(track - expectedTrack) > 0.15f) {
                     wrongTrack++;
                 }
                 // 左前轮应沿行驶方向在左后轮之前（防止前/后轮装反）。
                 float wheelbase = (centers[0] - centers[2]).Dot(forward);
-                float expectedBase = asset.BodySize.Z * TrafficAssetLibrary.AxleOffsetLengthFraction * 2f;
+                float expectedBase = asset.FrontAxleLeft.Z - asset.RearAxleLeft.Z;
                 if (Mathf.Abs(wheelbase - expectedBase) > 0.3f) {
                     wrongEnd++;
+                }
+                if (asset.AxlePositionsAreDefaults) {
+                    defaultAxleAssets++;
                 }
             }
         }
@@ -594,10 +599,12 @@ public partial class TrafficIntegrationTestScene : Node3D {
                               $"worst={worstBottom:F3}m {worst})");
         Check(wrongEnd == 0 && wrongTrack == 0, $"wheels mounted at the right end/track ({phase}: " +
                                                 $"wrongEnd={wrongEnd} wrongTrack={wrongTrack})");
+        Check(defaultAxleAssets == 0, $"wheel positions come from PMG wheel locators ({phase}: " +
+                                      $"defaultAssets={defaultAxleAssets} sampled={sampled})");
         GD.Print($"TrafficIntegrationTest: wheels {phase} near={sampled} missing={missing} hidden={hidden} " +
                  $"wrongCount={wrongCount} offGround={offGround} worstBottom={worstBottom:F3}m " +
-                 $"wrongEnd={wrongEnd} wrongTrack={wrongTrack} protos={pool.WheelPrototypeBuildCount} " +
-                 $"errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
+                 $"wrongEnd={wrongEnd} wrongTrack={wrongTrack} defaultAxles={defaultAxleAssets} " +
+                 $"protos={pool.WheelPrototypeBuildCount} errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
     }
 
     private float CarWheelRadius(int serialId) {

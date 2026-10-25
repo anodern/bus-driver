@@ -81,24 +81,31 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
 - 新增 `src/traffic/TrafficWheelVisuals.cs`：按（轮模型 + 左右）缓存原型，每车 `Duplicate` 4 个
   （左前/右前/左后/右后），**显式 `Visible=true`**，右侧镜像 180°；挂点取资产库车辆空间坐标，
   经绕 Y 180° 的 `Wheels` 父节点换到渲染根空间（根 -Z 前）。
+- **轮位改由 PMG 内的标记点（wheel locator）决定**，不再用"车长/车宽百分比"推算：
+  每个轮子是一个匿名 locator（`rotation=(0.707,0,±0.707,0)`、`position` 即轮心），模型空间车头 -Z，
+  转车辆空间时 x/z 取反；19/19 款车都有正好 4 个（`ambulance` 另有两个匿名后门标记，按 rotation 过滤）。
+  `TrafficAssetLibrary.ReadWheelMarkerPositions` 提取后填 `FrontAxleLeft/Right`、`RearAxleLeft/Right`
+  （`AxlePositionsAreDefaults=false`）；只有 mod 车没有标记点时才退回默认值。
 - 资产库新增 `TrafficModelInfo.LowIncludesWheels`：由高/低模最低顶点差判定（低模落到地面 = 自带轮子）。
 - 渲染池：轮子改为**进入近档时懒挂载**；显示高模时显示轮子，显示自带轮子的 LOD 时隐藏
   （`ForceNearTier` 仅供取证截图强制近档）。顺带修 `Release` 归零档位计数（`Near/Mid/Hidden` 会滞留）。
 - 资产预览 `TrafficAssetTest` 走同一条车轮加载路径（预览图不再是无轮车），并新增断言：
-  高模最低点 >0.06 m、轮模型原点 = 轮毂中心、18/19 LOD 自带轮子、每车预览挂上轮子；
+  高模最低点 >0.06 m、轮模型原点 = 轮毂中心、18/19 LOD 自带轮子、每车预览挂上轮子、
+  轮位来自 PMG 标记点（前轴在车头侧、轮距/轴距合理、标记高度与轮半径匹配）；
   `BUSDRIVER_ASSET_FOCUS=<n>` + `BUSDRIVER_ASSET_SIDE=1` 可拍单车侧视检查轮位。
-- 集成测试新增车轮硬指标（总 **76 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
-  轮距 = 车宽×0.82、轴距 = 车长×0.58、LOD 车隐藏额外轮子；`BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1`
-  强制近档截图（默认车流在 170–220 m 只显示 LOD）。
+- 集成测试新增车轮硬指标（总 **78 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
+  轮距/轴距与资产库标记点一致、`defaultAxles=0`（轮位非默认）、LOD 车隐藏额外轮子；
+  `BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1` 强制近档截图（默认车流在 170–220 m 只显示 LOD）。
 
 ### 3.3 验证
 
-- `TrafficAssetTest` PASS（19 款；LOD 自带轮子 18/19；预览轮子原型 16、错误 0）。
-- `TrafficIntegrationTest` PASS **76 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
-  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0`；重生成 6 辆同样通过）。
+- `TrafficAssetTest` PASS（19 款；LOD 自带轮子 18/19；预览轮子原型 16、错误 0；**19/19 款轮位来自 PMG 标记点**，
+  轮距 1.34–2.12 m、轴距 2.44–4.99 m、标记高度与轮半径差 <0.015 m）。
+- `TrafficIntegrationTest` PASS **78 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
+  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0 defaultAxles=0`；重生成 6 辆同样通过）。
 - 截图更新：`artifacts/traffic-assets-preview.png`（19 款高模带轮）、
   `artifacts/traffic-integration-anchor.png` / `-closeup.png`（强制近档实机取景）。
-- 限制：轴距/轮距仍是项目默认值（SII 无轴位数据），轮半径取共享轮模型实测（0.30–0.50 m）。
+- 轮半径取共享轮模型实测（0.30–0.50 m）；质量/惯量仍是项目默认值（`base` 无该数据）。
 
 ## 4. 已知限制 / 后续
 
@@ -117,7 +124,7 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
 | `--traffic-graph-tests` | 93/93 checks |
 | `--realmabench`（N=200/500/1000 × w=1/2/4） | 四门禁 PASS：build+SoA 180.3 ms、N=500 w4 p95 0.131 ms、overlap 0、hash 全等 |
 | `--directorpolicy`（cap 120/200/500 × w=1/4） | combined p95 最差 0.113 ms，视窗 stopped 7.3–7.6% |
-| `TrafficIntegrationTest`（headless） | PASS，76 checks（含朝向/行进方向/车轮断言） |
+| `TrafficIntegrationTest`（headless） | PASS，78 checks（含朝向/行进方向/车轮/轮位标记断言） |
 | `TrafficPhysicsBridgeTest` / `TrafficPhysicsRealMapTest` | PASS，55 / 36 checks |
 | `TrafficChunkBridgeTest` / `TrafficAssetTest` | PASS，37 checks / PASS（19 款；LOD 自带轮子 18/19） |
 | `VehicleDynamicsTest` / `VehicleSystemsTest` | PASS 8/8；PASS 40 项 |

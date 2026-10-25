@@ -128,13 +128,22 @@ public sealed class TrafficModelInfo {
     /// </summary>
     public bool LowIncludesWheels;
 
-    /// <summary>Conservative axle/wheel placement defaults in vehicle space (SII has no axle positions).</summary>
+    /// <summary>
+    /// Axle/wheel attachment points in vehicle space. Filled from the **wheel locators inside the PMG**
+    /// (the original game's own wheel markers, see <see cref="TrafficAssetLibrary.ReadWheelMarkerPositions"/>)
+    /// when the model has them — all 19 shipped cars do. Only falls back to the conservative defaults
+    /// (29% of the body length / 82% of the width) when a mod car has no wheel markers.
+    /// </summary>
     public Vector3 FrontAxleLeft;
     public Vector3 FrontAxleRight;
     public Vector3 RearAxleLeft;
     public Vector3 RearAxleRight;
-    /// <summary>True for every shipped car: stance is derived from the AABB, not authored.</summary>
+    /// <summary>False when the four wheel positions came from the PMG wheel locators; true for the fallback.</summary>
     public bool AxlePositionsAreDefaults = true;
+    /// <summary>Wheel locators found in the PMG (4 on every shipped car; 0 when the fallback is used).</summary>
+    public int WheelMarkerCount;
+    /// <summary>PMD whose PMG supplied the wheel locators (high model, low model as fallback).</summary>
+    public string WheelMarkerSourcePath = "";
 
     /// <summary>Index into <see cref="CollisionBoxes"/> of the largest box — the one P4 uses as the AI
     /// car's physics shell (the remaining boxes are secondary contact volumes), or -1 when no PMC box
@@ -204,7 +213,7 @@ public sealed class TrafficModelInfo {
     public override string ToString() =>
         $"{VehicleName} speed={Speed:F1} class={SpeedClass} mass={MassKg:F0}kg " +
         $"size=({High.Size.X:F2},{High.Size.Y:F2},{High.Size.Z:F2}) tris={High.TriangleCount} " +
-        $"coll={CollisionBoxes.Length}";
+        $"coll={CollisionBoxes.Length} axles={(AxlePositionsAreDefaults ? "default" : $"{WheelMarkerCount} PMG markers")}";
 }
 
 /// <summary>
@@ -214,10 +223,13 @@ public sealed class TrafficModelInfo {
 /// with documented conservative defaults.
 ///
 /// <para><b>Authored by the game</b> (19 descriptors shipped): low model path, speed, speed class, wheel
-/// model indices, optional spawn cap.</para>
+/// model indices, optional spawn cap. <b>Wheel/axle positions</b> are authored too, but in the PMG rather
+/// than in SII: every wheel is an unnamed locator (see <see cref="ReadWheelMarkerPositions"/>) and the
+/// library turns those markers into the four axle points; the conservative "29% length / 82% width"
+/// numbers only remain as a fallback for mod cars without wheel markers.</para>
 ///
-/// <para><b>Project defaults</b> (recorded in <see cref="TrafficModelInfo.UnknownFields"/>): mass, inertia,
-/// axle positions, wheel radius fallback, and the high model path (derived by convention, since only
+/// <para><b>Project defaults</b> (recorded in <see cref="TrafficModelInfo.UnknownFields"/>): mass,
+/// inertia, wheel radius fallback, and the high model path (derived by convention, since only
 /// <c>lod.pmd</c> is named in SII). Defaults are intentionally conservative: a slightly heavier, wider
 /// car is safer for the interaction domain than a too-light one that gets shoved through terrain.</para>
 /// </summary>
@@ -333,9 +345,9 @@ public static class TrafficAssetLibrary {
         FillAuthoredFields(info, unit, directory);
         FillModelData(info, directory);
         FillPhysicsDefaults(info);
+        FillWheelMarkers(info);
         info.LowIncludesWheels = ComputeLowIncludesWheels(info);
 
-        info.UnknownFields.Add("axle positions / wheelbase (SII stores only wheel model indices)");
         info.UnknownFields.Add("mass and inertia (not in base data; project defaults)");
         info.UnknownFields.Add("high model path (derived: <dir>/<dir>.pmd; SII names only lod.pmd)");
         return info;
@@ -519,6 +531,85 @@ public static class TrafficAssetLibrary {
         return lowBottom <= highBottom - 0.05f;
     }
 
+    /// <summary>
+    /// Fills the four axle positions from the wheel **locators** inside the car's PMG — the original game's
+    /// own wheel markers. Every wheel is an unnamed locator whose rotation is the wheel frame (two ±0.707
+    /// components on the X/Z diagonal, no Y/W part) and whose position is the wheel centre; model space is
+    /// the SCS one (front = -Z), so the vehicle-space position is (-x, y, -z). All 19 shipped cars carry
+    /// exactly four such markers (the ambulance has two extra unnamed rear-door locators with a different
+    /// rotation, which the signature filters out). Only when a mod car has no wheel markers do the
+    /// conservative <see cref="FillPhysicsDefaults"/> positions survive.
+    /// </summary>
+    static void FillWheelMarkers(TrafficModelInfo info) {
+        foreach (string path in new[] { info.HighModelPath, info.LowModelPath }) {
+            List<Vector3> markers = ReadWheelMarkerPositions(path);
+            if (markers.Count != 4) {
+                continue;
+            }
+            var vehicle = new List<Vector3>(4);
+            foreach (Vector3 marker in markers) {
+                vehicle.Add(new Vector3(-marker.X, marker.Y, -marker.Z)); // Y-π model→vehicle yaw
+            }
+            vehicle.Sort((a, b) => b.Z.CompareTo(a.Z)); // front pair first (model front = -Z)
+            Vector3 frontA = vehicle[0], frontB = vehicle[1];
+            Vector3 rearA = vehicle[2], rearB = vehicle[3];
+            // Vehicle space: +Z front, -X is physical right; "Left" keeps the AxlePreset naming (L at -X).
+            info.FrontAxleLeft = frontA.X <= frontB.X ? frontA : frontB;
+            info.FrontAxleRight = frontA.X <= frontB.X ? frontB : frontA;
+            info.RearAxleLeft = rearA.X <= rearB.X ? rearA : rearB;
+            info.RearAxleRight = rearA.X <= rearB.X ? rearB : rearA;
+            info.AxlePositionsAreDefaults = false;
+            info.WheelMarkerCount = markers.Count;
+            info.WheelMarkerSourcePath = path;
+            return;
+        }
+        info.Warnings.Add("no 4 wheel locators in the PMG; using default axle positions");
+    }
+
+    /// <summary>Wheel locator positions (model space) of a PMD/PMG pair; empty when the file is missing.</summary>
+    public static List<Vector3> ReadWheelMarkerPositions(string pmdPath) {
+        var result = new List<Vector3>(4);
+        if (string.IsNullOrEmpty(pmdPath) || !GamePaths.Vfs.Exists(pmdPath)) {
+            return result;
+        }
+        try {
+            PmgFile? pmg = new PmdFile(pmdPath).pmgFile;
+            if (pmg?.locators == null) {
+                return result;
+            }
+            foreach (PmgFile.Locator locator in pmg.locators) {
+                if (IsWheelLocator(locator)) {
+                    result.Add(new Vector3(locator.position.x, locator.position.y, locator.position.z));
+                }
+            }
+        } catch (Exception e) {
+            GD.PushWarning($"TrafficAssetLibrary: wheel locators of {pmdPath} failed to parse: {e.Message}");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Wheel-marker signature: an unnamed locator (no name-block entry) whose rotation is the wheel frame
+    /// (two ~0.707 components on the X/Z diagonal, no Y/W part) at a plausible wheel height and lateral
+    /// offset. Named locators are lights/smoke/flares; the only other unnamed locators in the shipped data
+    /// are the ambulance's rear-door markers, whose rotation is (0, 0, 1, 0).
+    /// </summary>
+    static bool IsWheelLocator(PmgFile.Locator locator) {
+        if (!string.IsNullOrEmpty(locator.Name)) {
+            return false;
+        }
+        float ax = Mathf.Abs(locator.rotation.x);
+        float ay = Mathf.Abs(locator.rotation.y);
+        float az = Mathf.Abs(locator.rotation.z);
+        float aw = Mathf.Abs(locator.rotation.w);
+        if (!(ax is > 0.6f and < 0.8f && az is > 0.6f and < 0.8f && ay < 0.05f && aw < 0.05f)) {
+            return false;
+        }
+        return locator.position.y is > 0.05f and < 1.5f
+               && Mathf.Abs(locator.position.x) is > 0.1f and < 2.5f
+               && Mathf.Abs(locator.position.z) is > 0.3f and < 8f;
+    }
+
     /// <summary>Fills mass/inertia/axle defaults from the measured high model (low model as fallback).</summary>
     static void FillPhysicsDefaults(TrafficModelInfo info) {
         Vector3 size = info.High.Size;
@@ -561,8 +652,9 @@ public static class TrafficAssetLibrary {
         }
 
         // 模型原点落在接地平面：车体 PMG 不含轮子（轮子是 /vehicle/wheel/<idx> 的独立模型），
-        // 车身最低顶点比原点高出一个"轮腔"（实测 0.12–0.37 m）。所以轮心高度 = 轮半径。
-        // 早前按"AABB 对称于原点"算出的 groundY 是负值，轮子会陷进地面。
+        // 车身最低顶点比原点高出一个"轮腔"（实测 0.12–0.37 m）。
+        // 下面是**兜底**轮位：仅当模型里没有 wheel locator（mod 车）时使用；有标记点时
+        // FillWheelMarkers 会用 PMG 内标记点的位置覆盖（19 款自带车都有）。
         Vector3 center = info.High.IsValid ? info.High.Center : Vector3.Zero;
         float halfTrack = width * TrackWidthFraction * 0.5f;
         float axleOffset = length * AxleOffsetLengthFraction;

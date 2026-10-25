@@ -17,7 +17,7 @@
 | `src/traffic/TrafficDirector.cs` | 生产编排：真实车道图烘焙 → `TrafficWorld` 驱动 → 生成/回收 → 壳/接管集成 → 渲染池同步 | 1026 |
 | `src/traffic/TrafficRenderPool.cs` | 距离三级 LOD、节点按车款复用、双缓冲插值 + 外推上限、事故车直写、近/中档车轮显隐 | 503 |
 | `src/traffic/TrafficWheelVisuals.cs` | 车轮加载：`!desc.sii` 的 `wheel_f`/`wheel_r` → `/vehicle/wheel/<idx>/wheel.pmd`，原型缓存 + `Duplicate` + 可见性/右侧镜像 + 车辆空间→渲染根空间 | 130 |
-| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，76 项断言：生成/回收/接管/租约/贴地/朝向/行进方向/车轮/人口） | 1294 |
+| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，78 项断言：生成/回收/接管/租约/贴地/朝向/行进方向/车轮/轮位标记/人口） | 1301 |
 | `scenes/dev/TrafficIntegrationTest.tscn` | 回归场景入口 | — |
 | `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（场景默认开启；`BUSDRIVER_TRAFFIC=0` 关，`BUSDRIVER_TRAFFIC_NEAR=1` 近距离调试） | 182 |
 | `scenes/dev/MapDriveTest.tscn` | 新增 `TrafficIntegration` 节点（`Enabled=true`，默认带车流；`BUSDRIVER_BENCH=1` 时自动休眠） | — |
@@ -157,9 +157,15 @@ WorldChunkManager ──ChunkBeforeUnload──┐
   `TrafficWheelVisuals` 按「轮模型 + 左右」缓存原型、每车 `Duplicate` 4 个（左前/右前/左后/右后），
   右侧镜像 180°；原型本身隐藏，**duplicate 后必须显式 `Visible=true`**（`Duplicate()` 会复制 `Visible`，
   2026-10-25 前这里漏了，导致所有 AI 车实际都没有轮子、但节点计数/测试看起来正常）。
-  轮子只在**高模（近档）**显示；低模 `lod.pmd` 在 18/19 款车里把轮子烘进了网格（`LowIncludesWheels`，
+- **轮位来自 PMG 内的 wheel locator**（原版游戏自己的标记点，不是推算）：每个轮子是一个**匿名 locator**
+  （无 name 块），`rotation=(0.707,0,±0.707,0)`（轮子坐标系）、`position` 即轮心；模型空间车头 -Z，
+  转车辆空间时 x/z 取反。19/19 款车都有正好 4 个（`ambulance` 另有 2 个匿名后门标记，rotation=(0,0,1,0)，
+  按 rotation 特征过滤）。`TrafficAssetLibrary.ReadWheelMarkerPositions` 提取后写进
+  `FrontAxleLeft/Right`、`RearAxleLeft/Right`（`AxlePositionsAreDefaults=false`）；只有 mod 车没有标记点时
+  才退回"车长 29% 轴距 + 车宽 82% 轮距"的保守默认值。轮心高度直接用标记点 Y（实测与共享轮模型半径差 <0.015 m），
+  共享轮模型原点即轮毂中心（资产测试有断言）。
+- 轮子只在**高模（近档）**显示；低模 `lod.pmd` 在 18/19 款车里把轮子烘进了网格（`LowIncludesWheels`，
   由最低顶点是否落到地面判定），中档必须隐藏额外轮子，否则一辆车 8 个轮子。
-  轮心高度 = 资产库测得的轮半径（共享轮子模型原点即轮毂中心，资产测试有断言）。
 - 车头朝向：SCS 的 PMD/PMG 模型**车头朝 -Z**，渲染根节点局部 -Z 也是世界前进方向 → `ModelYawDegrees=0`
   （不再额外旋转；旧默认 180° 会让全车队倒着开）。车轮挂点保持资产库的车辆空间坐标（+Z 前、-X 物理右），
   但挂在绕 Y 旋转 180° 的 `Wheels` 节点下，换到渲染根空间。
@@ -307,7 +313,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
   --path . --headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn
 ```
 
-真实图、32 车、含 chunk manager。断言 **76 项**，覆盖：
+真实图、32 车、含 chunk manager。断言 **78 项**，覆盖：
 
 1. 真实图烘焙（lanes=5779/samples=317362）、`anchor chunks collision-ready`。
 2. 生成：`vehicles > 0`、`spawned >= 1`、渲染视觉数 == 车辆数、所有车位姿有限且在地图内。
@@ -320,7 +326,8 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
    同路段对向车 yaw 差偏离 180° ≤ 20°（实测 0.097–3.884°）；车-车间距 `spacingViolations == 0`。
 5b. **车轮（硬指标）**：高模不含轮子 → 近档每车必须有 **4 个来自 `!desc.sii` `wheel_f`/`wheel_r` 的轮子**且
    `Visible=true`；轮底与路面差 ≤ 0.06 m（实测 0.000 m）；左前轮沿行驶方向在左后轮之前（防前后装反）、
-   轮距 = 车身宽×0.82、轴距 = 车长×0.58（防塌缩/错位）；中档 LOD 自带轮子的车**不得**再显示额外轮子（防 8 轮）。
+   轮距/轴距与**资产库从 PMG wheel locator 解析出的挂点**一致、`defaultAxles=0`（轮位不是兜底推算）、
+   中档 LOD 自带轮子的车**不得**再显示额外轮子（防 8 轮）。
    车流正常生成在 170–220 m（只显示 LOD），所以该断言临时置 `RenderPool.ForceNearTier` 覆盖近档路径后再复位。
 6. 性能：核 tick p95 < 8 ms（实测 0.12–0.17 ms）。
 7. 瞬移回收/重生：`retired` 增长、`VehicleCount` 下降、回锚点重新生成、视觉数跟随车辆数。
@@ -332,21 +339,22 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 11. 收尾：`all vehicles despawned`、`LiveRigidBodyCount == 0`、`render pool empty`、
     `incident leases all released`、`chunk manager has no leftover retention`。
 
-实测输出（通过，2026-10-25 10:5x，车轮修复后；`checks=76`）：
+实测输出（通过，2026-10-25 12:3x，轮位改为 PMG 标记点后；`checks=78`）：
 
 ```
 TrafficIntegrationTest: laneAlign spawn sampled=29 missingVisual=0
   visualYaw(max=0.040deg) rootYaw(max=0.040deg) motionDot(min=0.9998 samples=1649)
 TrafficIntegrationTest: wheels spawn near=12 missing=0 hidden=0 wrongCount=0 offGround=0
-  worstBottom=0.000m wrongEnd=0 wrongTrack=0 protos=10 errors=0 nodes=52
+  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 protos=10 errors=0 nodes=52
   ok   LOD cars hide the extra wheels (spawn: midLod=5 doubleWheels=0)
   ok   near cars show 4 loaded wheels (spawn: hidden=0 wrongCount=0 visible=12)
   ok   wheel bottoms touch the road (spawn: offGround=0 worst=0.000m -)
   ok   wheels mounted at the right end/track (spawn: wrongEnd=0 wrongTrack=0)
-TrafficIntegrationTest: groundFit respawn bodyGap=[0.113,0.319]m wheelNodes=68
+  ok   wheel positions come from PMG wheel locators (spawn: defaultAssets=0 sampled=12)
+TrafficIntegrationTest: groundFit respawn bodyGap=[0.161,0.445]m wheelNodes=136
 TrafficIntegrationTest: wheels respawn near=6 missing=0 hidden=0 wrongCount=0 offGround=0
-  worstBottom=0.000m wrongEnd=0 wrongTrack=0 protos=12 errors=0 nodes=68
-TrafficIntegrationTest PASS checks=76
+  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 protos=16 errors=0 nodes=136
+TrafficIntegrationTest PASS checks=78
 ```
 
 > `missingVisual` 是"该车当前档位是 Hidden（远档不渲染）"，不是失败；贴合/朝向/车轮只统计有视觉节点的车。
@@ -409,9 +417,9 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
 |------|------|------|
 | 主工程构建 | `dotnet build "Bus Driver.csproj"` | 0 错误 |
 | Smoke 构建 | `dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj` | 0 错误 |
-| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=62**，exit 0 |
+| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=78**，exit 0 |
 | 区块桥接回归 | `scenes/dev/TrafficChunkBridgeTest.tscn` | PASS checks=37，exit 0（task-3 交付，未被本任务破坏） |
-| 资产库回归 | `scenes/dev/TrafficAssetTest.tscn` | PASS descriptors=19，exit 0 |
+| 资产库回归 | `scenes/dev/TrafficAssetTest.tscn` | PASS descriptors=19（轮位 19/19 来自 PMG wheel locator，LOD 自带轮子 18/19），exit 0 |
 | 地图流式回归 | `BUSDRIVER_MAP_STREAM_TEST=1` + MapDriveTest | PASS，exit 0 |
 | 车辆动力学 | `scenes/dev/VehicleDynamicsTest.tscn` | PASS 8/8 |
 | 车辆系统 | `scenes/dev/VehicleSystemsTest.tscn` | PASS (40 checks) |
@@ -424,10 +432,9 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
 4. **事故车保留距离**：默认 `IncidentDespawnDistance=650 m`（policy 值，实测回收 max 600.47 + 50 余量），
    必须大于区块卸载半径（768 m 时该值反而 < 卸载半径，需与流式参数一起调）；集成测试里临时用 3000 m 以区分
    "区块该卸载"与"事故车该保留"。
-5. **质量/惯量/轮位是项目默认值**：`base` 无质量数据，见 bridge 文档 §2.4；物理壳尺寸优先 PMC 盒并集；
-   轮位仍是"车长 29% 轴距 + 车宽 82% 轮距"的保守推算（`AxlePositionsAreDefaults=true`），
-   轮子视觉（`!desc.sii` 的 `wheel_f`/`wheel_r`）已按此挂载，轮半径取共享轮模型实测；SII 没有轴距/轮距数据，
-   若要做"轮子正好落在轮拱中心"的精度，需要另外从 PMC/模型几何反推每车轴位。
+5. **质量/惯量是项目默认值**（轮位不再是）：`base` 没有质量数据，见 bridge 文档 §2.4；物理壳尺寸优先 PMC 盒并集。
+   轮位取 PMG 内的 wheel locator（19/19 款车，见 §2.8），轮半径取共享轮模型实测；只有 mod 车没有标记点时
+   才退回"车长 29% / 车宽 82%"的保守默认值（`AxlePositionsAreDefaults=true`）。
 6. **没有 2000 车规模压测**：默认 120 车、回归 32 车；sim-core 的 `--directorpolicy` 已给出 500 cap 下
    成本（combined p95 0.05–0.15 ms、alloc 0.1 B/tick），但 2000 车的批量渲染预算（设计稿 §9.2）仍未验证。
 7. **玩家与 AI 的碰撞**依赖 lead 已加的玩家 mask `Traffic`；玩家推撞后的"接管"由 task-7 的壳完成，本层只负责状态同步与保留。
@@ -463,7 +470,11 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
 - **车头朝向**：SCS 的 PMD/PMG 原始模型车头朝 **-Z**，渲染根节点局部 -Z 也是世界前向 → `ModelYawDegrees=0`。
   **旧默认 180° 会让全车队倒着开**（2026-10-25 修复）；断言要取**车体子节点**的 `-Z`（`TryGetVisualBases`
   的 `bodyBasis` 取负），不是 `+Z`；另加逐帧"视觉前向 · 实际位移方向 > 0.95"断言防回归。
-- **车轮挂点空间**：资产库给的是车辆空间（+Z 前、-X 物理右），挂在绕 Y 转 180° 的 `Wheels` 节点下即可换到
-  渲染根空间（根 -Z 前、+X 物理右）；忘了这步会把前轮挂到车尾。
+- **车轮挂点空间**：PMG locator 是**模型空间**（车头 -Z），资产库转车辆空间时 x/z 取反；车辆空间（+Z 前、
+  -X 物理右）再挂在绕 Y 转 180° 的 `Wheels` 节点下换到渲染根空间（根 -Z 前、+X 物理右）。
+  忘了其中任何一步都会把前轮挂到车尾/左右翻转。
+- **wheel locator 识别**：匿名 locator（`Name` 为空）且 `rotation` 的 X/Z 分量 ≈±0.707、Y/W≈0；
+  别用"位置接近地面"之类的几何猜测——`ambulance` 有两个匿名后门标记，`rotation=(0,0,1,0)`，靠 rotation 区分。
+  位置 Y 就是轮心高度（等于共享轮模型半径 ±15 mm），前/后由模型 Z 符号区分（车头 -Z）。
 - **贴地/朝向断言必须在 `PumpChunks()` 期间做**：chunk 管理器每帧把相机搬回玩家上方，取证相机要先用
   `SuppressChunkCamera=true` 挡掉（否则构图失效）。
