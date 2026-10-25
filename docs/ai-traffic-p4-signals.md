@@ -28,14 +28,25 @@ curveCount*116` 成立）。
 |---|---:|---|
 | `PNode` | 1376 B | `terrainPointIndex, terrainPointCount, pos(3f), dir(3f), 1280 B 未知块, inLane[8], outLane[8]` |
 | `Curve` | 116 B | `uData0..4, startPos, endPos, startDir, endDir, length, next[4], prve[4], inCount, outCount, **lightTime**` |
-| `Light` | 32 B | `pos(3f), dir(3f), uData0(int), **lightNum**(int)` |
+| `Light` | 32 B | `pos(3f)` + **yaw-only 四元数 `(w,x,y,z)`**（= `dir.x, dir.y, dir.z, uData0`）+ `lightNum(int)` |
 
 - `inLane` / `outLane` 是**曲线索引数组**（-1 填充），从下标 0 开始；早期用 1300 偏移的解析器把
   "未知块尾部 12 B + 前 20 B" 当成了 inLane，误以为前 3 项是特殊字段——已修正（C# `PddFile` 一直是正确的）。
 - **29 / 47 个 prefab 有灯**（2–4 条 Light 记录；`fork/*`、`land*` 无灯）。
 - `lightTime ∈ {0, 2, 4}`，是**相位组 id**（规范化为 0/1/2）；同一 prefab 每个 port 的入口 lane 组
   完全一致（29/29 校验），所以一个 port = 一个组 = 一个 sim junction。
-- Light 位置在路口角落外约 10–50 m、`y=0.2`（灯杆基座）；`dir` 为水平朝向（有 45° 对角安装的灯）。
+- Light 位置在路口角落外约 10–50 m、`y=0.2`（灯杆基座）。
+- **`dir` 不是朝向向量**：Light 记录在 `pos(3f)` 之后是一个 **yaw-only 四元数**，按 `(w,x,y,z)` 存储：
+  `w=dir.x`、`x=dir.y`（实测恒 0）、`y=dir.z`、`z=uData0`（实测恒 0）。因此 `dir` 的 (x,z) 分量是
+  **半角的 cos/sin**（取值为 0 / ±0.7071 / ±1，即 yaw = 0/90/180/270°），不是灯面朝向。
+  灯面 = 模型 -Z 绕 `yaw` 旋转，`yaw = 2*atan2(dir.z, dir.x)`；灯面朝向
+  `face = (-sin(yaw), 0, -cos(yaw))`。exe 侧证据：`FUN_004bb270` 把 Light 记录的第 4~7 个 float 当四元数
+  与 prefab 旋转四元数相乘后传给 `FUN_004d2770`，后者把 7 个 float（pos+quat）写进灯 item（`param_1+0x34..0x4c`）。
+- **每盏灯正好对应一个信号 port**：按 `face ≈ -approach` 绑定后，29 个带灯 prefab 的 **93/93 个
+  signalised port 都有且仅有一盏灯**（每盏灯 `dot(face,-approach) ≈ 1.00`）；灯全部是**远侧右角
+  (far-side right corner)** 信号，符合美式"一进口一灯"布置。
+- 早期实现把 `(dir.x, dir.y, dir.z)` 当成朝向向量，导致灯杆相对车道偏转 45–90°（2026-10-25 用户反馈
+  "红绿灯没有正对车道"）；按上面的四元数解码后修正，`Direction` 字段现在存的是**解出的灯面朝向**。
 
 ### 2.3 灯模型内部结构（实测 city1.pmd，渲染依据）
 
@@ -86,7 +97,8 @@ tr_light0: " Default | true | /model/traffic_light/city1.pmd - city2.pmd - city3
 
 - `JunctionIds[] / JunctionGroups[]`：该 prefab 每个有入口 lane 的 port（= sim junction id）及其相位组；
 - `GroupCount`：组数 1..3；
-- `Lights[]`：`TrafficSignalLight { Position(世界), Direction(世界), Group, StyleIndex }`。
+- `Lights[]`：`TrafficSignalLight { Position(世界), Direction(世界=解出的灯面朝向), Group, StyleIndex }`；
+  每盏灯按 `face ≈ -approach` 绑定到唯一 port（93/93 覆盖，无重无漏）。
 
 `TrafficGraphBuilder.BuildSignalPlans`：junction id 复用现有 `(placement, PDD node)` 键；组取
 `node.inLane` 曲线的 `lightTime/2`；每个灯头按"朝向与 port 入口方向相反 + 距离近"评分绑定到 port；
@@ -118,7 +130,8 @@ Stop 语义直接生效）。`EnableTrafficSignals=false` 回到旧的"无信号
 - 灯头：在模型实例里找 `on_r*/on_o*/on_g*` 与 `off_r*/off_o*/off_g*` mesh，按相位切换可见性
   （红：on_r + off_o + off_g；黄：off_r + on_o + off_g；绿：off_r + off_o + on_g）；
   若 mod 模型没有 on/off mesh，退回"在 locator1/2/3 挂自发光小球"；
-- 朝向：PDD `dir` 是灯面朝向，SCS 模型 -Z 朝前 → `yaw = atan2(-dir.x, -dir.z)`（截图复核）；
+- 朝向：`Direction` 已是解出的灯面朝向（模型 -Z 灯面）→ `yaw = atan2(-Direction.x, -Direction.z)`；
+  与 PDD 四元数直接推出的 `yaw = 2*atan2(dir.z, dir.x)` 一致（四元数 z 分量为 0，故两者等价）；
 - 性能：`VisibleDistance=260 m` 内才懒创建，超出隐藏（0.5 s 扫描一次）；灯头只在状态变化时写；
   统计 `BuiltLightCount / VisibleLightCount / VisibleLampCount / BuildErrors`。
 
@@ -126,10 +139,10 @@ Stop 语义直接生效）。`EnableTrafficSignals=false` 回到旧的"无信号
 
 | 门禁 | 结果 |
 |---|---|
-| `--traffic-graph-tests` | PASS 115 checks（新增 `realmap/signal-plans`：plans=70 junctions=222 lights=222 maxGroups=3，组号/路口存在性/唯一性全部通过；`synthetic/signal-controller-cycle`：相位轮转/黄灯/全红/单组常绿） |
+| `--traffic-graph-tests` | PASS **118 checks**（`realmap/signal-plans`：plans=70 / junctions=222 / lights=222 / maxGroups=3，组号、路口存在性、唯一性、**每 port 一灯（1:1）**、灯组与 port 组一致全部通过；`synthetic/signal-controller-cycle`：相位轮转/黄灯/全红/单组常绿） |
 | `--traffic-sim-tests` | PASS 109/109（synthetic 图无信号计划，行为不变） |
-| `TrafficIntegrationTest`（headless） | PASS **93 checks**；`signals plans=70 junctions=222 allow=87 stop=135 changingPlans=27`；`signalRenderer built=8 visible=8 lamps=8 errors=0` |
-| 截图（非 headless） | `artifacts/traffic-signals-closeup.png`（相机对准最近灯杆，`BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS=<png>`） |
+| `TrafficIntegrationTest`（headless/窗口） | PASS **93 checks**；`signals plans=70 junctions=222 allow=87 stop=135 changingPlans=50`（朝向修正后 2 组计划都能跨相位变色）；`signalRenderer built=8 visible=8 lamps=8 errors=0` |
+| 截图（非 headless） | `artifacts/traffic-signals-closeup.png`（相机站在灯面前方：悬臂跨过车道、灯头朝来车、红灯亮）；`artifacts/traffic-signals-overhead.png`（`BUSDRIVER_SIGNAL_CAPTURE_PLAN=near` 俯视路口，检查灯杆相对车道位置） |
 
 ## 6. 复现
 
@@ -149,8 +162,8 @@ $env:BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS='artifacts/traffic-signals-closeup.png'
 1. **周期常量部分取证**：绿/黄（20/2、15/2）有 exe 常量支撑；全红 1 s 是项目默认，timer 状态机与
    相位偏移未取证。若继续 REA：从 `traffic_light_timer` 的 vtable/更新函数（RTTI 名 `0x69ae00` 附近）
    入手，或追踪 `FUN_004d2770` 写出的 0x6FD2AC 常量消费点。
-2. **灯 → 相位组绑定是几何近似**：原版可能预烘焙在 PDD 的 1280 B 未知块里；本实现按朝向/距离评分，
-   对角安装的灯可能绑到相邻 port（视觉上仍是同一相位，影响有限）。
+2. **灯 → port 绑定已由数据决定**：按 `face ≈ -approach` 绑定，29 个 prefab 的 93/93 个 port 一灯一 port，
+   不再有对角灯绑错的近似；剩余风险只是 prefab 放置旋转/坡度下的世界坐标精度。
 3. **3 个灯模型差异未用**：统一用 city1；若取证出 city1/2/3 = 红/黄/绿状态模型，可改为按状态换模型。
 4. **左转相位/行人相位不存在**：数据里只有 0/2/4 三组，没有保护左转或行人灯数据。
-5. 灯杆朝向需用截图确认（`atan2(-dir.x,-dir.z)`），若模型本身不是 -Z 朝前要再修正。
+5. 灯杆朝向已用截图确认（灯面正对来车方向）；早期把 PDD 的 (x,0,z) 当朝向向量是错的，根因见 §2.1。

@@ -774,14 +774,21 @@ public partial class TrafficIntegrationTestScene : Node3D {
     }
 
     private bool TryFindNearestSignalLight(out Vector3 position) {
+        int plan = FindNearestLightPlan(out position);
+        return plan >= 0;
+    }
+
+    /// <summary>返回离玩家最近的灯头所属的 plan 索引，并输出灯头世界坐标。</summary>
+    private int FindNearestLightPlan(out Vector3 position) {
         position = Vector3.Zero;
         TrafficSignalController? controller = _director.SignalController;
         if (controller is null) {
-            return false;
+            return -1;
         }
 
         Vector3 player = _player.GlobalPosition;
         float best = float.MaxValue;
+        int bestPlan = -1;
         for (int p = 0; p < controller.PlanCount; p++) {
             if (!controller.TryGetPlan(p, out TrafficSignalPlan plan)) {
                 continue;
@@ -794,10 +801,11 @@ public partial class TrafficIntegrationTestScene : Node3D {
                 if (distance < best) {
                     best = distance;
                     position = pos;
+                    bestPlan = p;
                 }
             }
         }
-        return best < float.MaxValue;
+        return bestPlan;
     }
 
     /// <summary>
@@ -813,6 +821,43 @@ public partial class TrafficIntegrationTestScene : Node3D {
             GD.PrintErr("TrafficIntegrationTest: BUSDRIVER_TRAFFIC_CAPTURE_SIGNALS set but headless; drop --headless");
             return;
         }
+
+        // 调试：BUSDRIVER_SIGNAL_CAPTURE_PLAN=<plan|near> 改为俯视该计划（验证灯杆/悬臂相对车道的位置）。
+        string planEnv = OS.GetEnvironment("BUSDRIVER_SIGNAL_CAPTURE_PLAN");
+        int planIndex = -1;
+        if (!string.IsNullOrWhiteSpace(planEnv) && int.TryParse(planEnv, out int parsedPlan)) {
+            planIndex = parsedPlan;
+        } else if (planEnv == "near") {
+            planIndex = FindNearestLightPlan(out _);
+        }
+        if (planIndex >= 0 && _director.SignalController is { } planController
+            && planController.TryGetPlan(planIndex, out TrafficSignalPlan overheadPlan)
+            && overheadPlan.Lights.Length > 0) {
+            EnsureCaptureLighting();
+            Camera3D overheadCamera = _camera ?? new Camera3D { Name = "CaptureCamera" };
+            if (overheadCamera.GetParent() is null) {
+                AddChild(overheadCamera);
+            }
+            SuppressChunkCamera = true;
+            var centroid = Vector3.Zero;
+            for (int i = 0; i < overheadPlan.Lights.Length; i++) {
+                centroid += new Vector3(overheadPlan.Lights[i].Position.x, overheadPlan.Lights[i].Position.y,
+                    overheadPlan.Lights[i].Position.z);
+            }
+            centroid /= overheadPlan.Lights.Length;
+            overheadCamera.GlobalPosition = centroid + new Vector3(0f, 45f, 0f);
+            overheadCamera.Fov = 60f;
+            overheadCamera.Current = true;
+            overheadCamera.LookAt(centroid, Vector3.Forward);
+            await WaitFramesAsync(40, () => false, "signal overhead capture warmup", quiet: true);
+            Image overheadImage = GetViewport().GetTexture().GetImage();
+            Error overheadError = overheadImage.SavePng(path);
+            GD.Print($"TRAFFIC_SIGNAL_OVERHEAD_CAPTURE path={path} error={overheadError} plan={planIndex} " +
+                     $"centroid=({centroid.X:F1},{centroid.Y:F1},{centroid.Z:F1})");
+            SuppressChunkCamera = false;
+            return;
+        }
+
         if (!TryFindNearestSignalLight(out Vector3 lightPosition)) {
             GD.PrintErr("TrafficIntegrationTest: signal capture skipped (no signal lights)");
             return;

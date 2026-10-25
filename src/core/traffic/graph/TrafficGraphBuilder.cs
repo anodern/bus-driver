@@ -1359,11 +1359,12 @@ public static class TrafficGraphBuilder {
     ///
     /// <para>Data layout recovered from the shipped <c>.pdd</c> files: every incoming lane curve stores a
     /// <c>lightTime</c> value (0/2/4 = phase group id; normalised here to 0/1/2), and the prefab carries up
-    /// to four light heads (<c>pos</c>, <c>dir</c>, <c>uData0</c>, <c>lightNum</c>). The sim's junction key
-    /// is the (placement, PDD port node) pair, and all incoming lanes of one port share one group on every
-    /// shipped prefab (checked across all 29 light-bearing prefabs), so each port maps to exactly one group.
-    /// A light head is assigned to the port whose approach direction it faces
-    /// (dot(light.dir, approach) negative and near in prefab space).</para>
+    /// to four light heads. A light record is <c>pos(3f)</c> followed by a yaw-only quaternion
+    /// <c>(w,x,y,z) = (dir.x, dir.y, dir.z, uData0)</c> — the stored "direction" components are
+    /// <c>cos/sin</c> of the half angle (0 / ±0.7071 / ±1 for 0/90/180/270°), not a facing vector. The
+    /// model's lamp face is -Z, so the lamp looks along <c>-Z</c> rotated by <c>yaw = 2*atan2(dir.z, dir.x)</c>.
+    /// A light head is bound to the port whose oncoming traffic it faces (<c>facing ≈ -approach</c>); on
+    /// all 29 shipped light-bearing prefabs this yields exactly one head per signalised port (93/93).</para>
     /// </summary>
     static void BuildSignalPlans(
         List<Placement> placements,
@@ -1434,20 +1435,31 @@ public static class TrafficGraphBuilder {
             for (int i = 0; i < pdd.lightCount; i++) {
                 PddFile.Light light = pdd.light[i];
                 Vec3 worldPosition = GraphMath.Add(Apply(placement.Rotation, light.pos), placement.Translation);
-                Vec3 worldDirection = GraphMath.NormalizeOr(Apply(placement.Rotation, light.dir), new Vec3(0f, 0f, 1f));
+                // The PDD light record is pos(3f) followed by a yaw-only quaternion in (w,x,y,z) order:
+                //   w = light.dir.x, x = light.dir.y (always 0), y = light.dir.z, z = light.uData0 (always 0).
+                // Every shipped light is axis-aligned, so the stored "direction" is really
+                // (cos(yaw/2), 0, sin(yaw/2)) — NOT a facing vector. The model's lamp face is -Z, so the
+                // lamp looks along -Z rotated by yaw: face = (-sin(yaw), 0, -cos(yaw)).
+                float halfCos = light.dir.x;
+                float halfSin = light.dir.z;
+                float yaw = 2f * MathF.Atan2(halfSin, halfCos);
+                var faceLocal = new Vec3(-MathF.Sin(yaw), 0f, -MathF.Cos(yaw));
+                Vec3 worldFacing = GraphMath.NormalizeOr(Apply(placement.Rotation, faceLocal),
+                    new Vec3(0f, 0f, 1f));
                 int bestPort = -1;
                 float bestScore = float.MinValue;
                 for (int p = 0; p < portNodes.Count; p++) {
                     Vec3 approach = portNodes[p].Approach;
-                    float dot = GraphMath.Dot(worldDirection, approach);
-                    if (dot > 0.35f) {
-                        continue; // faces away from that approach
+                    // A light faces the oncoming traffic of the approach it controls: facing ≈ -approach.
+                    float dot = -GraphMath.Dot(worldFacing, approach);
+                    if (dot < 0.5f) {
+                        continue; // does not face this approach (shipped data: dot ≈ 1.0)
                     }
 
                     float dx = worldPosition.x - portNodes[p].Position.x;
                     float dz = worldPosition.z - portNodes[p].Position.z;
                     float distance = MathF.Sqrt(dx * dx + dz * dz);
-                    float score = -dot - 0.02f * distance;
+                    float score = dot - 0.02f * distance;
                     if (score > bestScore) {
                         bestScore = score;
                         bestPort = p;
@@ -1460,7 +1472,7 @@ public static class TrafficGraphBuilder {
 
                 lights[lightCount++] = new TrafficSignalLight {
                     Position = worldPosition,
-                    Direction = worldDirection,
+                    Direction = worldFacing,
                     Group = portNodes[bestPort].Group,
                     StyleIndex = light.lightNum,
                 };

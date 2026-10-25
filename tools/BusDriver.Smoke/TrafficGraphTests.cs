@@ -539,6 +539,40 @@ static class TrafficGraphTests {
         Check(badJunction == 0, $"every plan junction exists on a connector lane ({badJunction} bad)");
         Check(duplicateJunction == 0, $"each junction belongs to exactly one plan ({duplicateJunction} dupes)");
         Check(badLight == 0, $"every light head has a valid group/position ({badLight} bad)");
+
+        // Every signalised port must have a light head of its own phase group (shipped data: exactly one).
+        int junctionWithoutLight = 0;
+        int lightGroupMismatch = 0;
+        for (int p = 0; p < graph.SignalPlans.Length; p++) {
+            TrafficSignalPlan plan = graph.SignalPlans[p];
+            for (int j = 0; j < plan.JunctionIds.Length; j++) {
+                int matching = 0;
+                for (int i = 0; i < plan.Lights.Length; i++) {
+                    if (plan.Lights[i].Group == plan.JunctionGroups[j]) {
+                        matching++;
+                    }
+                }
+                if (matching == 0) {
+                    junctionWithoutLight++;
+                }
+            }
+            for (int i = 0; i < plan.Lights.Length; i++) {
+                bool hasGroup = false;
+                for (int j = 0; j < plan.JunctionIds.Length; j++) {
+                    if (plan.JunctionGroups[j] == plan.Lights[i].Group) {
+                        hasGroup = true;
+                        break;
+                    }
+                }
+                if (!hasGroup) {
+                    lightGroupMismatch++;
+                }
+            }
+        }
+        Check(junctionWithoutLight == 0, $"every signalised port has a light head ({junctionWithoutLight} unlit)");
+        Check(lightGroupMismatch == 0, $"every light head group matches a plan junction group ({lightGroupMismatch} bad)");
+        Check(report.SignalLights == report.SignalJunctions,
+            $"one light head per signalised port ({report.SignalLights} lights / {report.SignalJunctions} ports)");
         Console.WriteLine($"    signals plans={report.SignalPlans} junctions={report.SignalJunctions} " +
                           $"lights={report.SignalLights} maxGroups={report.SignalMaxGroups}");
     }

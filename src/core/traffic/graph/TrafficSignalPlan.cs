@@ -6,7 +6,12 @@ namespace BusDriver.Core.traffic.graph;
 public struct TrafficSignalLight {
     /// <summary>Pole base position (world). The PDD stores it 0.2 m above the prefab origin plane.</summary>
     public Vec3 Position;
-    /// <summary>Horizontal facing direction (world, normalized): the lamp side looks this way.</summary>
+    /// <summary>
+    /// Lamp facing direction (world, normalized): the lamp face looks this way. Derived from the PDD
+    /// light record's yaw-only quaternion — <c>yaw = 2*atan2(record.dir.z, record.dir.x)</c>, then the
+    /// model's -Z lamp face rotated by <c>yaw</c> and by the prefab placement. Do NOT use the raw PDD
+    /// 3-float "direction" as a facing vector: its components are cos/sin of the half angle.
+    /// </summary>
     public Vec3 Direction;
     /// <summary>Phase group index (0..<see cref="TrafficSignalPlan.GroupCount"/>-1).</summary>
     public int Group;

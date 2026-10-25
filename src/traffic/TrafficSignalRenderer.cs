@@ -87,6 +87,21 @@ public partial class TrafficSignalRenderer : Node3D {
         _prototype.Name = "TrafficLightPrototype";
         _prototype.Visible = false;
         AddChild(_prototype);
+        if (OS.GetEnvironment("BUSDRIVER_SIGNAL_DEBUG") == "1") {
+            DumpModelGeometry(_prototype);
+            for (int p = 0; p < controller.PlanCount; p++) {
+                if (!controller.TryGetPlan(p, out var plan)) {
+                    continue;
+                }
+
+                for (int l = 0; l < plan.Lights.Length; l++) {
+                    TrafficSignalLight head = plan.Lights[l];
+                    GD.Print($"SIGLIGHT plan={p} light={l} pos=({head.Position.x:F2},{head.Position.y:F2}," +
+                             $"{head.Position.z:F2}) dir=({head.Direction.x:F3},{head.Direction.z:F3}) " +
+                             $"group={head.Group} style={head.StyleIndex} yaw={Mathf.Atan2(-head.Direction.x, -head.Direction.z) * 180f / Mathf.Pi:F1}");
+                }
+            }
+        }
         _prototypeHasLampMeshes = HasLampMeshes(_prototype);
         if (!_prototypeHasLampMeshes) {
             _flareOffsets = FindFlareOffsets(_prototype);
@@ -219,7 +234,8 @@ public partial class TrafficSignalRenderer : Node3D {
     private void BuildLight(LightVisual light, TrafficSignalLight head) {
         var root = new Node3D { Name = $"Signal_{light.PlanIndex}_{light.LightIndex}" };
         root.Position = new Vector3(head.Position.x, head.Position.y, head.Position.z);
-        // PDD light.dir 是灯面朝向；SCS 模型 -Z 朝前，所以 yaw = atan2(-x, -z)。
+        // TrafficSignalLight.Direction 已经是"灯面朝向"（由 PDD 的 yaw-only 四元数解出，模型 -Z 灯面）；
+        // 模型 -Z 旋转 yaw 后要指向 Direction：yaw = atan2(-dir.x, -dir.z)。
         float yaw = Mathf.Atan2(-head.Direction.x, -head.Direction.z);
         root.Rotation = new Vector3(0f, yaw, 0f);
         AddChild(root);
@@ -322,6 +338,20 @@ public partial class TrafficSignalRenderer : Node3D {
 
                 Walk(child);
             }
+        }
+    }
+
+    /// <summary>临时取证：打印模型/灯头 mesh 的 AABB（判断灯面朝向、悬臂方向）。</summary>
+    private static void DumpModelGeometry(Node node) {
+        foreach (Node child in node.GetChildren()) {
+            if (child is MeshInstance3D meshInstance && meshInstance.Mesh is not null) {
+                Aabb aabb = meshInstance.Mesh.GetAabb();
+                GD.Print($"SIGGEO name='{meshInstance.Name}' pos=({meshInstance.Position.X:F2}," +
+                         $"{meshInstance.Position.Y:F2},{meshInstance.Position.Z:F2}) " +
+                         $"aabbPos=({aabb.Position.X:F2},{aabb.Position.Y:F2},{aabb.Position.Z:F2}) " +
+                         $"aabbSize=({aabb.Size.X:F2},{aabb.Size.Y:F2},{aabb.Size.Z:F2})");
+            }
+            DumpModelGeometry(child);
         }
     }
 
