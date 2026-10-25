@@ -283,6 +283,14 @@ internal static class RealMapBench {
         soaWatch.Stop();
         soaMs = soaWatch.Elapsed.TotalMilliseconds;
 
+        // Optional signal cycle (diagnostic): BUSDRIVER_BENCH_SIGNALS=1 drives the prefab signal plans so the
+        // green/red behaviour of the junction arbiter can be measured on the real map.
+        TrafficSignalController? signals = null;
+        if (Environment.GetEnvironmentVariable("BUSDRIVER_BENCH_SIGNALS") == "1" && graph.SignalPlans.Length > 0) {
+            signals = new TrafficSignalController(graph.SignalPlans, 20f, 2f, 1f);
+            Console.WriteLine($"signals: plans={signals.PlanCount} junctions={signals.SignalCount} cycle=20/2/1s");
+        }
+
         if (workers == options.Workers[0]) {
             JunctionConflicts conflicts = world.Arbiter.Conflicts;
             int pairs = conflicts.ConflictingPairs + conflicts.NonConflictingPairs;
@@ -319,6 +327,11 @@ internal static class RealMapBench {
             tick++;
             input.TickId = tick;
             input.GraphVersion = world.GraphVersion;
+            if (signals is not null) {
+                signals.Update(tick * Dt);
+                input.Signals = signals.SignalsArray;
+                input.SignalCount = signals.SignalCount;
+            }
             world.Tick(input, Dt);
         }
 
@@ -348,6 +361,13 @@ internal static class RealMapBench {
         int junctionExitDenials = 0;
         int junctionBusyDenials = 0;
         int junctionUnknownDenials = 0;
+        int greenConflictDenials = 0;
+        int greenExitDenials = 0;
+        int greenBusyDenials = 0;
+        int greenUnknownDenials = 0;
+        int greenStopLineWaitTicks = 0;
+        int sameMovementConflictDenials = 0;
+        int crossMovementConflictDenials = 0;
         StoppedComposition stoppedComposition = default;
         int emergencyTicks = 0;
         int obstacleBlockTicks = 0;
@@ -370,6 +390,11 @@ internal static class RealMapBench {
             tick++;
             input.TickId = tick;
             input.GraphVersion = world.GraphVersion;
+            if (signals is not null) {
+                signals.Update(tick * Dt);
+                input.Signals = signals.SignalsArray;
+                input.SignalCount = signals.SignalCount;
+            }
             long start = Stopwatch.GetTimestamp();
             TrafficTickOutput output = world.Tick(input, Dt);
             long end = Stopwatch.GetTimestamp();
@@ -400,6 +425,13 @@ internal static class RealMapBench {
             junctionExitDenials += output.Stats.JunctionExitDenials;
             junctionBusyDenials += output.Stats.JunctionBusyDenials;
             junctionUnknownDenials += output.Stats.JunctionUnknownOccupantDenials;
+            greenConflictDenials += output.Stats.JunctionGreenConflictDenials;
+            greenExitDenials += output.Stats.JunctionGreenExitDenials;
+            greenBusyDenials += output.Stats.JunctionGreenBusyDenials;
+            greenUnknownDenials += output.Stats.JunctionGreenUnknownOccupantDenials;
+            greenStopLineWaitTicks += output.Stats.GreenStopLineWaitTicks;
+            sameMovementConflictDenials += output.Stats.JunctionSameMovementConflictDenials;
+            crossMovementConflictDenials += output.Stats.JunctionCrossMovementConflictDenials;
             if (output.Stats.EmergencyBrakes > 0) {
                 emergencyTicks++;
             }
@@ -487,6 +519,15 @@ internal static class RealMapBench {
         SamplePoses(world, speedBuffer);
         float stoppedFraction = StoppedFraction(speedBuffer);
         double meanSpeed = Mean(speedBuffer);
+
+        if (signals is not null) {
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  signals N={batch.Count,4} plans={signals.PlanCount} junctions={signals.SignalCount} " +
+                $"greenDenials(conflict={greenConflictDenials,6} exit={greenExitDenials,6} busy={greenBusyDenials,5} " +
+                $"unknown={greenUnknownDenials,5}) greenStopLineWaitTicks={greenStopLineWaitTicks,7} " +
+                $"conflictSameMovement={sameMovementConflictDenials,7} conflictCross={crossMovementConflictDenials,7} " +
+                $"denials={junctionDenials,7} grants={junctionGrants,7}"));
+        }
 
         return new RealMapRow {
             Vehicles = batch.Count,

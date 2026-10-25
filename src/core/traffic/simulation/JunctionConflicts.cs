@@ -7,11 +7,18 @@ namespace BusDriver.Core.traffic.simulation;
 /// Per-junction conflict table: which junction connector lanes may be occupied at the same time.
 ///
 /// <para><b>Why</b>: the first version of <see cref="JunctionArbiter"/> used a whole-junction mutex (one
-/// vehicle per junction at a time). With no signal phase data (<c>lightTime</c> semantics were never
-/// established, so <see cref="TrafficTickInput.Signals"/> is empty on the real map) every junction then
-/// behaved like an all-way stop: vehicles queued and stopped even when their paths never crossed. This
-/// table lets the arbiter grant several <b>conflict-free</b> movements at once, while still serialising
-/// every pair whose paths physically overlap or merge.</para>
+/// vehicle per junction at a time), which made every junction behave like an all-way stop: vehicles
+/// queued and stopped even when their paths never crossed. This table lets the arbiter grant several
+/// <b>conflict-free</b> movements at once, while still serialising every pair whose paths physically
+/// overlap or merge. Traffic lights are a separate gate: <see cref="TrafficTickInput.Signals"/> decides
+/// which phase groups may enter at all, and this table then arbitrates within the green group.</para>
+///
+/// <para><b>Self-conflict caveat</b>: the mask is diagonal-true (a movement "conflicts" with itself) so the
+/// old whole-junction mutex could use it uniformly. The arbiter must NOT treat a holder with the same
+/// entry movement as a crossing conflict — that serialised every platoon and made cars stop at a green
+/// light until the car ahead cleared the whole junction (fixed 2026-10-25, see
+/// <see cref="JunctionArbiter"/>); same-movement following is governed by the leader/occupancy and
+/// exit-room constraints instead.</para>
 ///
 /// <para><b>Model</b>: a junction is the set of lanes with <c>LaneJunction[lane] == j</c> (all connector
 /// lanes carrying that junction id). Every such lane is a possible <i>movement entry</i>; the movement

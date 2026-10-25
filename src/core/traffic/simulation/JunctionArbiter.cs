@@ -37,6 +37,8 @@ public sealed class JunctionArbiter {
     private readonly int[] _holderMovements;
     private readonly bool[] _unknownOccupant;
     private readonly bool[] _signalStop;
+    /// <summary>Junctions that received a signal entry this tick (i.e. are signalised).</summary>
+    private readonly bool[] _signalKnown;
     private readonly int[] _requestCount;
     private readonly int[] _requestStart;
     private int[] _requestSlots;
@@ -74,6 +76,19 @@ public sealed class JunctionArbiter {
     /// <summary>Denials because a junction lane held a body that is not an arbiter holder (conservative).</summary>
     public int UnknownOccupantDenials { get; private set; }
 
+    /// <summary>Denials of requests whose junction is signalised and currently GREEN (allow).</summary>
+    public int GreenConflictDenials { get; private set; }
+    /// <summary>Green-junction denials because the junction already had the maximum holders.</summary>
+    public int GreenBusyDenials { get; private set; }
+    /// <summary>Green-junction denials because the exit lane lacked room.</summary>
+    public int GreenExitDenials { get; private set; }
+    /// <summary>Green-junction denials because a non-holder body occupied the junction.</summary>
+    public int GreenUnknownOccupantDenials { get; private set; }
+    /// <summary>Conflict denials where every conflicting holder used the same movement (pure following).</summary>
+    public int SameMovementConflictDenials { get; private set; }
+    /// <summary>Conflict denials caused by at least one holder with a different (crossing/merging) movement.</summary>
+    public int CrossMovementConflictDenials { get; private set; }
+
     public int MaxHoldersPerJunction => _maxHolders;
 
     public JunctionArbiter(LaneTable lanes, TrafficSimSettings settings) {
@@ -90,6 +105,7 @@ public sealed class JunctionArbiter {
         _holderMovements = new int[count * _maxHolders];
         _unknownOccupant = new bool[count];
         _signalStop = new bool[count];
+        _signalKnown = new bool[count];
         _requestCount = new int[count];
         _requestStart = new int[count + 1];
         _requestSlots = new int[Math.Max(256, Math.Min(lanes.LaneCount, 4096))];
@@ -105,6 +121,7 @@ public sealed class JunctionArbiter {
         Array.Clear(_holderMovements);
         Array.Clear(_holderCount);
         Array.Clear(_signalStop);
+        Array.Clear(_signalKnown);
         Array.Clear(_unknownOccupant);
         GrantCount = 0;
         DenialCount = 0;
@@ -116,6 +133,12 @@ public sealed class JunctionArbiter {
         BusyDenials = 0;
         ExitDenials = 0;
         UnknownOccupantDenials = 0;
+        GreenConflictDenials = 0;
+        GreenBusyDenials = 0;
+        GreenExitDenials = 0;
+        GreenUnknownOccupantDenials = 0;
+        SameMovementConflictDenials = 0;
+        CrossMovementConflictDenials = 0;
     }
 
     public bool IsOccupied(int junction) =>
@@ -156,6 +179,7 @@ public sealed class JunctionArbiter {
     /// <summary>Reads the red/green state for every junction touched by <paramref name="input"/>.</summary>
     public void BeginTick(in TrafficTickInput input) {
         Array.Clear(_signalStop);
+        Array.Clear(_signalKnown);
         GrantCount = 0;
         DenialCount = 0;
         MaxConcurrentHolders = 0;
@@ -164,6 +188,12 @@ public sealed class JunctionArbiter {
         BusyDenials = 0;
         ExitDenials = 0;
         UnknownOccupantDenials = 0;
+        GreenConflictDenials = 0;
+        GreenBusyDenials = 0;
+        GreenExitDenials = 0;
+        GreenUnknownOccupantDenials = 0;
+        SameMovementConflictDenials = 0;
+        CrossMovementConflictDenials = 0;
         if (input.Signals is null || input.SignalCount <= 0) {
             return;
         }
@@ -175,6 +205,7 @@ public sealed class JunctionArbiter {
                 continue;
             }
             _signalStop[index] = signal.State == JunctionSignalState.Stop;
+            _signalKnown[index] = true;
         }
     }
 
@@ -185,6 +216,10 @@ public sealed class JunctionArbiter {
         int index = Array.BinarySearch(_lanes.JunctionSourceId, 0, _lanes.JunctionCount, sourceJunctionId);
         return index >= 0 ? index : -1;
     }
+
+    /// <summary>True when the junction is signalised (the tick input carried an entry for it).</summary>
+    public bool HasSignal(int junction) =>
+        junction >= 0 && junction < JunctionCount && _signalKnown[junction];
 
     public bool IsStoppedBySignal(int junction) =>
         junction >= 0 && junction < JunctionCount && _signalStop[junction];
@@ -361,14 +396,21 @@ public sealed class JunctionArbiter {
             }
             int holders = _holderCount[j];
             int baseIndex = j * _maxHolders;
+            bool green = _signalKnown[j] && !_signalStop[j];
             if (holders >= _maxHolders) {
                 DenialCount += count;
                 BusyDenials += count;
+                if (green) {
+                    GreenBusyDenials += count;
+                }
                 continue;
             }
             if (_unknownOccupant[j]) {
                 DenialCount += count;
                 UnknownOccupantDenials += count;
+                if (green) {
+                    GreenUnknownOccupantDenials += count;
+                }
                 continue;
             }
             SortRequests(store, start, count);
@@ -377,12 +419,18 @@ public sealed class JunctionArbiter {
                     int remaining = count - k;
                     DenialCount += remaining;
                     BusyDenials += remaining;
+                    if (green) {
+                        GreenBusyDenials += remaining;
+                    }
                     break;
                 }
                 int slot = _requestSlots[start + k];
                 if (!HasExitRoom(store, occupancy, slot)) {
                     DenialCount++;
                     ExitDenials++;
+                    if (green) {
+                        GreenExitDenials++;
+                    }
                     continue;
                 }
                 int movement = -1;
@@ -396,11 +444,22 @@ public sealed class JunctionArbiter {
                         // everything (the junction is serialised for this request).
                         ConflictDenials++;
                         DenialCount++;
+                        if (green) {
+                            GreenConflictDenials++;
+                        }
                         continue;
                     }
-                    if (ConflictsWithHolders(baseIndex, holders, movement)) {
+                    if (ConflictsWithHolders(baseIndex, holders, movement, out bool crossMovement)) {
                         ConflictDenials++;
                         DenialCount++;
+                        if (green) {
+                            GreenConflictDenials++;
+                        }
+                        if (crossMovement) {
+                            CrossMovementConflictDenials++;
+                        } else {
+                            SameMovementConflictDenials++;
+                        }
                         continue;
                     }
                 }
@@ -423,14 +482,27 @@ public sealed class JunctionArbiter {
         RecountHolders();
     }
 
-    private bool ConflictsWithHolders(int baseIndex, int holders, int movement) {
+    private bool ConflictsWithHolders(int baseIndex, int holders, int movement, out bool crossMovement) {
         int junction = baseIndex / _maxHolders;
+        crossMovement = false;
+        bool conflict = false;
         for (int i = 0; i < holders; i++) {
-            if (_conflicts.Conflicts(junction, movement, _holderMovements[baseIndex + i])) {
-                return true;
+            int holderMovement = _holderMovements[baseIndex + i];
+            // Same entry movement = the holder is the vehicle directly ahead on this path. Following is
+            // governed by the leader/occupancy constraint (and the exit-room check), not by the crossing
+            // conflict table: the table marks every movement as conflicting with itself, so treating it as
+            // a conflict made each car wait for the car ahead to clear the whole junction - the "AI stops
+            // at a green light" bug (measured: 42 925 / 42 925 conflict denials were same-movement).
+            if (holderMovement == movement) {
+                continue;
+            }
+
+            if (_conflicts.Conflicts(junction, movement, holderMovement)) {
+                conflict = true;
+                crossMovement = true;
             }
         }
-        return false;
+        return conflict;
     }
 
     /// <summary>Deterministic ordering: earlier request tick first, then lower vehicle id (insertion sort).</summary>

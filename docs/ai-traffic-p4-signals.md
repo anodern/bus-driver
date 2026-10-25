@@ -135,12 +135,38 @@ Stop 语义直接生效）。`EnableTrafficSignals=false` 回到旧的"无信号
 - 性能：`VisibleDistance=260 m` 内才懒创建，超出隐藏（0.5 s 扫描一次）；灯头只在状态变化时写；
   统计 `BuiltLightCount / VisibleLightCount / VisibleLampCount / BuildErrors`。
 
+### 4.5 绿灯为什么也会"停一下"：路口仲裁与同向跟随
+
+信号只决定"这个相位组能不能进路口"；真正放行还要过 `JunctionArbiter` 的冲突/出口空间仲裁。
+2026-10-25 用户反馈"亮绿灯的路口 AI 也会停一下再走"，根因不在灯：
+
+- `JunctionConflicts` 的冲突表**对角为真**（movement 与自身冲突），`ConflictsWithHolders` 把
+  "同入口 movement 的前车"也当成交叉冲突 → 绿灯放行时后车必须等前车**完全清空整个路口**才拿到
+  grant，于是车队在绿灯下变成"停—走—停—走"；
+- 真实图 300 车 / 180 s 实测（`BUSDRIVER_BENCH_SIGNALS=1` + `--realmabench`）：冲突拒绝 **42 925 次
+  全部是同 movement**（cross-movement=0），平均速度 10.33 m/s、stopped 20.7%。
+
+修复：`JunctionArbiter.ConflictsWithHolders` 忽略**同入口 movement** 的 holder——同向跟随交给
+前车/占用（leader/occupancy）与出口空间检查；交叉/合流冲突照旧。修复后同一实测：
+
+| 指标 | 修复前 | 修复后 |
+|---|---:|---:|
+| 绿灯冲突拒绝 | 42 741 | **0** |
+| junction grants（5400 ticks） | 22 548 | **33 263**（+47%） |
+| 平均速度 | 10.33 m/s | 10.77 m/s |
+| 绿灯停止线等待 | — | 2 765 车-ticks（≈0.17%，主要是出口被下游队列堵住） |
+| exit-room 拒绝 | 8 115 | 8 780（"不堵路口"策略，属正确行为） |
+
+回归：`junction-same-movement-follow`（同车道两车跟车过路口：同 movement 拒绝=0、后车最低速
+7.8 m/s、两车都通过、零重叠）。黄灯/全红仍按 `JunctionSignalState.Stop` 拦停未进入路口的车
+（黄灯=停车语义），所以"绿灯刚亮时刚到线的车"先起步属于正常相位行为。
+
 ## 5. 验证
 
 | 门禁 | 结果 |
 |---|---|
-| `--traffic-graph-tests` | PASS **118 checks**（`realmap/signal-plans`：plans=70 / junctions=222 / lights=222 / maxGroups=3，组号、路口存在性、唯一性、**每 port 一灯（1:1）**、灯组与 port 组一致全部通过；`synthetic/signal-controller-cycle`：相位轮转/黄灯/全红/单组常绿） |
-| `--traffic-sim-tests` | PASS 109/109（synthetic 图无信号计划，行为不变） |
+| `--traffic-graph-tests` | PASS **119 checks**（`realmap/signal-plans`：plans=70 / junctions=222 / lights=222 / maxGroups=3，组号、路口存在性、唯一性、**每 port 一灯（1:1）**、灯组与 port 组一致全部通过；`synthetic/signal-controller-cycle`：相位轮转/黄灯/全红/单组常绿） |
+| `--traffic-sim-tests` | PASS **113/113**（含新增 `junction-same-movement-follow`：同向跟随不被同 movement 冲突串行化） |
 | `TrafficIntegrationTest`（headless/窗口） | PASS **93 checks**；`signals plans=70 junctions=222 allow=87 stop=135 changingPlans=50`（朝向修正后 2 组计划都能跨相位变色）；`signalRenderer built=8 visible=8 lamps=8 errors=0` |
 | 截图（非 headless） | `artifacts/traffic-signals-closeup.png`（相机站在灯面前方：悬臂跨过车道、灯头朝来车、红灯亮）；`artifacts/traffic-signals-overhead.png`（`BUSDRIVER_SIGNAL_CAPTURE_PLAN=near` 俯视路口，检查灯杆相对车道位置） |
 

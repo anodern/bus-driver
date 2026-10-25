@@ -135,6 +135,20 @@ public struct TrafficTickStats {
     public int JunctionExitDenials;
     /// <summary>Denials because a junction lane carried a body that is not an arbiter holder (conservative).</summary>
     public int JunctionUnknownOccupantDenials;
+    /// <summary>
+    /// Vehicle-ticks spent stopped (or nearly) on the stop line of a GREEN signal junction — the
+    /// user-visible "AI stops at a green light" counter (queue behind a leader is included).
+    /// </summary>
+    public int GreenStopLineWaitTicks;
+    /// <summary>Denials of entry requests whose junction is signalised and currently green, by reason.</summary>
+    public int JunctionGreenConflictDenials;
+    public int JunctionGreenBusyDenials;
+    public int JunctionGreenExitDenials;
+    public int JunctionGreenUnknownOccupantDenials;
+    /// <summary>Conflict denials where every conflicting holder used the same movement (pure following).</summary>
+    public int JunctionSameMovementConflictDenials;
+    /// <summary>Conflict denials caused by a crossing/merging holder movement.</summary>
+    public int JunctionCrossMovementConflictDenials;
     public int ObstacleBlocks;
     /// <summary>Vehicles whose body already overlaps an obstacle interval (never clipped backwards).</summary>
     public int ObstacleOverlaps;

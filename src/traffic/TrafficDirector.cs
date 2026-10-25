@@ -1486,6 +1486,10 @@ public partial class TrafficDirector : Node3D {
                $"pickDetail(noLane={SpawnPickNoLane} laneRej={SpawnPickLaneRejected} band={SpawnPickBandFails})) " +
                $"lanes(component={SpawnLaneComponentSize}/{SpawnLaneComponentCount} occupants={LaneOccupantCount} " +
                $"overlapSkips={OverlapCommandSkips} offGraphTicks={PlayerOffGraphTicks}) " +
+               $"greenDenials(conflict={_world!.LastStats.JunctionGreenConflictDenials} " +
+               $"busy={_world.LastStats.JunctionGreenBusyDenials} exit={_world.LastStats.JunctionGreenExitDenials} " +
+               $"unknown={_world.LastStats.JunctionGreenUnknownOccupantDenials} " +
+               $"denials={_world.LastStats.JunctionDenials}) " +
                $"incidentLeases(acquired={IncidentLeasesAcquired} released={IncidentLeasesReleased} " +
                $"active={ActiveIncidentLeaseCount} retainedChunks={(_chunks is null ? "none" : _chunks.RetainedChunkCount)}) " +
                $"shellSpawn(resolve={ShellResolveCount} resolveFail={ShellResolveFailures} " +

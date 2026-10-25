@@ -573,8 +573,25 @@ static class TrafficGraphTests {
         Check(lightGroupMismatch == 0, $"every light head group matches a plan junction group ({lightGroupMismatch} bad)");
         Check(report.SignalLights == report.SignalJunctions,
             $"one light head per signalised port ({report.SignalLights} lights / {report.SignalJunctions} ports)");
+
+        // The sim looks junction states up by source id in LaneTable.JunctionSourceId; every plan
+        // junction id must be present there or the signal would silently never reach the arbiter.
+        var laneTable = LaneTable.Build(new TrafficLaneGraphSource(graph));
+        int missingInLaneTable = 0;
+        for (int p = 0; p < graph.SignalPlans.Length; p++) {
+            TrafficSignalPlan plan = graph.SignalPlans[p];
+            for (int j = 0; j < plan.JunctionIds.Length; j++) {
+                if (Array.BinarySearch(laneTable.JunctionSourceId, 0, laneTable.JunctionCount,
+                        plan.JunctionIds[j]) < 0) {
+                    missingInLaneTable++;
+                }
+            }
+        }
+        Check(missingInLaneTable == 0,
+            $"every plan junction id is known to the sim LaneTable ({missingInLaneTable} missing)");
         Console.WriteLine($"    signals plans={report.SignalPlans} junctions={report.SignalJunctions} " +
-                          $"lights={report.SignalLights} maxGroups={report.SignalMaxGroups}");
+                          $"lights={report.SignalLights} maxGroups={report.SignalMaxGroups} " +
+                          $"laneTableJunctions={laneTable.JunctionCount}");
     }
 
     static void SignalControllerCycle() {

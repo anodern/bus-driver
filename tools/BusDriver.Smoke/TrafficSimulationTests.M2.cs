@@ -16,6 +16,7 @@ internal static partial class TrafficSimulationTests {
         TestRedLightGate();
         TestJunctionConflictTable();
         TestJunctionConcurrency();
+        TestJunctionSameMovementFollow();
         TestCrossingJunctionConflict();
         TestJunctionNoStopAb();
         TestExitBlocked();
@@ -234,6 +235,53 @@ internal static partial class TrafficSimulationTests {
             $"worstMinSpeed={worstMin:F2} m/s perCar=[{minSpeed[0]:F2},{minSpeed[1]:F2},{minSpeed[2]:F2},{minSpeed[3]:F2}]");
         Check("nonconflicting-all-cleared", cleared == cars.Length, $"cleared={cleared}/{cars.Length}");
         Check("nonconflicting-no-overlap", violations == 0, $"violations={violations}");
+    }
+
+    /// <summary>
+    /// Regression for "AI stops at a green light": two cars following the same entry movement must not be
+    /// serialised by the junction conflict table (the table marks a movement as conflicting with itself).
+    /// Before the fix the follower was denied until the leader had cleared the whole junction, so it
+    /// stopped at the stop line and pulled away again (measured on the real map: 42 925 / 42 925 conflict
+    /// denials were same-movement). Now the follower keeps rolling and only leader spacing / exit room apply.
+    /// </summary>
+    private static void TestJunctionSameMovementFollow() {
+        Console.WriteLine("[junction-same-movement-follow]");
+        TrafficSimSettings settings = NewSettings();
+        settings.MaxVehicles = 32;
+        TrafficWorld world = new(SyntheticGraphs.CrossJunction(120f, 14f, 200f), settings);
+        int leader = SpawnAt(world, 0, 60f, 12f);
+        int follower = SpawnAt(world, 0, 40f, 12f);
+        TrafficTickInput input = TrafficTickInput.Create();
+        int sameMovementDenials = 0;
+        int crossMovementDenials = 0;
+        int grants = 0;
+        float followerMinSpeed = float.MaxValue;
+        int leaderLane = -1;
+        int followerLane = -1;
+        int violations = 0;
+        for (int tick = 0; tick < 600; tick++) {
+            TrafficTickOutput output = Step(world, tick, ref input);
+            grants += output.Stats.JunctionGrants;
+            sameMovementDenials += output.Stats.JunctionSameMovementConflictDenials;
+            crossMovementDenials += output.Stats.JunctionCrossMovementConflictDenials;
+            violations += world.AuditOverlaps(out _);
+            if (TrySlotOf(world, follower, out int slot)
+                && world.Vehicles.State[slot] == TrafficEntityState.Active) {
+                followerMinSpeed = MathF.Min(followerMinSpeed, world.Vehicles.Speed[slot]);
+                followerLane = Math.Max(followerLane, world.Vehicles.FrontLane[slot]);
+            }
+            if (TrySlotOf(world, leader, out int leaderSlot)
+                && world.Vehicles.State[leaderSlot] == TrafficEntityState.Active) {
+                leaderLane = Math.Max(leaderLane, world.Vehicles.FrontLane[leaderSlot]);
+            }
+        }
+        Check("same-movement-no-self-conflict", sameMovementDenials == 0,
+            $"sameMovementDenials={sameMovementDenials} crossMovementDenials={crossMovementDenials} grants={grants}");
+        Check("same-movement-follower-keeps-rolling", followerMinSpeed > 2f,
+            $"followerMinSpeed={followerMinSpeed:F2} m/s");
+        Check("same-movement-both-cleared", leaderLane >= 2 && followerLane >= 2,
+            $"leaderLane={leaderLane} followerLane={followerLane}");
+        Check("same-movement-no-overlap", violations == 0, $"violations={violations}");
     }
 
     /// <summary>

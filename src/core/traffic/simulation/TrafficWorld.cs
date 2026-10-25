@@ -143,6 +143,9 @@ public sealed class TrafficWorld {
 
     public ref readonly TrafficTickStats LastStats => ref _stats;
 
+    /// <summary>Vehicle-ticks stopped at a green signal stop line in the last tick (diagnostic).</summary>
+    public int GreenStopLineWaitTicks { get; private set; }
+
     /// <summary>Junction arbiter (read-only diagnostics: conflict table stats, holder counts).</summary>
     public JunctionArbiter Arbiter => _arbiter;
 
@@ -953,6 +956,34 @@ public sealed class TrafficWorld {
     }
 
     private void AccumulateStats() {
+        int greenWaits = 0;
+        for (int slot = 0; slot < _vehicles.Count; slot++) {
+            if (_vehicles.State[slot] != TrafficEntityState.Active) {
+                continue;
+            }
+            int lane = _vehicles.FrontLane[slot];
+            if (lane < 0 || lane >= _lanes.LaneCount || _lanes.LaneJunction[lane] >= 0) {
+                continue;
+            }
+            int intent = _vehicles.IntentSuccessor[slot];
+            if ((uint)intent >= (uint)_lanes.LaneCount) {
+                continue;
+            }
+            int junction = _lanes.LaneJunction[intent];
+            if (junction < 0 || !_arbiter.HasSignal(junction) || _arbiter.IsStoppedBySignal(junction)) {
+                continue;
+            }
+            // LaneStopLineS is -1 on this graph (stop lines are the lane end); use the same fallback as
+            // ComputeBarrier so the counter measures the actual stop line.
+            float stopLine = _lanes.LaneStopLineS[lane];
+            float lineS = stopLine >= 0f ? stopLine : _lanes.LaneLength[lane];
+            float gap = lineS - _vehicles.FrontS[slot];
+            if (gap > -0.5f && gap < 2.5f && _vehicles.Speed[slot] < 0.4f) {
+                greenWaits++;
+            }
+        }
+        GreenStopLineWaitTicks = greenWaits;
+        _stats.GreenStopLineWaitTicks = greenWaits;
         int active = 0;
         int stopped = 0;
         int emergency = 0;
@@ -1005,6 +1036,12 @@ public sealed class TrafficWorld {
         _stats.JunctionBusyDenials = _arbiter.BusyDenials;
         _stats.JunctionExitDenials = _arbiter.ExitDenials;
         _stats.JunctionUnknownOccupantDenials = _arbiter.UnknownOccupantDenials;
+        _stats.JunctionGreenConflictDenials = _arbiter.GreenConflictDenials;
+        _stats.JunctionGreenBusyDenials = _arbiter.GreenBusyDenials;
+        _stats.JunctionGreenExitDenials = _arbiter.GreenExitDenials;
+        _stats.JunctionGreenUnknownOccupantDenials = _arbiter.GreenUnknownOccupantDenials;
+        _stats.JunctionSameMovementConflictDenials = _arbiter.SameMovementConflictDenials;
+        _stats.JunctionCrossMovementConflictDenials = _arbiter.CrossMovementConflictDenials;
     }
 
     private void PublishPoses() {
