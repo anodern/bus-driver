@@ -97,16 +97,31 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
   从车外看应看到轮辋辐条而不是轮毂/轮轴那半边）。`Wheels` 父节点绕 Y 180° 已把 X 翻一次，所以落在渲染根
   +X 侧（物理右侧、资产表 `Left` 项）的轮子还要自己再转 180°；漏掉这步会让两侧都把轮轴那半边朝外
   （2026-10-25 用户实测反馈后修正）。集成测试新增 `wrongFacing=0` 断言：每个轮子节点的世界 +X 轴与车外方向点积 >0.9。
-- 集成测试新增车轮硬指标（总 **80 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
-  轮距/轴距与资产库标记点一致、`defaultAxles=0`（轮位非默认）、轮辋朝外（`wrongFacing=0`）、LOD 车隐藏额外轮子；
+- 集成测试新增车轮硬指标（总 **86 checks**）：近档每车 4 轮可见、轮底贴地 ≤0.06 m、前轮在车头侧、
+  轮距/轴距与资产库标记点一致、`defaultAxles=0`（轮位非默认）、轮辋朝外（`wrongFacing=0`）、
+  车轮滚动（转角=位移/半径、方向、角速度轴）、LOD 车隐藏额外轮子；
   `BUSDRIVER_TRAFFIC_CAPTURE_NEAR=1` 强制近档截图（默认车流在 170–220 m 只显示 LOD）。
 
-### 3.3 验证
+### 3.4 车轮随车速滚动（同日追加）
+
+- **实现**：`TrafficRenderPool._Process` 用"本帧插值位移沿车头方向的分量 s"推进转角 **θ = s / r**
+  （前/后轴各自半径），所以倒车/被推着走方向自动正确，且与可见位移严格一致；前进时 θ 在 `Wheels` holder
+  的局部 +X 上为正（渲染根 -X = 物理左，对应"轮子顶部朝车头滚"）。角度 wrap 到 [0, 2π) 防长跑浮点漂移。
+- **性能**（用户要求不能为观感损失性能）：只在**近档轮子可见**时计算——每车每帧最多 2 个四元数
+  （前/后轴）+ 4 次节点旋转赋值、零分配；中/远档（LOD 自带轮子）只多一次 null/Visible 检查，成本为 0；
+  低速（<0.1 mm/帧）与瞬移（>1.5 m/帧，回收复用/事故接管）不推进。实测 render update p95：
+  加滚动前 0.032–0.034 ms → 加滚动后 **0.054 ms**（强制近档 12 辆车、48 个轮节点同时转），约 60 fps 帧预算 0.1%。
+  `WheelSpinNodeUpdates` 暴露每帧实际更新的轮节点数（中远档为 0）。
+- **验证**：集成测试新增 3 类断言（每阶段）：转角增量=位移/半径（误差 ≤0.3 rad）、方向与前进一致、
+  世界旋转差算出的角速度轴指向渲染根 -X（防旋转轴装反）；`TrafficIntegrationTest PASS 86 checks`。
+
+### 3.5 验证
 
 - `TrafficAssetTest` PASS（19 款；LOD 自带轮子 18/19；预览轮子原型 16、错误 0；**19/19 款轮位来自 PMG 标记点**，
   轮距 1.34–2.12 m、轴距 2.44–4.99 m、标记高度与轮半径差 <0.015 m）。
-- `TrafficIntegrationTest` PASS **80 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
-  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0`；重生成 6 辆同样通过）。
+- `TrafficIntegrationTest` PASS **86 checks**（headless 与窗口模式各一次；spawn 阶段 12 辆近档车
+  4 轮可见、轮底偏差 0.000 m、`wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0`、
+  `spin wrongDir=0 wrongMag=0 wrongAxis=0`；重生成 6 辆同样通过）。
 - 截图更新：`artifacts/traffic-assets-preview.png`（19 款高模带轮）、
   `artifacts/traffic-integration-anchor.png` / `-closeup.png`（强制近档实机取景）。
 - 轮半径取共享轮模型实测（0.30–0.50 m）；质量/惯量仍是项目默认值（`base` 无该数据）。
@@ -128,7 +143,7 @@ Visible** → 每辆车复制出来的 4 个轮子全部不可见。节点计数
 | `--traffic-graph-tests` | 93/93 checks |
 | `--realmabench`（N=200/500/1000 × w=1/2/4） | 四门禁 PASS：build+SoA 180.3 ms、N=500 w4 p95 0.131 ms、overlap 0、hash 全等 |
 | `--directorpolicy`（cap 120/200/500 × w=1/4） | combined p95 最差 0.113 ms，视窗 stopped 7.3–7.6% |
-| `TrafficIntegrationTest`（headless） | PASS，80 checks（含朝向/行进方向/车轮/轮位标记/轮辋朝向断言） |
+| `TrafficIntegrationTest`（headless） | PASS，86 checks（含朝向/行进方向/车轮/轮位标记/轮辋朝向/车轮滚动断言） |
 | `TrafficPhysicsBridgeTest` / `TrafficPhysicsRealMapTest` | PASS，55 / 36 checks |
 | `TrafficChunkBridgeTest` / `TrafficAssetTest` | PASS，37 checks / PASS（19 款；LOD 自带轮子 18/19） |
 | `VehicleDynamicsTest` / `VehicleSystemsTest` | PASS 8/8；PASS 40 项 |

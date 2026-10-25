@@ -17,7 +17,7 @@
 | `src/traffic/TrafficDirector.cs` | 生产编排：真实车道图烘焙 → `TrafficWorld` 驱动 → 生成/回收 → 壳/接管集成 → 渲染池同步 | 1026 |
 | `src/traffic/TrafficRenderPool.cs` | 距离三级 LOD、节点按车款复用、双缓冲插值 + 外推上限、事故车直写、近/中档车轮显隐 | 503 |
 | `src/traffic/TrafficWheelVisuals.cs` | 车轮加载：`!desc.sii` 的 `wheel_f`/`wheel_r` → `/vehicle/wheel/<idx>/wheel.pmd`，原型缓存 + `Duplicate` + 可见性/右侧镜像 + 车辆空间→渲染根空间 | 130 |
-| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，80 项断言：生成/回收/接管/租约/贴地/朝向/行进方向/车轮/轮位标记/轮辋朝向/人口） | 1301 |
+| `src/traffic/dev/P4/Director/TrafficIntegrationTestScene.cs` | 无头回归（真实图，86 项断言：生成/回收/接管/租约/贴地/朝向/行进方向/车轮/轮位标记/轮辋朝向/车轮滚动/人口） | 1391 |
 | `scenes/dev/TrafficIntegrationTest.tscn` | 回归场景入口 | — |
 | `src/traffic/dev/Map/TrafficMapAttachment.cs` | MapDriveTest 挂载点（场景默认开启；`BUSDRIVER_TRAFFIC=0` 关，`BUSDRIVER_TRAFFIC_NEAR=1` 近距离调试） | 182 |
 | `scenes/dev/MapDriveTest.tscn` | 新增 `TrafficIntegration` 节点（`Enabled=true`，默认带车流；`BUSDRIVER_BENCH=1` 时自动休眠） | — |
@@ -161,6 +161,13 @@ WorldChunkManager ──ChunkBeforeUnload──┐
   从车外应看到轮辋辐条，而不是轮毂/轮轴那半边）。`Wheels` 父节点绕 Y 180° 已把 X 翻一次，所以落在渲染根
   +X 侧（物理右侧、资产表 `Left` 项）的轮子还要自己再转 180°；漏掉会让两侧都把轮轴那半边朝外
   （2026-10-25 用户实测反馈后修正）。集成测试断言每个轮子节点的世界 +X 轴与车外方向点积 >0.9（`wrongFacing=0`）。
+- **车轮滚动（纯表现层）**：`_Process` 按"本帧插值位移沿车头方向的分量 s"推进转角 **θ = s / r**（前/后轴
+  各自半径），因此倒车/被推着走时方向自动正确、与可见位移严格一致。前进时 θ 在 `Wheels` holder 的局部 +X
+  上为正（渲染根 -X = 物理左，对应"轮子顶部朝车头滚"）。**性能**：只在近档轮子可见时计算；每车每帧最多
+  2 个四元数（前/后轴）+ 4 次节点旋转赋值、无分配；中/远档（LOD 自带轮子）只多一次 null/Visible 检查；
+  低速（<0.1 mm/帧）与瞬移（>1.5 m/帧）不推进；角度 wrap 到 [0, 2π) 防长跑浮点漂移。
+  实测 render update p95：加滚动前 0.032–0.034 ms，加滚动后 0.054 ms（强制近档 12 辆车、48 个轮节点同时转），
+  约 60 fps 帧预算的 0.1%；`WheelSpinNodeUpdates` 可看每帧实际更新的节点数（中远档为 0）。
 - **轮位来自 PMG 内的 wheel locator**（原版游戏自己的标记点，不是推算）：每个轮子是一个**匿名 locator**
   （无 name 块），`rotation=(0.707,0,±0.707,0)`（轮子坐标系）、`position` 即轮心；模型空间车头 -Z，
   转车辆空间时 x/z 取反。19/19 款车都有正好 4 个（`ambulance` 另有 2 个匿名后门标记，rotation=(0,0,1,0)，
@@ -317,7 +324,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
   --path . --headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn
 ```
 
-真实图、32 车、含 chunk manager。断言 **80 项**，覆盖：
+真实图、32 车、含 chunk manager。断言 **86 项**，覆盖：
 
 1. 真实图烘焙（lanes=5779/samples=317362）、`anchor chunks collision-ready`。
 2. 生成：`vehicles > 0`、`spawned >= 1`、渲染视觉数 == 车辆数、所有车位姿有限且在地图内。
@@ -334,6 +341,8 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
    每个轮子的世界 **+X** 轴指向车外（`wrongFacing=0`，防轮辋/轮轴那半边朝外）、
    中档 LOD 自带轮子的车**不得**再显示额外轮子（防 8 轮）。
    车流正常生成在 170–220 m（只显示 LOD），所以该断言临时置 `RenderPool.ForceNearTier` 覆盖近档路径后再复位。
+5c. **车轮滚动**：近档车在动时，前轴转角增量 = 位移/轮半径（误差 ≤0.3 rad）；方向与前进一致
+   （`wrongDirection=0`）；由世界旋转差算出的角速度轴指向渲染根 -X（`wrongAxis=0`，防把旋转轴装反）。
 6. 性能：核 tick p95 < 8 ms（实测 0.12–0.17 ms）。
 7. 瞬移回收/重生：`retired` 增长、`VehicleCount` 下降、回锚点重新生成、视觉数跟随车辆数。
 8. 接管：探针刚体撞壳 → `takeover latched`、`bridge reports shell physics-owned`、
@@ -344,23 +353,28 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 11. 收尾：`all vehicles despawned`、`LiveRigidBodyCount == 0`、`render pool empty`、
     `incident leases all released`、`chunk manager has no leftover retention`。
 
-实测输出（通过，2026-10-25 12:5x，轮位改标记点 + 轮辋朝外修正后；`checks=80`）：
+实测输出（通过，2026-10-25 13:1x，轮位标记 + 轮辋朝外 + 车轮滚动；`checks=86`）：
 
 ```
 TrafficIntegrationTest: laneAlign spawn sampled=29 missingVisual=0
   visualYaw(max=0.040deg) rootYaw(max=0.040deg) motionDot(min=0.9998 samples=1649)
 TrafficIntegrationTest: wheels spawn near=12 missing=0 hidden=0 wrongCount=0 offGround=0
-  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0 protos=10 errors=0 nodes=52
+  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0
+  spin(sampled=3 wrongDir=0 wrongMag=0 wrongAxis=0 worstError=0.000rad) protos=10 errors=0 nodes=104 spinNodes=8
   ok   LOD cars hide the extra wheels (spawn: midLod=5 doubleWheels=0)
   ok   near cars show 4 loaded wheels (spawn: hidden=0 wrongCount=0 visible=12)
   ok   wheel bottoms touch the road (spawn: offGround=0 worst=0.000m -)
   ok   wheels mounted at the right end/track (spawn: wrongEnd=0 wrongTrack=0)
   ok   wheel positions come from PMG wheel locators (spawn: defaultAssets=0 sampled=12)
   ok   wheel rims face outwards (spawn: wrongFacing=0)
-TrafficIntegrationTest: groundFit respawn bodyGap=[0.161,0.445]m wheelNodes=136
+  ok   wheel spin sampled on moving cars (spawn: sampled=3)
+  ok   wheel spin follows travel direction and distance (spawn: wrongDirection=0 wrongMagnitude=0 worstError=0.000rad)
+  ok   wheel spin axis points to the render-root -X (forward roll) (spawn: wrongAxis=0)
+TrafficIntegrationTest: groundFit respawn bodyGap=[0.201,0.373]m wheelNodes=140
 TrafficIntegrationTest: wheels respawn near=6 missing=0 hidden=0 wrongCount=0 offGround=0
-  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0 protos=12 errors=0 nodes=68
-TrafficIntegrationTest PASS checks=80
+  worstBottom=0.000m wrongEnd=0 wrongTrack=0 defaultAxles=0 wrongFacing=0
+  spin(sampled=3 wrongDir=0 wrongMag=0 wrongAxis=0 worstError=0.000rad) protos=14 errors=0 nodes=140 spinNodes=0
+TrafficIntegrationTest PASS checks=86
 ```
 
 > `missingVisual` 是"该车当前档位是 Hidden（远档不渲染）"，不是失败；贴合/朝向/车轮只统计有视觉节点的车。
@@ -423,7 +437,7 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
 |------|------|------|
 | 主工程构建 | `dotnet build "Bus Driver.csproj"` | 0 错误 |
 | Smoke 构建 | `dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj` | 0 错误 |
-| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=80**，exit 0 |
+| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=86**，exit 0 |
 | 区块桥接回归 | `scenes/dev/TrafficChunkBridgeTest.tscn` | PASS checks=37，exit 0（task-3 交付，未被本任务破坏） |
 | 资产库回归 | `scenes/dev/TrafficAssetTest.tscn` | PASS descriptors=19（轮位 19/19 来自 PMG wheel locator，LOD 自带轮子 18/19），exit 0 |
 | 地图流式回归 | `BUSDRIVER_MAP_STREAM_TEST=1` + MapDriveTest | PASS，exit 0 |

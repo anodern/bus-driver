@@ -32,7 +32,8 @@ namespace BusDriver.Traffic;
 /// </summary>
 public sealed class TrafficWheelVisuals {
     /// <summary>One wheel node attached to a car, with the radius the asset library measured.</summary>
-    public readonly record struct MountedWheel(Node3D Node, float Radius, bool IsLeft, bool IsFront);
+    public readonly record struct MountedWheel(Node3D Node, float Radius, bool IsLeft, bool IsFront,
+        Quaternion BaseRotation);
 
     private readonly Node _prototypeOwner;
     private readonly Dictionary<string, Node3D> _prototypes = new(StringComparer.Ordinal);
@@ -93,7 +94,9 @@ public sealed class TrafficWheelVisuals {
         // Axle positions are vehicle space; the holder's Y-180° rotation moves them into root space.
         node.Position = axlePosition;
         holder.AddChild(node);
-        mounted?.Add(new MountedWheel(node, wheel.Radius, isLeft, isFront));
+        // BaseRotation is the side mirror (0° or Y-180°) the duplicate inherited; spinning composes on top
+        // of it (see TrafficRenderPool.UpdateWheelSpin) instead of overwriting it.
+        mounted?.Add(new MountedWheel(node, wheel.Radius, isLeft, isFront, node.Quaternion));
     }
 
     private Node3D? GetPrototype(string modelPath, bool isLeft) {

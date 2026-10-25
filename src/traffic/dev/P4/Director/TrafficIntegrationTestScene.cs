@@ -596,6 +596,70 @@ public partial class TrafficIntegrationTestScene : Node3D {
                 }
             }
         }
+        // 车轮滚动：取几辆在动的近档车，采样 2 帧，断言 ①转角增量 = 位移/轮半径；②方向与前进一致
+        // （前进 → holder-X 正转角）；③由世界旋转差算出的角速度轴指向渲染根 -X（物理左），
+        // 与"轮子顶部朝车头滚"一致（这一条能抓住把旋转轴装反的回归）。
+        int spinSampled = 0, spinWrongDirection = 0, spinWrongMagnitude = 0, spinWrongAxis = 0;
+        float spinWorstError = 0f;
+        for (int attempt = 0; attempt < 120 && spinSampled < 3; attempt++) {
+            int spinId = -1;
+            _director.FillLiveCarIds(ids);
+            for (int i = 0; i < ids.Count; i++) {
+                int carId = ids[i];
+                if (pool.GetTierIndex(carId) == TrafficRenderPool.TierNear
+                    && pool.TryGetWheelSpin(carId, out _, out _)) {
+                    spinId = carId;
+                    break;
+                }
+            }
+            if (spinId < 0
+                || !_director.TryGetCarInfo(spinId, out string spinName, out _, out _)
+                || !pool.Models.TryGetValue(spinName, out TrafficModelInfo? spinAsset)
+                || !pool.TryGetWheelSpin(spinId, out float angle0, out _)
+                || !pool.TryGetWheelRotations(spinId, out Quaternion[] rotation0)
+                || !_director.TryGetCarPose(spinId, out Vector3 spinPos0, out _)
+                || pool.GetVisualTransform(spinId) is not { } carTransform0) {
+                await WaitFramesAsync(2, () => false, "wheel spin candidate", quiet: true);
+                continue;
+            }
+            await WaitFramesAsync(2, () => false, "wheel spin sample", quiet: true);
+            if (!pool.TryGetWheelSpin(spinId, out float angle1, out _)
+                || !pool.TryGetWheelRotations(spinId, out Quaternion[] rotation1)
+                || !_director.TryGetCarPose(spinId, out Vector3 spinPos1, out Vector3 spinForward)) {
+                continue;
+            }
+            float moved = (spinPos1 - spinPos0).Dot(spinForward);
+            if (Mathf.Abs(moved) < 0.05f) {
+                continue; // 停着的车不参与
+            }
+            float frontDelta = Mathf.Wrap(angle1 - angle0 + Mathf.Pi, 0f, Mathf.Tau) - Mathf.Pi;
+            float expected = moved / Mathf.Max(0.05f, spinAsset.FrontWheel.Radius);
+            float expectedWrapped = Mathf.Wrap(expected + Mathf.Pi, 0f, Mathf.Tau) - Mathf.Pi;
+            float error = Mathf.Abs(Mathf.Wrap(frontDelta - expectedWrapped + Mathf.Pi, 0f, Mathf.Tau) - Mathf.Pi);
+            spinSampled++;
+            if (frontDelta * moved <= 0f) {
+                spinWrongDirection++;
+            }
+            if (error > 0.3f) {
+                spinWrongMagnitude++;
+            }
+            spinWorstError = Mathf.Max(spinWorstError, error);
+            // 角速度轴：q_delta = q1 * q0^-1；前进时 ω 应指向渲染根 -X（= car basis 的 -X）。
+            if (rotation0.Length > 0 && rotation1.Length > 0) {
+                Quaternion delta = rotation1[0] * rotation0[0].Inverse();
+                if (delta.W < 0f) {
+                    delta = new Quaternion(-delta.X, -delta.Y, -delta.Z, -delta.W);
+                }
+                var axis = new Vector3(delta.X, delta.Y, delta.Z);
+                if (axis.LengthSquared() > 1e-6f) {
+                    axis = axis.Normalized();
+                    float dot = axis.Dot(-carTransform0.Basis.X); // 渲染根 -X（物理左）
+                    if (dot * Mathf.Sign(moved) <= 0f) {
+                        spinWrongAxis++;
+                    }
+                }
+            }
+        }
         pool.ForceNearTier = previousForce;
         await WaitFramesAsync(120, () => false, "restoring tiers", quiet: true);
         if (sampled < 3) {
@@ -618,11 +682,19 @@ public partial class TrafficIntegrationTestScene : Node3D {
         Check(defaultAxleAssets == 0, $"wheel positions come from PMG wheel locators ({phase}: " +
                                       $"defaultAssets={defaultAxleAssets} sampled={sampled})");
         Check(wrongFacing == 0, $"wheel rims face outwards ({phase}: wrongFacing={wrongFacing})");
+        Check(spinSampled >= 3, $"wheel spin sampled on moving cars ({phase}: sampled={spinSampled})");
+        Check(spinWrongDirection == 0 && spinWrongMagnitude == 0,
+            $"wheel spin follows travel direction and distance ({phase}: wrongDirection={spinWrongDirection} " +
+            $"wrongMagnitude={spinWrongMagnitude} worstError={spinWorstError:F3}rad)");
+        Check(spinWrongAxis == 0, $"wheel spin axis points to the render-root -X (forward roll) " +
+                                  $"({phase}: wrongAxis={spinWrongAxis})");
         GD.Print($"TrafficIntegrationTest: wheels {phase} near={sampled} missing={missing} hidden={hidden} " +
                  $"wrongCount={wrongCount} offGround={offGround} worstBottom={worstBottom:F3}m " +
                  $"wrongEnd={wrongEnd} wrongTrack={wrongTrack} defaultAxles={defaultAxleAssets} " +
-                 $"wrongFacing={wrongFacing} protos={pool.WheelPrototypeBuildCount} " +
-                 $"errors={pool.WheelBuildErrors} nodes={pool.WheelNodeCount}");
+                 $"wrongFacing={wrongFacing} spin(sampled={spinSampled} wrongDir={spinWrongDirection} " +
+                 $"wrongMag={spinWrongMagnitude} wrongAxis={spinWrongAxis} worstError={spinWorstError:F3}rad) " +
+                 $"protos={pool.WheelPrototypeBuildCount} errors={pool.WheelBuildErrors} " +
+                 $"nodes={pool.WheelNodeCount} spinNodes={pool.WheelSpinNodeUpdates}");
     }
 
     private float CarWheelRadius(int serialId) {

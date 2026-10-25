@@ -26,6 +26,9 @@ namespace BusDriver.Traffic;
 /// <para><b>事故车</b>：锁存后位姿由物理壳决定，Director 调 <see cref="ApplyShellTransform"/> 直写，
 /// 本类不再插值（避免与 Jolt 结果抖动/撕裂）。</para>
 ///
+/// <para><b>车轮</b>：近档车体不含轮子，轮子按 <c>!desc.sii</c> 加载并挂到车辆空间标记点；
+/// 滚动是纯表现层的 θ = 位移/半径（见 <see cref="UpdateWheelSpin"/>），只对可见轮子计算。</para>
+///
 /// <para><b>线程</b>：全部主线程。</para>
 /// </summary>
 public partial class TrafficRenderPool : Node3D {
@@ -74,6 +77,8 @@ public partial class TrafficRenderPool : Node3D {
     /// <summary>轮子 PMD 原型构建次数（按 轮模型+左右 缓存）。</summary>
     public int WheelPrototypeBuildCount => _wheels.PrototypeBuildCount;
     public int WheelBuildErrors => _wheels.BuildErrors;
+    /// <summary>上一帧因车速滚动而更新的轮子节点数（诊断/性能观察用；中远档为 0）。</summary>
+    public int WheelSpinNodeUpdates { get; private set; }
     public float LastUpdateMs { get; private set; }
 
     public IReadOnlyDictionary<string, TrafficModelInfo> Models => _modelByName;
@@ -101,6 +106,13 @@ public partial class TrafficRenderPool : Node3D {
         public Node3D? LowNode;
         public Node3D? WheelsRoot;
         public readonly List<TrafficWheelVisuals.MountedWheel> Wheels = [];
+        /// <summary>Accumulated roll angle (rad) of the front/rear axle, wrapped to [0, 2π).</summary>
+        public float FrontWheelAngle;
+        public float RearWheelAngle;
+        public float FrontWheelRadius = TrafficAssetLibrary.DefaultWheelRadius;
+        public float RearWheelRadius = TrafficAssetLibrary.DefaultWheelRadius;
+        public Vector3 LastWheelPosition;
+        public bool HasLastWheelPosition;
         public Tier Tier;
         public bool DrivenByPhysics;
         public bool HasPose;
@@ -162,6 +174,9 @@ public partial class TrafficRenderPool : Node3D {
         visual.PrevRotation = transform.Basis.GetRotationQuaternion();
         visual.TargetRotation = visual.PrevRotation;
         visual.PoseAge = 0f;
+        visual.FrontWheelAngle = 0f;
+        visual.RearWheelAngle = 0f;
+        visual.HasLastWheelPosition = false;
         // Wheels are attached lazily when the car first enters the near tier (see SetTier): only near cars
         // show the high model, and only the high model needs the separately loaded wheel visuals.
         SetTier(visual, Tier.Hidden, asset);
@@ -200,6 +215,7 @@ public partial class TrafficRenderPool : Node3D {
         _freeByModel.Clear();
         _wheels.Clear();
         WheelNodeCount = 0;
+        WheelSpinNodeUpdates = 0;
         NearCount = 0;
         MidCount = 0;
         HiddenCount = 0;
@@ -377,6 +393,9 @@ public partial class TrafficRenderPool : Node3D {
             return;
         }
         visual.WheelsRoot = holder;
+        visual.FrontWheelRadius = Mathf.Max(0.05f, asset.FrontWheel.Radius);
+        visual.RearWheelRadius = Mathf.Max(0.05f, asset.RearWheel.Radius);
+        visual.HasLastWheelPosition = false;
         WheelNodeCount += visual.Wheels.Count;
     }
 
@@ -404,6 +423,33 @@ public partial class TrafficRenderPool : Node3D {
         }
         if (count > 0) {
             minBottomY = bottom;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 车轮滚动诊断：前/后轴累计转角（rad，已 wrap 到 [0, 2π)）。回归测试用它与位移/半径对照。
+    /// </summary>
+    public bool TryGetWheelSpin(int serialId, out float frontAngle, out float rearAngle) {
+        frontAngle = 0f;
+        rearAngle = 0f;
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual) || visual.WheelsRoot is null) {
+            return false;
+        }
+        frontAngle = visual.FrontWheelAngle;
+        rearAngle = visual.RearWheelAngle;
+        return true;
+    }
+
+    /// <summary>每个轮子节点的世界旋转四元数（顺序同 <see cref="TryGetWheelDebug"/>；回归测试算角速度轴用）。</summary>
+    public bool TryGetWheelRotations(int serialId, out Quaternion[] worldRotations) {
+        worldRotations = [];
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual) || visual.WheelsRoot is null) {
+            return false;
+        }
+        worldRotations = new Quaternion[visual.Wheels.Count];
+        for (int i = 0; i < worldRotations.Length; i++) {
+            worldRotations[i] = visual.Wheels[i].Node.GlobalBasis.GetRotationQuaternion();
         }
         return true;
     }
@@ -468,6 +514,7 @@ public partial class TrafficRenderPool : Node3D {
         }
         var watch = Stopwatch.StartNew();
         float dt = (float)delta;
+        WheelSpinNodeUpdates = 0;
         _updateScratch.Clear();
         foreach (CarVisual visual in _visuals.Values) {
             _updateScratch.Add(visual);
@@ -486,7 +533,9 @@ public partial class TrafficRenderPool : Node3D {
             }
             Vector3 position = visual.PrevPosition.Lerp(visual.TargetPosition, alpha);
             Quaternion rotation = visual.PrevRotation.Slerp(visual.TargetRotation, alpha);
-            visual.Root.GlobalTransform = new Transform3D(new Basis(rotation), position);
+            var basis = new Basis(rotation);
+            visual.Root.GlobalTransform = new Transform3D(basis, position);
+            UpdateWheelSpin(visual, basis, position);
         }
         watch.Stop();
         LastUpdateMs = (float)watch.Elapsed.TotalMilliseconds;
@@ -494,6 +543,50 @@ public partial class TrafficRenderPool : Node3D {
         _updateMsNext = (_updateMsNext + 1) % _updateMsRing.Length;
         if (_updateMsCount < _updateMsRing.Length) {
             _updateMsCount++;
+        }
+    }
+
+    /// <summary>
+    /// 车轮滚动（纯表现层，不进模拟）：按**本帧实际位移沿车头方向的分量**推进转角 θ = s / r，
+    /// 所以倒车/被推着走时方向也自动正确，且与插值后的可见位移严格一致。
+    ///
+    /// <para><b>方向</b>：渲染根 -Z 是车头；轮子挂在绕 Y 180° 的 <c>Wheels</c> 节点下，该节点局部 +X
+    /// 对应渲染根 -X。车前进时轮子角速度 ω 指向渲染根 -X，也就是 holder 局部 **+X**——所以前进位移
+    /// 对应**正**的 holder-X 转角（从车外看，轮子顶部朝车头方向转）。</para>
+    ///
+    /// <para><b>成本</b>：只在轮子可见（近档）时计算；每辆车每帧最多 2 个四元数构造（前/后轴，半径
+    /// 可能不同）+ 4 次节点旋转赋值，无分配、无查找。中/远档（LOD 自带轮子）只做一次 null/Visible 检查。
+    /// 低速（&lt;0.1 mm/帧）与瞬移（&gt;1.5 m/帧，回收复用/事故接管）不推进。</para>
+    /// </summary>
+    private void UpdateWheelSpin(CarVisual visual, Basis rootBasis, Vector3 position) {
+        if (visual.WheelsRoot is null || !visual.WheelsRoot.Visible) {
+            visual.HasLastWheelPosition = false;
+            return;
+        }
+        if (!visual.HasLastWheelPosition) {
+            visual.LastWheelPosition = position;
+            visual.HasLastWheelPosition = true;
+            return;
+        }
+        Vector3 forward = -rootBasis.Z; // render-root -Z is forward
+        float moved = (position - visual.LastWheelPosition).Dot(forward);
+        visual.LastWheelPosition = position;
+        if (Mathf.Abs(moved) < 1e-4f || Mathf.Abs(moved) > 1.5f) {
+            return;
+        }
+        visual.FrontWheelAngle = Mathf.Wrap(visual.FrontWheelAngle + moved / visual.FrontWheelRadius, 0f, Mathf.Tau);
+        visual.RearWheelAngle = Mathf.Wrap(visual.RearWheelAngle + moved / visual.RearWheelRadius, 0f, Mathf.Tau);
+        // Spin about the holder's local X (the axle): left-multiplying the parent-space rotation keeps the
+        // side mirror (BaseRotation) intact.
+        Quaternion frontSpin = new(Vector3.Right, visual.FrontWheelAngle);
+        Quaternion rearSpin = new(Vector3.Right, visual.RearWheelAngle);
+        for (int i = 0; i < visual.Wheels.Count; i++) {
+            TrafficWheelVisuals.MountedWheel wheel = visual.Wheels[i];
+            if (!IsInstanceValid(wheel.Node)) {
+                continue;
+            }
+            wheel.Node.Quaternion = (wheel.IsFront ? frontSpin : rearSpin) * wheel.BaseRotation;
+            WheelSpinNodeUpdates++;
         }
     }
 
@@ -513,7 +606,8 @@ public partial class TrafficRenderPool : Node3D {
         return $"render(active={ActiveVisualCount} near={NearCount} mid={MidCount} hidden={HiddenCount} " +
                $"created={CreatedNodeCount} reused={ReusedNodeCount} released={ReleasedNodeCount} " +
                $"meshes=h{HighMeshBuildCount}/l{LowMeshBuildCount} errors={MeshBuildErrors} " +
-               $"wheels(nodes={WheelNodeCount} protos={WheelPrototypeBuildCount} errors={WheelBuildErrors}) " +
+               $"wheels(nodes={WheelNodeCount} protos={WheelPrototypeBuildCount} errors={WheelBuildErrors} " +
+               $"spinNodes={WheelSpinNodeUpdates}) " +
                $"updateMs(p95/last)={GetUpdateP95Ms():F3}/{LastUpdateMs:F3})";
     }
 }
