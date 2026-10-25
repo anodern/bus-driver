@@ -199,6 +199,7 @@ public partial class TrafficDirector : Node3D {
 
     private TrafficWorld? _world;
     private TrafficLaneGraph? _laneGraph;
+    private float _junctionConflictClearance = 2f;
     private TrafficPhysicsBridge? _bridge;
     private TrafficRenderPool? _renderPool;
     private List<TrafficModelInfo> _assets = [];
@@ -317,17 +318,7 @@ public partial class TrafficDirector : Node3D {
             }
             GraphBuildMs = (float)buildWatch.Elapsed.TotalMilliseconds;
 
-            var worldWatch = Stopwatch.StartNew();
-            var settings = new TrafficSimSettings {
-                Seed = Seed,
-                MaxVehicles = Math.Max(8, MaxVehicles),
-                ViewDistance = Math.Max(50f, PlayerVisibilityDistance),
-                EnableStageTiming = true,
-                AutoRecycleSink = true,
-            };
-            _world = new TrafficWorld(source, settings);
-            WorldBuildMs = (float)worldWatch.Elapsed.TotalMilliseconds;
-
+            // 资产库要先加载：路口冲突净距按车队最宽车体推导（见 ResolveJunctionConflictClearance）。
             _assets = TrafficAssetLibrary.LoadAll();
             if (_assets.Count == 0) {
                 GD.PushError("TrafficDirector: no AI traffic assets (base/vehicle/ai/*/!desc.sii)");
@@ -337,6 +328,20 @@ public partial class TrafficDirector : Node3D {
             for (int i = 0; i < _assets.Count; i++) {
                 _assetByName[i] = _assets[i];
             }
+
+            var worldWatch = Stopwatch.StartNew();
+            _junctionConflictClearance = ResolveJunctionConflictClearance();
+            var settings = new TrafficSimSettings {
+                Seed = Seed,
+                MaxVehicles = Math.Max(8, MaxVehicles),
+                ViewDistance = Math.Max(50f, PlayerVisibilityDistance),
+                EnableStageTiming = true,
+                AutoRecycleSink = true,
+                JunctionConflictClearance = _junctionConflictClearance,
+            };
+            _world = new TrafficWorld(source, settings);
+            WorldBuildMs = (float)worldWatch.Elapsed.TotalMilliseconds;
+
             _random = new Random(Seed);
             BuildSpawnLaneTable();
 
@@ -360,6 +365,7 @@ public partial class TrafficDirector : Node3D {
             GD.Print($"TrafficDirector: init graph={GraphLaneCount} lanes samples={GraphSampleCount} " +
                      $"build={GraphBuildMs:F1}ms world={WorldBuildMs:F1}ms assets={_assets.Count} " +
                      $"spawnLanes={_spawnLanes.Length} max={MaxVehicles} tickRate={TickRate} " +
+                     $"junctionClearance={_junctionConflictClearance:F2}m " +
                      $"synthetic={UseSyntheticGraph} chunks={(_chunks is null ? "none" : "yes")}");
             return true;
         } catch (Exception e) {
@@ -370,9 +376,29 @@ public partial class TrafficDirector : Node3D {
     }
 
     /// <summary>
+    /// 路口冲突净距：两个 connector lane 的中心线最小距离小于它即判"轨迹冲突"、不得同时获准。
+    /// 取车队最宽车体 + 0.1 m 余量（当前 19 款最宽是 fire_dep 2.71 m → 2.81 m），再夹到 [2.0, 3.0]。
+    /// 本图实测 1.0/1.5/2.0/2.5/3.0 m 生成的冲突表几乎完全相同（2420–2421 对），
+    /// 所以按宽车取更保守的净距几乎不损失吞吐，却能避免宽车在汇流/相邻转弯通道上视觉穿插。
+    /// </summary>
+    private float ResolveJunctionConflictClearance() {
+        float widest = 0f;
+        for (int i = 0; i < _assets.Count; i++) {
+            Vector3 size = _assets[i].BoundingBox.Size;
+            widest = Mathf.Max(widest, Mathf.Abs(size.X));
+        }
+        if (widest <= 0f) {
+            widest = 2.0f;
+        }
+        return Mathf.Clamp(widest + 0.1f, 2f, 3f);
+    }
+
+    /// <summary>
     /// 生成用车道表：可用 / 非禁用 / 长度与限速达标 / 至少一侧有邻居，且**只保留最大弱连通分量**。
     /// 真实图 5779 条 lane 里有约 9% 的分量外车道易形成死胡同（车开进去出不来，只能等卡死回收），
     /// 高密度下会放大"停住/瞬移"观感，所以生成侧先把它们排掉。
+    /// 同时排除路口内部 connector lane（`LaneJunction >= 0`）：那是"正穿过路口"的位置，
+    /// 在路口中间凭空出现既不合逻辑也会放大路口互斥冲突（实测排除后 N=500 stopped 7.4%→5.2%）。
     /// </summary>
     private void BuildSpawnLaneTable() {
         LaneTable lanes = _world!.Lanes;
@@ -403,6 +429,10 @@ public partial class TrafficDirector : Node3D {
                 continue;
             }
             if (lanes.LaneLength[lane] < 40f || lanes.LaneSpeedLimit[lane] < 3f) {
+                continue;
+            }
+            if (lanes.LaneJunction[lane] >= 0) {
+                // 不在路口内部生成：出生点应在正常路段，而不是正穿过路口。
                 continue;
             }
             if (lanes.SuccCount[lane] == 0 && lanes.PredCount[lane] == 0) {
@@ -1202,7 +1232,8 @@ public partial class TrafficDirector : Node3D {
             return false;
         }
         LaneTable lanes = _world!.Lanes;
-        return lanes.LaneUsable[lane] && !lanes.LaneAiForbidden[lane] && lanes.LaneLength[lane] > 20f;
+        return lanes.LaneUsable[lane] && !lanes.LaneAiForbidden[lane]
+               && lanes.LaneLength[lane] > 20f && lanes.LaneJunction[lane] < 0;
     }
 
     // ------------------------------------------------------------------ utilities

@@ -237,6 +237,14 @@ internal static class DirectorPolicyBench {
         double playerTravelled = 0;
         int laps = 0;
         int lastLap = 0;
+        int junctionHoldersMax = 0;
+        int junctionGrants = 0;
+        int junctionDenials = 0;
+        int junctionConcurrentGrants = 0;
+        int junctionConflictDenials = 0;
+        int junctionExitDenials = 0;
+        int junctionBusyDenials = 0;
+        int junctionUnknownDenials = 0;
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
 
         for (int tick = 0; tick < totalTicks; tick++) {
@@ -262,6 +270,18 @@ internal static class DirectorPolicyBench {
             long tickStart = Stopwatch.GetTimestamp();
             world.Tick(input, Dt);
             long tickEnd = Stopwatch.GetTimestamp();
+
+            TrafficTickStats junctionStats = world.LastStats;
+            if (junctionStats.JunctionHolders > junctionHoldersMax) {
+                junctionHoldersMax = junctionStats.JunctionHolders;
+            }
+            junctionGrants += junctionStats.JunctionGrants;
+            junctionDenials += junctionStats.JunctionDenials;
+            junctionConcurrentGrants += junctionStats.JunctionConcurrentGrants;
+            junctionConflictDenials += junctionStats.JunctionConflictDenials;
+            junctionExitDenials += junctionStats.JunctionExitDenials;
+            junctionBusyDenials += junctionStats.JunctionBusyDenials;
+            junctionUnknownDenials += junctionStats.JunctionUnknownOccupantDenials;
 
             if (tick >= options.Warmup) {
                 int sample = tick - options.Warmup;
@@ -361,6 +381,14 @@ internal static class DirectorPolicyBench {
             MinGap = minGap,
             Hash = hash,
             HashMatchesBaseline = true, // recomputed per policy in the gate pass
+            JunctionHoldersMax = junctionHoldersMax,
+            JunctionGrants = junctionGrants,
+            JunctionDenials = junctionDenials,
+            JunctionConcurrentGrants = junctionConcurrentGrants,
+            JunctionConflictDenials = junctionConflictDenials,
+            JunctionExitDenials = junctionExitDenials,
+            JunctionBusyDenials = junctionBusyDenials,
+            JunctionUnknownDenials = junctionUnknownDenials,
         };
     }
 
@@ -384,6 +412,10 @@ internal static class DirectorPolicyBench {
             $"incidentsIssued={row.IncidentsIssued} retainedMax={row.IncidentsRetainedMax} " +
             $"spawnAttempts={row.SpawnAttempts} cellLimitHits={row.CellLimitHits} " +
             $"(share={(row.SpawnAttempts > 0 ? 100.0 * row.CellLimitHits / row.SpawnAttempts : 0):F1}%)"));
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"      junctions: grants={row.JunctionGrants} denials={row.JunctionDenials} holdersMax={row.JunctionHoldersMax} " +
+            $"concurrentGrants={row.JunctionConcurrentGrants} conflictDenials={row.JunctionConflictDenials} " +
+            $"exitDenials={row.JunctionExitDenials} busyDenials={row.JunctionBusyDenials} unknownDenials={row.JunctionUnknownDenials}"));
     }
 
     // -------------------------------------------------------------------- recommendation
@@ -1336,6 +1368,14 @@ internal static class DirectorPolicyBench {
         public int FullPopulationTicks;
         public double AllocatedBytesPerTick;
         public int AuditViolations;
+        public int JunctionHoldersMax;
+        public int JunctionGrants;
+        public int JunctionDenials;
+        public int JunctionConcurrentGrants;
+        public int JunctionConflictDenials;
+        public int JunctionExitDenials;
+        public int JunctionBusyDenials;
+        public int JunctionUnknownDenials;
         public float MinGap;
         public ulong Hash;
         public bool HashMatchesBaseline;
