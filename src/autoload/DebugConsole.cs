@@ -51,8 +51,11 @@ public partial class DebugConsole : CanvasLayer {
     /// <summary>Active vehicle provider registered by a drivable dev scene (null when none).</summary>
     public IVehicleConsoleHost? VehicleHost { get; private set; }
 
-    /// <summary>Active world/route provider registered by a scene (null when none).</summary>
+    /// <summary>Active world provider registered by a scene (null when none).</summary>
     public IWorldConsoleHost? WorldHost { get; private set; }
+
+    /// <summary>Active route/mission provider registered by a drivable route scene (null when none).</summary>
+    public IRouteConsoleHost? RouteHost { get; private set; }
 
     /// <summary>True while the full console panel is visible.</summary>
     public bool IsOpen { get; private set; }
@@ -119,6 +122,7 @@ public partial class DebugConsole : CanvasLayer {
         _userBindings = new ConsoleUserBindings(Session);
         Session.InputBindings = _userBindings;
         Session.Register(new VehicleConsoleCommands());
+        Session.Register(new RouteConsoleCommands());
 
         // Original order: /autoexec.cfg runs before the console window is created (recon §4.5/§5.4).
         Session.ExecuteAutoExec();
@@ -263,7 +267,7 @@ public partial class DebugConsole : CanvasLayer {
         ConsoleHostRegistry.VehicleHost = null;
     }
 
-    /// <summary>Registers the scene's world/route provider (last registration wins).</summary>
+    /// <summary>Registers the scene's world provider (last registration wins).</summary>
     public void RegisterWorldHost(IWorldConsoleHost host) {
         if (host == null) {
             return;
@@ -275,7 +279,7 @@ public partial class DebugConsole : CanvasLayer {
         }
     }
 
-    /// <summary>Unregisters the world/route provider; with null clears the active host.</summary>
+    /// <summary>Unregisters the world provider; with null clears the active host.</summary>
     public void UnregisterWorldHost(IWorldConsoleHost? host = null) {
         if (host != null && !ReferenceEquals(WorldHost, host) &&
             !ReferenceEquals(ConsoleHostRegistry.WorldHost, host)) {
@@ -287,6 +291,25 @@ public partial class DebugConsole : CanvasLayer {
             (host == null || ReferenceEquals(_adapter.WorldHost, host))) {
             _adapter.WorldHost = null;
         }
+    }
+
+    /// <summary>Registers the scene's route/mission provider (last registration wins).</summary>
+    public void RegisterRouteHost(IRouteConsoleHost host) {
+        if (host == null) {
+            return;
+        }
+        RouteHost = host;
+        ConsoleHostRegistry.RouteHost = host;
+    }
+
+    /// <summary>Unregisters the route provider; with null clears the active host.</summary>
+    public void UnregisterRouteHost(IRouteConsoleHost? host = null) {
+        if (host != null && !ReferenceEquals(RouteHost, host) &&
+            !ReferenceEquals(ConsoleHostRegistry.RouteHost, host)) {
+            return;
+        }
+        RouteHost = null;
+        ConsoleHostRegistry.RouteHost = null;
     }
 
     /// <summary>

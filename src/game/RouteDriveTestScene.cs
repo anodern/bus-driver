@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using BusDriver.ConsoleHosts;
@@ -16,21 +17,38 @@ using Godot;
 namespace BusDriver.Game;
 
 /// <summary>
-/// Dev scene for the first route vertical slice: loads a mission through the engine-independent
+/// Dev scene for the route vertical slice: loads a mission through the engine-independent
 /// data layer, spawns the mission vehicle at the data-derived spawn pose, streams the map around
 /// the bus and runs the mission state machine / original score ledger.
 ///
 /// <para>Data driven: nothing about a specific route is hard-coded here (mission id, map file,
-/// vehicle SII path and start pose all come from <see cref="RouteDefinition"/>).</para>
+/// vehicle SII path and start pose all come from <see cref="RouteDefinition"/>). The default mission
+/// is the school-bus line <c>schoolbus2</c> (4 stops, XMQ61271 on <c>bus1</c>); use
+/// <c>BUSDRIVER_ROUTE_MISSION=&lt;mission&gt;</c> to start another line, or the console command
+/// <c>route &lt;mission&gt;</c> (<c>route list</c>) to load another line while the game is running:
+/// the scene reloads itself with the requested mission, which restarts the route session with a
+/// fresh spawn and score.</para>
 ///
 /// <para><b>Headless self-test</b>: set <c>BUSDRIVER_ROUTE_SELFTEST=1</c> and run the scene with
 /// <c>--headless --fixed-fps 60</c>. The scene teleports the bus through every route stop (speed 0,
 /// aligned with the stop direction), lets the controller detect/board/advance, then asserts the
 /// session finished, printed <c>RouteDriveTest PASS/FAIL</c> and exits 0/1. The time multiplier for
 /// the dwell timer comes from <c>BUSDRIVER_ROUTE_SELFTEST_SPEED</c> (default 8).</para>
+///
+/// <para><b>Console switch self-test</b>: set
+/// <c>BUSDRIVER_ROUTE_SELFTEST_SWITCH=&lt;mission&gt;</c> instead. The scene issues
+/// <c>route &lt;mission&gt;</c> through the debug console, the reloaded scene asserts the requested
+/// mission was assembled and the route console host re-registered, prints
+/// <c>RouteDriveTest switch selftest PASS/FAIL</c> and exits 0/1.</para>
 /// </summary>
-public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldConsoleHost {
-    [Export] public string MissionId = "airport1";
+public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldConsoleHost, IRouteConsoleHost {
+    /// <summary>
+    /// Mission loaded on start. Default is the school-bus line (<c>schoolbus2</c>, 4 stops on
+    /// <c>bus1</c> with the XMQ61271 coach). Override per run with
+    /// <c>BUSDRIVER_ROUTE_MISSION=&lt;mission&gt;</c> or at runtime with the console command
+    /// <c>route &lt;mission&gt;</c>.
+    /// </summary>
+    [Export] public string MissionId = "schoolbus2";
     [Export] public Vector3 CockpitLocalPosition = new(0.7f, 1.5f, 2.0f);
     [Export] public Vector3 CockpitLocalRotationDegrees = Vector3.Zero;
 
@@ -39,6 +57,18 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     [Export] public float UnloadRadius = 768f;
     [Export] public int OriginsPerFrame = 8;
     [Export] public bool LoadWholeMap;
+
+    /// <summary>
+    /// Mission requested by the console <c>route</c> command. Survives the scene reload the switch
+    /// performs (static, cleared when the reloaded scene consumes it).
+    /// </summary>
+    static string? _pendingMissionReload;
+
+    /// <summary>True once <see cref="LoadRoute"/> accepted a reload (the old scene must keep the pending mission).</summary>
+    static bool _reloadAccepted;
+
+    /// <summary>How many scene reloads the console route switch performed (switch self-test stage).</summary>
+    static int _switchSelfTestReloads;
 
     [ExportGroup("Mission presentation")]
     /// <summary>Apply the mission's <c>sun_idx</c>/<c>sky_idx</c> presets (first entry) through the data tables.</summary>
@@ -77,12 +107,36 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
     }
 
+    /// <summary>
+    /// Mission id for this scene instance: pending console switch (one reload only) &gt;
+    /// <c>BUSDRIVER_ROUTE_MISSION</c> &gt; the exported <see cref="MissionId"/>.
+    /// </summary>
+    string ResolveMissionId() {
+        string? pending = _pendingMissionReload;
+        if (!string.IsNullOrWhiteSpace(pending)) {
+            _pendingMissionReload = null;
+            _reloadAccepted = false;
+            _switchSelfTestReloads++;
+            GD.Print($"RouteDriveTest: console route switch -> mission '{pending.Trim()}'");
+            return pending.Trim();
+        }
+
+        string? envMission = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_MISSION");
+        if (!string.IsNullOrWhiteSpace(envMission)) {
+            GD.Print($"RouteDriveTest: BUSDRIVER_ROUTE_MISSION='{envMission.Trim()}' overrides the " +
+                     $"exported mission '{MissionId}'");
+            return envMission.Trim();
+        }
+
+        return MissionId;
+    }
+
     async Task ReadyAsync() {
         bool selfTest = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_SELFTEST") == "1";
         bool loadWholeMap = LoadWholeMap
             || System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_LOAD_ALL") == "1";
 
-        _route = RouteAssembler.LoadRoute(MissionId);
+        _route = RouteAssembler.LoadRoute(ResolveMissionId());
         GD.Print($"RouteDriveTest: mission '{_route.MissionId}' stops={_route.StopCount} " +
                  $"map='{_route.MapPath}' vehicle='{_route.VehicleSiiPath}' " +
                  $"timetable={( _route.TimetableAvailable ? "countdown" : "none")}");
@@ -200,10 +254,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         AddChild(_controller);
         _controller.Configure(_route, _vehicle);
 
-        // Console extension providers: `vehicle` / `unstuck` (vehicle host) and the original
-        // g_info / g_set_sun / g_set_sky / g_bus_stop_dump / g_find_stop (world host).
+        // Console extension providers: `vehicle` / `unstuck` (vehicle host), the original
+        // g_info / g_set_sun / g_set_sky / g_bus_stop_dump / g_find_stop (world host) and the
+        // port extension `route` (route host: load another line at runtime).
         DebugConsole.Instance?.RegisterVehicleHost(this);
         DebugConsole.Instance?.RegisterWorldHost(this);
+        DebugConsole.Instance?.RegisterRouteHost(this);
 
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
@@ -233,6 +289,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (selfTest) {
             int scale = ParseEnvInt("BUSDRIVER_ROUTE_SELFTEST_SPEED", 8);
             _ = RunSelfTestAsync(Mathf.Max(scale, 1));
+            return;
+        }
+
+        string? switchTarget = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_SELFTEST_SWITCH");
+        if (!string.IsNullOrWhiteSpace(switchTarget)) {
+            _ = RunRouteSwitchSelfTestAsync(switchTarget.Trim());
         }
     }
 
@@ -290,6 +352,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
         DebugConsole.Instance?.UnregisterVehicleHost(this);
         DebugConsole.Instance?.UnregisterWorldHost(this);
+        DebugConsole.Instance?.UnregisterRouteHost(this);
+        // A pending mission is only kept across the reload that LoadRoute accepted; on any other exit
+        // (quit/editor stop) it must not leak into the next RouteDriveTest instance.
+        if (!_reloadAccepted) {
+            _pendingMissionReload = null;
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -471,6 +539,84 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
     string DisplayStopName(RouteStopDefinition stop) =>
         string.IsNullOrWhiteSpace(stop.BusStopDefName) ? StopNodeName(stop) : stop.BusStopDefName;
+
+    // ------------------------------------------------------------------------------------------
+    // IRouteConsoleHost : `route` (list missions / load another line at runtime)
+    // ------------------------------------------------------------------------------------------
+
+    public string CurrentRoute => _route?.MissionId ?? "";
+
+    /// <summary>Every mission id in the mounted game data (<c>def/route/*.sii</c>), sorted.</summary>
+    public IReadOnlyList<string> ListRoutes() =>
+        MissionCatalogLoader.LoadCatalog().Entries
+            .Select(entry => entry.MissionId)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
+    /// Console `route &lt;mission&gt;`: assembles the requested mission through the data layer and
+    /// reloads this dev scene so the new route, map streaming, mission vehicle, session, HUD and
+    /// console providers are all rebuilt (fresh spawn and score, like loading the line from the
+    /// route menu). The old scene stays untouched when the id is unknown or assembly fails.
+    /// </summary>
+    public bool LoadRoute(string argument, out string message) {
+        string id = (argument ?? "").Trim();
+        if (id.Length == 0) {
+            message = "route: missing mission id (usage: route <mission>; 'route list' shows every id)";
+            return false;
+        }
+
+        SceneTree? tree = GetTree();
+        if (tree == null) {
+            message = "route: the route scene is not inside the scene tree";
+            return false;
+        }
+        // One switch at a time: the first ReloadCurrentScene() removes current_scene immediately, so a
+        // second call in the same frame would fail and (worse) clear the accepted pending mission.
+        if (_pendingMissionReload != null) {
+            message = $"route: switch to '{_pendingMissionReload}' is already pending; waiting for the scene reload";
+            return false;
+        }
+        // The switch reloads `this` scene; that only means "load another line" when this scene is the
+        // running one (it is when scenes/dev/RouteDriveTest.tscn runs from the editor or the command line).
+        if (!ReferenceEquals(tree.CurrentScene, this)) {
+            message = "route: RouteDriveTest is not the current scene; runtime route switching needs it to " +
+                      "run as the active scene";
+            return false;
+        }
+
+        RouteDefinition route;
+        try {
+            route = RouteAssembler.LoadRoute(id);
+        } catch (Exception e) {
+            message = $"route: cannot load '{id}': {e.Message}";
+            return false;
+        }
+
+        if (string.Equals(route.MissionId, _route?.MissionId, StringComparison.OrdinalIgnoreCase)) {
+            message = $"route: '{route.MissionId}' is already the active route";
+            return true;
+        }
+
+        string previous = CurrentRoute;
+        _pendingMissionReload = route.MissionId;
+        // Godot removes current_scene (running its _ExitTree) inside ReloadCurrentScene, so the flag
+        // that keeps the pending mission alive must be set *before* the call, not after it returns.
+        _reloadAccepted = true;
+        Error error = tree.ReloadCurrentScene();
+        if (error != Error.Ok) {
+            _pendingMissionReload = null;
+            _reloadAccepted = false;
+            message = $"route: reloading the scene for '{route.MissionId}' failed ({error}); " +
+                      $"still driving '{previous}'";
+            return false;
+        }
+
+        message = $"route: loading '{route.MissionId}' ({route.StopCount} stops, map '{route.MapPath}', " +
+                  $"vehicle '{route.VehicleSiiPath}'); route session restarts (fresh spawn and score)";
+        GD.Print("RouteDriveTest: " + message);
+        return true;
+    }
 
     void SpawnRouteStops() {
         if (!SpawnStopMarkers) {
@@ -1020,6 +1166,147 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             GD.PushError($"RouteDriveTest self-test save: failed to read '{path}': {exception.Message}");
             return 1;
         }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Console `route` switch self-test (BUSDRIVER_ROUTE_SELFTEST_SWITCH=<mission>)
+    // ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Headless end-to-end check of the console route switch: the first scene instance issues
+    /// <c>route &lt;target&gt;</c> through the real debug console (autoload command module served by
+    /// this scene's <see cref="IRouteConsoleHost"/>), lets the deferred scene reload happen, and the
+    /// reloaded instance asserts it really assembled the requested mission and re-registered the
+    /// console providers, then quits 0/1.
+    ///
+    /// <para>The reload frees this node, so the timeout watchdog holds the <see cref="SceneTree"/>
+    /// reference captured before issuing the command (a scene change does not free the tree). Every
+    /// stage runs inside a try/catch: fire-and-forget tasks that throw would otherwise leave the
+    /// headless process alive with no failure signal.</para>
+    /// </summary>
+    async Task RunRouteSwitchSelfTestAsync(string target) {
+        SceneTree tree = GetTree();
+
+        if (_switchSelfTestReloads > 0) {
+            int failures;
+            try {
+                failures = CheckReloadedRouteSwitchStage(target);
+            } catch (Exception e) {
+                GD.PushError($"RouteDriveTest switch selftest FAIL: reloaded-stage check threw: {e}");
+                tree.Quit(1);
+                return;
+            }
+
+            for (int i = 0; i < 5; i++) {
+                await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+
+            if (failures == 0) {
+                GD.Print("RouteDriveTest switch selftest PASS");
+                tree.Quit(0);
+            } else {
+                GD.PushError($"RouteDriveTest switch selftest FAIL ({failures})");
+                tree.Quit(1);
+            }
+            return;
+        }
+
+        if (string.Equals(_route.MissionId, target, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: target '{target}' equals the starting mission; " +
+                         "choose another line");
+            tree.Quit(1);
+            return;
+        }
+
+        try {
+            for (int i = 0; i < 30; i++) {
+                await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+
+            int code = DebugConsole.Instance?.Execute($"route {target}") ?? -3;
+            // The command handler appends exactly one line (the switch message); reading the newest line
+            // is robust against the 256-entry log ring wrapping, unlike a count/Skip diff.
+            string? newestLine = DebugConsole.Instance?.Session?.Log.Newest?.Text;
+            bool logged = newestLine != null &&
+                          newestLine.Contains(target, StringComparison.OrdinalIgnoreCase);
+
+            GD.Print($"RouteDriveTest switch self-test: `route {target}` -> code={code} logged={logged} " +
+                     $"(active='{CurrentRoute}', line='{newestLine}')");
+            if (code != -2 || !logged) {
+                GD.PushError("RouteDriveTest switch selftest FAIL: console `route` did not accept the switch");
+                tree.Quit(1);
+                return;
+            }
+
+            // The reload is deferred to the end of the frame. This node is freed by it; the captured tree
+            // stays valid, so reaching the timeout means the switch silently did nothing. The budget is
+            // above the spawn-area preload budget (1800 frames) so a slow reloaded scene is not mistaken
+            // for a failed switch.
+            for (int i = 0; i < 3600; i++) {
+                await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+        } catch (Exception e) {
+            GD.PushError($"RouteDriveTest switch selftest FAIL: issuing the console `route` threw: {e}");
+            tree.Quit(1);
+            return;
+        }
+
+        GD.PushError("RouteDriveTest switch selftest FAIL: scene was not reloaded after `route <mission>`");
+        tree.Quit(1);
+    }
+
+    /// <summary>
+    /// Assertions of the reloaded scene instance (stage 2 of the switch self-test): the requested
+    /// mission was assembled, this scene re-registered as the route console host, and the command
+    /// surface behaves (list contains the mission, unknown ids and the active id are rejected as no-ops).
+    /// </summary>
+    int CheckReloadedRouteSwitchStage(string target) {
+        int failures = 0;
+        GD.Print($"RouteDriveTest switch self-test: reloaded with mission '{_route.MissionId}' " +
+                 $"(stops={_route.StopCount}, map='{_route.MapPath}', vehicle='{_route.VehicleSiiPath}')");
+
+        if (!string.Equals(_route.MissionId, target, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: mission '{_route.MissionId}' != requested '{target}'");
+            failures++;
+        }
+        if (!ReferenceEquals(DebugConsole.Instance?.RouteHost, this)) {
+            GD.PushError("RouteDriveTest switch self-test: reloaded scene is not the active route console host");
+            failures++;
+        }
+        if (!string.Equals(CurrentRoute, target, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: CurrentRoute '{CurrentRoute}' != '{target}'");
+            failures++;
+        }
+
+        IReadOnlyList<string> missions = ListRoutes();
+        if (!missions.Any(id => string.Equals(id, target, StringComparison.OrdinalIgnoreCase))) {
+            GD.PushError($"RouteDriveTest switch self-test: '{target}' missing from route list " +
+                         $"({missions.Count} mission(s))");
+            failures++;
+        }
+
+        // Unknown mission ids must be rejected without touching the running route.
+        if (LoadRoute("no_such_mission_for_switch_test", out string unknownMessage)) {
+            GD.PushError("RouteDriveTest switch self-test: unknown mission id was accepted");
+            failures++;
+        } else if (!unknownMessage.Contains("cannot load", StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: unexpected unknown-id message: {unknownMessage}");
+            failures++;
+        }
+        if (!string.Equals(CurrentRoute, target, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: rejected switch changed the active route " +
+                         $"('{CurrentRoute}')");
+            failures++;
+        }
+
+        // Re-requesting the active route is a no-op (no reload).
+        if (!LoadRoute(target, out string sameMessage) ||
+            !sameMessage.Contains("already", StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest switch self-test: re-loading the active route: {sameMessage}");
+            failures++;
+        }
+
+        return failures;
     }
 
     async Task RunSelfTestAsync(int timeScale) {

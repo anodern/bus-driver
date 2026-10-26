@@ -221,6 +221,15 @@ public partial class DebugConsoleTestScene : Control {
             "vehicle command reports a clear message without a provider" +
             (vehicleLines.Count > 0 ? $": '{vehicleLines[^1].Text}'" : ""));
 
+        // 14b — route command without a host (this scene registers none).
+        int routeBefore = session.Log.Count;
+        console.Execute("route");
+        List<ConsoleLine> routeLines = NewLines(session, routeBefore);
+        Check(routeLines.Any(l => l.Text.Contains("route", StringComparison.OrdinalIgnoreCase)) &&
+              routeLines.Any(l => l.Text.Contains("host", StringComparison.OrdinalIgnoreCase)),
+            "route command reports a clear message without a provider" +
+            (routeLines.Count > 0 ? $": '{routeLines[^1].Text}'" : ""));
+
         // 12 — g_minicon strip while the console is closed (public MiniBarVisible API).
         console.Close();
         session.Cvars.SetString("g_minicon", "1", out _);
