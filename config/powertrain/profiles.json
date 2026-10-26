@@ -145,6 +145,86 @@
       "charge_soc_ceiling": 0.70,
       "amt_shift_seconds": 0.45,
       "amt_torque_ramp_seconds": 0.6
+    },
+    {
+      "id": "bydbus3-vvvf",
+      "kind": "battery_electric",
+      "vehicle_path": "vehicle/driveable/bydbus3.sii",
+      "vehicle_unit": "vehicle.bydbus3",
+      "vehicle_stem": "bydbus3",
+      "display_name": "BYD Bus 3 (VVVF Induction)",
+      "source_note": "project dev VVVF induction-motor calibration for the bydbus body; average V/f model, not a manufacturer spec, not a measured motor datasheet",
+      "audio_model": "vvvf",
+
+      "motor": {
+        "peak_torque_nm": 2200.0,
+        "continuous_torque_nm": 1500.0,
+        "peak_power_kw": 250.0,
+        "max_speed_rpm": 6000.0,
+        "drive_efficiency": 0.93,
+        "regen_efficiency": 0.91,
+        "max_regen_torque_nm": 2200.0,
+        "drive_model": "im_vvvf",
+        "induction": {
+          "pole_pairs": 4,
+          "rated_slip": 0.025,
+          "breakdown_slip": 0.16,
+          "base_frequency_hz": 140.0,
+          "base_voltage_v": 400.0,
+          "dc_bus_nominal_v": 600.0,
+          "stator_resistance_ohm": 0.012,
+          "iron_loss_kw_at_base": 0.45,
+          "switching_loss_kw_at_nominal_carrier": 0.30,
+          "carrier_nominal_hz": 4000.0,
+          "carrier_min_hz": 2000.0,
+          "carrier_max_hz": 6000.0,
+          "carrier_mode": "fixed_carrier",
+          "synchronous_pulse_ratio": 15.0,
+          "segment_edge_low_hz": 45.0,
+          "segment_edge_high_hz": 110.0,
+          "segment_carrier_low_hz": 2000.0,
+          "segment_carrier_mid_hz": 3200.0,
+          "segment_carrier_high_hz": 5000.0,
+          "segment_hysteresis_hz": 4.0,
+          "carrier_slew_hz_per_second": 6000.0,
+          "estimate_stator_current": true,
+          "stator_current_reference_arms": 420.0
+        }
+      },
+      "battery": {
+        "usable_capacity_kwh": 350.0,
+        "initial_soc": 0.90,
+        "min_operating_soc": 0.05,
+        "max_operating_soc": 0.98,
+        "max_discharge_power_kw": 300.0,
+        "max_charge_power_kw": 200.0,
+        "discharge_efficiency": 0.97,
+        "charge_efficiency": 0.97
+      },
+      "drivetrain": {
+        "reduction_ratio": 6.2,
+        "drive_efficiency": 0.96,
+        "regen_efficiency": 0.95,
+        "driven_axle_count": 1,
+        "wheel_radius_m": 0.52
+      },
+      "traction": {
+        "regen_coast_torque_nm": 700.0,
+        "regen_pedal_torque_nm": 2200.0,
+        "regen_min_speed_ms": 1.5,
+        "regen_fade_speed_ms": 4.0,
+        "max_regen_power_kw": 200.0,
+        "creep_torque_nm": 400.0
+      },
+      "charging": {
+        "max_charge_power_kw": 150.0,
+        "plug_in_seconds": 2.0,
+        "plateau_soc": 0.80,
+        "cutoff_soc": 0.98,
+        "taper_exponent": 1.6
+      },
+      "battery_mass_kg": 2000.0,
+      "motor_mass_kg": 350.0
     }
   ]
 }

@@ -250,10 +250,13 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     private const string E12ExpectedName = "BYD Bus 1 (Battery Electric)";
     private const string E13HybridSii = "/vehicle/driveable/bydbus2.sii";
     private const string E13ExpectedName = "BYD Bus 2 (Parallel Hybrid)";
+    private const string E14VvvfSii = "/vehicle/driveable/bydbus3.sii";
+    private const string E14ExpectedName = "BYD Bus 3 (VVVF Induction)";
     /// <summary>Unbound vehicle for the original-chain control (catalog has no profile for it).</summary>
     private const string E13DieselSii = "/vehicle/driveable/remark1.sii";
     private const float E12ParkZ = 650f;
     private const float E13HybridParkZ = 700f;
+    private const float E14VvvfParkZ = 800f;
     private const float E13DieselParkZ = 750f;
 
     // ---- E9: loader assembly path -----------------------------------------------------------------
@@ -478,7 +481,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                  + $"physics=1/{Engine.PhysicsTicksPerSecond}s ground={GroundSize:F0}m "
                  + $"hvac={preset.Electrified?.HvacKw:F1}kW traction=EV kind={ev.Definition.Kind}");
         GD.Print(_onlyTests == null
-            ? "ElectrifiedPowertrainTest: running E1..E13 (BEV/config) then H1..H6 (P2 hybrid)"
+            ? "ElectrifiedPowertrainTest: running E1..E14 (BEV/config) then H1..H6 (P2 hybrid)"
             : $"ElectrifiedPowertrainTest: running selected tests {FormatSelectedTests(_onlyTests)}");
         GD.Print("==================================================");
 
@@ -523,6 +526,9 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         }
         if (Wanted("E13")) {
             await RunE13Async();
+        }
+        if (Wanted("E14")) {
+            await RunE14Async();
         }
 
         // P2 hybrid cases run on a second, code-built hybrid vehicle (the BEV bus stays parked at the
@@ -2905,7 +2911,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             PowertrainProfileCatalogLoader.Reload();
             PowertrainProfileCatalog? catalog = PowertrainProfileCatalogLoader.Catalog;
             bool catalogOk = catalog != null;
-            bool catalogCountOk = catalog != null && catalog.Profiles.Count == 2;
+            bool catalogCountOk = catalog != null && catalog.Profiles.Count == 3;
             bool catalogSourceOk = PowertrainProfileCatalogLoader.SourceDescription.Contains("profiles.json");
             string catalogError = PowertrainProfileCatalogLoader.LastError;
             string catalogSource = PowertrainProfileCatalogLoader.SourceDescription;
@@ -2981,8 +2987,8 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                 result.Fail($"powertrain profile catalog not loaded ({catalogError})");
             }
             if (!catalogCountOk) {
-                result.Fail($"catalog has {catalog?.Profiles.Count ?? -1} profiles, expected 2 "
-                            + "(bydbus1 BEV + bydbus2 hybrid)");
+                result.Fail($"catalog has {catalog?.Profiles.Count ?? -1} profiles, expected 3 "
+                            + "(bydbus1 BEV + bydbus2 hybrid + bydbus3 VVVF)");
             }
             if (!catalogSourceOk) {
                 result.Fail($"catalog source description '{catalogSource}' does not reference profiles.json");
@@ -3357,7 +3363,206 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         return sum;
     }
 
+    /// <summary>
+    /// Config-bound VVVF induction BEV (bydbus3 overlay + profile bydbus3-vvvf): the loader must bind
+    /// battery_electric + drive_model=im_vvvf + audio_model=vvvf, the vehicle must drive, the step
+    /// snapshot must publish the electrical state, and the audio frame must select the VVVF backend.
+    /// Skipped (still PASS) when no game data is mounted.
+    /// </summary>
+    private async Task RunE14Async() {
+        CaseResult result = Begin(14, "config-bound-vvvf-induction-vehicle");
+
+        if (!GamePaths.ValidateBase(out string baseMessage)) {
+            GD.Print($"[E14] config-bound-vvvf-induction-vehicle skipped: no base data ({baseMessage})");
+            result.Actual("skipped", true);
+            result.Actual("base", baseMessage);
+            FinishTest(result, 0);
+            return;
+        }
+
+        string? previousPowertrain = System.Environment.GetEnvironmentVariable("BUSDRIVER_POWERTRAIN");
+        System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", null);
+        VehicleController? vehicle = null;
+        bool finite = true;
+        try {
+            PowertrainProfileCatalogLoader.Reload();
+            PowertrainProfileCatalog? catalog = PowertrainProfileCatalogLoader.Catalog;
+            bool catalogOk = catalog != null && catalog.Profiles.Count == 3;
+            PowertrainProfileBinding? binding = catalog?.Profiles.FirstOrDefault(p => p.Id == "bydbus3-vvvf");
+            bool catalogVvvfOk = binding != null
+                                 && binding.Definition.Motor.DriveModel == MotorDriveModel.ImVvvf
+                                 && binding.Definition.AudioModel == MotorAudioModel.Vvvf;
+
+            vehicle = VehicleLoader.LoadFromSii(E14VvvfSii, this, groundY: 0f, readPlayerInput: false,
+                electrified: null);
+            ParkLoadedVehicle(vehicle, E14VvvfParkZ);
+            if (vehicle != null) {
+                vehicle.ReadPlayerInput = true;
+                vehicle.InputSource = new ScriptedInputSource();
+                vehicle.SetPowertrainPowerRequested(true);
+            }
+
+            bool hasElectric = vehicle?.Electric != null;
+            bool noDieselPowertrain = vehicle?.Powertrain == null;
+            bool noEnginePreset = vehicle?.Preset.Engine == null;
+            bool nameOk = vehicle?.Preset.DisplayName == E14ExpectedName;
+            ElectrifiedPowertrainPreset? preset = vehicle?.Preset.Electrified;
+            bool driveModelOk = preset?.DriveModel == MotorDriveModel.ImVvvf;
+            bool audioModelOk = preset?.AudioModel == MotorAudioModel.Vvvf;
+            bool inductionOk = preset != null && preset.InductionPolePairs == 4
+                               && preset.InductionBaseFrequencyHz > 1f;
+            int wheelCount = vehicle?.GetWheels().Count ?? 0;
+
+            bool ready = vehicle != null && await WaitVehicleReadyAsync(vehicle, 12f);
+            float speedStartKmh = vehicle?.SpeedKmh ?? 0f;
+            float maxDriveKw = 0f;
+            float maxSpeedKmh = speedStartKmh;
+            ElectricDriveState drive = default;
+            if (vehicle != null) {
+                vehicle.Selector = DriveSelector.Drive;
+                var input = (ScriptedInputSource)vehicle.InputSource;
+                input.Throttle = 1f;
+                int frames = 0;
+                int limit = MaxFrames(3f);
+                while (frames < limit) {
+                    await StepFrames(1);
+                    frames++;
+                    maxDriveKw = Mathf.Max(maxDriveKw, vehicle.Electric?.DrivePowerKw ?? 0f);
+                    maxSpeedKmh = Mathf.Max(maxSpeedKmh, vehicle.SpeedKmh);
+                    ElectricDriveState snapshotDrive = vehicle.Electric?.Snapshot?.Drive ?? default;
+                    if (snapshotDrive.Available && snapshotDrive.ElectricalFrequencyHz > 0f) {
+                        drive = snapshotDrive;
+                    }
+
+                    finite &= VehicleStateFinite(vehicle);
+                }
+                input.Throttle = 0f;
+            }
+
+            // Audio frame contract: the extended motor frame must select VVVF and publish the
+            // electrical/audio-side quantities from the authoritative snapshot.
+            bool audioFrameOk = false;
+            bool audioElectricsOk = false;
+            VehicleAudioFrame audioFrame = default;
+            if (vehicle != null) {
+                var audio = new PlayerVehicleAudioSource(
+                    vehicle, new AudioEntityKey(VehicleAudioSourceKind.PlayerVehicle, 0, 77, 0));
+                try {
+                    // The capture source publishes on the end-of-step event: advance one physics step
+                    // after subscribing before reading the frame (same pattern as E8).
+                    await StepFrames(1);
+                    if (audio.TryCapture(ref audioFrame)) {
+                        audioFrameOk = audioFrame.Motor.State == ElectricMotorAudioState.Active
+                                       && audioFrame.Motor.DriveModel == MotorDriveModel.ImVvvf;
+                        audioElectricsOk = audioFrame.Motor.ElectricalFrequencyHz.IsAvailable
+                                           && audioFrame.Motor.ElectricalFrequencyHz.Value > 0f
+                                           && audioFrame.Motor.CarrierFrequencyHz.IsAvailable
+                                           && audioFrame.Motor.CarrierFrequencyHz.Value > 0f
+                                           && audioFrame.Motor.Modulation == MotorModulationMode.FixedCarrier;
+                    }
+                } finally {
+                    audio.Dispose();
+                }
+            }
+
+            bool driveStateOk = drive.Available
+                                && drive.Model == MotorDriveModel.ImVvvf
+                                && drive.PolePairs == 4
+                                && drive.ElectricalFrequencyHz > 1f
+                                && drive.CarrierFrequencyHz >= 2000f - 1f
+                                && drive.CarrierFrequencyHz <= 6000f + 1f
+                                && drive.Modulation == MotorModulationMode.FixedCarrier
+                                && drive.ExcitationEnabled
+                                && drive.Load01 > 0f
+                                && drive.CurrentProvenance == MotorCurrentProvenance.Estimated;
+
+            result.Actual("catalog_loaded", catalogOk);
+            result.Actual("catalog_vvvf", catalogVvvfOk);
+            result.Actual("sii", E14VvvfSii);
+            result.Actual("loaded", vehicle != null);
+            result.Actual("display_name", vehicle?.Preset.DisplayName ?? "missing");
+            result.Actual("has_electric", hasElectric);
+            result.Actual("no_diesel_powertrain", noDieselPowertrain);
+            result.Actual("no_engine_preset", noEnginePreset);
+            result.Actual("drive_model_im_vvvf", driveModelOk);
+            result.Actual("audio_model_vvvf", audioModelOk);
+            result.Actual("induction_params", inductionOk);
+            result.Actual("wheels", wheelCount);
+            result.Actual("ready", ready);
+            result.Actual("drive_power_max_kw", maxDriveKw, "F2");
+            result.Actual("speed_start_kmh", speedStartKmh, "F2");
+            result.Actual("speed_max_kmh", maxSpeedKmh, "F2");
+            result.Actual("drive_state", driveStateOk);
+            result.Actual("drive_electrical_hz", drive.ElectricalFrequencyHz, "F2");
+            result.Actual("drive_carrier_hz", drive.CarrierFrequencyHz, "F1");
+            result.Actual("drive_slip", drive.Slip, "F4");
+            result.Actual("audio_frame", audioFrameOk);
+            result.Actual("audio_electrics", audioElectricsOk);
+            result.Actual("finite", finite);
+
+            if (!finite) {
+                result.Fail("non-finite value while driving the config-bound VVVF BEV");
+            }
+            if (!catalogOk) {
+                result.Fail($"powertrain catalog not loaded or profile count != 3 "
+                            + $"({PowertrainProfileCatalogLoader.LastError})");
+            }
+            if (!catalogVvvfOk) {
+                result.Fail("catalog profile bydbus3-vvvf is missing im_vvvf/vvvf");
+            }
+            if (vehicle == null) {
+                result.Fail($"VehicleLoader.LoadFromSii(\"{E14VvvfSii}\", electrified: null) failed");
+            } else {
+                if (!hasElectric) {
+                    result.Fail("bydbus3 loaded without an Electric adapter (VVVF binding not applied)");
+                }
+                if (!noDieselPowertrain || !noEnginePreset) {
+                    result.Fail("config-bound VVVF BEV still carries a diesel engine/transmission");
+                }
+                if (!nameOk) {
+                    result.Fail($"display name '{vehicle.Preset.DisplayName}' != '{E14ExpectedName}'");
+                }
+                if (!driveModelOk) {
+                    result.Fail("preset DriveModel is not ImVvvf");
+                }
+                if (!audioModelOk) {
+                    result.Fail("preset AudioModel is not Vvvf");
+                }
+                if (!inductionOk) {
+                    result.Fail("induction parameters were not copied into the preset");
+                }
+                if (wheelCount == 0) {
+                    result.Fail("loaded VVVF BEV has no wheel controllers");
+                }
+                if (!ready) {
+                    result.Fail("config-bound VVVF BEV never reached READY");
+                }
+                if (maxDriveKw <= 0f || maxSpeedKmh - speedStartKmh < 1f) {
+                    result.Fail($"config-bound VVVF BEV did not drive (drive {maxDriveKw:F2} kW, "
+                                + $"speed {speedStartKmh:F2} -> {maxSpeedKmh:F2} km/h)");
+                }
+                if (!driveStateOk) {
+                    result.Fail("electric drive snapshot did not publish the VVVF electrical state");
+                }
+                if (!audioFrameOk || !audioElectricsOk) {
+                    result.Fail("audio motor frame did not select VVVF / publish electrical quantities");
+                }
+            }
+        } catch (Exception e) {
+            result.Fail($"config-bound VVVF load/drive threw: {e.Message}");
+        } finally {
+            System.Environment.SetEnvironmentVariable("BUSDRIVER_POWERTRAIN", previousPowertrain);
+        }
+
+        if (vehicle != null) {
+            vehicle.QueueFree();
+            await RawFrames(2);
+        }
+        FinishTest(result, 0);
+    }
+
     // ---- H1: electric launch → engine start → C0 engagement -------------------------------------
+
 
     private async Task RunH1Async() {
         CaseResult result = Begin(101, "electric-launch-engine-start-c0-engagement");
@@ -4681,7 +4886,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
 
     /// <summary>
     /// Optional subset selection via <c>BUSDRIVER_ELECTRIC_TESTS</c>. Accepts BEV ids
-    /// (<c>E1..E13</c>, or a bare <c>1..13</c> meaning E#), P2 hybrid ids (<c>H1..H6</c>) and mixed
+    /// (<c>E1..E14</c>, or a bare <c>1..13</c> meaning E#), P2 hybrid ids (<c>H1..H6</c>) and mixed
     /// lists such as <c>E1,H3</c>. <c>ALL</c>/<c>*</c>/unset runs everything.
     /// </summary>
     private static HashSet<string>? ParseTestFilter() {

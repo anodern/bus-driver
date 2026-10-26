@@ -68,23 +68,28 @@ public partial class VehicleAudioController : Node3D {
     }
 
     /// <summary>
-    /// P3 通用电机层声部：<see cref="AudioStreamGenerator"/> + <see cref="AudioStreamPlayer3D"/> +
-    /// <see cref="ElectricMotorFallbackSynth"/>，不需要任何 Profile 素材。只在帧里有权威电机数据时
-    /// 启动；BEV 只有这一层，混动与发动机层叠加。
+    /// P3 电机层声部：<see cref="AudioStreamGenerator"/> + <see cref="AudioStreamPlayer3D"/> +
+    /// 选定的 <see cref="IMotorSynth"/>（generic fallback 或 VVVF 异步电机后端），不需要任何 Profile
+    /// 素材。只在帧里有权威电机数据时启动；BEV 只有这一层，混动与发动机层叠加。
     ///
     /// <para>与 <see cref="EngineGeneratorVoice"/> 相同的闭环补水策略（按真实容量水位 PushBuffer），
-    /// 生成器 <c>PitchScale</c> 保持 1（转速已进入 DSP），多普勒交给空间层。</para>
+    /// 生成器 <c>PitchScale</c> 保持 1（转速/电气频率已进入 DSP），多普勒交给空间层。每 Tick 以
+    /// <see cref="MotorSynthControl"/> 传入带符号 rpm、负载、电气量（f_e/slip/载波/励磁/电流）与
+    /// 驱动/回收/滑行状态；具体后端在 block 边界平滑，不做每样本阶跃。</para>
     /// </summary>
     private sealed class MotorGeneratorVoice {
         private const int MaxBlocksPerTick = 4;
 
         private readonly Node3D _parent;
         private readonly string _bus;
+        private readonly MotorAudioModel _backend;
+        private readonly VvvfAudioProfile? _vvvfProfile;
         private readonly Vector3 _localPosition;
         private AudioStreamPlayer3D? _player;
         private AudioStreamGenerator? _generator;
         private AudioStreamGeneratorPlayback? _playback;
-        private ElectricMotorFallbackSynth? _synth;
+        private IMotorSynth? _synth;
+        private VvvfMotorSynth? _vvvfSynth;
         private Vector2[] _block = Array.Empty<Vector2>();
         private int _capacityFrames;
         private int _targetQueuedFrames;
@@ -92,9 +97,16 @@ public partial class VehicleAudioController : Node3D {
         private long _framesPushed;
         private double _renderedSeconds;
 
-        public MotorGeneratorVoice(Node3D parent, string bus, Vector3 localPosition = default) {
+        public MotorGeneratorVoice(
+            Node3D parent,
+            string bus,
+            MotorAudioModel backend,
+            VvvfAudioProfile? vvvfProfile,
+            Vector3 localPosition = default) {
             _parent = parent ?? throw new ArgumentNullException(nameof(parent));
             _bus = string.IsNullOrWhiteSpace(bus) ? "Master" : bus;
+            _backend = backend;
+            _vvvfProfile = vvvfProfile;
             _localPosition = localPosition;
         }
 
@@ -102,6 +114,28 @@ public partial class VehicleAudioController : Node3D {
         public bool IsStarted { get; private set; }
         public bool IsPlaying => _player != null && GodotObject.IsInstanceValid(_player) && _player.Playing;
         public string LastError { get; private set; } = "";
+
+        /// <summary>选定的合成后端（debug/测试用）。</summary>
+        public string BackendName => _backend == MotorAudioModel.Vvvf ? "vvvf" : "generic";
+
+        /// <summary>VVVF 后端实例（generic 后端时为 null，供调试读取实际载波/f_e）。</summary>
+        public VvvfMotorSynth? VvvfSynth => _vvvfSynth;
+
+        /// <summary>playback 就绪后测得的真实生成器容量帧。</summary>
+        public int CapacityFrames => _capacityFrames;
+
+        /// <summary>当前排队帧数近似（容量 − 空位）。</summary>
+        public int QueuedFrames { get; private set; }
+
+        /// <summary>生成器缓冲填充率 0..1。</summary>
+        public float BufferFill01 =>
+            _capacityFrames > 0 ? Math.Clamp(QueuedFrames / (float)_capacityFrames, 0f, 1f) : 0f;
+
+        /// <summary><c>GetSkips()</c> 累计值（欠载次数）；取不到时保持上次值。</summary>
+        public int SkipCount { get; private set; }
+
+        /// <summary>上一次 Tick 观察到的 Skips 增量。</summary>
+        public int SkipDelta { get; private set; }
 
         /// <summary>创建生成器并开始播放。失败返回 false（原因见 <see cref="LastError"/>），不抛异常。</summary>
         public bool Start(int mixRate, float bufferSeconds = 0.12f, int blockFrames = 512) {
@@ -118,7 +152,13 @@ public partial class VehicleAudioController : Node3D {
                         ? Math.Clamp(bufferSeconds, 0.05f, 0.5f)
                         : 0.12f,
                 };
-                _synth = new ElectricMotorFallbackSynth(rate);
+                if (_backend == MotorAudioModel.Vvvf && _vvvfProfile != null) {
+                    var vvvf = new VvvfMotorSynth(rate, _vvvfProfile);
+                    _vvvfSynth = vvvf;
+                    _synth = vvvf;
+                } else {
+                    _synth = new ElectricMotorFallbackSynth(rate);
+                }
                 _mixRate = rate;
                 _block = new Vector2[block];
 
@@ -148,14 +188,17 @@ public partial class VehicleAudioController : Node3D {
             } catch (Exception e) {
                 LastError = $"{e.GetType().Name}: {e.Message}";
                 AudioWorld.WarnOnce("motorvoice-start:" + LastError,
-                    $"generic motor generator failed to start: {LastError}");
+                    $"{BackendName} motor generator failed to start: {LastError}");
                 Stop();
                 return false;
             }
         }
 
-        /// <summary>推进一个渲染帧：按容量水位补水，同时把 rpm/负载写入 DSP 控制值。</summary>
-        public void Tick(float rpm, float load01) {
+        /// <summary>
+        /// 推进一个渲染帧：把控制量写入合成后端，再按容量水位补水；同时跟踪缓冲填充率与
+        /// <c>GetSkips()</c> 欠载计数（取不到时静默保持上次值）。
+        /// </summary>
+        public void Tick(in MotorSynthControl control) {
             if (!IsStarted || _synth == null || _player == null || !GodotObject.IsInstanceValid(_player)) {
                 return;
             }
@@ -183,7 +226,7 @@ public partial class VehicleAudioController : Node3D {
                     return;
                 }
 
-                _synth.SetControl(rpm, load01);
+                _synth.SetControl(control);
                 int capacity = _capacityFrames;
                 int target = _targetQueuedFrames;
                 int blockFrames = _block.Length;
@@ -191,34 +234,51 @@ public partial class VehicleAudioController : Node3D {
                 for (int i = 0; i < MaxBlocksPerTick; i++) {
                     int free = pb.GetFramesAvailable();
                     if (free <= 0) {
-                        return;
+                        break;
                     }
                     int queued = capacity > 0 ? Math.Max(0, capacity - free) : 0;
+                    QueuedFrames = queued;
                     if (queued >= target) {
-                        return;
+                        break;
                     }
                     int frames = Math.Min(Math.Max(1, target - queued), Math.Min(blockFrames, free));
                     if (frames <= 0) {
-                        return;
+                        break;
                     }
                     if (!pb.CanPushBuffer(frames)) {
-                        return;
+                        break;
                     }
                     Span<float> interleaved = MemoryMarshal.Cast<Vector2, float>(_block.AsSpan(0, frames));
                     _synth.Render(interleaved);
                     if (!pb.PushBuffer(_block.AsSpan(0, frames))) {
-                        return;
+                        break;
                     }
                     _framesPushed += frames;
                     if (_mixRate > 0) {
                         _renderedSeconds += frames / (double)_mixRate;
                     }
                 }
+
+                if (capacity > 0) {
+                    QueuedFrames = Math.Clamp(capacity - Math.Max(0, pb.GetFramesAvailable()), 0, capacity);
+                }
+                UpdateSkipCounters(pb);
             } catch (Exception e) {
                 LastError = $"{e.GetType().Name}: {e.Message}";
                 AudioWorld.WarnOnce("motorvoice-tick:" + LastError,
-                    $"generic motor generator tick failed: {LastError}");
+                    $"{BackendName} motor generator tick failed: {LastError}");
                 Stop();
+            }
+        }
+
+        private void UpdateSkipCounters(AudioStreamGeneratorPlayback playback) {
+            try {
+                int skips = playback.GetSkips();
+                SkipDelta = skips >= SkipCount ? skips - SkipCount : skips;
+                SkipCount = skips;
+            } catch {
+                // GetSkips is diagnostic only; a failure must not stop the voice.
+                SkipDelta = 0;
             }
         }
 
@@ -236,8 +296,11 @@ public partial class VehicleAudioController : Node3D {
             _playback = null;
             _generator = null;
             _synth = null;
+            _vvvfSynth = null;
             _capacityFrames = 0;
             _targetQueuedFrames = 0;
+            QueuedFrames = 0;
+            SkipDelta = 0;
         }
 
         /// <summary>清空合成器相位/滤波/噪声状态（重生/传送/恢复播放后调用）。不停止播放。</summary>
@@ -247,10 +310,10 @@ public partial class VehicleAudioController : Node3D {
         }
 
         public string BuildDebugLine() {
-            double secondsPerSecond = _capacityFrames > 0 ? (double)((_capacityFrames - (_playback?.GetFramesAvailable() ?? _capacityFrames))) / _capacityFrames : 0.0;
-            return $"genericMotor started={IsStarted} playing={IsPlaying} cap={_capacityFrames}f" +
-                   $" ({(int)(secondsPerSecond * 100)}% full) pushed={_framesPushed}f rendered={_renderedSeconds:0.00}s" +
-                   $" err='{LastError}'";
+            int fillPct = (int)MathF.Round(BufferFill01 * 100f);
+            return $"{BackendName}Motor started={IsStarted} playing={IsPlaying} cap={_capacityFrames}f" +
+                   $" fill={fillPct}% pushed={_framesPushed}f rendered={_renderedSeconds:0.00}s" +
+                   $" skips={SkipCount}(+{SkipDelta}) err='{LastError}'";
         }
     }
 
@@ -280,6 +343,15 @@ public partial class VehicleAudioController : Node3D {
     private bool _motorCapable;
     private bool _motorOnly;
     private float _motorGain;
+
+    // P3.5 selectable motor sound backend (generic | vvvf). Resolution: BUSDRIVER_AUDIO_MODEL env
+    // override > electrified definition/preset choice > Generic. Audio only: never feeds physics.
+    private MotorAudioModel _motorBackend = MotorAudioModel.Generic;
+    private string _motorBackendSource = "none";
+    private string _motorBackendEnvValue = "";
+    private VvvfAudioProfile? _vvvfProfile;
+    private string _vvvfProfileStatus = "";
+    private string _motorSynthStatus = "generic";
 
     private AudioVoiceTicket _primaryTicket;
     private AudioVoiceTicket _hornTicket;
@@ -377,6 +449,118 @@ public partial class VehicleAudioController : Node3D {
 
     /// <summary>P3 电机层是否可用（BEV/混动；柴油为 false，不创建电机声部）。</summary>
     public bool MotorLayerCapable => _motorCapable;
+
+    /// <summary>
+    /// 电机声音后端名（"generic" 或 "vvvf"）。柴油/无电机层时固定 generic。选择来源见
+    /// <see cref="MotorAudioBackendSource"/>（env/definition/generic/none）。
+    /// </summary>
+    public string MotorAudioBackend => _motorBackend == MotorAudioModel.Vvvf ? "vvvf" : "generic";
+
+    /// <summary>后端选择来源："env" | "definition" | "generic" | "none"（debug/测试）。</summary>
+    public string MotorAudioBackendSource => _motorBackendSource;
+
+    /// <summary>后端的合成器状态（generic / vvvf + profile 加载状态；失败原因也在其中）。</summary>
+    public string MotorSynthStatus => _motorSynthStatus;
+
+    /// <summary>当前驱动模型（Generic / ImVvvf），来自步末电机帧。</summary>
+    public MotorDriveModel MotorDriveModelKind { get; private set; }
+
+    /// <summary>定子电气频率（Hz）。VVVF 后端播放时取合成器平滑后的实际值，否则取控制量/回退估计。</summary>
+    public float MotorElectricalFrequencyHz { get; private set; }
+
+    /// <summary>载波/开关频率（Hz；0 = 无调制模型 / generic）。</summary>
+    public float MotorCarrierFrequencyHz { get; private set; }
+
+    /// <summary>调制方式（None/FixedCarrier/SynchronousPwm/SegmentedCarrier）。</summary>
+    public MotorModulationMode MotorModulation { get; private set; }
+
+    /// <summary>逆变器励磁/使能状态。</summary>
+    public bool MotorExcitationEnabled { get; private set; }
+
+    /// <summary>转差标幺（正 = 驱动，负 = 回收）。</summary>
+    public float MotorSlip { get; private set; }
+
+    /// <summary>磁通标幺（1 = 基速磁通）。</summary>
+    public float MotorFluxPerUnit { get; private set; }
+
+    /// <summary>定子电流估计（A RMS；仅 provenance 可用时有效，否则 0）。</summary>
+    public float MotorStatorCurrentArms { get; private set; }
+
+    /// <summary>该声部累计欠载次数（<c>AudioStreamGeneratorPlayback.GetSkips()</c>；取不到时保持上次值）。</summary>
+    public int MotorVoiceUnderruns { get; private set; }
+
+    /// <summary>电机生成器缓冲填充率 0..1（debug/HUD）。</summary>
+    public float MotorBufferFill01 => _motorVoice?.BufferFill01 ?? 0f;
+
+    /// <summary>
+    /// VVVF 合成器的使能/励磁包络 0..1（generic 后端恒为 0）。用于验证零速励磁嗡鸣确实在合成，
+    /// 而不只是播放器状态为 playing。
+    /// </summary>
+    public float MotorSynthEnvelope01 =>
+        _motorVoice?.VvvfSynth is { } vvvfSynth
+            ? MathF.Max(vvvfSynth.EnableEnvelope, vvvfSynth.HumEnvelope)
+            : 0f;
+
+    /// <summary>VVVF 配置加载状态（仅 vvvf 后端；未选择 vvvf 时为 "not selected"）。</summary>
+    public string MotorVvvfProfileStatus => _vvvfProfile == null ? "not selected" : _vvvfProfileStatus;
+
+    /// <summary>电机声音后端选择的环境变量名（显式调试/AB 覆盖）。</summary>
+    public const string MotorAudioModelEnvVariable = "BUSDRIVER_AUDIO_MODEL";
+
+    /// <summary>
+    /// 纯函数形式的后端选择（可单测，不依赖场景/车辆）：环境变量（trim、大小写不敏感）
+    /// <c>generic</c>/<c>vvvf</c> 优先；空值用已配置值；非法值告警一次并回退已配置值。
+    /// </summary>
+    public static MotorAudioModel ResolveMotorAudioModelForTest(MotorAudioModel configured, string? envValue) {
+        if (string.IsNullOrWhiteSpace(envValue)) {
+            return configured;
+        }
+        string trimmed = envValue.Trim();
+        if (trimmed.Equals("vvvf", StringComparison.OrdinalIgnoreCase)) {
+            return MotorAudioModel.Vvvf;
+        }
+        if (trimmed.Equals("generic", StringComparison.OrdinalIgnoreCase)) {
+            return MotorAudioModel.Generic;
+        }
+        AudioWorld.WarnOnce("motor-audio-model-invalid:" + trimmed,
+            $"BUSDRIVER_AUDIO_MODEL='{trimmed}' is not 'generic' or 'vvvf'; using configured '{configured}'");
+        return configured;
+    }
+
+    /// <summary>
+    /// 车辆配置里声明的电机声音后端：BEV/hybrid 的 <c>Definition.AudioModel</c>；若定义拷贝未透传该
+    /// 字段（当前 hybrid <c>ToHybridDefinition</c> 与 BEV 侧 <c>ToDefinition</c> 都会丢 AudioModel），
+    /// 回退到车辆 preset 的同一个配置项，保证 config 的 <c>audio_model=vvvf</c> 真正生效；柴油/无电机
+    /// 层 = Generic。
+    /// </summary>
+    private static MotorAudioModel ResolveConfiguredMotorAudioModel(VehicleController vehicle) {
+        ElectrifiedPowertrainPreset? preset = vehicle.Preset?.Electrified;
+        ElectricPowertrain? electric = vehicle.Electric;
+        if (electric != null) {
+            MotorAudioModel model = electric.Definition.AudioModel;
+            if (model == MotorAudioModel.Generic && preset != null) {
+                return preset.AudioModel;
+            }
+            return model;
+        }
+        HybridPowertrain? hybrid = vehicle.Hybrid;
+        if (hybrid != null) {
+            MotorAudioModel model = hybrid.Definition.AudioModel;
+            if (model == MotorAudioModel.Generic && preset != null) {
+                return preset.AudioModel;
+            }
+            return model;
+        }
+        return preset?.AudioModel ?? MotorAudioModel.Generic;
+    }
+
+    private static string ReadMotorAudioModelEnv() {
+        try {
+            return System.Environment.GetEnvironmentVariable(MotorAudioModelEnvVariable) ?? "";
+        } catch {
+            return "";
+        }
+    }
 
     /// <summary>喇叭循环当前是否在播放。</summary>
     public bool IsHornPlaying { get; private set; }
@@ -596,13 +780,31 @@ public partial class VehicleAudioController : Node3D {
             sb.Append("  ").Append(_generatorVoice.BuildDebugLine()).AppendLine();
         }
         if (_motorCapable) {
-            sb.Append("  motor: rpm=").Append(MotorRpm.ToString("0"))
+            sb.Append("  motor: backend=").Append(MotorAudioBackend)
+              .Append(" source=").Append(_motorBackendSource)
+              .Append(" drive=").Append(MotorDriveModelKind)
+              .Append(" rpm=").Append(MotorRpm.ToString("0"))
               .Append(" load=").Append(MotorLoad01.ToString("0.000"))
               .Append(" gain=").Append(_motorGain.ToString("0.000"))
+              .Append(" f_e=").Append(MotorElectricalFrequencyHz.ToString("0.0")).Append("Hz")
+              .Append(" carrier=").Append(MotorCarrierFrequencyHz.ToString("0")).Append("Hz")
+              .Append(" mode=").Append(MotorModulation)
+              .Append(" slip=").Append(MotorSlip.ToString("0.0000"))
+              .Append(" flux=").Append(MotorFluxPerUnit.ToString("0.00"))
+              .Append(" exc=").Append(MotorExcitationEnabled)
+              .Append(" current=").Append(MotorStatorCurrentArms.ToString("0.0")).Append('A')
+              .Append('(').Append(_frame.Motor.CurrentProvenance).Append(')')
+              .Append(" underruns=").Append(MotorVoiceUnderruns)
+              .Append(" fill=").Append((int)MathF.Round(MotorBufferFill01 * 100f)).Append('%')
               .Append(" frameAvailable=").Append(_frame.Motor.IsAvailable)
               .Append(" state=").Append(_frame.Motor.State)
               .Append(" playing=").Append(IsMotorVoicePlaying)
               .AppendLine();
+            sb.Append("  motorSynth: '").Append(_motorSynthStatus).Append('\'');
+            if (_vvvfProfile != null) {
+                sb.Append(" vvvfProfile=").Append(MotorVvvfProfileStatus);
+            }
+            sb.AppendLine();
             if (_motorVoice != null) {
                 sb.Append("  ").Append(_motorVoice.BuildDebugLine()).AppendLine();
             }
@@ -614,8 +816,8 @@ public partial class VehicleAudioController : Node3D {
                       "continuous consumption were observed in this environment; real-device " +
                       "audibility/latency are unverified); 3D players need a current Camera3D listener " +
                       "(AudioListener3D-only produced silence); mount points are generic P0/P3 approximations " +
-                      "(engine/horn/door/motor), not verified locators; the motor layer is a generic project " +
-                      "synth, not a vehicle-specific motor sound.");
+                      "(engine/horn/door/motor), not verified locators; the motor layer is a generic/VVVF " +
+                      "project synth, not a vehicle-specific motor sound.");
         return sb.ToString();
     }
 
@@ -703,6 +905,32 @@ public partial class VehicleAudioController : Node3D {
                             || _vehicle.Hybrid != null
                             || _vehicle.Preset?.Electrified != null;
 
+            // P3.5 selectable motor sound backend: env override > configured definition/preset > generic.
+            // The VVVF profile is loaded exactly once per controller (missing/invalid data falls back to
+            // the built-in default and the loader status is kept for debug/HUD/tests).
+            _motorBackendEnvValue = ReadMotorAudioModelEnv();
+            if (_motorCapable) {
+                MotorAudioModel configured = ResolveConfiguredMotorAudioModel(_vehicle);
+                _motorBackend = ResolveMotorAudioModelForTest(configured, _motorBackendEnvValue);
+                string trimmedEnv = _motorBackendEnvValue.Trim();
+                bool envValid = trimmedEnv.Equals("generic", StringComparison.OrdinalIgnoreCase)
+                                || trimmedEnv.Equals("vvvf", StringComparison.OrdinalIgnoreCase);
+                _motorBackendSource = envValid
+                    ? "env"
+                    : configured == MotorAudioModel.Vvvf ? "definition" : "generic";
+                if (_motorBackend == MotorAudioModel.Vvvf) {
+                    _vvvfProfile = VvvfAudioProfileLoader.Load(
+                        GamePaths.Vfs, VvvfAudioProfileLoader.DefaultVfsPath, out _vvvfProfileStatus);
+                    _motorSynthStatus = $"vvvf ({_vvvfProfileStatus})";
+                } else {
+                    _motorSynthStatus = "generic";
+                }
+            } else {
+                _motorBackend = MotorAudioModel.Generic;
+                _motorBackendSource = "none";
+                _motorSynthStatus = "generic (no motor layer)";
+            }
+
             _world = _worldOverride ?? AudioWorld.EnsureFor(this);
             _world.RegisterController(this);
             ProcessMode = ProcessModeEnum.Always;
@@ -720,7 +948,9 @@ public partial class VehicleAudioController : Node3D {
             SetState(PlaybackState.Priming, "");
             if (AudioWorld.LogEnabled) {
                 GD.Print($"[VehicleAudio] {_vehicle.Name}: profile={_profile.ProfileId} status={_profileStatus} " +
-                         $"layers={_layers.Count} audibleCapable={HasPlayableEngineSource()} msg='{_profileMessage}'");
+                         $"layers={_layers.Count} audibleCapable={HasPlayableEngineSource()} " +
+                         $"motorBackend={MotorAudioBackend} source={_motorBackendSource} " +
+                         $"motorSynth='{_motorSynthStatus}' msg='{_profileMessage}'");
             }
         } catch (Exception e) {
             AudioWorld.WarnOnce("ctrl-init:" + GetInstanceId(), $"audio controller init failed (vehicle keeps loading): {e.Message}");
@@ -1194,9 +1424,11 @@ public partial class VehicleAudioController : Node3D {
     }
 
     /// <summary>
-    /// P3 motor layer: own one generic synth voice while the step-end frame carries authoritative
-    /// motor data. Gain follows |torque|/|power| and rpm; fade/pause/mute/virtualization follow the
-    /// same conventions as the engine layers. Failures degrade silently with a recorded reason.
+    /// P3 motor layer: own one <see cref="IMotorSynth"/> voice (generic fallback or VVVF induction
+    /// backend) while the step-end frame carries authoritative motor data. Gain follows the load proxy
+    /// and signed rpm; fade/pause/mute/virtualization follow the same conventions as the engine layers.
+    /// The synth control is rebuilt every render frame from the step-end electrical snapshot. Failures
+    /// degrade silently with a recorded reason.
     /// </summary>
     private void UpdateMotor(float dt, bool allow) {
         if (!_motorCapable) {
@@ -1208,6 +1440,10 @@ public partial class VehicleAudioController : Node3D {
         bool available = motor.IsAvailable;
         MotorRpm = available ? AudioSmoothing.Finite(motor.Rpm.OrZero, 0f) : 0f;
         MotorLoad01 = available ? MotorLoadFromFrame(motor) : 0f;
+        MotorDriveModelKind = available ? motor.DriveModel : MotorDriveModel.Generic;
+
+        MotorSynthControl control = BuildMotorControl(motor);
+        ApplyMotorControlDebug(control);
 
         float fade = _profile != null ? MathF.Max(_profile.Mix.LayerFadeSeconds, 0.02f) : 0.12f;
         if (_paused || _muted) {
@@ -1216,25 +1452,39 @@ public partial class VehicleAudioController : Node3D {
         }
         float masterGainDb = _profile?.Mix.MasterGainDb ?? 0f;
 
+        // Zero-speed behaviour follows the real inverter/excitation state instead of a blanket rpm
+        // gate: an excited VVVF induction motor hums at standstill, so the voice may start/keep
+        // running at rpm≈0. The generic backend must stay exactly silent at 0 rpm.
+        bool vvvfExcitationAtStandstill = _motorBackend == MotorAudioModel.Vvvf
+                                          && available
+                                          && motor.State == ElectricMotorAudioState.Active
+                                          && motor.ExcitationEnabled;
         bool want = allow
                     && IsAudible
                     && available
                     && _primaryTicket.IsValid
-                    && MotorRpm > 0.5f;
+                    && (MathF.Abs(MotorRpm) > 0.5f || vvvfExcitationAtStandstill);
 
         if (want) {
-            _motorVoice ??= new MotorGeneratorVoice(this, AudioWorld.VehiclesBusName, MotorMountLocal);
+            _motorVoice ??= new MotorGeneratorVoice(
+                this, AudioWorld.VehiclesBusName, _motorBackend, _vvvfProfile, MotorMountLocal);
             if (!_motorVoice.IsStarted) {
                 int rate = (int)MathF.Round(AudioServer.GetMixRate());
                 if (!_motorVoice.Start(rate > 0 ? rate : 48000)) {
-                    AddDegradeReasonOnce($"generic motor synth failed: {_motorVoice.LastError}");
+                    AddDegradeReasonOnce($"{MotorAudioBackend} motor synth failed: {_motorVoice.LastError}");
                     _motorGain = 0f;
                     return;
                 }
                 _motorGain = 0f;
             }
             _motorGain = AudioSmoothing.Toward(_motorGain, 1f, dt, fade);
-            _motorVoice.Tick(MotorRpm, MotorLoad01);
+            _motorVoice.Tick(control);
+            if (_motorVoice.VvvfSynth is { } vvvfSynth) {
+                // Report the actually smoothed values the synth is using, not just the target control.
+                MotorElectricalFrequencyHz = vvvfSynth.SmoothedElectricalHz;
+                MotorCarrierFrequencyHz = vvvfSynth.SmoothedCarrierHz;
+            }
+            MotorVoiceUnderruns = _motorVoice.SkipCount;
             AudioStreamPlayer3D? player = _motorVoice.Player;
             if (player != null && GodotObject.IsInstanceValid(player)) {
                 player.VolumeDb = Math.Clamp(
@@ -1252,14 +1502,99 @@ public partial class VehicleAudioController : Node3D {
             if (_motorGain <= EngineStopGain && _motorVoice is { IsStarted: true }) {
                 _motorVoice.Stop();
             }
+            if (_motorVoice != null) {
+                MotorVoiceUnderruns = _motorVoice.SkipCount;
+            }
         }
     }
 
     /// <summary>
-    /// Generic motor-load proxy for the synth: max(|torque| / generic torque ref, |power| / generic
-    /// power ref). The references are explicit synth calibration, not a vehicle specification.
+    /// Map one authoritative step-end motor frame into a synth control block. Electrical quantities come
+    /// from <c>ElectricDriveState</c> (average model, Estimated provenance); a generic drive model
+    /// publishes none of them, so conservative fallbacks are used: f_e = |rpm|/60 × polePairs, carrier 0,
+    /// mode None, no excitation. The load proxy (frame <see cref="ElectricMotorAudioFrame.Load01"/> when
+    /// the model publishes it, else the controller's normalization) is always available.
+    /// </summary>
+    private MotorSynthControl BuildMotorControl(in ElectricMotorAudioFrame motor) {
+        bool available = motor.IsAvailable;
+        MotorDriveModel driveModel = available ? motor.DriveModel : MotorDriveModel.Generic;
+        int polePairs = motor.PolePairs > 0
+            ? motor.PolePairs
+            : (int)ElectricMotorFallbackSynth.PolePairs;
+        float signedRpm = available ? AudioSmoothing.Finite(motor.Rpm.OrZero, 0f) : 0f;
+        float absRpm = MathF.Abs(signedRpm);
+        float powerKw = available ? AudioSmoothing.Finite(motor.PowerKw.OrZero, 0f) : 0f;
+
+        float electricalHz = motor.ElectricalFrequencyHz.IsAvailable
+            ? MathF.Max(0f, AudioSmoothing.Finite(motor.ElectricalFrequencyHz.OrZero, 0f))
+            : absRpm / 60f * polePairs;
+        float carrierHz = motor.CarrierFrequencyHz.IsAvailable
+            ? MathF.Max(0f, AudioSmoothing.Finite(motor.CarrierFrequencyHz.OrZero, 0f))
+            : 0f;
+        bool excitation = available && motor.ExcitationEnabled;
+        // Generic drive models publish no inverter/excitation state; treat an active motor layer as
+        // enabled so the generic synth keeps sounding (it gates on rpm/load itself). VVVF models gate on
+        // the published excitation state (zero-speed magnetisation hum).
+        bool enabled = available && (excitation || driveModel == MotorDriveModel.Generic);
+
+        return new MotorSynthControl {
+            Rpm = signedRpm,
+            Load01 = MotorLoad01,
+            ElectricalFrequencyHz = electricalHz,
+            Slip = motor.Slip.IsAvailable ? AudioSmoothing.Finite(motor.Slip.OrZero, 0f) : 0f,
+            StatorVoltageV = motor.StatorVoltageV.IsAvailable
+                ? MathF.Max(0f, AudioSmoothing.Finite(motor.StatorVoltageV.OrZero, 0f))
+                : 0f,
+            FluxPerUnit = motor.FluxPerUnit.IsAvailable
+                ? MathF.Max(0f, AudioSmoothing.Finite(motor.FluxPerUnit.OrZero, 0f))
+                : 0f,
+            CarrierFrequencyHz = carrierHz,
+            Modulation = motor.Modulation,
+            Enabled = enabled,
+            ExcitationEnabled = excitation,
+            Driving = available && powerKw > 0.05f,
+            Regenerating = available && powerKw < -0.05f,
+            Coasting = available && MathF.Abs(powerKw) <= 0.05f && absRpm > 0.5f,
+            PolePairs = polePairs,
+            CurrentProvenance = motor.CurrentProvenance,
+            StatorCurrentArms = motor.CurrentProvenance != MotorCurrentProvenance.Unavailable
+                ? MathF.Max(0f, AudioSmoothing.Finite(motor.StatorCurrentArms.OrZero, 0f))
+                : 0f,
+        };
+    }
+
+    /// <summary>Expose the control values for debug/HUD before/without a running synth voice.</summary>
+    private void ApplyMotorControlDebug(in MotorSynthControl control) {
+        MotorElectricalFrequencyHz = control.ElectricalFrequencyHz;
+        MotorCarrierFrequencyHz = control.CarrierFrequencyHz;
+        MotorModulation = control.Modulation;
+        MotorExcitationEnabled = control.ExcitationEnabled;
+        MotorSlip = control.Slip;
+        MotorFluxPerUnit = control.FluxPerUnit;
+        MotorStatorCurrentArms = control.StatorCurrentArms;
+    }
+
+    /// <summary>
+    /// Motor-load proxy for the synth: the drive model's own <see cref="ElectricMotorAudioFrame.Load01"/>
+    /// when published, else <see cref="ComputeMotorLoad01"/>. The references are explicit synth
+    /// calibration, not a vehicle specification.
     /// </summary>
     private static float MotorLoadFromFrame(in ElectricMotorAudioFrame motor) {
+        if (motor.Load01.IsAvailable) {
+            float modelLoad = motor.Load01.OrZero;
+            if (float.IsFinite(modelLoad)) {
+                return Math.Clamp(modelLoad, 0f, 1f);
+            }
+        }
+        return ComputeMotorLoad01(motor);
+    }
+
+    /// <summary>
+    /// Load normalization used when the drive model does not publish its own <c>Load01</c>:
+    /// max(|torque| / generic torque ref, |power| / generic power ref), clamped 0..1. Shared with
+    /// <see cref="PlayerVehicleAudioSource"/> so the captured frame and the synth use one calibration.
+    /// </summary>
+    internal static float ComputeMotorLoad01(in ElectricMotorAudioFrame motor) {
         float torqueLoad = MathF.Abs(motor.TorqueNm.OrZero) / MotorLoadReferenceTorqueNm;
         float powerLoad = MathF.Abs(motor.PowerKw.OrZero) / MotorLoadReferencePowerKw;
         float load = MathF.Max(torqueLoad, powerLoad);

@@ -398,6 +398,54 @@ public sealed class PowertrainProfileCatalog {
         Finite(failures, "motor.derate_end_c", motor.DerateEndC);
         NonNegative(failures, "motor.max_regen_torque_nm", motor.MaxRegenTorqueNm);
 
+        if (!System.Enum.IsDefined(typeof(MotorDriveModel), motor.DriveModel)) {
+            failures.Add($"motor.drive_model value '{(int)motor.DriveModel}' is not a known MotorDriveModel");
+        }
+
+        if (!System.Enum.IsDefined(typeof(MotorAudioModel), definition.AudioModel)) {
+            failures.Add($"audio_model value '{(int)definition.AudioModel}' is not a known MotorAudioModel");
+        }
+
+        if (motor.DriveModel == MotorDriveModel.ImVvvf) {
+            InductionMotorDefinition induction = motor.Induction ?? new InductionMotorDefinition();
+            if (induction.PolePairs < 1 || induction.PolePairs > 32) {
+                failures.Add("motor.induction.pole_pairs must be within [1, 32]");
+            }
+            Positive(failures, "motor.induction.rated_slip", induction.RatedSlip);
+            Positive(failures, "motor.induction.breakdown_slip", induction.BreakdownSlip);
+            if (!(induction.BreakdownSlip > induction.RatedSlip)) {
+                failures.Add("motor.induction.breakdown_slip must be greater than rated_slip");
+            }
+            Positive(failures, "motor.induction.base_frequency_hz", induction.BaseFrequencyHz);
+            Positive(failures, "motor.induction.base_voltage_v", induction.BaseVoltageV);
+            Positive(failures, "motor.induction.dc_bus_nominal_v", induction.DcBusNominalV);
+            NonNegative(failures, "motor.induction.stator_resistance_ohm", induction.StatorResistanceOhm);
+            NonNegative(failures, "motor.induction.iron_loss_kw_at_base", induction.IronLossKwAtBase);
+            NonNegative(failures, "motor.induction.switching_loss_kw_at_nominal_carrier",
+                        induction.SwitchingLossKwAtNominalCarrier);
+            Positive(failures, "motor.induction.carrier_nominal_hz", induction.CarrierNominalHz);
+            Positive(failures, "motor.induction.carrier_min_hz", induction.CarrierMinHz);
+            Positive(failures, "motor.induction.carrier_max_hz", induction.CarrierMaxHz);
+            if (!(induction.CarrierMaxHz > induction.CarrierMinHz)) {
+                failures.Add("motor.induction.carrier_max_hz must be greater than carrier_min_hz");
+            }
+            if (!System.Enum.IsDefined(typeof(MotorModulationMode), induction.CarrierMode)) {
+                failures.Add("motor.induction.carrier_mode is not a known MotorModulationMode");
+            }
+            Positive(failures, "motor.induction.synchronous_pulse_ratio", induction.SynchronousPulseRatio);
+            if (!(induction.SegmentEdgeHighHz > induction.SegmentEdgeLowHz)) {
+                failures.Add("motor.induction.segment_edge_high_hz must be greater than segment_edge_low_hz");
+            }
+            Positive(failures, "motor.induction.segment_carrier_low_hz", induction.SegmentCarrierLowHz);
+            Positive(failures, "motor.induction.segment_carrier_mid_hz", induction.SegmentCarrierMidHz);
+            Positive(failures, "motor.induction.segment_carrier_high_hz", induction.SegmentCarrierHighHz);
+            NonNegative(failures, "motor.induction.segment_hysteresis_hz", induction.SegmentHysteresisHz);
+            Positive(failures, "motor.induction.carrier_slew_hz_per_second",
+                     induction.CarrierSlewHzPerSecond);
+            NonNegative(failures, "motor.induction.stator_current_reference_arms",
+                        induction.StatorCurrentReferenceArms);
+        }
+
         Positive(failures, "battery.usable_capacity_kwh", battery.UsableCapacityKwh);
         UnitInterval(failures, "battery.initial_soc", battery.InitialSoc);
         UnitInterval(failures, "battery.min_operating_soc", battery.MinOperatingSoc);

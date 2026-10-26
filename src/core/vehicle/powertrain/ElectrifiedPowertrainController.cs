@@ -66,6 +66,10 @@ public sealed class ElectrifiedPowertrainController {
     double _externalLossKwh;
     double _externalUnfulfilledKwh;
 
+    readonly InductionMotorVvvfModel? _vvvf;
+    ElectricDriveState _begunDriveState;
+    float _begunVvvfLossKw;
+
     public ElectrifiedPowertrainController(ElectricPowertrainDefinition definition) {
         _definition = definition ?? throw new ArgumentNullException(nameof(definition));
         _battery = new BatteryModel(_definition.Battery);
@@ -75,6 +79,9 @@ public sealed class ElectrifiedPowertrainController {
         _accessories = new AccessoryLoadModel(_definition.Accessories);
         _chargingModel = new ChargingModel(_definition.Charging, _definition.Battery);
         _battery.AmbientTempC = _definition.Battery.AmbientTempC;
+        if (_definition.Motor.DriveModel == MotorDriveModel.ImVvvf) {
+            _vvvf = new InductionMotorVvvfModel(_definition.Motor);
+        }
     }
 
     /// <summary>Profile this instance was built from (shared read-only configuration).</summary>
@@ -408,6 +415,50 @@ public sealed class ElectrifiedPowertrainController {
             regenRequestMagnitude = traction.RegenTorqueNm;
         }
 
+        float driveScale = 1f;
+        float regenScale = 1f;
+        if (_vvvf != null) {
+            // Average induction V/f model: it only shapes the torque boundary and adds model losses;
+            // the torque response, efficiency and thermal state still come from ElectricMotorModel,
+            // so the energy ledger stays single-source (no second accounting path).
+            InductionMotorVvvfModel.StepResult vvvf = _vvvf.Step(
+                _begunPaused ? 0f : dt,
+                motorOmega,
+                driveRequestMagnitude,
+                regenRequestMagnitude,
+                EstimateDcBusVoltage(),
+                _begunHvClosed,
+                _begunDrivePermitted,
+                request.Grounded);
+            driveScale = Math.Clamp(vvvf.DriveTorqueScale, 0f, 1f);
+            regenScale = Math.Clamp(vvvf.RegenTorqueScale, 0f, 1f);
+            _begunDriveState = vvvf.State;
+            _begunVvvfLossKw = _begunPaused ? 0f : MathF.Max(0f, vvvf.ExtraLossKw);
+            driveRequestMagnitude *= driveScale;
+            regenRequestMagnitude *= regenScale;
+            if (driveScale < 0.999f) {
+                driveLimit |= TorqueLimitReason.PowerLimit;
+            }
+            if (regenScale < 0.999f) {
+                regenLimit |= RegenLimitReason.PowerLimit;
+            }
+        } else {
+            _begunVvvfLossKw = 0f;
+            _begunDriveState = new ElectricDriveState {
+                Available = true,
+                Model = MotorDriveModel.Generic,
+                PolePairs = 4,
+                Load01 = Math.Clamp(
+                    MathF.Max(
+                        MathF.Abs(driveRequestMagnitude) / MathF.Max(1f, _definition.Motor.PeakTorqueNm),
+                        MathF.Abs(regenRequestMagnitude) / MathF.Max(1f, _definition.Motor.PeakTorqueNm)),
+                    0f,
+                    1f),
+                ExcitationEnabled = _begunHvClosed,
+                CurrentProvenance = MotorCurrentProvenance.Unavailable,
+            };
+        }
+
         _motor.Step(_begunPaused ? 0f : dt, motorOmega, driveRequestMagnitude,
                     regenRequestMagnitude, 1f, out float driveTorqueNm, out float regenTorqueNm);
         if (!_begunDrivePermitted) {
@@ -419,8 +470,8 @@ public sealed class ElectrifiedPowertrainController {
 
         // The proposal must never exceed the authority boundary, even while the torque response is
         // still decaying from a previous operating point (e.g. entering overspeed or SOC derate).
-        driveTorqueNm = MathF.Min(driveTorqueNm, maxDrive);
-        regenTorqueNm = MathF.Min(regenTorqueNm, maxRegen);
+        driveTorqueNm = MathF.Min(driveTorqueNm, maxDrive * driveScale);
+        regenTorqueNm = MathF.Min(regenTorqueNm, maxRegen * regenScale);
 
         float driveSign = request.Selector == DriveSelector.Reverse ? -1f : 1f;
 
@@ -429,8 +480,8 @@ public sealed class ElectrifiedPowertrainController {
             MotorTorqueNm = driveSign * driveTorqueNm,
             RegenTorqueNm = regenTorqueNm,
             TargetMotorTorqueNm = traction.TargetMotorTorqueNm,
-            MaxDriveTorqueNm = maxDrive,
-            MaxRegenTorqueNm = maxRegen,
+            MaxDriveTorqueNm = maxDrive * driveScale,
+            MaxRegenTorqueNm = maxRegen * regenScale,
             MotorRpm = PowertrainConversions.RadPerSecToRpm(motorOmega),
             MotorAngularVelocityRadPerSec = motorOmega,
             BatterySoc = _battery.Soc,
@@ -446,6 +497,7 @@ public sealed class ElectrifiedPowertrainController {
             DriveLimit = driveLimit | traction.DriveLimit,
             RegenLimit = regenLimit | traction.RegenLimit,
             ChargerPowerKw = _begunChargerPowerKw,
+            Drive = _begunDriveState,
         };
 
         _begunMaxDriveTorqueNm = proposal.MaxDriveTorqueNm;
@@ -517,6 +569,7 @@ public sealed class ElectrifiedPowertrainController {
             : 0.0;
         double standstillLossKw = _motor.StandstillLossKw(averageMotorTorqueNm, averageMotorSpeed);
         double standstillKwh = standstillLossKw * dtSeconds / SecondsPerHour;
+        double vvvfLossKwh = _begunVvvfLossKw * dtSeconds / SecondsPerHour;
         double motorConversionLossKwh = motorDcKwh - netMechanicalKwh;
 
         double auxKwh = _begunAuxKw * dtSeconds / SecondsPerHour;
@@ -531,8 +584,8 @@ public sealed class ElectrifiedPowertrainController {
             ? 0.0
             : _begunChargerPowerKw * dtSeconds / SecondsPerHour;
 
-        double terminalRequestKwh = motorDcKwh + idleKwh + standstillKwh + auxKwh + compressorKwh -
-                                    chargerCommitKwh;
+        double terminalRequestKwh = motorDcKwh + idleKwh + standstillKwh + vvvfLossKwh + auxKwh +
+                                    compressorKwh - chargerCommitKwh;
         float terminalRequestKw = (float)(terminalRequestKwh * SecondsPerHour / dtSeconds);
         float actualTerminalKw = _battery.Step(dt, terminalRequestKw, out float storePowerKw,
                                                out float batteryUnfulfilledKwh);
@@ -540,13 +593,14 @@ public sealed class ElectrifiedPowertrainController {
         double storeKwh = storePowerKw * dtSeconds / SecondsPerHour;
         double batteryLossKwh = storeKwh - actualTerminalKwh;
 
-        double busLossKwh = motorConversionLossKwh + idleKwh + standstillKwh + auxKwh + compressorKwh;
+        double busLossKwh = motorConversionLossKwh + idleKwh + standstillKwh + vvvfLossKwh + auxKwh +
+                            compressorKwh;
         double lossKwh = busLossKwh + batteryLossKwh + externalLossKwh;
         double netDepletionKwh = storeKwh - externalStoredKwh;
         double chargerInputKwh = chargerCommitKwh + externalTerminalKwh;
         double residualKwh = netDepletionKwh - (netMechanicalKwh + lossKwh) + chargerInputKwh;
 
-        double motorHeatKj = (motorConversionLossKwh + idleKwh + standstillKwh) * 3600.0;
+        double motorHeatKj = (motorConversionLossKwh + idleKwh + standstillKwh + vvvfLossKwh) * 3600.0;
         _motor.AddLossKj((float)motorHeatKj, dt);
         _motor.Cool(dt, _begunAmbientTempC);
 
@@ -578,7 +632,8 @@ public sealed class ElectrifiedPowertrainController {
         result.MotorRpm = PowertrainConversions.RadPerSecToRpm(averageMotorSpeed);
         result.MotorTorqueNm = averageMotorTorqueNm;
         result.MotorMechanicalPowerKw = (float)(netMechanicalKwh * SecondsPerHour / dtSeconds);
-        result.MotorDcPowerKw = (float)((motorDcKwh + idleKwh + standstillKwh) * SecondsPerHour / dtSeconds);
+        result.MotorDcPowerKw = (float)((motorDcKwh + idleKwh + standstillKwh + vvvfLossKwh) *
+                                        SecondsPerHour / dtSeconds);
         result.AuxPowerKw = _begunAuxKw;
         result.CompressorPowerKw = _begunCompressorKw;
         result.ChargerPowerKw = (float)(chargerTotalKwh * SecondsPerHour / dtSeconds);
@@ -726,6 +781,7 @@ public sealed class ElectrifiedPowertrainController {
             DriveLimit = _proposal?.DriveLimit ?? TorqueLimitReason.None,
             RegenLimit = _proposal?.RegenLimit ?? RegenLimitReason.None,
             RangeKmEstimate = RangeKmEstimate,
+            Drive = _begunDriveState,
         };
 
         if (_lastResult != null && !accepted) {
@@ -743,4 +799,20 @@ public sealed class ElectrifiedPowertrainController {
 
     static float SanitizeWork(float workJ) =>
         float.IsFinite(workJ) && workJ > 0f ? workJ : 0f;
+
+    /// <summary>
+    /// DC-bus voltage estimate used only by the average VVVF model (no electrical network is
+    /// simulated): nominal bus scaled mildly by SOC so field-weakening/voltage limiting responds to a
+    /// depleted pack. Clamped to [0.80, 1.10] × nominal.
+    /// </summary>
+    float EstimateDcBusVoltage() {
+        float nominal = _definition.Motor.Induction?.DcBusNominalV ?? 600f;
+        if (!float.IsFinite(nominal) || nominal <= 0f) {
+            nominal = 600f;
+        }
+
+        float soc = Math.Clamp(_battery.Soc, 0f, 1f);
+        float factor = Math.Clamp(0.85f + 0.25f * soc, 0.80f, 1.10f);
+        return nominal * factor;
+    }
 }

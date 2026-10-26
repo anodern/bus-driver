@@ -126,6 +126,18 @@ internal static class Program {
             return ElectricAudioTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--vvvf-drive-tests") {
+            return VvvfDriveTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-audio-tests") {
+            return VvvfAudioTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-integration-tests") {
+            return VvvfIntegrationTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--terrain-audit") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {

@@ -64,6 +64,13 @@ public partial class VehicleDebugHud : CanvasLayer {
             sb.AppendLine($"Audio: {audio.StateName} | voices {audio.ActiveVoiceCount} | " +
                           $"rpm {audio.EngineRpm:0} | gain {audio.LastEngineGain:0.000} | " +
                           $"pitch {audio.LastEnginePitch:0.00} | horn {(audio.IsHornPlaying ? "on" : "off")}");
+            if (audio.MotorLayerCapable) {
+                sb.AppendLine($"MotorAudio: {audio.MotorAudioBackend} ({audio.MotorAudioBackendSource}) | " +
+                              $"drive {audio.MotorDriveModelKind} | f_e {audio.MotorElectricalFrequencyHz:0} Hz | " +
+                              $"carrier {audio.MotorCarrierFrequencyHz:0} Hz | {audio.MotorModulation} | " +
+                              $"rpm {audio.MotorRpm:0} load {audio.MotorLoad01:0.00} | " +
+                              $"fill {(int)(audio.MotorBufferFill01 * 100f)}% | underruns {audio.MotorVoiceUnderruns}");
+            }
         }
         sb.AppendLine("--- Wheels (G=ground | load N | cmp% | fSlip | sSlip) ---");
         foreach (VehicleAxle axle in Target.Axles) {

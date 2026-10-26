@@ -89,6 +89,7 @@ public partial class HybridPowertrainPreset : ElectrifiedPowertrainPreset {
         ElectricPowertrainDefinition baseDefinition = ToDefinition();
         return new HybridDefinition {
             Kind = PowertrainKind.ParallelHybrid,
+            AudioModel = baseDefinition.AudioModel,
             SourceNote = baseDefinition.SourceNote,
             Motor = baseDefinition.Motor,
             Battery = baseDefinition.Battery,

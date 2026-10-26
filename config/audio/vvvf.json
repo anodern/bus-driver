@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "carrier": {
+    "mode": "fixed",
+    "fixed_hz": 4000,
+    "sync_pulse_ratio": 15,
+    "segmented": [
+      { "max_electrical_hz": 45, "carrier_hz": 2000 },
+      { "max_electrical_hz": 110, "carrier_hz": 3200 },
+      { "max_electrical_hz": 99999, "carrier_hz": 5000 }
+    ],
+    "hysteresis_hz": 4,
+    "slew_hz_per_second": 8000
+  },
+  "harmonics": {
+    "electromagnetic_orders": [1, 2, 3, 6, 12],
+    "weights": [0.5, 0.2, 0.12, 0.1, 0.08],
+    "slip_sideband_orders": [1, 2],
+    "slip_sideband_weight": 0.18
+  },
+  "carrier_band": {
+    "sideband_weight": 0.22,
+    "noise_weight": 0.05,
+    "noise_bw_hz": 1200
+  },
+  "resonances": [
+    { "freq_hz": 320, "q": 6.0, "gain": 0.18, "drive_order": 2 },
+    { "freq_hz": 780, "q": 8.0, "gain": 0.12, "drive_order": 6 }
+  ],
+  "texture": { "noise_hz": 900, "noise_gain": 0.05 },
+  "traction": {
+    "drive_gain": 1.0,
+    "coast_gain": 0.55,
+    "regen_gain": 0.8,
+    "drive_order_boost": 1.0,
+    "regen_sideband_boost": 1.3
+  },
+  "zero_speed": { "excitation_hum_hz": 90, "excitation_hum_gain": 0.04 },
+  "output": { "soft_knee": 0.55, "hard_limit": 0.6 }
+}

@@ -62,6 +62,88 @@ public sealed class ElectricMotorDefinition {
 
     /// <summary>Maximum regen torque magnitude at the motor shaft, N·m.</summary>
     public float MaxRegenTorqueNm = 2400f;
+
+    /// <summary>Motor drive model selection (generic efficiency model or average IM/VVVF model).</summary>
+    public MotorDriveModel DriveModel = MotorDriveModel.Generic;
+
+    /// <summary>Parameters of the induction-motor average V/f model; used when <see cref="DriveModel"/>
+    /// is <see cref="MotorDriveModel.ImVvvf"/>.</summary>
+    public InductionMotorDefinition Induction = new();
+}
+
+/// <summary>
+/// Average-model three-phase induction motor with a simplified V/f inverter (P4). All quantities are
+/// quasi-static estimates: no electromagnetic field solve, no per-switch physics, no PWM waveform.
+/// The torque request still flows through <see cref="ElectricMotorModel"/> (torque response,
+/// efficiency and thermal state), so the energy ledger stays single-source.
+/// </summary>
+public sealed class InductionMotorDefinition {
+    /// <summary>Parameter provenance label.</summary>
+    public string Id = "dev-im-vvvf";
+
+    /// <summary>Pole pairs of the stator winding (e.g. 4 for an 8-pole machine).</summary>
+    public int PolePairs = 4;
+
+    /// <summary>Slip at continuous torque and base frequency (per-unit), e.g. 0.025.</summary>
+    public float RatedSlip = 0.025f;
+
+    /// <summary>Slip at pull-out torque (per-unit); used for the torque-slip curve.</summary>
+    public float BreakdownSlip = 0.16f;
+
+    /// <summary>Base electrical frequency, Hz. Constant V/f below it; field weakening above it.</summary>
+    public float BaseFrequencyHz = 140f;
+
+    /// <summary>Stator voltage at base frequency, V RMS line-to-line (linear V/f below base).</summary>
+    public float BaseVoltageV = 400f;
+
+    /// <summary>Nominal DC-bus voltage used to scale the available stator voltage, V.</summary>
+    public float DcBusNominalV = 600f;
+
+    /// <summary>Stator phase resistance, ohm (copper-loss estimate).</summary>
+    public float StatorResistanceOhm = 0.012f;
+
+    /// <summary>Iron (core) loss at base frequency and base flux, kW.</summary>
+    public float IronLossKwAtBase = 0.45f;
+
+    /// <summary>Switching loss at the nominal carrier frequency and rated current, kW.</summary>
+    public float SwitchingLossKwAtNominalCarrier = 0.30f;
+
+    /// <summary>Nominal carrier used for the switching-loss reference, Hz.</summary>
+    public float CarrierNominalHz = 4000f;
+
+    /// <summary>Lowest commanded carrier frequency, Hz.</summary>
+    public float CarrierMinHz = 2000f;
+
+    /// <summary>Highest commanded carrier frequency, Hz.</summary>
+    public float CarrierMaxHz = 6000f;
+
+    /// <summary>Modulation strategy used to derive the carrier frequency command.</summary>
+    public MotorModulationMode CarrierMode = MotorModulationMode.FixedCarrier;
+
+    /// <summary>Synchronous pulse ratio (carrier = ratio × fundamental) for <see cref="MotorModulationMode.SynchronousPwm"/>.</summary>
+    public float SynchronousPulseRatio = 15f;
+
+    /// <summary>Segmented-carrier band edges (fundamental Hz) and carrier values (Hz).</summary>
+    public float SegmentEdgeLowHz = 45f;
+    public float SegmentEdgeHighHz = 110f;
+    public float SegmentCarrierLowHz = 2000f;
+    public float SegmentCarrierMidHz = 3200f;
+    public float SegmentCarrierHighHz = 5000f;
+
+    /// <summary>Hysteresis on the segmented-carrier band edges, Hz (prevents chatter).</summary>
+    public float SegmentHysteresisHz = 4f;
+
+    /// <summary>Carrier slew limit, Hz/s, so a mode/frequency change never steps the carrier.</summary>
+    public float CarrierSlewHzPerSecond = 6000f;
+
+    /// <summary>
+    /// True when a stator-current estimate is considered reliable enough to publish as Estimated;
+    /// false publishes Unavailable.
+    /// </summary>
+    public bool EstimateStatorCurrent = true;
+
+    /// <summary>Stator-current estimate scale, A per unit of the normalized torque/flux reference.</summary>
+    public float StatorCurrentReferenceArms = 420f;
 }
 
 /// <summary>Traction battery: usable energy window, power limits, efficiencies and lumped thermal model.</summary>
@@ -269,6 +351,9 @@ public class ElectricPowertrainDefinition {
 
     /// <summary>Central traction motor.</summary>
     public ElectricMotorDefinition Motor = new();
+
+    /// <summary>Motor sound backend selected by configuration (audio never affects physics).</summary>
+    public MotorAudioModel AudioModel = MotorAudioModel.Generic;
 
     /// <summary>Traction battery.</summary>
     public BatteryDefinition Battery = new();

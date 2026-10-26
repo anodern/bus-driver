@@ -49,6 +49,37 @@ public partial class ElectrifiedPowertrainPreset : Resource {
     [Export] public float DerateEndC = 130f;
     [Export] public float MaxRegenTorqueNm = 2400f;
 
+    [ExportGroup("Motor drive model / sound")]
+    /// <summary>Traction drive model: generic efficiency model or average induction V/f (VVVF).</summary>
+    [Export] public MotorDriveModel DriveModel = MotorDriveModel.Generic;
+    /// <summary>Motor sound backend selection (audio never affects physics).</summary>
+    [Export] public MotorAudioModel AudioModel = MotorAudioModel.Generic;
+
+    [ExportGroup("Induction motor (VVVF)")]
+    [Export] public int InductionPolePairs = 4;
+    [Export] public float InductionRatedSlip = 0.025f;
+    [Export] public float InductionBreakdownSlip = 0.16f;
+    [Export] public float InductionBaseFrequencyHz = 140f;
+    [Export] public float InductionBaseVoltageV = 400f;
+    [Export] public float InductionDcBusNominalV = 600f;
+    [Export] public float InductionStatorResistanceOhm = 0.012f;
+    [Export] public float InductionIronLossKwAtBase = 0.45f;
+    [Export] public float InductionSwitchingLossKwAtNominalCarrier = 0.30f;
+    [Export] public float InductionCarrierNominalHz = 4000f;
+    [Export] public float InductionCarrierMinHz = 2000f;
+    [Export] public float InductionCarrierMaxHz = 6000f;
+    [Export] public MotorModulationMode InductionCarrierMode = MotorModulationMode.FixedCarrier;
+    [Export] public float InductionSynchronousPulseRatio = 15f;
+    [Export] public float InductionSegmentEdgeLowHz = 45f;
+    [Export] public float InductionSegmentEdgeHighHz = 110f;
+    [Export] public float InductionSegmentCarrierLowHz = 2000f;
+    [Export] public float InductionSegmentCarrierMidHz = 3200f;
+    [Export] public float InductionSegmentCarrierHighHz = 5000f;
+    [Export] public float InductionSegmentHysteresisHz = 4f;
+    [Export] public float InductionCarrierSlewHzPerSecond = 6000f;
+    [Export] public bool InductionEstimateStatorCurrent = true;
+    [Export] public float InductionStatorCurrentReferenceArms = 420f;
+
     [ExportGroup("Battery (usable energy window)")]
     [Export] public float UsableCapacityKwh = 350f;
     [Export(PropertyHint.Range, "0,1,0.01")] public float InitialSoc = 0.90f;
@@ -130,6 +161,7 @@ public partial class ElectrifiedPowertrainPreset : Resource {
     public ElectricPowertrainDefinition ToDefinition() {
         return new ElectricPowertrainDefinition {
             Kind = Kind,
+            AudioModel = AudioModel,
             SourceNote = SourceNote,
             Motor = new ElectricMotorDefinition {
                 Id = ProfileId + ":motor",
@@ -149,6 +181,33 @@ public partial class ElectrifiedPowertrainPreset : Resource {
                 DerateStartC = DerateStartC,
                 DerateEndC = DerateEndC,
                 MaxRegenTorqueNm = MaxRegenTorqueNm,
+                DriveModel = DriveModel,
+                Induction = new InductionMotorDefinition {
+                    Id = ProfileId + ":induction",
+                    PolePairs = InductionPolePairs,
+                    RatedSlip = InductionRatedSlip,
+                    BreakdownSlip = InductionBreakdownSlip,
+                    BaseFrequencyHz = InductionBaseFrequencyHz,
+                    BaseVoltageV = InductionBaseVoltageV,
+                    DcBusNominalV = InductionDcBusNominalV,
+                    StatorResistanceOhm = InductionStatorResistanceOhm,
+                    IronLossKwAtBase = InductionIronLossKwAtBase,
+                    SwitchingLossKwAtNominalCarrier = InductionSwitchingLossKwAtNominalCarrier,
+                    CarrierNominalHz = InductionCarrierNominalHz,
+                    CarrierMinHz = InductionCarrierMinHz,
+                    CarrierMaxHz = InductionCarrierMaxHz,
+                    CarrierMode = InductionCarrierMode,
+                    SynchronousPulseRatio = InductionSynchronousPulseRatio,
+                    SegmentEdgeLowHz = InductionSegmentEdgeLowHz,
+                    SegmentEdgeHighHz = InductionSegmentEdgeHighHz,
+                    SegmentCarrierLowHz = InductionSegmentCarrierLowHz,
+                    SegmentCarrierMidHz = InductionSegmentCarrierMidHz,
+                    SegmentCarrierHighHz = InductionSegmentCarrierHighHz,
+                    SegmentHysteresisHz = InductionSegmentHysteresisHz,
+                    CarrierSlewHzPerSecond = InductionCarrierSlewHzPerSecond,
+                    EstimateStatorCurrent = InductionEstimateStatorCurrent,
+                    StatorCurrentReferenceArms = InductionStatorCurrentReferenceArms,
+                },
             },
             Battery = new BatteryDefinition {
                 Id = ProfileId + ":battery",
@@ -312,6 +371,7 @@ public partial class ElectrifiedPowertrainPreset : Resource {
         }
 
         Kind = definition.Kind;
+        AudioModel = definition.AudioModel;
         SourceNote = string.IsNullOrWhiteSpace(definition.SourceNote)
             ? $"config profile '{ProfileId}'"
             : definition.SourceNote;
@@ -332,6 +392,31 @@ public partial class ElectrifiedPowertrainPreset : Resource {
         DerateStartC = motor.DerateStartC;
         DerateEndC = motor.DerateEndC;
         MaxRegenTorqueNm = motor.MaxRegenTorqueNm;
+        DriveModel = motor.DriveModel;
+        InductionMotorDefinition induction = motor.Induction ?? new InductionMotorDefinition();
+        InductionPolePairs = induction.PolePairs;
+        InductionRatedSlip = induction.RatedSlip;
+        InductionBreakdownSlip = induction.BreakdownSlip;
+        InductionBaseFrequencyHz = induction.BaseFrequencyHz;
+        InductionBaseVoltageV = induction.BaseVoltageV;
+        InductionDcBusNominalV = induction.DcBusNominalV;
+        InductionStatorResistanceOhm = induction.StatorResistanceOhm;
+        InductionIronLossKwAtBase = induction.IronLossKwAtBase;
+        InductionSwitchingLossKwAtNominalCarrier = induction.SwitchingLossKwAtNominalCarrier;
+        InductionCarrierNominalHz = induction.CarrierNominalHz;
+        InductionCarrierMinHz = induction.CarrierMinHz;
+        InductionCarrierMaxHz = induction.CarrierMaxHz;
+        InductionCarrierMode = induction.CarrierMode;
+        InductionSynchronousPulseRatio = induction.SynchronousPulseRatio;
+        InductionSegmentEdgeLowHz = induction.SegmentEdgeLowHz;
+        InductionSegmentEdgeHighHz = induction.SegmentEdgeHighHz;
+        InductionSegmentCarrierLowHz = induction.SegmentCarrierLowHz;
+        InductionSegmentCarrierMidHz = induction.SegmentCarrierMidHz;
+        InductionSegmentCarrierHighHz = induction.SegmentCarrierHighHz;
+        InductionSegmentHysteresisHz = induction.SegmentHysteresisHz;
+        InductionCarrierSlewHzPerSecond = induction.CarrierSlewHzPerSecond;
+        InductionEstimateStatorCurrent = induction.EstimateStatorCurrent;
+        InductionStatorCurrentReferenceArms = induction.StatorCurrentReferenceArms;
 
         BatteryDefinition battery = definition.Battery ?? new BatteryDefinition();
         UsableCapacityKwh = battery.UsableCapacityKwh;

@@ -319,35 +319,94 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
     };
 
     /// <summary>
-    /// P3 electric-motor sub-frame. Filled from the electrified adapter's live state (never a
-    /// proposal): rpm/torque are motor-shaft values, power is signed (positive = drive, negative =
-    /// regen) by combining the adapter's split drive/regen magnitudes. Diesel has no motor source, so
-    /// the frame stays Unknown and the audio controller creates no motor voice.
+    /// P3 electric-motor sub-frame. Filled from the electrified adapter's authoritative live state
+    /// (never a proposal): rpm/torque are motor-shaft values, power is signed (positive = drive,
+    /// negative = regen) by combining the adapter's split drive/regen magnitudes. The optional
+    /// <c>ElectricDriveState</c> end-of-step snapshot adds the electrical fields used by the selectable
+    /// VVVF backend (drive model, pole pairs, f_e, slip, voltage, flux, carrier, modulation, excitation,
+    /// current + provenance); a generic drive model publishes none of them, so those stay Unavailable
+    /// and the generic fallbacks are explicit. Diesel has no motor source, so the frame stays Unknown.
     /// </summary>
     private static ElectricMotorAudioFrame BuildMotorFrame(VehicleController vehicle) {
         ElectricPowertrain? electric = vehicle.Electric;
         if (electric != null) {
-            return new ElectricMotorAudioFrame {
+            var frame = new ElectricMotorAudioFrame {
                 State = ElectricMotorAudioState.Active,
                 Rpm = AudioValue.Simulated(electric.MotorRpm),
                 TorqueNm = AudioValue.Simulated(electric.MotorTorqueNm),
                 PowerKw = AudioValue.Simulated(
                     electric.DrivePowerKw - electric.RegenPowerKw),
             };
+            ApplyElectricDriveState(ref frame, electric.Snapshot?.Drive);
+            return frame;
         }
 
         HybridPowertrain? hybrid = vehicle.Hybrid;
         if (hybrid != null) {
-            return new ElectricMotorAudioFrame {
+            var frame = new ElectricMotorAudioFrame {
                 State = ElectricMotorAudioState.Active,
                 Rpm = AudioValue.Simulated(hybrid.MotorRpm),
                 TorqueNm = AudioValue.Simulated(hybrid.MotorTorqueNm),
                 PowerKw = AudioValue.Simulated(hybrid.DrivePowerKw - hybrid.RegenPowerKw),
             };
+            ApplyElectricDriveState(ref frame, hybrid.Snapshot?.Drive);
+            return frame;
         }
 
         return default; // State = Unknown, all AudioValue = Unavailable (diesel / trailer).
     }
+
+    /// <summary>
+    /// Copy the optional average-model electrical state into the motor audio frame. Missing/!Available
+    /// drives (generic model, or no snapshot yet) keep <c>DriveModel=Generic</c> and Unavailable
+    /// electrical fields; <c>Load01</c> is still published from the signed torque/power proxy so the
+    /// generic synth keeps a load signal.
+    /// </summary>
+    private static void ApplyElectricDriveState(ref ElectricMotorAudioFrame frame, ElectricDriveState? driveState) {
+        bool available = driveState is { Available: true };
+        if (!available) {
+            ElectricDriveState generic = default;
+            frame.DriveModel = MotorDriveModel.Generic;
+            frame.PolePairs = (int)ElectricMotorFallbackSynth.PolePairs;
+            frame.ElectricalFrequencyHz = AudioValue.Unavailable;
+            frame.CarrierFrequencyHz = AudioValue.Unavailable;
+            frame.Slip = AudioValue.Unavailable;
+            frame.StatorVoltageV = AudioValue.Unavailable;
+            frame.FluxPerUnit = AudioValue.Unavailable;
+            frame.Modulation = MotorModulationMode.None;
+            frame.ExcitationEnabled = false;
+            frame.StatorCurrentArms = AudioValue.Unavailable;
+            frame.CurrentProvenance = generic.CurrentProvenance;
+            frame.Load01 = AudioValue.Derived(VehicleAudioController.ComputeMotorLoad01(frame));
+            return;
+        }
+
+        ElectricDriveState drive = driveState!.Value;
+        frame.DriveModel = drive.Model;
+        frame.PolePairs = drive.PolePairs;
+        frame.ElectricalFrequencyHz = EstimatedNonNegative(drive.ElectricalFrequencyHz);
+        frame.CarrierFrequencyHz = EstimatedNonNegative(drive.CarrierFrequencyHz);
+        frame.Slip = EstimatedFinite(drive.Slip);
+        frame.StatorVoltageV = EstimatedNonNegative(drive.StatorVoltageV);
+        frame.FluxPerUnit = EstimatedNonNegative(drive.FluxPerUnit);
+        frame.Modulation = drive.Modulation;
+        frame.ExcitationEnabled = drive.ExcitationEnabled;
+        frame.CurrentProvenance = drive.CurrentProvenance;
+        frame.StatorCurrentArms = drive.CurrentProvenance != MotorCurrentProvenance.Unavailable
+            ? EstimatedNonNegative(drive.StatorCurrentArms)
+            : AudioValue.Unavailable;
+        frame.Load01 = float.IsFinite(drive.Load01)
+            ? AudioValue.Estimated(Clamp01(drive.Load01))
+            : AudioValue.Derived(VehicleAudioController.ComputeMotorLoad01(frame));
+    }
+
+    /// <summary>Finite and ≥ 0 → Estimated value; otherwise Unavailable (never fabricate a value).</summary>
+    private static AudioValue EstimatedNonNegative(float value) =>
+        float.IsFinite(value) && value >= 0f ? AudioValue.Estimated(value) : AudioValue.Unavailable;
+
+    /// <summary>Finite (any sign, e.g. slip) → Estimated; otherwise Unavailable.</summary>
+    private static AudioValue EstimatedFinite(float value) =>
+        float.IsFinite(value) ? AudioValue.Estimated(value) : AudioValue.Unavailable;
 
     /// <summary>Gear shown to the audio layer: diesel gearbox, else the hybrid AMT gear (0 on a BEV).</summary>
     private static int CurrentGear(Powertrain? powertrain, HybridPowertrain? hybrid) {

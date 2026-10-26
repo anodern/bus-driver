@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using BusDriver.Audio;
 using BusDriver.Core;
 using BusDriver.Core.Audio;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.Vfs;
 using BusDriver.World;
 using Godot;
@@ -39,6 +40,10 @@ namespace BusDriver.Vehicle;
 ///   <c>Vehicles</c> bus: engine RMS/peak over a wall-clock window, silence after mute, horn
 ///   energy. SKIPs (with the measured frame counts) when the headless dummy driver mixes no
 ///   frames; never claims audible quality from state flags alone.</item>
+/// <item><b>A8</b> selectable motor audio backend — diesel keeps backend <c>generic</c> with no
+///   motor layer, and the testable <c>BUSDRIVER_AUDIO_MODEL</c> resolution helper honours
+///   generic/vvvf overrides (trim/case, blank = configured) with invalid values falling back to
+///   the configured choice.</item>
 /// </list>
 ///
 /// <para>Run with (the <c>--fixed-fps 60</c> flag makes the logic part fast; A7 measures its
@@ -245,6 +250,7 @@ public partial class VehicleAudioTestScene : Node3D {
         await RunGroupAsync("[A5]", RunA5Async);
         await RunGroupAsync("[A7]", RunA7Async);
         await RunGroupAsync("[A6]", RunA6Async);
+        await RunGroupAsync("[A8]", RunA8Async);
 
         PrintDebugReport();
     }
@@ -1975,6 +1981,261 @@ public partial class VehicleAudioTestScene : Node3D {
         Check("[A6]", "debug-report", reportOk,
             $"mixRate={AudioServer.GetMixRate()}Hz chars={worldReport.Length} "
             + $"lines={worldReport.Split('\n').Length} assets='{_world.Assets.BuildDebugReport()}'");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // A8 — selectable motor audio backend (generic | vvvf)
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The diesel test bus has no motor layer, so it must keep the generic backend and never allocate
+    /// a motor voice; and the env/config resolution helper (also used for BEV/hybrid at controller init)
+    /// must honour generic/vvvf overrides with trim/case, blank = configured, invalid = configured.
+    /// </summary>
+    private async Task RunA8Async() {
+        GD.Print("---- A8: selectable motor audio backend (selection logic + diesel generic path) ----");
+
+        // (a) diesel bus: backend generic, no motor layer, no motor voice/underruns.
+        VehicleController diesel = CreateBusVehicle("AudioBackendDiesel");
+        VehicleAudioController? dieselAudio = VehicleAudioController.Attach(diesel, _world);
+        await Frames(5);
+        await ProcessFrames(5);
+        bool dieselOk = dieselAudio != null
+                        && dieselAudio.MotorAudioBackend == "generic"
+                        && dieselAudio.MotorAudioBackendSource == "none"
+                        && !dieselAudio.MotorLayerCapable
+                        && dieselAudio.MotorVoiceUnderruns == 0
+                        && !dieselAudio.IsMotorVoiceStarted;
+        Check("[A8]", "diesel-generic-backend", dieselOk,
+            dieselAudio == null
+                ? "controller=null"
+                : $"backend={dieselAudio.MotorAudioBackend} source={dieselAudio.MotorAudioBackendSource} "
+                  + $"capable={dieselAudio.MotorLayerCapable} synth='{dieselAudio.MotorSynthStatus}' "
+                  + $"underruns={dieselAudio.MotorVoiceUnderruns} motorVoice={dieselAudio.IsMotorVoiceStarted}");
+        diesel.QueueFree();
+        await Frames(3);
+        await ProcessFrames(2);
+
+        // (b) env override precedence: generic/vvvf (trim + case-insensitive), blank = configured.
+        MotorAudioModel envVvvf =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Generic, "vvvf");
+        MotorAudioModel envVvvfTrim =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Generic, "  VVVF  ");
+        MotorAudioModel envGeneric =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Vvvf, "GeNeRiC");
+        MotorAudioModel envNull =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Vvvf, null);
+        MotorAudioModel envBlank =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Vvvf, "   ");
+        bool overrideOk = envVvvf == MotorAudioModel.Vvvf
+                          && envVvvfTrim == MotorAudioModel.Vvvf
+                          && envGeneric == MotorAudioModel.Generic
+                          && envNull == MotorAudioModel.Vvvf
+                          && envBlank == MotorAudioModel.Vvvf;
+        Check("[A8]", "env-override", overrideOk,
+            $"generic+'vvvf'={envVvvf} generic+'  VVVF  '={envVvvfTrim} vvvf+'GeNeRiC'={envGeneric} "
+            + $"vvvf+null={envNull} vvvf+blank={envBlank}");
+
+        // (c) invalid env values fall back to the configured choice (warn once per distinct value).
+        MotorAudioModel invalidOnVvvf =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Vvvf, "hybrid");
+        MotorAudioModel invalidOnGeneric =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Generic, "bogus");
+        MotorAudioModel invalidOnGeneric2 =
+            VehicleAudioController.ResolveMotorAudioModelForTest(MotorAudioModel.Generic, "im_vvvf");
+        bool invalidOk = invalidOnVvvf == MotorAudioModel.Vvvf
+                         && invalidOnGeneric == MotorAudioModel.Generic
+                         && invalidOnGeneric2 == MotorAudioModel.Generic;
+        Check("[A8]", "invalid-env-fallback", invalidOk,
+            $"vvvf+'hybrid'={invalidOnVvvf} generic+'bogus'={invalidOnGeneric} "
+            + $"generic+'im_vvvf'={invalidOnGeneric2}");
+
+        // (d) synthetic VVVF BEV: config-declared vvvf backend + ImVvvf drive model must be selected,
+        // the VVVF profile loaded, and the motor voice must consume the electrical snapshot (f_e/carrier).
+        VehiclePreset bevPreset = VehiclePresetFactory.BatteryElectricCityBus2Axle();
+        bevPreset.Electrified.AudioModel = MotorAudioModel.Vvvf;
+        bevPreset.Electrified.DriveModel = MotorDriveModel.ImVvvf;
+        var bevInput = new ScriptedInputSource { Handbrake = 0f };
+        var bev = new VehicleController {
+            Name = "AudioBackendVvvfBev",
+            Preset = bevPreset,
+            ReadPlayerInput = true,
+            AutoBuild = true,
+            InputSource = bevInput,
+        };
+        AddChild(bev);
+        ResetVehicleTransform(bev);
+        bev.SetPowertrainPowerRequested(true);
+        bev.ResetElectrifiedState();
+        bev.DrivingSystems.SetParkingBrakeRequested(false);
+        bev.Brakes.ParkingBrakeRequested = false;
+        VehicleAudioController? bevAudio = VehicleAudioController.Attach(bev, _world);
+        bool bevReady = await WaitPhysicsUntil(() => bev.Electric is { Ready: true }, MaxFrames(8f));
+        bev.Selector = DriveSelector.Drive;
+        bevInput.Throttle = 1f;
+        bool bevMoving = await WaitPhysicsUntil(
+            () => MathF.Abs(bev.Electric?.MotorRpm ?? 0f) > 50f, MaxFrames(8f));
+        await Frames(10);
+        await ProcessFrames(10);
+        bool bevAudible = bevAudio != null
+                          && await WaitProcessUntil(() => bevAudio.IsAudible, MaxFrames(5f));
+        bool bevVoice = bevAudio != null
+                        && await WaitProcessUntil(() => bevAudio.IsMotorVoicePlaying, MaxFrames(5f));
+        // The VVVF synth smooths carrier/f_e in the audio domain; wait for the carrier to come up with a
+        // bounded number of process frames (not wall-clock: the fixed-fps main loop is unthrottled and
+        // would overshoot the world). f_e itself is printed for diagnostics but not gated here: its
+        // low-speed value comes from the powertrain average model (covered by the VVVF drive tests).
+        bool bevElectricalRamped = bevAudio != null
+                                   && await WaitProcessUntil(
+                                       () => bevAudio.MotorCarrierFrequencyHz > 1f, MaxFrames(3f));
+        bool vvvfSelected = bevAudio != null
+                            && bevAudio.MotorAudioBackend == "vvvf"
+                            && bevAudio.MotorAudioBackendSource == "definition"
+                            && bevAudio.MotorSynthStatus.Contains("vvvf", StringComparison.Ordinal)
+                            && bevAudio.MotorDriveModelKind == MotorDriveModel.ImVvvf;
+        bool electricalState = bevElectricalRamped
+                               && bevAudio != null
+                               && bevAudio.MotorModulation == MotorModulationMode.FixedCarrier
+                               && MathF.Abs(bevAudio.MotorSlip) > 0.001f;
+        Check("[A8]", "vvvf-bev-backend", bevReady && bevMoving && bevAudible && bevVoice
+                                           && vvvfSelected && electricalState,
+            bevAudio == null
+                ? "controller=null"
+                : $"ready={bevReady} moving={bevMoving} audible={bevAudible} motorVoice={bevVoice} "
+                  + $"backend={bevAudio.MotorAudioBackend} source={bevAudio.MotorAudioBackendSource} "
+                  + $"drive={bevAudio.MotorDriveModelKind} synth='{bevAudio.MotorSynthStatus}' "
+                  + $"f_e={bevAudio.MotorElectricalFrequencyHz:0.0}Hz "
+                  + $"carrier={bevAudio.MotorCarrierFrequencyHz:0}Hz mode={bevAudio.MotorModulation} "
+                  + $"slip={bevAudio.MotorSlip:0.0000} exc={bevAudio.MotorExcitationEnabled} "
+                  + $"rpm={bevAudio.MotorRpm:0} load={bevAudio.MotorLoad01:0.00} "
+                  + $"underruns={bevAudio.MotorVoiceUnderruns} fill={(int)(bevAudio.MotorBufferFill01 * 100f)}%");
+        bev.QueueFree();
+        await Frames(5);
+        await ProcessFrames(2);
+
+        // (e) env override at controller init: a generic-config BEV must switch to vvvf when
+        // BUSDRIVER_AUDIO_MODEL=vvvf is set (and report source=env), then the env value is restored.
+        string? previousAudioModelEnv = System.Environment.GetEnvironmentVariable(
+            VehicleAudioController.MotorAudioModelEnvVariable);
+        System.Environment.SetEnvironmentVariable(
+            VehicleAudioController.MotorAudioModelEnvVariable, "vvvf");
+        try {
+            VehiclePreset envBevPreset = VehiclePresetFactory.BatteryElectricCityBus2Axle();
+            var envBevInput = new ScriptedInputSource { Handbrake = 0f };
+            var envBev = new VehicleController {
+                Name = "AudioBackendEnvBev",
+                Preset = envBevPreset,
+                ReadPlayerInput = true,
+                AutoBuild = true,
+                InputSource = envBevInput,
+            };
+            AddChild(envBev);
+            ResetVehicleTransform(envBev);
+            VehicleAudioController? envAudio = VehicleAudioController.Attach(envBev, _world);
+            await Frames(5);
+            await ProcessFrames(5);
+            bool envOverrideOk = envAudio != null
+                                 && envAudio.MotorAudioBackend == "vvvf"
+                                 && envAudio.MotorAudioBackendSource == "env"
+                                 && envAudio.MotorSynthStatus.Contains("vvvf", StringComparison.Ordinal);
+            Check("[A8]", "env-override-at-init", envOverrideOk,
+                envAudio == null
+                    ? "controller=null"
+                    : $"backend={envAudio.MotorAudioBackend} source={envAudio.MotorAudioBackendSource} "
+                      + $"synth='{envAudio.MotorSynthStatus}'");
+            envBev.QueueFree();
+            await Frames(5);
+            await ProcessFrames(2);
+        } finally {
+            System.Environment.SetEnvironmentVariable(
+                VehicleAudioController.MotorAudioModelEnvVariable, previousAudioModelEnv);
+        }
+
+        // (f) zero-speed excitation: a VVVF BEV after READY at standstill (throttle 0) must start/keep
+        // the motor voice because the frame says ExcitationEnabled; the synth hum envelope must be > 0.
+        VehiclePreset vvvfIdlePreset = VehiclePresetFactory.BatteryElectricCityBus2Axle();
+        vvvfIdlePreset.Electrified.AudioModel = MotorAudioModel.Vvvf;
+        vvvfIdlePreset.Electrified.DriveModel = MotorDriveModel.ImVvvf;
+        var vvvfIdleInput = new ScriptedInputSource { Handbrake = 1f };
+        var vvvfIdle = new VehicleController {
+            Name = "AudioBackendVvvfStandstill",
+            Preset = vvvfIdlePreset,
+            ReadPlayerInput = true,
+            AutoBuild = true,
+            InputSource = vvvfIdleInput,
+        };
+        AddChild(vvvfIdle);
+        ResetVehicleTransform(vvvfIdle);
+        vvvfIdle.SetPowertrainPowerRequested(true);
+        vvvfIdle.ResetElectrifiedState();
+        vvvfIdle.DrivingSystems.SetParkingBrakeRequested(false);
+        vvvfIdle.Brakes.ParkingBrakeRequested = false;
+        VehicleAudioController? vvvfIdleAudio = VehicleAudioController.Attach(vvvfIdle, _world);
+        bool vvvfIdleReady = await WaitPhysicsUntil(() => vvvfIdle.Electric is { Ready: true }, MaxFrames(8f));
+        // Selector Drive + held brake + throttle 0: true mechanical standstill (motor rpm stays 0).
+        vvvfIdle.Selector = DriveSelector.Drive;
+        bool vvvfIdleStanding = await WaitPhysicsUntil(
+            () => MathF.Abs(vvvfIdle.Electric?.MotorRpm ?? 0f) < 5f, MaxFrames(2f));
+        bool vvvfIdleAudible = vvvfIdleAudio != null
+                               && await WaitProcessUntil(() => vvvfIdleAudio.IsAudible, MaxFrames(3f));
+        // Audio mixing advances in real time (fixed-fps main loop is unthrottled), so let it settle.
+        await WaitWallSecondsAsync(0.6);
+        bool vvvfIdlePlaying = vvvfIdleAudio?.IsMotorVoicePlaying == true;
+        bool vvvfIdleExcited = vvvfIdleAudio?.MotorExcitationEnabled == true;
+        float vvvfIdleEnvelope = vvvfIdleAudio?.MotorSynthEnvelope01 ?? 0f;
+        float vvvfIdleRpm = vvvfIdleAudio?.MotorRpm ?? 0f;
+        Check("[A8]", "vvvf-zero-speed-excitation",
+            vvvfIdleReady && vvvfIdleStanding && vvvfIdleAudible && vvvfIdlePlaying && vvvfIdleExcited
+            && vvvfIdleEnvelope > 0.01f && MathF.Abs(vvvfIdleRpm) < 20f,
+            vvvfIdleAudio == null
+                ? "controller=null"
+                : $"ready={vvvfIdleReady} standing={vvvfIdleStanding} rpm={vvvfIdleRpm:0.0} "
+                  + $"excitation={vvvfIdleExcited} motorVoice={vvvfIdlePlaying} "
+                  + $"envelope={vvvfIdleEnvelope:0.000} backend={vvvfIdleAudio.MotorAudioBackend} "
+                  + $"fill={(int)(vvvfIdleAudio.MotorBufferFill01 * 100f)}% "
+                  + $"underruns={vvvfIdleAudio.MotorVoiceUnderruns}");
+        vvvfIdle.QueueFree();
+        await Frames(5);
+        await ProcessFrames(2);
+
+        // (g) generic backend at standstill must remain exactly silent/not playing at rpm≈0.
+        VehiclePreset genericIdlePreset = VehiclePresetFactory.BatteryElectricCityBus2Axle();
+        var genericIdleInput = new ScriptedInputSource { Handbrake = 1f };
+        var genericIdle = new VehicleController {
+            Name = "AudioBackendGenericStandstill",
+            Preset = genericIdlePreset,
+            ReadPlayerInput = true,
+            AutoBuild = true,
+            InputSource = genericIdleInput,
+        };
+        AddChild(genericIdle);
+        ResetVehicleTransform(genericIdle);
+        genericIdle.SetPowertrainPowerRequested(true);
+        genericIdle.ResetElectrifiedState();
+        genericIdle.DrivingSystems.SetParkingBrakeRequested(false);
+        genericIdle.Brakes.ParkingBrakeRequested = false;
+        VehicleAudioController? genericIdleAudio = VehicleAudioController.Attach(genericIdle, _world);
+        bool genericIdleReady = await WaitPhysicsUntil(() => genericIdle.Electric is { Ready: true }, MaxFrames(8f));
+        await WaitWallSecondsAsync(0.4);
+        bool genericIdleSilent = genericIdleAudio != null
+                                 && genericIdleAudio.MotorAudioBackend == "generic"
+                                 && !genericIdleAudio.IsMotorVoicePlaying
+                                 && !genericIdleAudio.IsMotorVoiceStarted
+                                 && genericIdleAudio.MotorSynthEnvelope01 <= 0.001f
+                                 && genericIdleAudio.MotorLoad01 <= 0.001f;
+        Check("[A8]", "generic-zero-speed-silent", genericIdleReady && genericIdleSilent,
+            genericIdleAudio == null
+                ? "controller=null"
+                : $"ready={genericIdleReady} backend={genericIdleAudio.MotorAudioBackend} "
+                  + $"rpm={genericIdleAudio.MotorRpm:0.0} excitation={genericIdleAudio.MotorExcitationEnabled} "
+                  + $"motorVoice={genericIdleAudio.IsMotorVoicePlaying} "
+                  + $"voiceStarted={genericIdleAudio.IsMotorVoiceStarted} "
+                  + $"envelope={genericIdleAudio.MotorSynthEnvelope01:0.000} "
+                  + $"load={genericIdleAudio.MotorLoad01:0.00} "
+                  + $"underruns={genericIdleAudio.MotorVoiceUnderruns}");
+        genericIdle.QueueFree();
+        await Frames(5);
+        await ProcessFrames(2);
     }
 
     // ---------------------------------------------------------------------------------------------

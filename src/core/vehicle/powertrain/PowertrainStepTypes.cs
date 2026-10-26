@@ -154,6 +154,9 @@ public sealed class PowertrainProposal {
 
     /// <summary>Charger power available this step at the DC bus, kW (&gt;= 0).</summary>
     public float ChargerPowerKw;
+
+    /// <summary>Electrical drive state of this step (average model; <c>Available=false</c> for generic).</summary>
+    public ElectricDriveState Drive;
 }
 
 /// <summary>Per-wheel executed energy/force feedback, produced by the wheel solver (P1 adapter).</summary>
@@ -338,4 +341,7 @@ public sealed class PowertrainStepResult {
 
     /// <summary>Distance travelled this step, m (non-negative).</summary>
     public float DistanceTravelledM;
+
+    /// <summary>Electrical drive state of this step (average model; <c>Available=false</c> for generic).</summary>
+    public ElectricDriveState Drive;
 }

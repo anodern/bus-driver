@@ -1,4 +1,5 @@
 using System;
+using BusDriver.Core.Vehicle.Powertrain;
 
 namespace BusDriver.Core.Audio;
 
@@ -148,7 +149,7 @@ public enum ElectricMotorAudioState : byte {
 /// 声学模型只用它驱动通用合成器（<c>ElectricMotorFallbackSynth</c>），不反向决定物理量。
 /// </summary>
 public struct ElectricMotorAudioFrame {
-    /// <summary>电机轴转速（rpm，≥0）。</summary>
+    /// <summary>电机轴转速（rpm，带符号：正=前进驱动方向，负=倒车；频率用 |rpm|）。</summary>
     public AudioValue Rpm;
     /// <summary>电机轴扭矩（Nm，正 = 驱动，负 = 回收/倒拖）。</summary>
     public AudioValue TorqueNm;
@@ -156,13 +157,38 @@ public struct ElectricMotorAudioFrame {
     public AudioValue PowerKw;
     public ElectricMotorAudioState State;
 
+    /// <summary>驱动模型类型（Generic / ImVvvf）；音频据此选择合成后端。</summary>
+    public MotorDriveModel DriveModel;
+    /// <summary>电机极对数（0 = 未知）。</summary>
+    public int PolePairs;
+    /// <summary>定子电气频率估计（Hz，≥0；含转差）。不可用 = 物理模型未提供。</summary>
+    public AudioValue ElectricalFrequencyHz;
+    /// <summary>转差（标幺；正=驱动，负=回收）。</summary>
+    public AudioValue Slip;
+    /// <summary>定子电压估计（V RMS 线电压）。</summary>
+    public AudioValue StatorVoltageV;
+    /// <summary>磁通标幺值（1 = 基速磁通）。</summary>
+    public AudioValue FluxPerUnit;
+    /// <summary>载波/开关频率（Hz；0 = 无调制模型）。</summary>
+    public AudioValue CarrierFrequencyHz;
+    /// <summary>调制方式。</summary>
+    public MotorModulationMode Modulation;
+    /// <summary>逆变器使能/励磁状态（零速时区分静音与励磁嗡鸣）。</summary>
+    public bool ExcitationEnabled;
+    /// <summary>负载估计 0..1（|扭矩|/连续扭矩 或 |功率|/峰值功率）。</summary>
+    public AudioValue Load01;
+    /// <summary>定子电流估计（A RMS；仅当 <see cref="CurrentProvenance"/> != Unavailable 有效）。</summary>
+    public AudioValue StatorCurrentArms;
+    /// <summary>电流值的来源（不可用/估计/模型）。</summary>
+    public MotorCurrentProvenance CurrentProvenance;
+
     /// <summary>权威电机数据是否可用（柴油车为 false）。</summary>
     public readonly bool IsAvailable => State != ElectricMotorAudioState.Unknown && Rpm.IsAvailable;
 
     /// <summary>当前是否在驱动（正功率）。</summary>
     public readonly bool IsDriving => IsAvailable && PowerKw.OrZero > 0f;
 
-    /// <summary>当前是否在回收（负功率）。合成器只用幅值，方向留给调试/未来声纹。</summary>
+    /// <summary>当前是否在回收（负功率）。</summary>
     public readonly bool IsRegenerating => IsAvailable && PowerKw.OrZero < 0f;
 }
 
