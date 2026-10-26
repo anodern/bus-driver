@@ -84,7 +84,7 @@ MissionCatalogEntry（任务目录行）
 | 类型 | 职责 |
 |---|---|
 | `RouteDriveController` | 任务加载、地图初始化、车辆生成、线路推进（已实现；停靠检测/服务流程首版内联，未拆独立 adapter） |
-| `RouteDriveTestScene` | 开发场景：`RouteDefinition` 解析、环境/流加载/车辆生成/站点呈现与 `BUSDRIVER_ROUTE_SELFTEST` 无头自检（已实现） |
+| `RouteDriveTestScene` | 开发场景：`RouteDefinition` 解析、环境/流加载/车辆生成/站点呈现与 `BUSDRIVER_ROUTE_SELFTEST` 无头自检（已实现）；默认线路 `schoolbus2`，`BUSDRIVER_ROUTE_MISSION` 覆盖、控制台 `route` 运行中换线（2026-10-26） |
 | `RouteHud` | 显示阶段、下一站、距离、计划/实际、乘客、车门和评分/结算面板（已实现；首版代码构建 UI） |
 | `StopDetectorAdapter` / `StopServiceController` | 首版由 `RouteDriveController` 内联实现（半径+进站段方向+静止保持判定、`DockingReady` 后由玩家开门确认、停站计时）；服务点与联锁拆分待 P3 |
 | `RouteStopPresentation` | 已实现（2026-10-22）：地图区块流生成站点 plate/shelter/zone，`BusStopSpawner.SetPlateActive/IsPlateActive` 切换 active/inactive 站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮目标站的橙色停车区域（见 §5.3）；2026-10-24 起按 PMD look 名 `active/inactive` 切换站亭的绿色/灰色表情，并在世界加载/区块生成阶段一次性应用（见 §5.4） |
@@ -347,7 +347,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 ### 11.2 Godot 开发场景
 
-`scenes/dev/RouteDriveTest.tscn` 已实现（`RouteDriveTestScene` / `RouteDriveController` / `RouteHud`），Inspector 可选择 `MissionId`（默认 `airport1`）。自检命令：
+`scenes/dev/RouteDriveTest.tscn` 已实现（`RouteDriveTestScene` / `RouteDriveController` / `RouteHud`），Inspector 可选择 `MissionId`（默认 `schoolbus2`：校车线 4 站、车辆 XMQ61271、地图 `bus1`）。启动其它线路可用 `BUSDRIVER_ROUTE_MISSION=<mission>`；**运行中换线**用调试控制台（反引号）的 `route <mission>` / `route list`。自检命令：
 
 ```powershell
 $env:BUSDRIVER_ROUTE_SELFTEST=1
@@ -380,6 +380,8 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 | 环境变量 | 作用 |
 |---|---|
+| `BUSDRIVER_ROUTE_MISSION=<mission>` | 覆盖 Inspector 的 `MissionId`（默认 `schoolbus2`），可对任意线路跑同一自检/场景 |
+| `BUSDRIVER_ROUTE_SELFTEST_SWITCH=<mission>` | 控制台换线端到端自检：第一个场景实例执行 `route <mission>`，重载后的场景断言新线路/路由 provider 正确并退出 0/1（与 `BUSDRIVER_ROUTE_SELFTEST` 互斥）。自检会真实执行控制台命令，建议同时把 `BUSDRIVER_CONSOLE_HOME` 指到临时目录（退出时会回写 `config.cfg`/`.history.sii`） |
 | `BUSDRIVER_ROUTE_STOP_MARKERS=0` | 不生成场景内路线标记/beacon（A/B 对比地图自带站点） |
 | `BUSDRIVER_ROUTE_CAMERA_POS=x,y,z` + `BUSDRIVER_ROUTE_CAMERA_TARGET=x,y,z` | 用固定调试相机替代车载相机 |
 | `BUSDRIVER_ROUTE_CAMERA_ORTHO=1`（可选 `_ORTHO_SIZE`，默认 80） | 正交俯视相机（`RotationDegrees=(-90,0,0)`；画面 up=−Z、right=+X） |
@@ -391,6 +393,8 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 已做断言：正确停靠只推进一次、错误站不推进（`RouteSessionTests` 逻辑层 + 场景自检）、上下客不超容量、跑完全线进入结算、出生朝向等于首段方向、场景内无重复站点网格、目标站 active plate 高亮/切换/清除、未开门不推进且开门后推进、自检停车朝向等于 `ApproachHeadingDegrees`、线路站点站亭为 active（绿色）而非线路站点为 inactive（灰色）、停站时 `bus_stop_cameras[order]` 视角切换/离站恢复、线路定义的乘客模型在加载期生成并在服务站移除、结算后先等待玩家名字输入（提交前不写盘）、提交后任务结果写入临时存档且重新加载可见（分数/名次/玩家名 trim）。
 
 尚未自动验证：不使用调试/传送命令的真实驾驶跑线、行驶中开门拦截（车辆层已有测试但未在场景内断言）、区块卸载/重载后线路状态保持、门联锁与“开门确认”的原版一致性（开门确认按用户反馈实现，原版规则未直接取证）、停站相机与乘客模型相对原版的构图/密度/动画一致性。
+
+2026-10-26 默认线路改为 schoolbus2 + 控制台运行中换线：`MissionId` 默认值由 `airport1` 改为 `schoolbus2`（4 站、`XMQ61271`、`bus1`），新增 `BUSDRIVER_ROUTE_MISSION=<mission>` 覆盖；新增控制台扩展命令 `route [list|<mission>]`（`IRouteConsoleHost` + `RouteConsoleCommands`，`DebugConsole.RegisterRouteHost`），`RouteDriveTest` 用新任务 id 重载自身场景以重建线路/地图流加载/任务车辆/会话（失败时保持当前线路；未知 id、重复切换请求、场景不是当前场景时只报错不动作）。验证：`dotnet build "Bus Driver.csproj"` 0 error；headless `BUSDRIVER_ROUTE_SELFTEST=1`（默认 schoolbus2）→ `RouteDriveTest PASS` exit 0（4 站、结算分数 220、存档 `save/selftest/schoolbus2.sii`）；换线自检 `BUSDRIVER_ROUTE_SELFTEST_SWITCH=schoolbus3` → 首个实例执行 `route schoolbus3`（code −2）、重载后 `mission 'schoolbus3' stops=9` → `RouteDriveTest switch selftest PASS` exit 0；`BUSDRIVER_ROUTE_MISSION=airport1 BUSDRIVER_ROUTE_SELFTEST=1` 回归 PASS；控制台自检 `BUSDRIVER_CONSOLE_SELFTEST=1` → 25 项全过（含 `route: no active route host`）；默认 smoke 全 PASS。注：`XMQ6127.pmg` 引用的 `vehicle/driveable/XMQ6127/Default Material.dif_spec.add.env.mat` 在 base 数据中缺失，加载器打印一条 `[fs] Unable to open file` 后回退默认材质（既有数据缺口，非本次改动引入）。
 
 ## 12. 完成定义
 

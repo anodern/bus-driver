@@ -14,7 +14,7 @@
 
 - **核心层**（`src/core/console/`，命名空间 `BusDriver.Core.Terminal`）是纯 C#、不引用 Godot：分词器、命令注册/派发、cvar、`exec`、历史、补全、UI 窗口状态机、配置文件读写。无头工具 `BusDriver.Smoke --console-tests` 与 Godot 自检场景共用这套代码。
 - **Godot 层**（`src/console/`、`src/autoload/DebugConsole.cs`）：自动加载单例持有 `ConsoleSession`，实现 `IConsoleHost`（退出/暂停/截图/内存统计/世界与车辆服务），绘制面板、处理按键与输入锁，并向外提供扩展注册 API。
-- **场景集成**（`src/console/hosts/`）：`MapDriveTest` / `RouteDriveTest` 等场景注册世界/车辆 provider，使 `g_info`、`vehicle` 等命令有真实数据源。
+- **场景集成**（`src/console/hosts/`）：`MapDriveTest` / `RouteDriveTest` 等场景注册世界/车辆 provider，使 `g_info`、`vehicle` 等命令有真实数据源；`RouteDriveTest` 还注册路由 provider，使 `route <mission>` 能在运行中加载另一条线路。
 
 ---
 
@@ -33,9 +33,9 @@
 | `src/core/console/ConsoleLog.cs` | 256 行日志环（`Revision` 供 UI 增量刷新） |
 | `src/core/console/ConsoleTokenizer.cs` | 原版分词规则（空格/Tab、单双引号、`\` 转义、`$name`/`${name}`、128 token / 2047 字符上限） |
 | `src/core/console/ConsoleWindows.cs` | `ui` 命令的窗口注册表（`console:system_02`、`minicon:system_03`） |
-| `src/autoload/DebugConsole.cs` | Godot 自动加载单例（`BusDriver`）：`Instance`、`Session`、`IsOpen`、`InputLocked`、`MiniBarVisible`、`ConsoleWindowCreated`、`Open/Close/Toggle`、`Log`、`Execute`、`RegisterCommand`、`RegisterModule`、`RegisterVehicleHost`/`RegisterWorldHost`（及对应 Unregister）、`RebuildUi` |
+| `src/autoload/DebugConsole.cs` | Godot 自动加载单例（`BusDriver`）：`Instance`、`Session`、`IsOpen`、`InputLocked`、`MiniBarVisible`、`ConsoleWindowCreated`、`Open/Close/Toggle`、`Log`、`Execute`、`RegisterCommand`、`RegisterModule`、`RegisterVehicleHost`/`RegisterWorldHost`/`RegisterRouteHost`（及对应 Unregister）、`RebuildUi` |
 | `src/console/ui/**`（`BusDriver.ConsoleUI`） | `ConsolePanel`（面板布局/版本行/焦点）、`ConsoleLogView`（日志绘制/滚动）、`ConsoleInputLine`（输入行：回车/历史/Tab/PageUp/Down/Esc）、`ConsoleMiniBar`（顶部小条）、`ConsoleBackground`（p3dlogo 平铺或 alpha 182 纯色）、`ConsoleBitmapFont`（位图字体→Godot Font，缺失回退主题字体）、`ConsoleUserBindings`（`IConsoleInputBindings`：`bind_*`/`imp_alias` 按键解析与派发） |
-| `src/console/hosts/**`（`BusDriver.ConsoleHosts`） | `ConsoleHostAdapter`（`IConsoleHost` 的 Godot 实现：退出/暂停/截图/内存/音频/物理/显示/世界委托）、`ConsoleHostRegistry`（世界/车辆 provider 注册表）、`ConsoleInputLock`（控制台打开时的全局输入锁）、`VehicleConsoleHost`（`IVehicleConsoleHost`/`IWorldConsoleHost` 接口）、`VehicleConsoleCommands`（`vehicle`/`unstuck` 扩展命令）、`VehicleSiiLibrary`（`vehicle/driveable/*.sii` 枚举/解析） |
+| `src/console/hosts/**`（`BusDriver.ConsoleHosts`） | `ConsoleHostAdapter`（`IConsoleHost` 的 Godot 实现：退出/暂停/截图/内存/音频/物理/显示/世界委托）、`ConsoleHostRegistry`（世界/车辆/路由 provider 注册表）、`ConsoleInputLock`（控制台打开时的全局输入锁）、`VehicleConsoleHost`（`IVehicleConsoleHost`/`IWorldConsoleHost` 接口）、`VehicleConsoleCommands`（`vehicle`/`unstuck` 扩展命令）、`RouteConsoleHost`（`IRouteConsoleHost` 接口）、`RouteConsoleCommands`（`route` 扩展命令）、`VehicleSiiLibrary`（`vehicle/driveable/*.sii` 枚举/解析） |
 | `src/console/dev/DebugConsoleTestScene.cs`（`BusDriver.ConsoleDev`） | 无头自检 / 截图场景（见 §8） |
 | `scenes/dev/DebugConsoleTest.tscn` | 自检场景入口 |
 
@@ -171,8 +171,9 @@
 | `clear` | 清空日志环（原版无此命令） |
 | `vehicle [list\|<name>]` | 无参数/`list`：列出 `vehicle/driveable/*.sii` 并标记当前车辆；`<name>`：按 SII 主干名/路径换取当前车辆（保留位姿）。由 `IVehicleConsoleHost` 提供；**无宿主时打印 `vehicle: no active vehicle host`** |
 | `unstuck` | 把当前车辆抬高 2.5 m、清零速度并只保留 yaw（摆正），输出新位置。无宿主时打印 `unstuck: no active vehicle host` |
+| `route [list\|<mission>]` | 无参数/`list`：列出 `def/route/*.sii` 的全部任务 id 并标记当前线路；`<mission>`：**运行中加载另一条线路**（`RouteDriveTest` 重新装配 `RouteDefinition` 并重载场景：新线路、地图流加载、任务车辆、任务会话/评分全部重建，出生点与分数重置）。由 `IRouteConsoleHost` 提供；**无宿主时打印 `route: no active route host`** |
 
-> `vehicle`/`unstuck` 由 `src/console/hosts/**` 注册；无 provider 时不会崩溃，只输出提示。
+> `vehicle`/`unstuck`/`route` 由 `src/console/hosts/**` 注册；无 provider 时不会崩溃，只输出提示。
 
 ### 5.4 cvar、分词与派发语义
 
@@ -227,14 +228,15 @@ DebugConsole.Instance.RegisterModule(new MyDebugCommands());
 
 `IConsoleCommandModule` 是核心层接口，因此模块也可以直接在无头测试里 `session.Register(module)`，不需要 Godot。
 
-### 6.3 车辆/世界 provider（`IVehicleConsoleHost` / `IWorldConsoleHost`）
+### 6.3 车辆/世界/路由 provider（`IVehicleConsoleHost` / `IWorldConsoleHost` / `IRouteConsoleHost`）
 
 - `src/console/hosts/VehicleConsoleHost.cs` 定义两个接口（命名空间 `BusDriver.ConsoleHosts`）：
   - `IVehicleConsoleHost`：`CurrentVehicle`（显示名）、`CurrentVehiclePath`（SII 路径，可选默认空）、`ListVehicles()`、`SwitchVehicle(string, out string)`、`Unstuck(out string)` —— 供 `vehicle`/`unstuck` 使用；
   - `IWorldConsoleHost`：`GetWorldStats()`、`ApplySun(int, out string)`、`ApplySky(int, out string)`、`DumpBusStops()`、`FindStop(string)` —— 供 `g_info`/`g_set_sun`/`g_set_sky`/`g_bus_stop_dump`/`g_find_stop` 使用。
-- 场景在 `_Ready` 中用 `DebugConsole.Instance.RegisterVehicleHost(...)` / `RegisterWorldHost(...)` 注册，在 `_ExitTree` 中对应 `Unregister*`（注册同时写入 `ConsoleHostRegistry`，命令层与宿主适配器共用）。
-- 未注册时相关命令打印明确提示（`vehicle: no active vehicle host`、`g_info: no world provider` 等），不影响其它命令。
-- 命令处理器只依赖接口，因此车辆/世界实现（`MapDriveTest`、`RouteDriveTest` 或未来的玩法层）可替换而不改核心。
+- `src/console/hosts/RouteConsoleHost.cs` 定义 `IRouteConsoleHost`：`CurrentRoute`（当前线路 id）、`ListRoutes()`（`def/route/*.sii` 的任务 id）、`LoadRoute(string, out string)` —— 供 `route` 使用。换线要重建线路数据/地图流加载/任务车辆/会话，因此**由场景决定换线策略**：`RouteDriveTest` 用新任务 id 重载自身场景（新出生点与新分数），失败时保持当前线路。
+- 场景在 `_Ready` 中用 `DebugConsole.Instance.RegisterVehicleHost(...)` / `RegisterWorldHost(...)` / `RegisterRouteHost(...)` 注册，在 `_ExitTree` 中对应 `Unregister*`（注册同时写入 `ConsoleHostRegistry`，命令层与宿主适配器共用）。
+- 未注册时相关命令打印明确提示（`vehicle: no active vehicle host`、`g_info: no world provider`、`route: no active route host` 等），不影响其它命令。
+- 命令处理器只依赖接口，因此车辆/世界/线路实现（`MapDriveTest`、`RouteDriveTest` 或未来的玩法层）可替换而不改核心。
 
 ```csharp
 // 场景内实现 + 注册示例
@@ -343,7 +345,7 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\busdriver-console-selftest"
   --path . --headless --fixed-fps 60 scenes/dev/DebugConsoleTest.tscn
 ```
 
-预期：逐项 `[ok] ...`，最后 `DebugConsoleTest PASS`，退出码 0（失败输出 `FAIL` 并退出 1）。实际输出 24 条断言，覆盖以下 16 组：
+预期：逐项 `[ok] ...`，最后 `DebugConsoleTest PASS`，退出码 0（失败输出 `FAIL` 并退出 1）。实际输出 25 条断言，覆盖以下 17 组：
 
 1. `DebugConsole` 自动加载单例存在、`Session` 非空；
 2. `g_console` 默认 `0`（若设 `BUSDRIVER_CONSOLE` 则记录覆盖值）；独立新 session 的 `g_console`/`g_minicon` 默认均为 `0`；
@@ -359,8 +361,9 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\busdriver-console-selftest"
 12. Tab 补全唯一候选/多候选公共前缀（`ech`→`echo`，`g_`→12 个候选）；
 13. `RegisterCommand("testext", ...)` 运行时扩展可执行并写日志；
 14. `vehicle` 无宿主时输出 `vehicle: no active vehicle host`（有宿主时接受列表输出）；
-15. `g_minicon=1` 且控制台关闭时 `MiniBarVisible=true`；`Close()` → `IsOpen=false` 且 `InputLocked=false`；
-16. 独立 session 的 `config.cfg` + `.history.sii` 保存在临时目录并可重新加载（`g_console=1`/`testcvar=7`/25 条历史保留）。
+15. `route` 无宿主时输出 `route: no active route host`（有宿主时 `route list` 列出任务、`route <mission>` 切线路）；
+16. `g_minicon=1` 且控制台关闭时 `MiniBarVisible=true`；`Close()` → `IsOpen=false` 且 `InputLocked=false`；
+17. 独立 session 的 `config.cfg` + `.history.sii` 保存在临时目录并可重新加载（`g_console=1`/`testcvar=7`/25 条历史保留）。
 
 `g_minicon`/minibar 通过公开的 `DebugConsole.MiniBarVisible` 断言；该 API 缺失时打印说明并跳过（不判失败）。
 
