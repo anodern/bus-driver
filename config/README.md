@@ -23,15 +23,17 @@
 |---|---|---|---|
 | `vehicle/driveable/bydbus1.sii` | `bydbus1-bev` | 纯电 | 350 kWh / 250 kW 中央电机、固定 6.2 减速比；原 SII 的 engine/transmission 在装配时被移除 |
 | `vehicle/driveable/bydbus2.sii`（本项目增量文件） | `bydbus2-hybrid` | 并联混动 | 120 kWh / 160 kW 电机 + SII 小排量发动机（legacy 标定约 1610 Nm）+ 6 挡 AMT，C0 1200 Nm |
+| `vehicle/driveable/bydbus3.sii`（本项目增量文件） | `bydbus3-vvvf` | 纯电（VVVF） | 复用 bydbus 车身；`drive_model=im_vvvf` 平均 V/f 异步电机 + `audio_model=vvvf` 声音后端，参数见 profile 的 `motor.induction` |
 | 其他车辆 | 无绑定 | 原版柴油 | 读取路径、标定与原逻辑一致 |
 
 ### 选择车辆
 
 - 调试控制台：`vehicle list` 会列出 `config/vehicle/driveable/` 里的车辆；`vehicle bydbus1` /
-  `vehicle bydbus2` 直接切换。
+  `vehicle bydbus2` / `vehicle bydbus3` 直接切换（bydbus1=generic 纯电、bydbus2=混动、
+  bydbus3=VVVF 电驱+声音，便于 A/B 预听）。
 - 开发场景 `MapDriveTest` / `RouteDriveTest` 通过任务/控制台选择车辆时自动按目录绑定。
 - 环境变量 `BUSDRIVER_POWERTRAIN=diesel|bev|hybrid` 可强制覆盖目录绑定（仅调试用；显式传入的
-  profile 优先级最高）。
+  profile 优先级最高）；声音后端可单独用 `BUSDRIVER_AUDIO_MODEL=generic|vvvf` 强制切换（A/B）。
 
 ### 失败行为
 

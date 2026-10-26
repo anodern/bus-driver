@@ -643,6 +643,32 @@ public void SetPowertrainPowerRequested(bool on);        // forwards (HV power o
 - **选择方式**：调试控制台 `vehicle list` 会列出 config 覆盖层里的 `bydbus2`，`vehicle bydbus1` / `vehicle bydbus2` 切换即可；MapDrive/RouteDrive 通过任务/控制台选择车辆时自动按目录绑定；`BUSDRIVER_POWERTRAIN=diesel|bev|hybrid` 仍可强制覆盖目录（调试用）。
 - **与原版逻辑的兼容边界**：基础 SII 文件的读取/合并路径未改（`SiiNunit`、`VehiclePresetBuilder` 的 legacy 标定、柴油 `Powertrain`）；`config/` 是纯增量层且优先级最低；未绑定车辆行为不变（回归 `VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40 checks 保持）。
 
+### 5.9 可选择的 VVVF 电驱与声音（P4）
+
+动力拓扑仍是 `battery_electric` / `parallel_hybrid`；VVVF 只是**驱动模型 + 声音后端**的选择，不是新能源类型。两个维度独立：
+
+- `motor.drive_model`：`generic`（既有 PMSM 类效率模型）或 `im_vvvf`（异步电机 + 简化平均 V/f）。
+- `audio_model`：`generic`（既有 `ElectricMotorFallbackSynth`）或 `vvvf`（`VvvfMotorSynth`）。
+
+**配置位置**：`config/powertrain/profiles.json`（VFS 最低优先级层）。`bydbus1-bev` / `bydbus2-hybrid` 保持 generic；新增 `bydbus3-vvvf` 绑定 `config/vehicle/driveable/bydbus3.sii`（复用 bydbus 车身），`drive_model=im_vvvf`、`audio_model=vvvf`、`motor.induction.*` 为平均模型参数。
+
+**驱动物理近似**（`src/core/vehicle/powertrain/InductionMotorVvvfModel.cs`，全部为估计量）：
+- f_rotor = |ω|·p/(2π)；滑差 |slip| = clamp(RatedSlip·(Tq/0.6), 0, BreakdownSlip)，驱动为正、回收为负；f_e = f_rotor/(1−slip)（零速附近叠加励磁混合项，保证低速/零速可闻状态）。
+- V/f：低于基频 V = Vbase·f_e/fbase；高于基频 V = Vbase（弱磁）；再受估算 DC 母线（0.80–1.10×标称，SOC 轻微缩放）的 0.45 倍上限约束；fluxPu = (V/f_e)/(Vbase/fbase)，钳位。
+- 转矩边界 = flux² × 拉出转矩降额（knee 至 BreakdownSlip 线性降到 0），只缩放 `ElectricMotorModel` 的边界/请求；转矩响应、效率、温度、电池结算仍走既有单账本。
+- 额外损耗 = 铁耗（∝ f_e^1.5·flux²）+ 开关损耗（∝ carrier/carrier_nominal·currentPu²），进入 `CommitStep` 的 `LossKwh`、终端功率请求和电机热质量；**没有第二份能量账本，也不重复计铜耗**。
+- 快照：`PowertrainProposal/Result.Drive` 提供 `ElectricDriveState`（模型、极对数、f_e、slip、电压、磁通、载波、调制、励磁、Load01、电流 + 来源标签、ExtraLossKw）。音频关闭不影响任何驱动物理结果（模型只读配置）。
+
+**声音近似**（`src/core/audio/VvvfMotorSynth.cs` + `config/audio/vvvf.json`）：
+- 阶次族（电磁阶次 + 滑差边带）、载波带（f_c ± k·f_e + 带限噪声）、2–4 个结构共振（双二阶带通）、宽带纹理；相位连续、增益/载波平滑、0.45·Fs 抗混叠、软/硬限幅、Render 零分配、确定性。
+- 载波模式：固定 / 同步脉冲比 / 分段载波（带迟滞状态机 + 载波斜率限制）；模式与频率来自物理快照，声音不反过来决定载波。
+- 牵引/滑行/回收使用不同增益与阶次/边带权重；零速由 `Enabled`/`ExcitationEnabled` 决定（励磁时低电平磁化嗡鸣，关闭时淡出到精确静音），倒车使用 |rpm|（修复既有 generic 合成器倒车静音 bug）。
+- 选择优先级：环境变量 `BUSDRIVER_AUDIO_MODEL=generic|vvvf`（调试 A/B）> 车辆 profile 的 `audio_model` > generic；VFS 路径 `audio/vvvf.json`，缺失/非法时用内置默认并记录状态。
+
+**A/B 预听**：`vehicle bydbus1`（generic 电驱+generic 声音）↔ `vehicle bydbus3`（im_vvvf + vvvf 声音）；同一车辆可设 `BUSDRIVER_AUDIO_MODEL=vvvf|generic` 强制切换声音后端。调试显示：`VehicleDebugHud` 的 `MotorAudio:` 行与控制器 debug report（backend/source/drive/f_e/carrier/modulation/slip/flux/excitation/current provenance/underruns/fill%）。
+
+**验收**：`--vvvf-drive-tests`（134 checks）、`--vvvf-audio-tests`（137 checks，含 Goertzel/FFT 频谱、WAV/CSV 导出）、`--vvvf-integration-tests`（137 checks，catalog→controller→snapshot→energy ledger）、`--electric-audio-tests`（20）、`--powertrain-tests`（3921）全部 PASS；`ElectrifiedPowertrainTest` 20/20（E1–E14），E14 = `bydbus3` 配置绑定 + 实际行驶 + 电气快照 + 音频帧；`VehicleAudioTest` 81/81（headless+windowed）。WAV/频谱默认导出到 `recon/vvvf-audio/`（gitignored，`BUSDRIVER_VVVF_ARTIFACT_DIR` 可覆盖）。
+
 ## 6. 验收命令与阶段看板
 
 ### 6.1 P0
@@ -712,4 +738,5 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
   - 声音（`5f583a7`）：`ElectricMotorFallbackSynth`（确定性、预分配、0 rpm 静音）、`ElectricMotorAudioFrame`、BEV 仅电机声部（无柴油怠速/回退引擎声）、混动引擎层+电机层、Loader 对 `Engine!=null || Electrified!=null` 挂载；`--electric-audio-tests` 20 checks PASS。
   - 验收：`ElectrifiedPowertrainTest` 17/17 PASS（E1–E9、E10 充电：充入 0.2397 kWh vs 积分 0.2500、taper 4.46 kW≈3% CC、拔枪 READY 可行驶；E11 −5°C 附件 +2.25 kW / SOC 降 1.26×、55°C DriveLimit=Hot；H1–H6）；`RouteDriveTest BUSDRIVER_ROUTE_SELFTEST=1` PASS（行驶 0.016 km/耗 0.157 kWh、传送距离增量 0、场站补能 +0.703 kWh/SOC 0.8995→0.9014、存档往返 315.488129 kWh）；`BUSDRIVER_POWERTRAIN=bev|hybrid` 的 RouteDrive/MapDrive 装配链 PASS。
   - 数据驱动车型配置（P3 追加，见 §5.8）：`config/` 作为最低优先级 VFS 层；`config/powertrain/profiles.json` 把 `bydbus1.sii` 绑定为纯电（`bydbus1-bev`）、`config/vehicle/driveable/bydbus2.sii`（增量 SII，复用 bydbus 车身 + 小排量发动机 + 6 挡 AMT）绑定为并联混动（`bydbus2-hybrid`）；未绑定车辆保持原版柴油链。验收：`ElectrifiedPowertrainTest` 扩到 **19/19 PASS**（新增 E12 配置纯电：catalog 2 profiles、DisplayName "BYD Bus 1 (Battery Electric)"、Electric/Powertrain==null、234 kW、0→17.1 km/h、SOC 降；E13 配置混动 + 原版链对照：Hybrid!=null、engine 1610 Nm、6 挡 AMT、DisplayName "BYD Bus 2 (Parallel Hybrid)"、EV 起步→594 rpm 起机、109 kW；remark1 无绑定仍为柴油 Powertrain 600 rpm）；`VehicleSiiLibrary` 通过 VFS 看到 bydbus1/bydbus2；基座缺失时按 skipped 计 PASS。回归：RouteDrive 自检 PASS、柴油 8/8、VehicleSystems 40 checks。
+  - 可选 VVVF 电驱 + 声音（P4，见 §5.9 与 `docs/vvvf-drive-audio.md`）：`bydbus3-vvvf` 走真实 Loader 绑定；`ElectrifiedPowertrainTest` **20/20 PASS**（E14：DisplayName "BYD Bus 3 (VVVF Induction)"、Electric/Powertrain==null、DriveModel=ImVvvf、AudioModel=Vvvf、行驶 234 kW / 0→17 km/h、快照 f_e/carrier/slip/current provenance、音频帧选中 VVVF）；`--vvvf-drive-tests` 134、`--vvvf-audio-tests` 137、`--vvvf-integration-tests` 137、`--electric-audio-tests` 20、`--powertrain-tests` 3921 checks 全 PASS；`VehicleAudioTest` 81/81（headless+WASAPI）、`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40。
 - 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T8 基线 8/8（2026-10-25 复跑）。
