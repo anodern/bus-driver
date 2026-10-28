@@ -149,7 +149,7 @@
 |------|-------------|------------|
 | C# 构建 | `dotnet build "Bus Driver.csproj" --nologo -v quiet` | exit 0；本次增量构建 0 warning / 0 error，不代表 clean build 无历史警告 |
 | 核心 smoke | `dotnet run --project tools/BusDriver.Smoke` | exit 0；`FsSmokeRunner OK`，地形/MissionPoint/sign/植被检查通过；856 对地形边界 `issues=0`，不等于路口实车碰撞通过 |
-| 动力学 | `VehicleDynamicsTest.tscn`，`--headless --fixed-fps 60` | 8/8 PASS、exit 0；0–50 km/h 10.83 s，50–0 km/h 16.53 m |
+| 动力学 | `VehicleDynamicsTest.tscn`，`--headless --fixed-fps 60` | 9/9 PASS、exit 0；0–50 km/h 12.55 s，50–0 km/h 16.45 m（2026-10-28 变矩器模型改进后；新增 T9 锁止） |
 | 车辆功能 | `VehicleSystemsTest.tscn`，同上参数 | 40/40 PASS、exit 0（默认 40 项；S6 用 SII remark1 时 53/53，覆盖 PMA 车门动画与调试无联锁） |
 | 任务数据管线 | `dotnet run --project tools/BusDriver.Smoke -- --dump-missions`；`--dump-route airport1`；`--mission-tests` | 均 exit 0：catalog `parsed=42, failed=0`（bus_lane=39 / prison=3，菜单 41 / 缺图标隐藏 1）；`airport1` 输出 5 站（stopID 490/199/189/202/406 → MBD node 15340/12548/11823/12896/13169）、累计 248 s ≤ 250、sun13/sky0；`MissionDataTests` 135 项 0 失败。错误路径 `--dump-route no-such-mission` / `prison1` 均 exit 1 并打印 mission/field/reason；`--dump-route city3` 现按“缺时间线路”成功装配（no-countdown） |
 | 线路运行时 | `dotnet run --project tools/BusDriver.Smoke -- --route-session-tests`；`BUSDRIVER_ROUTE_SELFTEST=1` 运行 `RouteDriveTest.tscn` | exit 0：`RouteSessionTests` 89 项 0 失败；`RouteDriveTest PASS`（5 站服务、乘客 27、计划 248 s、奖励 +400、罚分 0、准点 +100、结算 6 行） |

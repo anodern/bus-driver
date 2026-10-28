@@ -93,13 +93,26 @@ public partial class TransmissionPreset : Resource {
     [Export(PropertyHint.Range, "1,4,0.05")] public float ConverterStallTorqueRatio = 2.2f;
 
     /// <summary>耦合点速比 SR（涡轮/泵轮）：超过该速比后扭矩放大倍率 = 1，即纯液力耦合。</summary>
-    [Export(PropertyHint.Range, "0.5,1,0.01")] public float ConverterCouplingPoint = 0.85f;
+    [Export(PropertyHint.Range, "0.5,1,0.01")] public float ConverterCouplingPoint = 0.90f;
 
     /// <summary>
-    /// 失速转速 (rpm)：全油门、涡轮抱死时发动机稳定转速。柴油机+客车变矩器约 1600–2000 rpm。
-    /// 低油门时失速转速按油门比例降低（原地轻踩油门不会轰到 2000 rpm）。
+    /// 失速转速 (rpm) 的线性回退标定：仅在无法从发动机曲线求平衡（无 EnginePreset 或曲线关闭）
+    /// 时使用。运行时优先按“外特性 × 油门 = C·ω²”解出真实平衡失速转速（换更大扭矩的发动机时
+    /// 自动上移，不再固定 1800 rpm）。低油门时失速转速按油门比例降低。
     /// </summary>
     [Export] public float ConverterStallRpm = 1800f;
+
+    /// <summary>
+    /// true = 用发动机外特性曲线与容量因子求失速平衡转速（推荐）；false = 退回
+    /// <see cref="ConverterStallRpm"/> 的线性标定（A/B 对比旧行为）。
+    /// </summary>
+    [Export] public bool ConverterStallSolveFromEngineCurve = true;
+
+    /// <summary>
+    /// 解锁状态发动机目标转速随涡轮转速的上升斜率 (rpm/rpm)。真实变矩器在失速区之后转速会随涡轮
+    /// 连续上升，而不是停在固定失速转速；0.12–0.25 接近客车变矩器特性，0 = 旧精确平台行为（仅 A/B）。
+    /// </summary>
+    [Export(PropertyHint.Range, "0,0.6,0.01")] public float ConverterSlipRisePerTurbineRpm = 0.12f;
 
     /// <summary>
     /// 容量因子 C (Nm/(rad/s)²)：泵轮吸功扭矩 = C × ω_泵轮²。
@@ -114,11 +127,25 @@ public partial class TransmissionPreset : Resource {
     /// <summary>是否启用锁止离合器（高速巡航机械锁止，消除滑差）。</summary>
     [Export] public bool ConverterLockupEnabled = true;
 
-    /// <summary>锁止所需的最小速比（0.9–0.95 表示接近耦合时才锁）。</summary>
-    [Export(PropertyHint.Range, "0.6,1,0.01")] public float ConverterLockupSpeedRatio = 0.92f;
+    /// <summary>
+    /// 锁止所需的最小速比。0.80 左右即可在耦合区较早锁止；旧值 0.92 几乎只在完全耦合后才锁。
+    /// </summary>
+    [Export(PropertyHint.Range, "0.6,1,0.01")] public float ConverterLockupSpeedRatio = 0.80f;
 
-    /// <summary>允许锁止的最小车速 (m/s)。过低车速锁止会在减速时抖动。</summary>
-    [Export] public float ConverterLockupMinSpeed = 12f;
+    /// <summary>允许锁止的最小车速 (m/s)。默认 6 m/s ≈ 21.6 km/h（旧值 12 m/s ≈ 43 km/h 偏高）。</summary>
+    [Export] public float ConverterLockupMinSpeed = 6f;
+
+    /// <summary>锁止后允许的速比回落量（迟滞，防止在阈值附近反复锁止/解锁）。</summary>
+    [Export(PropertyHint.Range, "0,0.2,0.01")] public float ConverterLockupReleaseRatioDrop = 0.04f;
+
+    /// <summary>锁止后允许的车速回落量 (m/s)，与速比迟滞一起避免抖动。</summary>
+    [Export] public float ConverterLockupReleaseSpeedDrop = 1f;
+
+    /// <summary>超过该油门不锁止（大油门请求动力时保持解锁以提供扭矩放大）。</summary>
+    [Export(PropertyHint.Range, "0.3,1,0.01")] public float ConverterLockupMaxThrottle = 0.9f;
+
+    /// <summary>锁止所需的最小涡轮转速（怠速的倍数）：避免高挡低速时把发动机锁到怠速以下。</summary>
+    [Export(PropertyHint.Range, "1,3,0.05")] public float ConverterLockupMinTurbineRpmFraction = 1.5f;
 
     /// <summary>锁止/解锁过渡时间 (s)。0.2–0.4 s 可避免锁止冲击。</summary>
     [Export] public float ConverterLockupTime = 0.25f;

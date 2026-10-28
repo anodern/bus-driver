@@ -15,13 +15,16 @@ namespace BusDriver.Vehicle;
 /// runs; every measured value is printed on the <c>[T#]</c> line so a failure is actionable.</para>
 /// <list type="number">
 /// <item><b>T1</b> rest stability: no input for 5 s — position drift, body tilt, NaN.</item>
-/// <item><b>T2</b> acceleration: full throttle 0→50 km/h — time, distance, shift count/jitter, RPM.</item>
+/// <item><b>T2</b> acceleration: full throttle 0→50 km/h — time, distance, shift count/jitter, RPM,
+///   and the longest “flat RPM” window (a torque converter must not hold one exact RPM plateau).</item>
 /// <item><b>T3</b> braking: from 50 km/h full service brake — distance, lateral deviation, ABS evidence.</item>
 /// <item><b>T4</b> steady steering: 30 km/h, steer 0.4 for 6 s — yaw sign, bounded yaw, roll, grounded wheels.</item>
 /// <item><b>T5</b> step steering: 40 km/h, steer step to 0.8 over ≤0.5 s — steer slew, roll, yaw convergence.</item>
 /// <item><b>T6</b> auxiliary braking: retarder stage 3 vs. coast-only deceleration from 50 km/h.</item>
 /// <item><b>T7</b> idle / automatic crawl: 3 s no input in gear 1 — bounded speed, no jitter, no reverse.</item>
 /// <item><b>T8</b> handbrake: from 20 km/h, handbrake for 5 s — speed drop, lateral deviation.</item>
+/// <item><b>T9</b> converter lock-up: partial throttle locks at a low road speed, WOT stays unlocked,
+///   and the lock releases again after braking to a stop.</item>
 /// </list>
 ///
 /// <para>Every test starts from a hard reset: the bus is teleported back to the origin between
@@ -71,6 +74,10 @@ public partial class VehicleDynamicsTestScene : Node3D {
     private const int T2MaxShifts = 8;
     private const float T2RpmIdleSlack = 50f;           // idle - 50 RPM
     private const float T2RpmMaxSlack = 100f;           // MaxRpm + 100 RPM
+    /// <summary>RPM change per frame below which the tachometer counts as “flat” for the plateau check.</summary>
+    private const float T2FlatRpmDeltaPerFrame = 0.05f; // 15 RPM/s at 60 Hz
+    /// <summary>Longest allowed flat-RPM window while accelerating at WOT (old converter held ~1.6–3.2 s).</summary>
+    private const float T2MaxFlatRpmSeconds = 0.4f;
 
     private const float T3TargetKmh = 50f;
     private const float T3TimeoutSeconds = 45f;
@@ -114,6 +121,13 @@ public partial class VehicleDynamicsTestScene : Node3D {
     private const float T8MaxSpeedRatio = 0.30f;        // speed must drop by >70%
     private const float T8MaxLateral = 3f;
 
+    private const float T9PartialThrottle = 0.5f;
+    private const float T9TimeoutSeconds = 20f;
+    private const float T9MinLockSpeedKmh = 12f;        // lower than the old 43 km/h default
+    private const float T9MaxLockSpeedKmh = 40f;
+    private const float T9MinLockSpeedRatio = 0.78f;    // close to the converter coupling point
+    private const float T9WotTargetKmh = 50f;
+
     // ---------------------------------------------------------------------------------------------
     // State
     // ---------------------------------------------------------------------------------------------
@@ -146,7 +160,7 @@ public partial class VehicleDynamicsTestScene : Node3D {
                  + $"wheels={_vehicle.GetWheels().Count} physics=1/{Engine.PhysicsTicksPerSecond}s "
                  + $"start=(0, 0) ground={GroundSize:F0}m");
         GD.Print(_onlyTests == null
-            ? "VehicleDynamicsTest: running T1..T8"
+            ? "VehicleDynamicsTest: running T1..T9"
             : $"VehicleDynamicsTest: running selected tests T{string.Join(",T", _onlyTests.OrderBy(i => i))}");
 
         if (Wanted(1)) {
@@ -172,6 +186,9 @@ public partial class VehicleDynamicsTestScene : Node3D {
         }
         if (Wanted(8)) {
             await RunT8Async();
+        }
+        if (Wanted(9)) {
+            await RunT9Async();
         }
 
         FinishRun();
@@ -419,6 +436,9 @@ public partial class VehicleDynamicsTestScene : Node3D {
         float t50 = -1f;
         float dist50 = 0f;
         float maxSpeed = 0f;
+        float previousRpm = powertrain?.EngineRpm ?? 0f;
+        int flatFrames = 0;
+        int maxFlatFrames = 0;
         bool finite = true;
 
         int frames = 0;
@@ -431,6 +451,22 @@ public partial class VehicleDynamicsTestScene : Node3D {
             if (powertrain != null) {
                 minRpm = Mathf.Min(minRpm, powertrain.EngineRpm);
                 maxRpmSeen = Mathf.Max(maxRpmSeen, powertrain.EngineRpm);
+
+                // A real torque converter lets the engine speed rise continuously through the slip
+                // range; a hard "max(turbine, stall rpm)" clamp produces an exactly flat tachometer
+                // segment. Track the longest flat window (excluding shift torque interrupts, where
+                // the engine is briefly disconnected by design).
+                float rpmNow = powertrain.EngineRpm;
+                bool shifting = powertrain.Transmission.IsShifting;
+                if (frames > 1 && !shifting && _vehicle.SpeedKmh > 3.6f
+                    && Mathf.Abs(rpmNow - previousRpm) <= T2FlatRpmDeltaPerFrame) {
+                    flatFrames++;
+                    maxFlatFrames = Mathf.Max(maxFlatFrames, flatFrames);
+                } else {
+                    flatFrames = 0;
+                }
+                previousRpm = rpmNow;
+
                 int gear = powertrain.Gear;
                 if (gear != lastGear) {
                     shifts++;
@@ -450,17 +486,24 @@ public partial class VehicleDynamicsTestScene : Node3D {
         }
         _input.Throttle = 0f;
 
+        float maxFlatRpmSeconds = maxFlatFrames * _dt;
         result.Actual("t50_s", t50, "F2");
         result.Actual("dist50_m", dist50, "F1");
         result.Actual("shifts", shifts);
         result.Actual("shift_jitter", jitters);
         result.Actual("rpm_min", minRpm == float.MaxValue ? 0f : minRpm, "F0");
         result.Actual("rpm_max", maxRpmSeen, "F0");
+        result.Actual("max_flat_rpm_s", maxFlatRpmSeconds, "F2");
         result.Actual("max_speed_kmh", maxSpeed, "F1");
         result.Actual("finite", finite);
 
         if (!finite) {
             result.Fail("non-finite telemetry value during acceleration");
+        }
+        if (maxFlatRpmSeconds > T2MaxFlatRpmSeconds) {
+            result.Fail($"engine RPM stayed flat for {maxFlatRpmSeconds:F2} s at WOT "
+                        + $"(limit {T2MaxFlatRpmSeconds:F1} s): the converter must let the engine "
+                        + "speed rise continuously instead of holding a plateau");
         }
         if (t50 < 0f) {
             result.Fail($"did not reach {T2TargetKmh:F0} km/h within {T2TimeoutSeconds:F0} s "
@@ -849,6 +892,124 @@ public partial class VehicleDynamicsTestScene : Node3D {
         Finish(result, frames);
     }
 
+    /// <summary>
+    /// T9 — torque converter lock-up behaviour. Partial throttle must lock the converter at a low
+    /// road speed (the old default only locked at ~43 km/h), the lock must release again after
+    /// braking to a stop, and full throttle must keep the converter unlocked so it can multiply
+    /// torque during the launch.
+    /// </summary>
+    private async Task RunT9Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(9, "T9", "converter-lockup");
+        await ResetAsync();
+
+        Powertrain? powertrain = _vehicle.Powertrain;
+        if (powertrain == null || !powertrain.Converter.Enabled) {
+            result.Fail("diesel powertrain with an enabled torque converter is required");
+            Finish(result, 0);
+            return;
+        }
+
+        bool finite = true;
+        int totalFrames = 0;
+
+        // ---- (a) partial throttle: low-speed lock-up with a high speed ratio ----------------
+        _input.Throttle = T9PartialThrottle;
+        _input.Brake = 0f;
+        bool locked = false;
+        float lockSpeedKmh = -1f;
+        float lockRpm = 0f;
+        float lockSpeedRatio = 0f;
+        int lockGear = 0;
+        int limit = MaxFrames(T9TimeoutSeconds);
+        for (int i = 0; i < limit; i++) {
+            await StepFrames(1);
+            totalFrames++;
+            finite &= AllFinite(_vehicle);
+            if (!locked && i > 30 && powertrain.Converter.LockupFactor > 0.5f) {
+                locked = true;
+                lockSpeedKmh = _vehicle.SpeedKmh;
+                lockRpm = powertrain.EngineRpm;
+                lockSpeedRatio = powertrain.Converter.SpeedRatio;
+                lockGear = powertrain.Gear;
+                break;
+            }
+        }
+
+        // ---- (b) brake to a stop: lock must release at low speed ---------------------------
+        _input.Throttle = 0f;
+        _input.Brake = 1f;
+        for (int i = 0; i < MaxFrames(15f); i++) {
+            await StepFrames(1);
+            totalFrames++;
+            finite &= AllFinite(_vehicle);
+            if (_vehicle.SpeedKmh < 1f) {
+                break;
+            }
+        }
+        float lockAtStop = 1f;
+        for (int i = 0; i < MaxFrames(3f); i++) {
+            await StepFrames(1);
+            totalFrames++;
+            finite &= AllFinite(_vehicle);
+            lockAtStop = Mathf.Min(lockAtStop, powertrain.Converter.LockupFactor);
+        }
+        _input.Brake = 0f;
+        await StepSeconds(0.5f);
+
+        // ---- (c) full throttle: converter must stay unlocked --------------------------------
+        bool wotLocked = false;
+        float wotLockSpeedKmh = -1f;
+        _input.Throttle = 1f;
+        for (int i = 0; i < MaxFrames(T9TimeoutSeconds); i++) {
+            await StepFrames(1);
+            totalFrames++;
+            finite &= AllFinite(_vehicle);
+            if (!wotLocked && i > 30 && powertrain.Converter.LockupFactor > 0.5f) {
+                wotLocked = true;
+                wotLockSpeedKmh = _vehicle.SpeedKmh;
+                break;
+            }
+            if (_vehicle.SpeedKmh >= T9WotTargetKmh) {
+                break;
+            }
+        }
+        _input.Throttle = 0f;
+
+        result.Actual("lock_seen", locked);
+        result.Actual("lock_speed_kmh", lockSpeedKmh, "F1");
+        result.Actual("lock_rpm", lockRpm, "F0");
+        result.Actual("lock_gear", lockGear);
+        result.Actual("lock_speed_ratio", lockSpeedRatio, "F3");
+        result.Actual("lock_after_stop", lockAtStop, "F2");
+        result.Actual("wot_locked", wotLocked);
+        result.Actual("wot_lock_speed_kmh", wotLockSpeedKmh, "F1");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the converter lock-up test");
+        }
+        if (!locked) {
+            result.Fail($"converter did not lock within {T9TimeoutSeconds:F0} s at "
+                        + $"{T9PartialThrottle:F1} throttle");
+        } else if (lockSpeedKmh < T9MinLockSpeedKmh || lockSpeedKmh > T9MaxLockSpeedKmh) {
+            result.Fail($"converter locked at {lockSpeedKmh:F1} km/h, expected "
+                        + $"{T9MinLockSpeedKmh:F0}–{T9MaxLockSpeedKmh:F0} km/h (low-speed lock-up)");
+        }
+        if (locked && lockSpeedRatio < T9MinLockSpeedRatio) {
+            result.Fail($"converter locked at speed ratio {lockSpeedRatio:F3} < "
+                        + $"{T9MinLockSpeedRatio:F2} (unlocked slip too large)");
+        }
+        if (lockAtStop > 0.2f) {
+            result.Fail($"converter stayed locked at standstill (factor {lockAtStop:F2}); it must "
+                        + "release at low speed");
+        }
+        if (wotLocked) {
+            result.Fail($"converter locked at {wotLockSpeedKmh:F1} km/h under full throttle; WOT "
+                        + "must stay unlocked to multiply torque");
+        }
+        Finish(result, totalFrames);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Verdict / reporting
     // ---------------------------------------------------------------------------------------------
@@ -906,7 +1067,7 @@ public partial class VehicleDynamicsTestScene : Node3D {
         var selected = new HashSet<int>();
         foreach (string part in raw.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
             string digits = part.Trim().TrimStart('t', 'T').Trim();
-            if (int.TryParse(digits, out int index) && index >= 1 && index <= 8) {
+            if (int.TryParse(digits, out int index) && index >= 1 && index <= 9) {
                 selected.Add(index);
             }
         }

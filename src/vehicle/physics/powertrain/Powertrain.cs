@@ -38,7 +38,7 @@ public sealed class Powertrain {
         Engine = new EngineComponent(preset.Engine ?? new EnginePreset());
         Clutch = new ClutchComponent();
         Transmission = new TransmissionComponent(transmissionPreset);
-        Converter = new TorqueConverterComponent(transmissionPreset);
+        Converter = new TorqueConverterComponent(transmissionPreset, preset.Engine);
         _automatic = transmissionPreset.Automatic;
         // 液力变矩器只用于自动挡：手动挡保留离合器的滑磨起步手感。
         _useConverter = transmissionPreset.Automatic && transmissionPreset.TorqueConverterEnabled;
@@ -108,12 +108,16 @@ public sealed class Powertrain {
         _smoothedAccel = Mathf.Lerp(_smoothedAccel, Mathf.Clamp(rawAccel, -4f, 4f),
             1f - Mathf.Exp(-dt / 0.3f));
 
-        // ---- 换挡规律：用轮端/路速转速的较小值，避免空转虚升挡 ----
+        // ---- 换挡规律：轮端/路速反推的涡轮转速先用较小值，避免驱动轮空转造成虚升挡； ----
+        // 但液力变矩器解锁时发动机转速领先涡轮（滑差），全油门下若只用涡轮转速换挡，会出现
+        // “发动机已到限速器、涡轮还没到升挡点”从而掉扭矩的死锁。因此换挡判断取上与发动机转速
+        // 的较大值：升挡点回到发动机转速口径（真实自动变速箱也主要按发动机/输出轴转速换挡）。
         float totalRatio = Transmission.TotalRatio;
         float wheelSpinRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
         float roadOmega = _avgWheelRadius > 1e-4f ? Mathf.Abs(forwardSpeed) / _avgWheelRadius : 0f;
         float roadSpeedRpm = Mathf.Abs(roadOmega * totalRatio) * 60f / Mathf.Tau;
-        float shiftRpm = Mathf.Min(wheelSpinRpm, roadSpeedRpm);
+        float turbineShiftRpm = Mathf.Min(wheelSpinRpm, roadSpeedRpm);
+        float shiftRpm = Mathf.Max(turbineShiftRpm, Engine.Rpm);
         Transmission.Update(shiftRpm, forwardSpeed, throttle, _smoothedAccel,
             shiftUp, shiftDown, dt);
 

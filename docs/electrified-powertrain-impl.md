@@ -1,6 +1,6 @@
 # 纯电与混动动力系统实施（P0 → P3）
 
-> 日期：2026-10-25。状态：**P0–P3 已实现并验收**（见 §7 阶段记录；柴油基线保持 8/8）。
+> 日期：2026-10-25。状态：**P0–P3 已实现并验收**（见 §7 阶段记录；柴油基线保持 9/9，2026-10-28 变矩器模型改进后）。
 > 上游设计：[electrified-powertrain-design.md](electrified-powertrain-design.md)（P0–P3 的阶段划分、参考数据流与取舍均以该文为准）。
 > 本文件是实施契约与阶段看板：**新类型、字段名、调用顺序、验收命令以本文件为准**；实现与本文冲突时先改本文再改代码。
 > 参考数据只作逻辑参考，不引入 OMSI 脚本解释器；静态分析原始记录只在本机忽略目录 `recon/omsi-*-findings.md`，本文不收录 DLC 脚本内容。
@@ -693,7 +693,7 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
 
 ```powershell
 & 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/ElectrifiedPowertrainTest.tscn
-& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/VehicleDynamicsTest.tscn   # 柴油 8/8 不回归
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/VehicleDynamicsTest.tscn   # 柴油 9/9 不回归
 & 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
@@ -739,4 +739,5 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
   - 验收：`ElectrifiedPowertrainTest` 17/17 PASS（E1–E9、E10 充电：充入 0.2397 kWh vs 积分 0.2500、taper 4.46 kW≈3% CC、拔枪 READY 可行驶；E11 −5°C 附件 +2.25 kW / SOC 降 1.26×、55°C DriveLimit=Hot；H1–H6）；`RouteDriveTest BUSDRIVER_ROUTE_SELFTEST=1` PASS（行驶 0.016 km/耗 0.157 kWh、传送距离增量 0、场站补能 +0.703 kWh/SOC 0.8995→0.9014、存档往返 315.488129 kWh）；`BUSDRIVER_POWERTRAIN=bev|hybrid` 的 RouteDrive/MapDrive 装配链 PASS。
   - 数据驱动车型配置（P3 追加，见 §5.8）：`config/` 作为最低优先级 VFS 层；`config/powertrain/profiles.json` 把 `bydbus1.sii` 绑定为纯电（`bydbus1-bev`）、`config/vehicle/driveable/bydbus2.sii`（增量 SII，复用 bydbus 车身 + 小排量发动机 + 6 挡 AMT）绑定为并联混动（`bydbus2-hybrid`）；未绑定车辆保持原版柴油链。验收：`ElectrifiedPowertrainTest` 扩到 **19/19 PASS**（新增 E12 配置纯电：catalog 2 profiles、DisplayName "BYD Bus 1 (Battery Electric)"、Electric/Powertrain==null、234 kW、0→17.1 km/h、SOC 降；E13 配置混动 + 原版链对照：Hybrid!=null、engine 1610 Nm、6 挡 AMT、DisplayName "BYD Bus 2 (Parallel Hybrid)"、EV 起步→594 rpm 起机、109 kW；remark1 无绑定仍为柴油 Powertrain 600 rpm）；`VehicleSiiLibrary` 通过 VFS 看到 bydbus1/bydbus2；基座缺失时按 skipped 计 PASS。回归：RouteDrive 自检 PASS、柴油 8/8、VehicleSystems 40 checks。
   - 可选 VVVF 电驱 + 声音（P4，见 §5.9 与 `docs/vvvf-drive-audio.md`）：`bydbus3-vvvf` 走真实 Loader 绑定；`ElectrifiedPowertrainTest` **20/20 PASS**（E14：DisplayName "BYD Bus 3 (VVVF Induction)"、Electric/Powertrain==null、DriveModel=ImVvvf、AudioModel=Vvvf、行驶 234 kW / 0→17 km/h、快照 f_e/carrier/slip/current provenance、音频帧选中 VVVF）；`--vvvf-drive-tests` 134、`--vvvf-audio-tests` 137、`--vvvf-integration-tests` 137、`--electric-audio-tests` 20、`--powertrain-tests` 3921 checks 全 PASS；`VehicleAudioTest` 81/81（headless+WASAPI）、`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40。
-- 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T8 基线 8/8（2026-10-25 复跑）。
+  - 柴油液力变矩器模型改进（2026-10-28，见 `docs/driving-simulation.md` §5.2）：解锁目标不再硬夹固定 1800 rpm 平台；失速转速由发动机外特性 × 油门与容量因子 C·ω² 解平衡（`ConverterStallRpm` 仅回退），目标随涡轮转速按 `ConverterSlipRisePerTurbineRpm=0.12` 连续上升并过渡到耦合点 0.90；锁止默认降为 SR≥0.80、车速≥6 m/s（≈21.6 km/h，旧值 43 km/h），带释放迟滞；换挡判断纳入发动机转速并放宽升挡后 rpm 校验（修复“发动机到限速器但涡轮未到升挡点”的切扭死锁）。验收：`VehicleDynamicsTest` **9/9 PASS**（新增 T9 变矩器锁止：0.5 油门 23.7 km/h 锁止/SR 0.901、刹停释放、WOT 不锁止；T2 12.55 s / 114.7 m / 2 次升挡 / 最长平段 0.00 s；T3 16.45 m；T6 0.707 vs 0.429 m/s²），`VehicleSystemsTest` 40 checks PASS。
+- 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T9 基线 9/9（2026-10-28 复跑）。

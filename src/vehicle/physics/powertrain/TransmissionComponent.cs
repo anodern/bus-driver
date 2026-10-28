@@ -198,8 +198,11 @@ public sealed class TransmissionComponent : PowertrainComponent {
             && pedal > 0.05f) {
             float nextRatio = Mathf.Abs(GearRatio(Gear + 1));
             float rpmInNextGear = shiftRpm * nextRatio / currentRatio;
-            // 升挡后转速不应立刻低于降挡点（否则会马上升挡→降挡的循环）。
-            if (rpmInNextGear > downRpm + gap * 0.5f) {
+            // 升挡后转速不应立刻低于降挡点（否则会马上降挡）。旧实现要求高于
+            // downRpm + gap*0.5，对 1→2 这种大传动比跨度会把升挡推迟到发动机限速器之后
+            // （发动机已切扭、车速反而下降 → 永远够不到升挡转速）。只需保留一个小的迟滞余量。
+            float minRpmAfterUpshift = downRpm + Mathf.Max(25f, gap * 0.1f);
+            if (rpmInNextGear > minRpmAfterUpshift) {
                 SetGear(Gear + 1);
             }
         }

@@ -109,7 +109,7 @@ src/vehicle/
         ├── TractorTrailerTestScene.cs
         ├── VehicleTestWorld.cs
         ├── VehicleDebugHud.cs
-        ├── VehicleDynamicsTestScene.cs   # T1–T8 无头动力学验收
+        ├── VehicleDynamicsTestScene.cs   # T1–T9 无头动力学验收
         ├── VehicleTelemetry.cs           # 逐帧遥测/JSON/CSV
         ├── MapDriveTestScene.cs
         └── ChaseCamera.cs
@@ -119,7 +119,7 @@ scenes/dev/
 ├── TractorTrailerTest.tscn          # 牵引车 + 半挂
 ├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
 ├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
-├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T8）
+├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T9）
 └── VehicleSystemsTest.tscn          # 无头车辆功能回归（40 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 14 项门动画）
 ```
 
@@ -197,7 +197,7 @@ flowchart TB
 | `WheelController` | 单逻辑轮节点（`Node3D` 子节点，非刚体） |
 | `VehicleAxle` | 运行时：`Left` + `Right` + `Preset` |
 | `Powertrain` | 发动机 RPM 由轮速反推；经变矩器、档比、差速器分到驱动轴 |
-| `TorqueConverterComponent` | 液力变矩器：失速扭矩比/容量因子/锁止离合器/倒拖衰减 |
+| `TorqueConverterComponent` | 液力变矩器：失速扭矩比/容量因子/锁止离合器/倒拖衰减；失速转速由发动机曲线与容量因子解平衡，解锁目标随涡轮连续上升（无固定平台），锁止默认 SR≥0.80、车速≥6 m/s |
 | `VehicleDrivingSystems` | 电子辅助：ABS/ASR/ESC/缓速器/停车制动 |
 | `DriverAidState` | 辅助系统实时状态（HUD/遥测/测试读取） |
 | `VehicleInputState` | 油门/制动/离合/转向/手刹/换挡/挂接 的共享状态 |

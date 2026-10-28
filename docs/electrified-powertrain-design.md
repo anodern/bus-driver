@@ -244,7 +244,7 @@ HV 状态建议为 `Off → Precharging → Ready`，以及互斥的 `Charging`�
 - 并联混动从纯电到发动机接合、AMT 换挡断扭、发电时加速能力变化；关键过程导出 CSV/JSON。
 - HUD、刹车灯、音频及线路停站使用同一权威快照；没有发动机的车不播放柴油怠速。
 
-实施后先跑现有 VehicleDynamicsTest 的全部 T1–T8、VehicleSystemsTest 与核心 Smoke，再跑新增场景；接入 Loader/任务时增加 RouteDrive 自检与实车装配验证。既有文档中的 8/8 或其他 PASS 是历史基线，不是本轮验证结果。
+实施后先跑现有 VehicleDynamicsTest 的全部 T1–T9、VehicleSystemsTest 与核心 Smoke，再跑新增场景；接入 Loader/任务时增加 RouteDrive 自检与实车装配验证。既有文档中的 8/8 或其他 PASS 是历史基线，不是本轮验证结果。
 
 ## 10. 尚未核实的内容
 

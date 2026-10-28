@@ -147,10 +147,20 @@ public interface IVehicleInputSource {
 
 ### 5.2 液力变矩器（`TorqueConverterComponent`）
 
-- 失速扭矩比 `ConverterStallTorqueRatio`（2.2）、失速转速 `ConverterStallRpm`（1800 rpm）、
-  容量因子 `ConverterCapacityFactor`（0.035 Nm/(rad/s)²，封顶低转速传递扭矩）。
-- 3 工况：失速区（扭矩放大）→ 滑差区（抛物线衰减到 1）→ 耦合区（≈1）。
-- **锁止离合器**：高速/高 SR/非大油门时一阶锁止，消除巡航滑差；解锁时倒拖扭矩按速比衰减（停车不"拽车"）。
+- 失速扭矩比 `ConverterStallTorqueRatio`（2.2）、容量因子 `ConverterCapacityFactor`
+  （0.035 Nm/(rad/s)²，封顶低转速传递扭矩）。
+- **失速转速**不再硬编码：`ConverterStallSolveFromEngineCurve`（默认开）用“发动机外特性 × 油门 =
+  C·ω²”求平衡，`ConverterStallRpm`（1800）只作为无曲线时的回退；换更大扭矩的发动机时失速转速自动上移，
+  不会在 1800 rpm 削扭。
+- **解锁目标转速**：失速平衡点 + 随涡轮转速连续上升的滑差项（`ConverterSlipRisePerTurbineRpm`，
+  默认 0.12），并过渡到 `涡轮转速 / 有效耦合点`；因此没有“精确转速平台”，滑差比随负载连续变化。
+- 3 工况：失速区（扭矩放大）→ 滑差区（抛物线衰减到 1）→ 耦合区（≈1，`ConverterCouplingPoint` 默认 0.90）。
+- **锁止离合器**：`ConverterLockupSpeedRatio`（默认 0.80）、`ConverterLockupMinSpeed`（默认 6 m/s
+  ≈ 21.6 km/h，旧值 12 m/s ≈ 43 km/h）、涡轮转速 ≥ 1.5×怠速、油门 < `ConverterLockupMaxThrottle`（0.9）
+  时一阶锁止；带速比/车速释放迟滞（`ConverterLockupReleaseRatioDrop` / `ConverterLockupReleaseSpeedDrop`），
+  锁止后消除巡航滑差；解锁时倒拖扭矩按速比衰减（停车不"拽车"）。
+- 换挡判断同时参考发动机转速（解锁时发动机领先涡轮，见 §5.3），避免“发动机已到限速器但涡轮还没到升挡点”
+  导致的切扭死锁。
 - 自动挡忽略离合踏板（由变矩器承担起步滑差）；手动挡仍走 `ClutchComponent`。
 
 ### 5.3 变速箱与换挡规律（`TransmissionPreset` / `TransmissionComponent`）
@@ -160,7 +170,10 @@ public interface IVehicleInputSource {
 - **Kickdown**：油门 >0.75 且转速 <1350 rpm 时强制降 1 挡（超车/爬坡）。
 - **坡度/载荷迟滞**：纵向加速度修正升/降挡点（±60/50 rpm per m/s²）；`UpshiftDownshiftGapRpm` +
   `PostShiftBan` + "换挡后转速不得越界"双向校验，消除换挡循环。
-- 无头验收中 0–50 km/h 只出现 2 次升挡、0 次抖动（`VehicleDynamicsTest` T2）。
+- **升挡后转速校验**：`rpmInNextGear` 的下限从 `downRpm + gap/2` 放宽为 `downRpm + max(25, gap*0.1)`。
+  旧值在 1→2 这种大传动比跨度下会把升挡推到发动机限速器之后（发动机切扭、车速反降 → 永远够不到升挡转速）；
+  放宽后仍保留小迟滞，不会产生升/降挡循环。
+- 无头验收中 0–50 km/h 只出现 2 次升挡、0 次抖动（`VehicleDynamicsTest` T2），且最长“转速平段”为 0.00 s。
 
 ### 5.4 SII 标定（`VehiclePresetBuilder`）
 
@@ -266,7 +279,7 @@ public interface IVehicleInputSource {
 
 - 代码内置 `CityBus2Axle`（无 base 数据依赖）、4000 m 平地、`ScriptedInputSource` 确定性输入；
   每项测试前传送回原点、清速度、回 1 挡/空挡、等 1 s 稳定。
-- **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 8 项约 2 s 跑完。
+- **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 9 项约 2–3 s 跑完。
 - 退出前 `GC.Collect(); GC.WaitForPendingFinalizers()`：规避 Godot C# `Godot.Collections.Array`
   退出期 finalizer 崩溃（否则 PASS 也可能以非 0 退出码结束）。
 - 历史基线（2026-10-20，升级前 Godot 4.6.3，13.5 t 城市巴士，干沥青；不作为 4.8 复测结果）：
@@ -281,6 +294,20 @@ public interface IVehicleInputSource {
 | T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.708 vs 0.428 m/s² | 0.4–1.5 且快 ≥0.2 m/s² |
 | T7 | D 挡怠速蠕行 3 s | 0.247 m/s、0 次换挡 | ≤3 m/s、≤2 次换挡 |
 | T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 降速 >70%、横向 ≤3 m |
+
+- **当前基线（2026-10-28，液力变矩器模型改进后，Godot 4.8 beta1，9/9 PASS）**：
+
+| 测试 | 内容 | 实测 | 阈值 |
+|------|------|------|------|
+| T1 | 空挡静止 5 s | 位移 0.058 m、倾角 0.49° | 同左 |
+| T2 | 全油门 0→50 km/h | **12.55 s / 114.7 m / 2 次升挡 / RPM 729–2148 / 最长平段 0.00 s** | 8–20 s、≤8 次、无抖动、**平段 ≤0.4 s** |
+| T3 | 50→0 km/h 全力制动 | 16.45 m、ABS 触发、滑移峰值 0.343 | 14–25 m、横向 ≤2 m、ABS 证据 |
+| T4 | 30 km/h 稳态转向 0.4 | yaw −0.355 rad/s、横向 −35.0 m、roll 2.67°、四轮接地 | 同左 |
+| T5 | 40 km/h 阶跃转向 0.8 | 转向到达 0.517 s、roll 4.79°、yaw 0.706 | 同左 |
+| T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.707 vs 0.429 m/s² | 同左 |
+| T7 | D 挡怠速蠕行 3 s | 0.249 m/s、0 次换挡 | 同左 |
+| T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 同左 |
+| T9 | 变矩器锁止 | 0.5 油门锁止于 **23.7 km/h**（SR 0.901，2 挡）、刹停后释放（0.00）、全油门不锁止 | 锁止 12–40 km/h、SR ≥0.78、停车释放、WOT 不锁 |
 
 - 环境变量：`BUSDRIVER_DYNAMICS_TESTS=T2,T3` 跑子集；`BUSDRIVER_DYNAMICS_JSON/_CSV=<path>` 导出遥测。
 
