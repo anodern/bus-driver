@@ -144,6 +144,15 @@ public sealed class InductionMotorDefinition {
 
     /// <summary>Stator-current estimate scale, A per unit of the normalized torque/flux reference.</summary>
     public float StatorCurrentReferenceArms = 420f;
+
+    /// <summary>
+    /// Optional data-driven traction program id (VFS <c>powertrain/drive_programs/&lt;id&gt;.json</c>).
+    /// Empty = no program: the verified legacy <see cref="CarrierMode"/> path runs unchanged. The
+    /// program is loaded/compiled by <c>TractionProgramLoader</c>; a broken explicit reference reports
+    /// <see cref="DriveProgramStatus.InvalidFallback"/> and keeps the legacy path rather than silently
+    /// claiming the program loaded.
+    /// </summary>
+    public string DriveProgram = "";
 }
 
 /// <summary>Traction battery: usable energy window, power limits, efficiencies and lumped thermal model.</summary>
@@ -381,6 +390,19 @@ public class ElectricPowertrainDefinition {
 
     /// <summary>Parameter provenance / calibration note, copied into telemetry.</summary>
     public string SourceNote = "project-dev-profile";
+
+    /// <summary>
+    /// Optional compiled traction program (TP1/TP2), loaded from the VFS by the Godot integration
+    /// layer through <c>TractionProgramLoader</c> and shared read-only by every vehicle using it.
+    /// Runtime state lives in <c>TractionProgramController</c>, never here.
+    /// </summary>
+    public CompiledTractionProgram? TractionProgram;
+
+    /// <summary>Observable program status (Legacy / Loaded / InvalidFallback / Limited).</summary>
+    public DriveProgramStatus TractionProgramStatus = DriveProgramStatus.Legacy;
+
+    /// <summary>One-shot program load/validation message for HUD/logs ("" when clean).</summary>
+    public string TractionProgramStatusMessage = "";
 }
 
 /// <summary>

@@ -47,11 +47,17 @@ namespace BusDriver.Core.fs.units {
         [UnitValue("brakes_data")]
         public BrakesData brakesData;
 
+        /// <summary>
+        /// Exterior sound group (<c>sound_group_data</c>) referenced by <c>sdata_ext</c>. Usually
+        /// defined in a separate <c>def/vehicle/sound/*.sii</c> document, hence the external
+        /// <see cref="SiiSoundGroupResolver"/> fallback in <see cref="Init"/>.
+        /// </summary>
         [UnitValue("sdata_ext")]
-        public SoundData sdataExt;
+        public SoundGroupData sdataExt;
 
+        /// <summary>Interior sound group (<c>sdata_int</c>); normally an empty group in the data.</summary>
         [UnitValue("sdata_int")]
-        public SoundData sdataInt;
+        public SoundGroupData sdataInt;
 
         [UnitValue("door_open")]
         public string doorOpen;
@@ -106,8 +112,12 @@ namespace BusDriver.Core.fs.units {
             engineData = Resolve<EngineData>("engine_data", unit);
             transmissionData = Resolve<TransmissionData>("transmission_data", unit);
             brakesData = Resolve<BrakesData>("brakes_data", unit);
-            //sdataExt = rawData["sdata_ext"];
-            //sdataInt = rawData["sdata_int"];
+            // Sound groups live in def/vehicle/sound/*.sii, outside the driveable document. Resolve
+            // in-document references first, then fall back to the cross-file sound-unit index.
+            sdataExt = Resolve<SoundGroupData>("sdata_ext", unit)
+                       ?? ResolveExternalSoundGroup("sdata_ext");
+            sdataInt = Resolve<SoundGroupData>("sdata_int", unit)
+                       ?? ResolveExternalSoundGroup("sdata_int");
 
             // Optional named animations: normalize the path form consistently with model/animated_model,
             // and tolerate vehicles that omit any of them.
@@ -149,6 +159,22 @@ namespace BusDriver.Core.fs.units {
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Resolves a <c>sound_group_data</c> reference from the cross-file definition index. The
+        /// driveable SII only names the unit; the group itself is defined under
+        /// <c>def/vehicle/sound/*.sii</c>.
+        /// </summary>
+        private SoundGroupData ResolveExternalSoundGroup(string key) {
+            if (rawData == null || !rawData.HasKey(key)) {
+                return null;
+            }
+            string name = rawData[key];
+            if (string.IsNullOrWhiteSpace(name)) {
+                return null;
+            }
+            return SiiSoundGroupResolver.TryGet<SoundGroupData>(name);
         }
 
         static string SiiPath(string value) {

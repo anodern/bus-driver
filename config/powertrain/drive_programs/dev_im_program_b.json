@@ -1,0 +1,131 @@
+{
+  // Bus Driver — data-driven VVVF traction program B (development substitute, not a manufacturer
+  // calibration). Read through GamePaths.Vfs at powertrain/drive_programs/<id>.json.
+  //
+  // Program B differs from program A in both stage table and sound maps, and its MOTORING branch has
+  // FOUR stages (> 3): two asynchronous stages (fixed low band, curve mid band), then synchronous
+  // pulse ratios 15 and 9. The regenerating branch uses a PIECEWISE asynchronous carrier table so the
+  // existing segmented-carrier capability is exercised from the program path too.
+  //   BUSDRIVER_DRIVE_PROGRAM=dev_im_program_b
+  "schema_version": 1,
+  "id": "dev_im_program_b",
+  "control_strategy": "legacy_average_vf",
+  "waveform_family": "legacy_average_pwm",
+  "modulation_region": "linear",
+  "idle_policy": "legacy_excitation",
+  "curves": {
+    "b_async_carrier": {
+      "input": "electrical_hz_abs",
+      "output_unit": "hz",
+      "interpolation": "linear_clamped",
+      "points": [[0, 2400], [60, 2600], [110, 3200], [150, 3600]]
+    }
+  },
+  "stages": [
+    {
+      "id": "b_traction_async_low",
+      "carrier": { "relation": "asynchronous", "law": "fixed", "frequency_hz": 2200 },
+      "min_hold_seconds": 0.12,
+      "acoustic_map": "b_traction_async_low"
+    },
+    {
+      "id": "b_traction_async_mid",
+      "carrier": { "relation": "asynchronous", "law": "curve", "curve": "b_async_carrier" },
+      "min_hold_seconds": 0.12,
+      "acoustic_map": "b_traction_async_mid"
+    },
+    {
+      "id": "b_traction_sync15",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 15 },
+      "min_hold_seconds": 0.15,
+      "acoustic_map": "b_traction_sync15"
+    },
+    {
+      "id": "b_traction_sync9",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 9 },
+      "min_hold_seconds": 0.15,
+      "acoustic_map": "b_traction_sync9"
+    },
+    {
+      "id": "b_regen_async",
+      "carrier": {
+        "relation": "asynchronous",
+        "law": "piecewise",
+        "hysteresis_hz": 5,
+        "segments": [
+          { "max_electrical_hz": 60, "carrier_hz": 2400 },
+          { "max_electrical_hz": 99999, "carrier_hz": 3200 }
+        ]
+      },
+      "min_hold_seconds": 0.10,
+      "acoustic_map": "b_regen_async"
+    },
+    {
+      "id": "b_regen_sync9",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 9 },
+      "min_hold_seconds": 0.10,
+      "acoustic_map": "b_regen_sync9"
+    },
+    {
+      "id": "b_coast",
+      "carrier": { "relation": "asynchronous", "law": "fixed", "frequency_hz": 2800 },
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "b_coast"
+    }
+  ],
+  "branches": {
+    "motoring": {
+      "entry_regions": [
+        { "electrical_hz": [0, 80], "stage": "b_traction_async_low" },
+        { "electrical_hz": [80, 150], "stage": "b_traction_async_mid" },
+        { "electrical_hz": [150, 250], "stage": "b_traction_sync15" },
+        { "electrical_hz": [250, null], "stage": "b_traction_sync9" }
+      ],
+      "transitions": [
+        { "from": "b_traction_async_low", "to": "b_traction_async_mid", "priority": 1,
+          "when": { "electrical_hz_gte": 80 }, "guard_hold_seconds": 0.06,
+          "transition": "carrier_change" },
+        { "from": "b_traction_async_mid", "to": "b_traction_async_low", "priority": 1,
+          "when": { "electrical_hz_lte": 70 }, "guard_hold_seconds": 0.06,
+          "transition": "carrier_change" },
+        { "from": "b_traction_async_mid", "to": "b_traction_sync15", "priority": 2,
+          "when": { "electrical_hz_gte": 150 }, "guard_hold_seconds": 0.06,
+          "transition": "synchronize" },
+        { "from": "b_traction_sync15", "to": "b_traction_async_mid", "priority": 1,
+          "when": { "electrical_hz_lte": 140 }, "guard_hold_seconds": 0.05,
+          "transition": "release_synchronization" },
+        { "from": "b_traction_sync15", "to": "b_traction_sync9", "priority": 2,
+          "when": { "electrical_hz_gte": 250 }, "guard_hold_seconds": 0.05,
+          "transition": "change_pulse_ratio" },
+        { "from": "b_traction_sync9", "to": "b_traction_sync15", "priority": 1,
+          "when": { "electrical_hz_lte": 240 }, "guard_hold_seconds": 0.05,
+          "transition": "change_pulse_ratio" }
+      ]
+    },
+    "regenerating": {
+      "entry_regions": [
+        { "electrical_hz": [0, 230], "stage": "b_regen_async" },
+        { "electrical_hz": [230, null], "stage": "b_regen_sync9" }
+      ],
+      "transitions": [
+        { "from": "b_regen_async", "to": "b_regen_sync9", "priority": 1,
+          "when": { "electrical_hz_gte": 230 }, "guard_hold_seconds": 0.06,
+          "transition": "synchronize" },
+        { "from": "b_regen_sync9", "to": "b_regen_async", "priority": 1,
+          "when": { "electrical_hz_lte": 215 }, "guard_hold_seconds": 0.06,
+          "transition": "release_synchronization" }
+      ]
+    },
+    "coasting": {
+      "entry_regions": [{ "electrical_hz": [0, null], "stage": "b_coast" }],
+      "transitions": []
+    }
+  },
+  "fallback_stage": "b_traction_async_low",
+  "synchronization": {
+    "capture_timeout_seconds": 0.50,
+    "frequency_ratio_tolerance": 0.002,
+    "lost_lock_policy": "fallback_stage"
+  },
+  "audio_transition_seconds": 0.12
+}

@@ -106,6 +106,13 @@ public partial class HybridPowertrainPreset : ElectrifiedPowertrainPreset {
             Charging = baseDefinition.Charging,
             BatteryMassKg = baseDefinition.BatteryMassKg,
             MotorMassKg = baseDefinition.MotorMassKg,
+            // Optional traction program reference (TP1/TP2): carried through unchanged so a catalog-built
+            // hybrid definition never silently drops it. A hybrid has no im_vvvf drive model in this
+            // round, so the compiled program is normally null and the legacy carrier path runs; the
+            // fields are preserved anyway (null-safe pass-through contract).
+            TractionProgram = baseDefinition.TractionProgram,
+            TractionProgramStatus = baseDefinition.TractionProgramStatus,
+            TractionProgramStatusMessage = baseDefinition.TractionProgramStatusMessage ?? "",
             EngineIdleRpm = EngineIdleRpm,
             EngineStartRpm = EngineStartRpm,
             EngineStartSeconds = EngineStartSeconds,
@@ -204,6 +211,12 @@ public partial class HybridPowertrainPreset : ElectrifiedPowertrainPreset {
 
         if (BatteryMassKg < 0f || MotorMassKg < 0f) {
             error = "mass accounting values must be non-negative";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(DriveProgramId) && !TractionProgramIdentifier.IsValid(DriveProgramId)) {
+            error = $"drive program id '{DriveProgramId}' is not a restricted identifier " +
+                    "(letters/digits/_/-/. only, no path separators, URL scheme, drive letter or '..')";
             return false;
         }
 

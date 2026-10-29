@@ -106,6 +106,85 @@ public sealed class ElectricPowertrain {
     public PowertrainStepResult? Snapshot => _snapshot;
 
     // ---------------------------------------------------------------------------------------------
+    // Traction program (TP1/TP2): read-only physical state + lifecycle hook
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Authoritative per-step traction-program state (program id/status, branch/stage, acoustic map,
+    /// carrier, synchronization, voltage, power region, transition). Prefers the committed snapshot;
+    /// before the first commit it falls back to the controller's live state, and to <c>default</c>
+    /// (Legacy, no stage) when no program controller exists. Audio/HUD read this, never the reverse.
+    /// </summary>
+    public DriveProgramState DriveProgramState =>
+        _snapshot?.Drive.Program ?? _controller.DriveProgram?.State ?? default;
+
+    /// <summary>Compiled program shared by the definition (null on the legacy carrier path).</summary>
+    public CompiledTractionProgram? TractionProgram => _definition.TractionProgram;
+
+    /// <summary>Observable program status (Legacy / Loaded / InvalidFallback / Limited).</summary>
+    public DriveProgramStatus DriveProgramStatus => _definition.TractionProgramStatus;
+
+    /// <summary>
+    /// Compact one-line program summary for HUD/logs (id, status, branch/stage, acoustic map); returns
+    /// <c>"legacy"</c> when no program stage is active. Verbose HUD detail builds on
+    /// <see cref="DriveProgramState"/>.
+    /// </summary>
+    public string DriveProgramStatusLine => FormatDriveProgramStatus(DriveProgramState);
+
+    /// <summary>Number of program transitions drained from the per-vehicle transition log so far.</summary>
+    public int DriveProgramTransitionCount { get; private set; }
+
+    /// <summary>
+    /// Drain one pending program-transition event (simulation step/time, from/to, kind/reason, guard,
+    /// min-hold blocking, carrier/sync). Normal driving already drains the log (see
+    /// <see cref="DrainDriveProgramTransitions"/>); this is for dev tools/HUD consumers.
+    /// </summary>
+    public bool TryDequeueDriveProgramTransition(out TractionTransitionEvent transition) {
+        if (_controller.DriveProgram != null) {
+            return _controller.DriveProgram.TryDequeueTransition(out transition);
+        }
+
+        transition = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Clears the per-vehicle program runtime state (stage, guard/residency timers, transition events,
+    /// synchronization capture) without touching the shared compiled program or the energy state.
+    /// Teleport/respawn hooks call this; <see cref="Reset"/> and <see cref="RestoreSession"/> already
+    /// rebuild/reset the controller, which does the same.
+    /// </summary>
+    public void ResetDriveProgram() => _controller.ResetDriveProgram();
+
+    /// <summary>Shared one-line formatter used by the BEV, hybrid and debug HUD program lines.</summary>
+    public static string FormatDriveProgramStatus(in DriveProgramState state) {
+        if (!state.HasStage) {
+            if (state.Status == DriveProgramStatus.Legacy) {
+                return string.IsNullOrEmpty(state.ProgramId) ? "legacy" : $"legacy ({state.ProgramId})";
+            }
+            string detail = string.IsNullOrEmpty(state.ProgramId) ? "" : $" '{state.ProgramId}'";
+            return $"{state.Status}{detail}" +
+                   (string.IsNullOrEmpty(state.StatusMessage) ? "" : $": {state.StatusMessage}");
+        }
+
+        string program = string.IsNullOrEmpty(state.ProgramId) ? "(no program)" : state.ProgramId;
+        string branch = string.IsNullOrEmpty(state.BranchId) ? "-" : state.BranchId;
+        string stage = string.IsNullOrEmpty(state.StageId) ? "-" : state.StageId;
+        string map = string.IsNullOrEmpty(state.AcousticMapId) ? "-" : state.AcousticMapId;
+        return $"{program} {state.Status} rev 0x{state.ProgramRevision:X8} | " +
+               $"{branch}[{state.BranchIndex}] {stage}[{state.StageIndex}] map {map} | " +
+               $"sync {state.SynchronizationState} | fc {state.ResolvedCarrierHz:0.#} Hz" +
+               (state.CarrierLimited ? " (limited)" : "") +
+               $" (req {state.RequestedCarrierHz:0.#}) q {state.RequestedPulseRatio:0.##}/" +
+               $"{state.ResolvedPulseRatio:0.###} | V {state.VoltageRequestV:0}/{state.AvailableVoltageV:0}" +
+               (state.VoltageUtilizationAvailable ? $" util {state.VoltageUtilization:0.00}" : " util n/a") +
+               $" | {state.PowerRegion} | transition {state.TransitionKind}" +
+               (state.TransitionSequence > 0
+                   ? $" #{state.TransitionSequence} {state.TransitionProgress:0.00}"
+                   : "");
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Live state (safe to read every frame by HUD / telemetry / lights / audio)
     // ---------------------------------------------------------------------------------------------
 
@@ -397,7 +476,43 @@ public sealed class ElectricPowertrain {
         _begunStepIndex = request.StepIndex;
         _hasBegun = true;
         _nextStepIndex = request.StepIndex + 1;
+        DrainDriveProgramTransitions();
         ApplyDriveTorque();
+    }
+
+    /// <summary>
+    /// Drain the bounded program transition log (simulation step/time, never wall clock). The log entry
+    /// is only produced on an actual transition, so no per-physics-frame work or disk IO happens; when
+    /// <c>BUSDRIVER_DRIVE_PROGRAM_LOG=1</c> each transition is printed once (rate-limited naturally by
+    /// transition frequency, not every frame).
+    /// </summary>
+    void DrainDriveProgramTransitions() {
+        TractionProgramController? program = _controller.DriveProgram;
+        if (program == null) {
+            return;
+        }
+
+        bool logRead = false;
+        bool logEnabled = false;
+        while (program.TryDequeueTransition(out TractionTransitionEvent transition)) {
+            DriveProgramTransitionCount++;
+            if (!logRead) {
+                logEnabled = System.Environment.GetEnvironmentVariable("BUSDRIVER_DRIVE_PROGRAM_LOG") == "1";
+                logRead = true;
+            }
+
+            if (!logEnabled) {
+                continue;
+            }
+
+            GD.Print($"[DriveProgram] {_preset.DisplayName} step={transition.StepIndex} " +
+                     $"t={transition.ProgramTimeSeconds:F3}s {transition.FromStageId}->" +
+                     $"{transition.ToStageId} {transition.Kind}/{transition.Reason} " +
+                     $"fe={transition.ElectricalHz:F1}Hz fc={transition.RequestedCarrierHz:F0}->" +
+                     $"{transition.ResolvedCarrierHz:F0}Hz guard={transition.GuardSatisfied} " +
+                     $"minHoldBlocked={transition.BlockedByMinHold} " +
+                     $"limited={transition.CarrierLimited} sync={transition.SynchronizationState}");
+        }
     }
 
     /// <summary>

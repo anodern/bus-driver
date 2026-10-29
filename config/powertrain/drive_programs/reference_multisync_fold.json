@@ -1,0 +1,146 @@
+{
+  // Reference simulation program A: asynchronous 300 Hz -> synchronous 21/15/9/5/3 pulses ->
+  // corner-fold -> single-pulse/square-wave (SixStep terminal).
+  //
+  // SOURCE: user-provided sequence (source_type=user_sequence). The threshold table below is a
+  // DEVELOPMENT FIXTURE (development_assumption), not an ONIX/vendor calibration. The synchronous
+  // patterns are the named reference sine-triangle comparator (see ModulationReference.cs); the
+  // corner-fold model is a named reference zero-vector fold, not a vendor algorithm. Traction and
+  // regeneration are independent development strategies (regen/coast use safe asynchronous stages).
+  // Switchable at runtime: BUSDRIVER_DRIVE_PROGRAM=reference_multisync_fold
+  "schema_version": 2,
+  "id": "reference_multisync_fold",
+  "control_strategy": "legacy_average_vf",
+  "idle_policy": "legacy_excitation",
+  "schedule": {
+    "axis": "electrical_hz_abs",
+    "unit": "Hz",
+    "entry_hysteresis": 0.0,
+    "redispatch": "window"
+  },
+  "source": {
+    "source_type": "user_sequence",
+    "known_parameters": "async 300 Hz; sync pulse order 21/15/9/5/3; corner fold; single-pulse/square-wave terminal",
+    "assumption_parameters": "entry thresholds 14.5/20/30/45/65/90/105 Hz; fold angles 20deg->0deg over 90-105 Hz; independent regen/coast development stages",
+    "algorithm_version": "sine_triangle_sync_v1, polar_corner_fold_v1, sixstep_120deg_v1",
+    "vendor_calibrated": false
+  },
+  "stages": [
+    {
+      "id": "ref_a_async300",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_async300",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    },
+    {
+      "id": "ref_a_sync21",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sync21",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 21 }
+    },
+    {
+      "id": "ref_a_sync15",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sync15",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 15 }
+    },
+    {
+      "id": "ref_a_sync9",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sync9",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 9 }
+    },
+    {
+      "id": "ref_a_sync5",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sync5",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 5 }
+    },
+    {
+      "id": "ref_a_sync3",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sync3",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 3 }
+    },
+    {
+      "id": "ref_a_fold",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_fold",
+      "carrier_transition": "phase_boundary",
+      "modulation": {
+        "kind": "corner_fold",
+        "algorithm": "polar_em_reference_v1",
+        "fold_angle_deg": [20.0, 0.0]
+      }
+    },
+    {
+      "id": "ref_a_sixstep",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_sixstep",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "single_pulse", "algorithm": "six_step_reference_v1" }
+    },
+    {
+      "id": "ref_a_coast_async",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_coast",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    },
+    {
+      "id": "ref_a_regen_async",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_a_regen",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    }
+  ],
+  "branches": {
+    "motoring": {
+      "entry_regions": [
+        { "schedule": [0, 14.5], "stage": "ref_a_async300" },
+        { "schedule": [14.5, 20], "stage": "ref_a_sync21" },
+        { "schedule": [20, 30], "stage": "ref_a_sync15" },
+        { "schedule": [30, 45], "stage": "ref_a_sync9" },
+        { "schedule": [45, 65], "stage": "ref_a_sync5" },
+        { "schedule": [65, 90], "stage": "ref_a_sync3" },
+        { "schedule": [90, 105], "stage": "ref_a_fold" },
+        { "schedule": [105, null], "stage": "ref_a_sixstep" }
+      ],
+      "transitions": []
+    },
+    "regenerating": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_a_regen_async" }],
+      "transitions": []
+    },
+    "coasting": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_a_coast_async" }],
+      "transitions": []
+    }
+  },
+  "fallback_stage": "ref_a_async300",
+  "synchronization": {
+    "capture_timeout_seconds": 0.30,
+    "frequency_ratio_tolerance": 0.002,
+    "lost_lock_policy": "fallback_stage"
+  },
+  "audio_transition_seconds": 0.10
+}

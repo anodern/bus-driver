@@ -444,6 +444,11 @@ public sealed class PowertrainProfileCatalog {
                      induction.CarrierSlewHzPerSecond);
             NonNegative(failures, "motor.induction.stator_current_reference_arms",
                         induction.StatorCurrentReferenceArms);
+            if (!string.IsNullOrWhiteSpace(induction.DriveProgram) &&
+                !TractionProgramIdentifier.IsValid(induction.DriveProgram)) {
+                failures.Add("motor.induction.drive_program must be a restricted program id " +
+                             "(letters/digits/_/-/. only, no path separators or '..')");
+            }
         }
 
         Positive(failures, "battery.usable_capacity_kwh", battery.UsableCapacityKwh);

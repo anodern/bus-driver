@@ -40,6 +40,147 @@ public struct MotorSynthControl {
     public MotorCurrentProvenance CurrentProvenance;
     /// <summary>定子电流估计 A RMS（仅 CurrentProvenance != Unavailable 时使用）。</summary>
     public float StatorCurrentArms;
+
+    // ---------------------------------------------------------------------------------------------
+    // TP1-TP3 drive-program / stage / carrier-authority control (docs/vvvf-traction-program-design.md
+    // §2, §5.3, §6). All defaults are inert (false/null/0) so legacy, generic, diesel and hybrid paths
+    // are bit-for-bit unchanged. The physical layer is the only authority: the audio layer uses these
+    // fields to pick a timbre bank and to decide whether a 0-Hz carrier is legal or merely missing.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Observable drive-program status of the step (<see cref="DriveProgramStatus.Legacy"/> when the
+    /// legacy carrier definition runs). Only <see cref="DriveProgramStatus.Loaded"/> implies
+    /// <see cref="ProgramActive"/>.
+    /// </summary>
+    public DriveProgramStatus ProgramStatus;
+
+    /// <summary>Active stage id (shared immutable string, may be null).</summary>
+    public string StageId;
+
+    /// <summary>
+    /// Acoustic map id published by the physical stage (may be null/empty). The synth maps it to a
+    /// timbre bank from the profile's <c>stage_maps</c>; it never selects a real-vehicle stage.
+    /// </summary>
+    public string AcousticMapId;
+
+    /// <summary>Active stage index (informational; 0 with no program).</summary>
+    public int StageIndex;
+
+    /// <summary>
+    /// True when a loaded drive program is executing. With <see cref="StateAuthority"/> this is what
+    /// makes <see cref="CarrierAvailable"/> authoritative instead of "derive a carrier from profile".
+    /// </summary>
+    public bool ProgramActive;
+
+    /// <summary>
+    /// True when the physical layer published an authoritative modulation state (im_vvvf model) rather
+    /// than the audio layer having to guess. When false the legacy profile carrier fallback runs exactly
+    /// as before (audition-only / no electrical snapshot).
+    /// </summary>
+    public bool StateAuthority;
+
+    /// <summary>
+    /// True when the inverter is legally modulating. This is the distinction between a legal 0-Hz /
+    /// no-carrier program stage and a missing value: with authority a false value means "no carrier",
+    /// never "fall back to the configured 4000 Hz".
+    /// </summary>
+    public bool CarrierAvailable;
+
+    /// <summary>Carrier relation of the active stage (asynchronous / synchronous / not applicable).</summary>
+    public MotorCarrierRelation CarrierRelation;
+
+    /// <summary>Synchronization state of the active stage (Locked only when an exact average ratio holds).</summary>
+    public SynchronizationState SynchronizationState;
+
+    /// <summary>True when the requested carrier was clamped by the hardware carrier range.</summary>
+    public bool CarrierLimited;
+
+    /// <summary>Requested (unclamped) carrier, Hz; 0 when not applicable.</summary>
+    public float RequestedCarrierHz;
+
+    /// <summary>Requested synchronous pulse ratio q (0 for asynchronous stages).</summary>
+    public float RequestedPulseRatio;
+
+    /// <summary>Resolved carrier / electrical frequency (0 when unavailable).</summary>
+    public float ResolvedPulseRatio;
+
+    /// <summary>Effective operating mode (Disabled/ExcitedIdle/Motoring/Coasting/Regenerating/Faulted).</summary>
+    public ElectricOperatingMode OperatingMode;
+
+    /// <summary>Working region derived from the implemented electrical operating point.</summary>
+    public ElectricPowerRegion PowerRegion;
+
+    /// <summary>Kind of the last published program transition (None = no transition).</summary>
+    public TractionTransitionKind TransitionKind;
+
+    /// <summary>Progress of the published transition [0,1] (informational; the synth uses its own envelope).</summary>
+    public float TransitionProgress;
+
+    /// <summary>
+    /// Program-declared audio crossfade duration for the published transition, s. 0 = unset (the
+    /// acoustic map's <c>transition_seconds</c> or the synth default 0.08 s is used).
+    /// </summary>
+    public float AudioTransitionSeconds;
+
+    // ---------------------------------------------------------------------------------------------
+    // TP4-TP7 reference modulation control (docs/vvvf-modulation-development-plan.md §5, §6, §8).
+    // The physical layer owns the executed pattern / phase anchor / voltage capability; the synth only
+    // renders it. All defaults are inert (LegacyCarrier / null / false / 0) so the legacy carrier path
+    // (schema v1, generic, diesel, hybrid, audition fixtures) stays bit-for-bit unchanged.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Normalized modulation kind of the effective stage. <see cref="ModulationKind.LegacyCarrier"/>
+    /// keeps the old profile-carrier path; the reference patterns are rendered from <see cref="Pattern"/>.
+    /// </summary>
+    public ModulationKind ModulationKind;
+
+    /// <summary>
+    /// Shared immutable reference modulation pattern of the effective stage (null = legacy carrier).
+    /// Never mutated or owned by the audio layer.
+    /// </summary>
+    public ModulationPattern? Pattern;
+
+    /// <summary>
+    /// Shared electrical phase anchor, rad [0, 2π), derived by the physical layer from signed f_e and
+    /// simulation time. The synth reconstructs its own continuous phase from the simulation clock and
+    /// applies only bounded corrections toward this anchor (never a Reset).
+    /// </summary>
+    public float ElectricalPhaseRad;
+
+    /// <summary>
+    /// True when the pattern events are derived from <see cref="ElectricalPhaseRad"/> (phase-anchored).
+    /// False keeps the audio phase free-running (audition / average-only reliability).
+    /// </summary>
+    public bool PhaseAnchored;
+
+    /// <summary>Actual fold angle of a corner-fold stage, rad (0 for other modes / six-step terminal).</summary>
+    public float FoldAngleRad;
+
+    /// <summary>
+    /// Actual high pulses per bridge leg per full electrical cycle (1 = single pulse / six-step
+    /// terminal; 0 = asynchronous carrier mode). Also used as the synchronous carrier pulse ratio q.
+    /// </summary>
+    public int PulseNumber;
+
+    /// <summary>Actual switching edge rate per bridge leg, Hz (SixStep: 2·|f_e|; not a triangular carrier).</summary>
+    public float EdgesPerLegHz;
+
+    /// <summary>
+    /// True when the stage requests an intentional asynchronous carrier step (program B 500 → 175 Hz).
+    /// The synth then steps the carrier target at the control boundary instead of slewing it.
+    /// </summary>
+    public bool CarrierStep;
+
+    /// <summary>Actual fundamental line-to-line RMS voltage used for flux/torque, V (0 = unavailable).</summary>
+    public float ActualFundamentalV;
+
+    /// <summary>Unclamped fundamental line-to-line RMS voltage demand, V (0 = unavailable).</summary>
+    public float VoltageDemandV;
+
+    /// <summary>Phase-lock evidence level of the active pattern (distinct from average carrier locking).</summary>
+    public PatternLockState PatternLock;
 }
 
 /// <summary>

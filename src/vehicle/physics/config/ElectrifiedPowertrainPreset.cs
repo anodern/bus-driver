@@ -55,6 +55,30 @@ public partial class ElectrifiedPowertrainPreset : Resource {
     /// <summary>Motor sound backend selection (audio never affects physics).</summary>
     [Export] public MotorAudioModel AudioModel = MotorAudioModel.Generic;
 
+    [ExportGroup("Traction program (VVVF)")]
+    /// <summary>
+    /// Optional data-driven traction program id (docs/vvvf-traction-program-design.md §7.1). The
+    /// program JSON itself lives in the VFS at <c>powertrain/drive_programs/&lt;id&gt;.json</c> and is
+    /// resolved/loaded by <c>PowertrainProfileCatalogLoader</c>; an empty id keeps the verified legacy
+    /// carrier path. A non-empty invalid id is a configuration error, while a program that merely fails
+    /// to load at runtime downgrades to <see cref="DriveProgramStatus.InvalidFallback"/> plus the
+    /// legacy path (never aborts the vehicle load).
+    /// </summary>
+    [Export] public string DriveProgramId = "";
+
+    /// <summary>
+    /// Compiled, shared and immutable traction program attached by the loader (TP1/TP2). Runtime state
+    /// lives per vehicle in <c>TractionProgramController</c>, never here. Not exported: the compiled
+    /// object cannot be serialised in a .tres and must never be hand-authored in the inspector.
+    /// </summary>
+    public CompiledTractionProgram? TractionProgram;
+
+    /// <summary>Observable program status (Legacy / Loaded / InvalidFallback / Limited).</summary>
+    public DriveProgramStatus TractionProgramStatus = DriveProgramStatus.Legacy;
+
+    /// <summary>One-shot program load/validation message for HUD/logs ("" when clean).</summary>
+    public string TractionProgramStatusMessage = "";
+
     [ExportGroup("Induction motor (VVVF)")]
     [Export] public int InductionPolePairs = 4;
     [Export] public float InductionRatedSlip = 0.025f;
@@ -207,6 +231,7 @@ public partial class ElectrifiedPowertrainPreset : Resource {
                     CarrierSlewHzPerSecond = InductionCarrierSlewHzPerSecond,
                     EstimateStatorCurrent = InductionEstimateStatorCurrent,
                     StatorCurrentReferenceArms = InductionStatorCurrentReferenceArms,
+                    DriveProgram = DriveProgramId ?? "",
                 },
             },
             Battery = new BatteryDefinition {
@@ -283,6 +308,9 @@ public partial class ElectrifiedPowertrainPreset : Resource {
             },
             BatteryMassKg = BatteryMassKg,
             MotorMassKg = MotorMassKg,
+            TractionProgram = TractionProgram,
+            TractionProgramStatus = TractionProgramStatus,
+            TractionProgramStatusMessage = TractionProgramStatusMessage ?? "",
         };
     }
 
@@ -339,6 +367,16 @@ public partial class ElectrifiedPowertrainPreset : Resource {
 
         if (BatteryMassKg < 0f || MotorMassKg < 0f) {
             error = "mass accounting values must be non-negative";
+            return false;
+        }
+
+        // A configured drive program id must be a restricted identifier (§7.1: no path separators,
+        // URL schemes, drive letters or ".."). This is a *configuration* error. A well-formed id whose
+        // program file is missing/invalid at load time is NOT: the loader reports InvalidFallback and
+        // the vehicle keeps the legacy carrier path, so it must still be loadable (checked at runtime).
+        if (!string.IsNullOrWhiteSpace(DriveProgramId) && !TractionProgramIdentifier.IsValid(DriveProgramId)) {
+            error = $"drive program id '{DriveProgramId}' is not a restricted identifier " +
+                    "(letters/digits/_/-/. only, no path separators, URL scheme, drive letter or '..')";
             return false;
         }
 
@@ -417,6 +455,15 @@ public partial class ElectrifiedPowertrainPreset : Resource {
         InductionCarrierSlewHzPerSecond = induction.CarrierSlewHzPerSecond;
         InductionEstimateStatorCurrent = induction.EstimateStatorCurrent;
         InductionStatorCurrentReferenceArms = induction.StatorCurrentReferenceArms;
+
+        // Optional traction program reference: the *configured* id and the loader-attached compiled
+        // program/status are copied so a catalog-built definition round-trips through
+        // FromDefinition -> ToDefinition (a program attached after FromDefinition is copied here by
+        // PowertrainProfileCatalogLoader.TryAttachTractionProgram).
+        DriveProgramId = induction.DriveProgram ?? "";
+        TractionProgram = definition.TractionProgram;
+        TractionProgramStatus = definition.TractionProgramStatus;
+        TractionProgramStatusMessage = definition.TractionProgramStatusMessage ?? "";
 
         BatteryDefinition battery = definition.Battery ?? new BatteryDefinition();
         UsableCapacityKwh = battery.UsableCapacityKwh;

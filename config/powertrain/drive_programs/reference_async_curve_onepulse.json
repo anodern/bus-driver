@@ -1,0 +1,169 @@
+{
+  // Reference simulation program B: asynchronous carrier curve -> synchronous 5 pulses -> single
+  // pulse (SixStep terminal).
+  //
+  // SOURCE: user-provided screenshots (source_type=user_screenshot). Segment interpolation is a
+  // DEVELOPMENT ASSUMPTION (linear); the 160 km/h screenshot range is NOT a vehicle speed limit and
+  // does not unlock the vehicle's own limiter. 27.5 km/h is an intentional carrier step 500 -> 175 Hz
+  // (not a cross-segment interpolation). Switchable at runtime:
+  // BUSDRIVER_DRIVE_PROGRAM=reference_async_curve_onepulse
+  "schema_version": 2,
+  "id": "reference_async_curve_onepulse",
+  "control_strategy": "legacy_average_vf",
+  "idle_policy": "legacy_excitation",
+  "schedule": {
+    "axis": "vehicle_speed_kph_abs",
+    "unit": "km/h",
+    "entry_hysteresis": 0.0,
+    "redispatch": "window"
+  },
+  "source": {
+    "source_type": "user_screenshot",
+    "known_parameters": "0-3.3 async 400 Hz; 3.3-3.5 400->500; 3.5-27.5 500 fixed; 27.5-27.8 175->388; 27.8-33 388->350; 33-44 sync 5 pulses; 44+ single pulse",
+    "assumption_parameters": "linear interpolation inside each segment; exact half-open boundaries (no entry hysteresis); independent regen/coast development stages; 160 km/h is screenshot range only",
+    "algorithm_version": "sine_triangle_sync_v1, sixstep_120deg_v1",
+    "vendor_calibrated": false
+  },
+  "curves": {
+    "b_ramp_up": {
+      "input": "vehicle_speed_kph_abs",
+      "output_unit": "hz",
+      "interpolation": "linear_clamped",
+      "points": [[3.3, 400], [3.5, 500]]
+    },
+    "b_jump_low_to_high": {
+      "input": "vehicle_speed_kph_abs",
+      "output_unit": "hz",
+      "interpolation": "linear_clamped",
+      "points": [[27.5, 175], [27.8, 388]]
+    },
+    "b_taper": {
+      "input": "vehicle_speed_kph_abs",
+      "output_unit": "hz",
+      "interpolation": "linear_clamped",
+      "points": [[27.8, 388], [33, 350]]
+    }
+  },
+  "stages": [
+    {
+      "id": "ref_b_async400",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_async400",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 400 }
+      }
+    },
+    {
+      "id": "ref_b_ramp_up",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_ramp",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "curve", "curve": "b_ramp_up" }
+      }
+    },
+    {
+      "id": "ref_b_async500",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_async500",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 500 }
+      }
+    },
+    {
+      "id": "ref_b_jump",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_jump",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "curve", "curve": "b_jump_low_to_high" }
+      }
+    },
+    {
+      "id": "ref_b_taper",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_taper",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "curve", "curve": "b_taper" }
+      }
+    },
+    {
+      "id": "ref_b_sync5",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_sync5",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 5 }
+    },
+    {
+      "id": "ref_b_sixstep",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_sixstep",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "square_wave", "algorithm": "six_step_reference_v1" }
+    },
+    {
+      "id": "ref_b_coast_async",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_coast",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 400 }
+      }
+    },
+    {
+      "id": "ref_b_regen_async",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_b_regen",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 400 }
+      }
+    }
+  ],
+  "branches": {
+    "motoring": {
+      "entry_regions": [
+        { "schedule": [0, 3.3], "stage": "ref_b_async400" },
+        { "schedule": [3.3, 3.5], "stage": "ref_b_ramp_up" },
+        { "schedule": [3.5, 27.5], "stage": "ref_b_async500" },
+        { "schedule": [27.5, 27.8], "stage": "ref_b_jump" },
+        { "schedule": [27.8, 33], "stage": "ref_b_taper" },
+        { "schedule": [33, 44], "stage": "ref_b_sync5" },
+        { "schedule": [44, null], "stage": "ref_b_sixstep" }
+      ],
+      "transitions": []
+    },
+    "regenerating": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_b_regen_async" }],
+      "transitions": []
+    },
+    "coasting": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_b_coast_async" }],
+      "transitions": []
+    }
+  },
+  "fallback_stage": "ref_b_async400",
+  "synchronization": {
+    "capture_timeout_seconds": 0.30,
+    "frequency_ratio_tolerance": 0.002,
+    "lost_lock_policy": "fallback_stage"
+  },
+  "audio_transition_seconds": 0.08
+}

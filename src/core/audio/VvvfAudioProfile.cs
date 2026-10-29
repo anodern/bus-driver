@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.Vfs;
 
 namespace BusDriver.Core.Audio;
@@ -139,6 +141,55 @@ public sealed record VvvfOutputSettings {
 }
 
 /// <summary>
+/// 单个声学映射（<c>stage_maps.&lt;id&gt;</c>）的局部音色覆盖：物理程序阶段只发布
+/// <c>AcousticMapId</c>，声音层按 id 选择音色 bank，绝不反向选择实车阶段。
+///
+/// <para><b>全部字段可选</b>（JSON 缺省 = 继承公共 Profile 值）：浮点字段以 <b>负值</b> 表示“继承”
+/// （<see cref="TransitionSeconds"/> = -1、<see cref="SlipSidebandWeight"/> = -1 等），空列表表示
+/// 继承公共阶次/权重/共振增益。0 是合法的显式值，因此不能用 0 表示“未配置”。</para>
+/// </summary>
+public sealed record VvvfAcousticMapSettings {
+    /// <summary>映射 id（字典键；受限标识符）。</summary>
+    public string Id { get; init; } = "";
+
+    /// <summary>音色交叉时长（秒；[0,1]；-1 = 未配置，由转换声明或合成器默认 0.08 s 决定）。</summary>
+    public float TransitionSeconds { get; init; } = -1f;
+
+    /// <summary>覆盖的电磁阶次（空 = 继承公共阶次）。</summary>
+    public IReadOnlyList<int> ElectromagneticOrders { get; init; } = Array.Empty<int>();
+
+    /// <summary>与 <see cref="ElectromagneticOrders"/> 一一对应的权重（空 = 继承公共权重）。</summary>
+    public IReadOnlyList<float> Weights { get; init; } = Array.Empty<float>();
+
+    /// <summary>转差边带总权重（-1 = 继承公共值；[0,2]）。</summary>
+    public float SlipSidebandWeight { get; init; } = -1f;
+
+    /// <summary>载波离散边带权重（-1 = 继承公共值；[0,2]）。</summary>
+    public float CarrierSidebandWeight { get; init; } = -1f;
+
+    /// <summary>载波带限噪声权重（-1 = 继承公共值；[0,2]）。</summary>
+    public float CarrierNoiseWeight { get; init; } = -1f;
+
+    /// <summary>纹理层增益缩放（相对公共 <c>texture.noise_gain</c>；-1 = 继承；[0,1]）。</summary>
+    public float TextureGain { get; init; } = -1f;
+
+    /// <summary>各结构共振的增益覆盖（空 = 继承；否则长度必须等于公共共振数量；每个 [0,2]）。</summary>
+    public IReadOnlyList<float> ResonanceGains { get; init; } = Array.Empty<float>();
+
+    /// <summary>驱动工况基础增益（-1 = 继承；[0,4]）。</summary>
+    public float DriveGain { get; init; } = -1f;
+
+    /// <summary>滑行工况基础增益（-1 = 继承；[0,4]）。</summary>
+    public float CoastGain { get; init; } = -1f;
+
+    /// <summary>回收工况基础增益（-1 = 继承；[0,4]）。</summary>
+    public float RegenGain { get; init; } = -1f;
+
+    /// <summary>是否显式配置了交叉时长。</summary>
+    public bool HasTransitionSeconds => TransitionSeconds >= 0f;
+}
+
+/// <summary>
 /// VVVF / 异步电机声音后端的参数配置（纯数据 record-class，不含播放状态）。
 ///
 /// <para><b>来源</b>：<see cref="VvvfAudioProfileLoader.Load"/> 从 VFS 的 <c>audio/vvvf.json</c>
@@ -183,12 +234,27 @@ public sealed record VvvfOutputSettings {
 ///     "drive_order_boost": 1.0, "regen_sideband_boost": 1.3       // 每个 [0,4]
 ///   },
 ///   "zero_speed": {"excitation_hum_hz": 90, "excitation_hum_gain": 0.04}, // (0,20000]; [0,1]
-///   "output": {"soft_knee": 0.55, "hard_limit": 0.6}   // 0 &lt; knee &lt; hard ≤ 1
+///   "output": {"soft_knee": 0.55, "hard_limit": 0.6},  // 0 &lt; knee &lt; hard ≤ 1
+///   "stage_maps": {                                   // optional; ≤ 32 entries; key = AcousticMapId
+///     "traction_sync15": {                            // id: [A-Za-z0-9_][A-Za-z0-9_.-]{0,63}
+///       "transition_seconds": 0.06,                   // optional; [0,1]; default = transition declared by
+///                                                     //   the program or 0.08 s
+///       "orders": [1, 2, 6, 12],                      // optional; 1..16 entries, each [1,64]
+///       "weights": [0.34, 0.18, 0.28, 0.20],          // optional with orders: same length, [0,2], sum > 0
+///       "slip_sideband_weight": 0.16,                 // optional [0,2]
+///       "carrier_sideband_weight": 0.38,              // optional [0,2]
+///       "carrier_noise_weight": 0.09,                 // optional [0,2]
+///       "texture_gain": 0.85,                         // optional [0,1]; scale on texture.noise_gain
+///       "resonance_gains": [0.16, 0.20],              // optional; length == common resonances count; each [0,2]
+///       "drive_gain": 1.05, "coast_gain": 0.50, "regen_gain": 0.78  // optional; each [0,4]
+///     }
+///   }
 /// }
 /// </code>
 ///
 /// <para><b>非法输入</b>：<c>schema_version</c> 缺失/非 1、类型错误、数值非有限或越界、orders 与 weights
-/// 长度不一致、分段表非升序、knee ≥ hard 等均抛 <see cref="FormatException"/>（含 JSON 路径）；
+/// 长度不一致、分段表非升序、knee ≥ hard、<c>stage_maps</c> 超过 32 个/重复/非法 id/共振增益长度
+/// 不匹配等均抛 <see cref="FormatException"/>（含 JSON 路径）；
 /// <see cref="VvvfAudioProfileLoader"/> 捕获后回退 <see cref="Default"/> 并返回
 /// <see cref="VvvfAudioProfileLoadStatus.InvalidFallback"/>。</para>
 /// </summary>
@@ -211,6 +277,25 @@ public sealed record VvvfAudioProfile {
 
     public VvvfOutputSettings Output { get; init; } = new();
 
+    /// <summary>
+    /// 按 <c>AcousticMapId</c> 索引的阶段音色 bank（<c>stage_maps</c>；ordinal 只读字典，加载时编译，
+    /// 热路径只做一次字典查找）。空字典 = 没有阶段音色，全部使用公共音色。映射只影响音色，
+    /// 绝不参与实车阶段/载波选择。
+    /// </summary>
+    public IReadOnlyDictionary<string, VvvfAcousticMapSettings> StageMaps { get; init; } = DefaultStageMaps;
+
+    /// <summary>
+    /// 按 id 查阶段音色映射。<paramref name="acousticMapId"/> 为 null/空白时返回 false（= 使用公共
+    /// 音色），缺失的 id 也返回 false，由合成器记录一次性诊断。
+    /// </summary>
+    public bool TryGetStageMap(string? acousticMapId, out VvvfAcousticMapSettings map) {
+        if (string.IsNullOrWhiteSpace(acousticMapId) || StageMaps.Count == 0) {
+            map = null!;
+            return false;
+        }
+        return StageMaps.TryGetValue(acousticMapId!, out map!);
+    }
+
     internal static readonly IReadOnlyList<int> DefaultElectromagneticOrders = Array.AsReadOnly(new[] { 1, 2, 3, 6, 12 });
     internal static readonly IReadOnlyList<float> DefaultElectromagneticWeights = Array.AsReadOnly(new[] { 0.50f, 0.20f, 0.12f, 0.10f, 0.08f });
     internal static readonly IReadOnlyList<int> DefaultSlipSidebandOrders = Array.AsReadOnly(new[] { 1, 2 });
@@ -223,6 +308,116 @@ public sealed record VvvfAudioProfile {
         new VvvfResonanceSettings { FreqHz = 320f, Q = 6f, Gain = 0.18f, DriveOrder = 2 },
         new VvvfResonanceSettings { FreqHz = 780f, Q = 8f, Gain = 0.12f, DriveOrder = 6 },
     });
+
+    /// <summary>
+    /// 内置 <c>stage_maps</c>（与 <c>config/audio/vvvf.json</c> 逐字段一致，由
+    /// <c>--vvvf-program-audio-tests</c> 校验）。包含 TP1-TP3 的 dev 程序音色（程序 B 故意只保留
+    /// 3 个，用于“缺映射 → 公共音色 + 一次性诊断”的回退路径）以及 TP4-TP7 两套参考程序的全部 19 个
+    /// 声学映射 id（程序 A 多级同步/折角/单脉冲，程序 B 异步曲线/同步 5 脉冲/单脉冲）。
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, VvvfAcousticMapSettings> DefaultStageMaps =
+        BuildDefaultStageMaps();
+
+    private static IReadOnlyDictionary<string, VvvfAcousticMapSettings> BuildDefaultStageMaps() {
+        var maps = new Dictionary<string, VvvfAcousticMapSettings>(StringComparer.Ordinal);
+        void Add(
+            string id,
+            float transitionSeconds,
+            int[] orders,
+            float[] weights,
+            float slipSidebandWeight,
+            float carrierSidebandWeight,
+            float carrierNoiseWeight,
+            float textureGain,
+            float[] resonanceGains,
+            float driveGain,
+            float coastGain,
+            float regenGain) {
+            maps.Add(id, new VvvfAcousticMapSettings {
+                Id = id,
+                TransitionSeconds = transitionSeconds,
+                ElectromagneticOrders = Array.AsReadOnly(orders),
+                Weights = Array.AsReadOnly(weights),
+                SlipSidebandWeight = slipSidebandWeight,
+                CarrierSidebandWeight = carrierSidebandWeight,
+                CarrierNoiseWeight = carrierNoiseWeight,
+                TextureGain = textureGain,
+                ResonanceGains = Array.AsReadOnly(resonanceGains),
+                DriveGain = driveGain,
+                CoastGain = coastGain,
+                RegenGain = regenGain,
+            });
+        }
+
+        // Program A: asynchronous / synchronous 15 / synchronous 9 traction, async + sync 9 regen, coast.
+        Add("traction_async", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.46f, 0.22f, 0.14f, 0.11f, 0.07f },
+            0.20f, 0.24f, 0.06f, 0.90f, new[] { 0.20f, 0.13f }, 1.00f, 0.55f, 0.80f);
+        Add("traction_sync15", 0.06f, new[] { 1, 2, 6, 12 }, new[] { 0.34f, 0.18f, 0.28f, 0.20f },
+            0.16f, 0.38f, 0.09f, 0.85f, new[] { 0.16f, 0.20f }, 1.05f, 0.50f, 0.78f);
+        Add("traction_sync9", 0.06f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.30f, 0.16f, 0.24f, 0.14f, 0.16f },
+            0.14f, 0.44f, 0.12f, 0.80f, new[] { 0.14f, 0.22f }, 1.10f, 0.50f, 0.76f);
+        Add("regen_async", 0.10f, new[] { 1, 2, 3, 6 }, new[] { 0.42f, 0.24f, 0.18f, 0.16f },
+            0.42f, 0.30f, 0.10f, 0.70f, new[] { 0.14f, 0.16f }, 0.85f, 0.50f, 0.95f);
+        Add("regen_sync9", 0.09f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.28f, 0.16f, 0.22f, 0.16f, 0.18f },
+            0.34f, 0.48f, 0.14f, 0.65f, new[] { 0.12f, 0.24f }, 0.82f, 0.48f, 1.00f);
+        Add("coast", 0.12f, new[] { 1, 2, 3 }, new[] { 0.55f, 0.28f, 0.17f },
+            0.10f, 0.18f, 0.04f, 0.55f, new[] { 0.10f, 0.06f }, 0.45f, 0.60f, 0.55f);
+
+        // Program B: deliberately only three maps exist (missing-map fallback is exercised).
+        Add("b_traction_sync15", 0.07f, new[] { 1, 2, 6, 12 }, new[] { 0.30f, 0.16f, 0.30f, 0.24f },
+            0.15f, 0.42f, 0.10f, 0.75f, new[] { 0.15f, 0.24f }, 1.08f, 0.48f, 0.75f);
+        Add("b_traction_sync9", 0.05f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.26f, 0.14f, 0.26f, 0.16f, 0.18f },
+            0.12f, 0.50f, 0.13f, 0.70f, new[] { 0.13f, 0.26f }, 1.12f, 0.46f, 0.72f);
+        Add("b_regen_sync9", 0.10f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.24f, 0.13f, 0.24f, 0.18f, 0.21f },
+            0.40f, 0.52f, 0.16f, 0.60f, new[] { 0.11f, 0.28f }, 0.80f, 0.45f, 1.05f);
+
+        // ---- TP4-TP7 reference programs (docs/vvvf-modulation-development-plan.md §3, §8) ----
+        // Program A (`reference_multisync_fold`): async 300 Hz -> sync 21/15/9/5/3 -> corner-fold ->
+        // six-step terminal, plus independent regen/coast async stages.
+        Add("ref_a_async300", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.46f, 0.22f, 0.14f, 0.10f, 0.08f },
+            0.20f, 0.34f, 0.08f, 0.85f, new[] { 0.20f, 0.12f }, 1.00f, 0.55f, 0.80f);
+        Add("ref_a_sync21", 0.07f, new[] { 1, 2, 6, 12 }, new[] { 0.34f, 0.18f, 0.28f, 0.20f },
+            0.16f, 0.40f, 0.09f, 0.80f, new[] { 0.16f, 0.20f }, 1.03f, 0.50f, 0.78f);
+        Add("ref_a_sync15", 0.07f, new[] { 1, 2, 6, 12 }, new[] { 0.33f, 0.18f, 0.29f, 0.20f },
+            0.15f, 0.44f, 0.10f, 0.78f, new[] { 0.15f, 0.21f }, 1.05f, 0.50f, 0.77f);
+        Add("ref_a_sync9", 0.06f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.28f, 0.16f, 0.24f, 0.14f, 0.18f },
+            0.14f, 0.48f, 0.11f, 0.76f, new[] { 0.14f, 0.22f }, 1.07f, 0.49f, 0.76f);
+        Add("ref_a_sync5", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.30f, 0.14f, 0.18f, 0.12f, 0.14f, 0.12f },
+            0.12f, 0.52f, 0.12f, 0.72f, new[] { 0.13f, 0.23f }, 1.09f, 0.48f, 0.75f);
+        Add("ref_a_sync3", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.34f, 0.16f, 0.16f, 0.12f, 0.12f, 0.10f },
+            0.10f, 0.56f, 0.14f, 0.68f, new[] { 0.12f, 0.24f }, 1.10f, 0.47f, 0.74f);
+        Add("ref_a_fold", 0.08f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.50f, 0.20f, 0.14f, 0.10f, 0.06f },
+            0.08f, 0.10f, 0.03f, 0.55f, new[] { 0.13f, 0.20f }, 1.04f, 0.55f, 0.78f);
+        Add("ref_a_sixstep", 0.06f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.55f, 0.19f, 0.13f, 0.08f, 0.05f },
+            0.06f, 0.02f, 0.01f, 0.45f, new[] { 0.12f, 0.18f }, 1.05f, 0.58f, 0.80f);
+        Add("ref_a_coast", 0.10f, new[] { 1, 2, 3 }, new[] { 0.55f, 0.28f, 0.17f },
+            0.10f, 0.16f, 0.04f, 0.50f, new[] { 0.10f, 0.06f }, 0.45f, 0.60f, 0.55f);
+        Add("ref_a_regen", 0.09f, new[] { 1, 2, 3, 6 }, new[] { 0.42f, 0.24f, 0.18f, 0.16f },
+            0.40f, 0.28f, 0.09f, 0.68f, new[] { 0.14f, 0.16f }, 0.85f, 0.50f, 0.95f);
+
+        // Program B (`reference_async_curve_onepulse`): async carriercurve (400/ramp/500/jump/taper),
+        // sync 5 pulses, six-step terminal, plus independent regen/coast stages.
+        Add("ref_b_async400", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.48f, 0.21f, 0.14f, 0.10f, 0.07f },
+            0.18f, 0.30f, 0.07f, 0.84f, new[] { 0.20f, 0.12f }, 1.00f, 0.55f, 0.80f);
+        Add("ref_b_ramp", 0.05f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.47f, 0.22f, 0.14f, 0.10f, 0.07f },
+            0.19f, 0.32f, 0.08f, 0.82f, new[] { 0.19f, 0.13f }, 1.01f, 0.54f, 0.80f);
+        Add("ref_b_async500", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.46f, 0.22f, 0.14f, 0.11f, 0.07f },
+            0.20f, 0.34f, 0.08f, 0.80f, new[] { 0.18f, 0.14f }, 1.02f, 0.54f, 0.81f);
+        Add("ref_b_jump", 0.04f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.45f, 0.22f, 0.15f, 0.11f, 0.07f },
+            0.21f, 0.36f, 0.09f, 0.78f, new[] { 0.17f, 0.15f }, 1.02f, 0.53f, 0.81f);
+        Add("ref_b_taper", 0.06f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.47f, 0.21f, 0.15f, 0.10f, 0.07f },
+            0.19f, 0.33f, 0.08f, 0.80f, new[] { 0.18f, 0.14f }, 1.01f, 0.54f, 0.80f);
+        Add("ref_b_sync5", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.30f, 0.14f, 0.18f, 0.12f, 0.14f, 0.12f },
+            0.12f, 0.52f, 0.12f, 0.72f, new[] { 0.13f, 0.23f }, 1.09f, 0.48f, 0.75f);
+        Add("ref_b_sixstep", 0.06f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.55f, 0.19f, 0.13f, 0.08f, 0.05f },
+            0.06f, 0.02f, 0.01f, 0.45f, new[] { 0.12f, 0.18f }, 1.05f, 0.58f, 0.80f);
+        Add("ref_b_coast", 0.10f, new[] { 1, 2, 3 }, new[] { 0.55f, 0.28f, 0.17f },
+            0.10f, 0.17f, 0.04f, 0.50f, new[] { 0.10f, 0.06f }, 0.45f, 0.60f, 0.55f);
+        Add("ref_b_regen", 0.09f, new[] { 1, 2, 3, 6 }, new[] { 0.42f, 0.24f, 0.18f, 0.16f },
+            0.42f, 0.30f, 0.10f, 0.66f, new[] { 0.14f, 0.16f }, 0.85f, 0.50f, 0.96f);
+
+        return new ReadOnlyDictionary<string, VvvfAcousticMapSettings>(maps);
+    }
 
     /// <summary>内置默认配置（与 <c>config/audio/vvvf.json</c> 一致；共享不可变实例）。</summary>
     public static VvvfAudioProfile Default { get; } = new();
@@ -347,6 +542,7 @@ internal static class VvvfAudioProfileJsonParser {
     private const int MaxResonances = 8;
     private const int MaxOrders = 16;
     private const int MaxSlipOrders = 8;
+    private const int MaxStageMaps = 32;
 
     public static VvvfAudioProfile Parse(string jsonText) {
         if (string.IsNullOrWhiteSpace(jsonText)) {
@@ -385,6 +581,7 @@ internal static class VvvfAudioProfileJsonParser {
             VvvfTractionSettings traction = ParseTraction(root);
             VvvfZeroSpeedSettings zeroSpeed = ParseZeroSpeed(root);
             VvvfOutputSettings output = ParseOutput(root);
+            IReadOnlyDictionary<string, VvvfAcousticMapSettings> stageMaps = ParseStageMaps(root, resonances.Count);
 
             return new VvvfAudioProfile {
                 SchemaVersion = schemaVersion,
@@ -396,6 +593,7 @@ internal static class VvvfAudioProfileJsonParser {
                 Traction = traction,
                 ZeroSpeed = zeroSpeed,
                 Output = output,
+                StageMaps = stageMaps,
             };
         }
     }
@@ -647,6 +845,146 @@ internal static class VvvfAudioProfileJsonParser {
             throw Error("$.output.hard_limit", $"must be greater than soft_knee ({knee}); got {hard}");
         }
         return new VvvfOutputSettings { SoftKnee = knee, HardLimit = hard };
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // stage_maps: per-AcousticMapId timbre banks. Every key is optional and inherits the common
+    // profile value; a negative sentinel means "not configured" so 0 stays a legal explicit value.
+    // ---------------------------------------------------------------------------------------------
+
+    private static IReadOnlyDictionary<string, VvvfAcousticMapSettings> ParseStageMaps(
+        JsonElement root,
+        int resonanceCount) {
+        var maps = new Dictionary<string, VvvfAcousticMapSettings>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("stage_maps", out JsonElement stageMaps)) {
+            return new ReadOnlyDictionary<string, VvvfAcousticMapSettings>(maps);
+        }
+        if (stageMaps.ValueKind != JsonValueKind.Object) {
+            throw Error("$.stage_maps", "must be a JSON object keyed by acoustic map id");
+        }
+
+        int count = 0;
+        foreach (JsonProperty _ in stageMaps.EnumerateObject()) {
+            count++;
+        }
+        if (count > MaxStageMaps) {
+            throw Error("$.stage_maps", $"must contain at most {MaxStageMaps} entries (got {count})");
+        }
+
+        foreach (JsonProperty property in stageMaps.EnumerateObject()) {
+            string id = property.Name.Trim();
+            string path = $"$.stage_maps.{property.Name}";
+            if (!TractionProgramIdentifier.IsValid(id)) {
+                throw Error(path, "invalid acoustic map id: restricted identifiers only "
+                                  + "([A-Za-z0-9_][A-Za-z0-9_.-]{0,63}, no path separators, URL schemes or '..')");
+            }
+            if (maps.ContainsKey(id)) {
+                throw Error(path, $"duplicate acoustic map id '{id}'");
+            }
+            if (property.Value.ValueKind != JsonValueKind.Object) {
+                throw Error(path, "must be a JSON object");
+            }
+            maps.Add(id, ParseAcousticMap(property.Value, id, path, resonanceCount));
+        }
+
+        return new ReadOnlyDictionary<string, VvvfAcousticMapSettings>(maps);
+    }
+
+    private static VvvfAcousticMapSettings ParseAcousticMap(
+        JsonElement map,
+        string id,
+        string path,
+        int resonanceCount) {
+        float transitionSeconds = ReadOptionalFloat(map, "transition_seconds", -1f, path, 0f, 1f, -1f);
+
+        bool hasOrders = map.TryGetProperty("orders", out JsonElement ordersElement);
+        bool hasWeights = map.TryGetProperty("weights", out JsonElement weightsElement);
+        if (hasOrders != hasWeights) {
+            throw Error(path, "orders and weights must be provided together");
+        }
+        IReadOnlyList<int> orders = Array.Empty<int>();
+        IReadOnlyList<float> weights = Array.Empty<float>();
+        if (hasOrders) {
+            orders = ParseOrders(map, "orders", path, 1, 64, MaxOrders, Array.Empty<int>(), required: true);
+            weights = ParseAcousticMapWeights(map, orders.Count, path);
+        }
+
+        float slipSidebandWeight = ReadOptionalFloat(map, "slip_sideband_weight", -1f, path, 0f, 2f, -1f);
+        float carrierSidebandWeight = ReadOptionalFloat(map, "carrier_sideband_weight", -1f, path, 0f, 2f, -1f);
+        float carrierNoiseWeight = ReadOptionalFloat(map, "carrier_noise_weight", -1f, path, 0f, 2f, -1f);
+        float textureGain = ReadOptionalFloat(map, "texture_gain", -1f, path, 0f, 1f, -1f);
+        float driveGain = ReadOptionalFloat(map, "drive_gain", -1f, path, 0f, 4f, -1f);
+        float coastGain = ReadOptionalFloat(map, "coast_gain", -1f, path, 0f, 4f, -1f);
+        float regenGain = ReadOptionalFloat(map, "regen_gain", -1f, path, 0f, 4f, -1f);
+        IReadOnlyList<float> resonanceGains = ParseAcousticMapResonanceGains(map, path, resonanceCount);
+
+        return new VvvfAcousticMapSettings {
+            Id = id,
+            TransitionSeconds = transitionSeconds,
+            ElectromagneticOrders = orders,
+            Weights = weights,
+            SlipSidebandWeight = slipSidebandWeight,
+            CarrierSidebandWeight = carrierSidebandWeight,
+            CarrierNoiseWeight = carrierNoiseWeight,
+            TextureGain = textureGain,
+            ResonanceGains = resonanceGains,
+            DriveGain = driveGain,
+            CoastGain = coastGain,
+            RegenGain = regenGain,
+        };
+    }
+
+    private static IReadOnlyList<float> ParseAcousticMapWeights(JsonElement map, int expectedCount, string path) {
+        if (!map.TryGetProperty("weights", out JsonElement array)) {
+            throw Error(path + ".weights", "is required when orders is provided");
+        }
+        if (array.ValueKind != JsonValueKind.Array) {
+            throw Error(path + ".weights", "must be an array of numbers");
+        }
+        int count = array.GetArrayLength();
+        if (count != expectedCount) {
+            throw Error(path + ".weights",
+                $"must have the same length as orders ({expectedCount}), got {count}");
+        }
+
+        var weights = new float[count];
+        float sum = 0f;
+        int index = 0;
+        foreach (JsonElement element in array.EnumerateArray()) {
+            float value = ReadFloat(element, $"{path}.weights[{index}]", 0f, 2f);
+            weights[index] = value;
+            sum += value;
+            index++;
+        }
+        if (!(sum > 0f)) {
+            throw Error(path + ".weights", "weights must not all be zero");
+        }
+        return Array.AsReadOnly(weights);
+    }
+
+    private static IReadOnlyList<float> ParseAcousticMapResonanceGains(
+        JsonElement map,
+        string path,
+        int resonanceCount) {
+        if (!map.TryGetProperty("resonance_gains", out JsonElement array)) {
+            return Array.Empty<float>();
+        }
+        if (array.ValueKind != JsonValueKind.Array) {
+            throw Error(path + ".resonance_gains", "must be an array of numbers");
+        }
+        int count = array.GetArrayLength();
+        if (count != resonanceCount) {
+            throw Error(path + ".resonance_gains",
+                $"must have the same length as the common resonances array ({resonanceCount}), got {count}");
+        }
+
+        var gains = new float[count];
+        int index = 0;
+        foreach (JsonElement element in array.EnumerateArray()) {
+            gains[index] = ReadFloat(element, $"{path}.resonance_gains[{index}]", 0f, 2f);
+            index++;
+        }
+        return Array.AsReadOnly(gains);
     }
 
     // ---------------------------------------------------------------------------------------------

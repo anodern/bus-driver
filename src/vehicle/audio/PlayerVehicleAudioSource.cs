@@ -398,7 +398,91 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
         frame.Load01 = float.IsFinite(drive.Load01)
             ? AudioValue.Estimated(Clamp01(drive.Load01))
             : AudioValue.Derived(VehicleAudioController.ComputeMotorLoad01(frame));
+
+        // TP3: program / stage / carrier-authority snapshot. Only an im_vvvf electrical model carries a
+        // physical modulation authority; a generic model leaves the audio layer on the legacy fallback.
+        DriveProgramState program = drive.Program;
+        bool stateAuthority = drive.Model == MotorDriveModel.ImVvvf;
+        frame.ProgramStatus = program.Status;
+        frame.ProgramId = program.ProgramId;
+        frame.BranchId = program.BranchId;
+        frame.StageId = program.StageId;
+        frame.AcousticMapId = program.AcousticMapId;
+        frame.StageIndex = program.StageIndex >= 0 ? program.StageIndex : 0;
+        frame.ProgramActive = program.Status == DriveProgramStatus.Loaded;
+        frame.StateAuthority = stateAuthority;
+        frame.CarrierAvailable = program.CarrierAvailable;
+        frame.CarrierRelation = program.CarrierRelation;
+        frame.SynchronizationState = program.SynchronizationState;
+        frame.CarrierLimited = program.CarrierLimited;
+        frame.TargetCarrierHz = stateAuthority
+            ? SanitizeCarrierHz(program.ResolvedCarrierHz, drive.CarrierFrequencyHz)
+            : 0f;
+        frame.RequestedPulseRatio = SanitizeNonNegative(program.RequestedPulseRatio);
+        frame.ResolvedPulseRatio = SanitizeNonNegative(program.ResolvedPulseRatio);
+        frame.OperatingMode = program.OperatingMode;
+        frame.PowerRegion = program.PowerRegion;
+        frame.TransitionKind = program.TransitionKind;
+        frame.TransitionProgress = Clamp01(program.TransitionProgress);
+        // Program-declared audio crossfade duration (already published on the physical snapshot). This
+        // only shapes the audio bank crossfade; the synth may still prefer the stage map's own
+        // transition_seconds. It never drives the physical transition timing.
+        frame.AudioTransitionSeconds = Math.Clamp(
+            SanitizeNonNegative(program.AudioTransitionSeconds), 0f, 2f);
+        frame.VoltageUtilizationAvailable = program.VoltageUtilizationAvailable;
+        frame.VoltageUtilization = program.VoltageUtilizationAvailable
+            ? SanitizeNonNegative(program.VoltageUtilization)
+            : 0f;
+
+        // TP4-TP7: reference modulation pattern / phase anchor / voltage capability. Only a v2 stage
+        // executes a reference pattern; schema-v1 stages keep ModulationKind=LegacyCarrier and a null
+        // pattern, so the audio layer stays on the legacy carrier path.
+        frame.ModulationKind = program.ModulationKind;
+        frame.Pattern = program.Pattern;
+        frame.PatternId = program.PatternId;
+        frame.PatternLock = program.PatternLock;
+        float electricalPhase = float.IsFinite(program.ElectricalPhaseRad)
+            ? program.ElectricalPhaseRad % (2f * MathF.PI)
+            : 0f;
+        if (electricalPhase < 0f) {
+            electricalPhase += 2f * MathF.PI;
+        }
+        frame.ElectricalPhaseRad = electricalPhase;
+        frame.PhaseAnchored = program.PatternLock == PatternLockState.PhaseAnchored;
+        frame.FoldAngleRad = float.IsFinite(program.FoldAngleRad)
+            ? Math.Clamp(program.FoldAngleRad, 0f, ModulationReference.MaxCornerFoldAngleRad)
+            : 0f;
+        frame.PulseNumber = program.PulseNumber > 0
+            ? Math.Clamp(program.PulseNumber, 1, 2000)
+            : 0;
+        frame.EdgesPerLegHz = SanitizeNonNegative(program.EdgesPerLegHz);
+        // An asynchronous stage with an explicit step/phase-boundary policy keeps its intentional
+        // carrier jump visible: the synth steps the carrier target instead of slewing it.
+        frame.CarrierStep = program.ModulationKind == ModulationKind.AsynchronousPwm
+                            && (program.CarrierTransition == CarrierTransitionKind.Step
+                                || program.CarrierTransition == CarrierTransitionKind.PhaseBoundary);
+        frame.ActualFundamentalV = SanitizeNonNegative(program.ActualFundamentalV);
+        frame.AvailableFundamentalV = SanitizeNonNegative(program.AvailableFundamentalV);
+        frame.VoltageDemandV = SanitizeNonNegative(program.VoltageDemandV);
+        frame.ModulationLimit = program.ModulationLimit;
+        frame.VoltageIncompatible = program.VoltageIncompatible;
+        frame.CarrierTransition = program.CarrierTransition;
     }
+
+    /// <summary>
+    /// Authoritative carrier target: the program-resolved carrier when published, else the model's
+    /// carrier. Finite and ≥ 0, otherwise 0 (never a fabricated 4000 Hz audition value).
+    /// </summary>
+    private static float SanitizeCarrierHz(float resolved, float fallback) {
+        if (float.IsFinite(resolved) && resolved >= 0f) {
+            return resolved;
+        }
+        return float.IsFinite(fallback) && fallback >= 0f ? fallback : 0f;
+    }
+
+    /// <summary>Finite and ≥ 0 → value; otherwise 0.</summary>
+    private static float SanitizeNonNegative(float value) =>
+        float.IsFinite(value) && value >= 0f ? value : 0f;
 
     /// <summary>Finite and ≥ 0 → Estimated value; otherwise Unavailable (never fabricate a value).</summary>
     private static AudioValue EstimatedNonNegative(float value) =>

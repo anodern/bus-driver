@@ -36,6 +36,15 @@ public enum MotorModulationMode : byte {
 
     /// <summary>Segmented carrier: a few discrete carrier bands selected by fundamental frequency.</summary>
     SegmentedCarrier = 3,
+
+    /// <summary>Program asynchronous carrier curve: carrier is a function of the fundamental frequency.</summary>
+    AsynchronousCurve = 4,
+
+    /// <summary>Single-pulse / square-wave six-step terminal (no triangular carrier).</summary>
+    SixStep = 5,
+
+    /// <summary>Reference corner-folded six-step (no triangular carrier; fold angle parameterized).</summary>
+    CornerFold = 6,
 }
 
 /// <summary>Provenance of the published stator-current estimate.</summary>
@@ -101,4 +110,44 @@ public struct ElectricDriveState {
 
     /// <summary>Extra VVVF-specific loss (iron, carrier/switching), kW, added to the existing motor/DC ledger.</summary>
     public float ExtraLossKw;
+
+    /// <summary>
+    /// Working region determined from the implemented operating point (voltage/flux/speed), never from
+    /// the stage id alone. Generic drive models leave this Unknown.
+    /// </summary>
+    public ElectricPowerRegion PowerRegion;
+
+    /// <summary>Signed rotation direction (reverse is a direction, not a regen mode).</summary>
+    public RotationDirection RotationDirection;
+
+    /// <summary>Requested carrier before hardware range clamps, Hz (program target or legacy target).</summary>
+    public float RequestedCarrierHz;
+
+    /// <summary>True when the requested carrier was clamped by the hardware range.</summary>
+    public bool CarrierLimited;
+
+    /// <summary>Requested synchronous pulse ratio q (0 for asynchronous stages).</summary>
+    public float RequestedPulseRatio;
+
+    /// <summary>Resolved carrier / electrical frequency (0 when unavailable).</summary>
+    public float ResolvedPulseRatio;
+
+    /// <summary>Unclamped V/f voltage request, V RMS line-to-line.</summary>
+    public float VoltageRequestV;
+
+    /// <summary>Available stator voltage from the DC bus (0.45·Vdc), V RMS line-to-line.</summary>
+    public float AvailableVoltageV;
+
+    /// <summary>True when <see cref="VoltageUtilization"/> has a valid denominator.</summary>
+    public bool VoltageUtilizationAvailable;
+
+    /// <summary>Voltage request / available voltage; may exceed 1 and is never clamped to 1.</summary>
+    public float VoltageUtilization;
+
+    /// <summary>
+    /// Drive-program / stage / synchronization snapshot. In the legacy path it carries
+    /// <see cref="DriveProgramStatus.Legacy"/> plus the legacy carrier description, so consumers never
+    /// have to guess whether a 0-Hz carrier is legal or missing.
+    /// </summary>
+    public DriveProgramState Program;
 }

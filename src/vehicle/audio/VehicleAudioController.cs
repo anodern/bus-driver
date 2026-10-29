@@ -325,6 +325,8 @@ public partial class VehicleAudioController : Node3D {
     private AudioWorld? LiveWorld =>
         _world != null && GodotObject.IsInstanceValid(_world) ? _world : null;
     private CompiledVehicleAudioProfile? _profileOverride;
+    private CompiledVehicleAudioProfile? _siiProfile;
+    private string _siiProfileMessage = "";
     private CompiledVehicleAudioProfile? _profile;
     private PlayerVehicleAudioSource? _source;
     private EngineAudioModel? _engineModel;
@@ -362,6 +364,7 @@ public partial class VehicleAudioController : Node3D {
     private string _stateReason = "";
     private VehicleAudioProfileLoadStatus _profileStatus;
     private string _profileMessage = "";
+    private string _profileSource = "builtin";
     private VehicleAudioFrame _frame;
     private bool _hasFrame;
     private bool _initialized;
@@ -390,6 +393,9 @@ public partial class VehicleAudioController : Node3D {
 
     /// <summary>配置来源的一次性诊断文本。</summary>
     public string ProfileMessage => _profileMessage;
+
+    /// <summary>配置来源："caller" / "env" / "sii" / "builtin"。</summary>
+    public string ProfileSource => _profileSource;
 
     /// <summary>本车当前是否处于可听状态（headless 下不代表真的可听）。</summary>
     public bool IsAudible { get; private set; }
@@ -503,6 +509,131 @@ public partial class VehicleAudioController : Node3D {
 
     /// <summary>VVVF 配置加载状态（仅 vvvf 后端；未选择 vvvf 时为 "not selected"）。</summary>
     public string MotorVvvfProfileStatus => _vvvfProfile == null ? "not selected" : _vvvfProfileStatus;
+
+    // ---------------------------------------------------------------------------------------------
+    // TP3 drive-program / stage / acoustic-map telemetry (read-only; HUD and the program audio tests
+    // read these). The physical layer is the authority; the audio layer only maps ids to timbres.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>本步可观察的驱动程序状态（Legacy / Loaded / InvalidFallback / Limited）。</summary>
+    public DriveProgramStatus MotorProgramStatus { get; private set; }
+
+    /// <summary>驱动程序 id（legacy 路径为 null）。</summary>
+    public string? MotorProgramId { get; private set; }
+
+    /// <summary>活动阶段 id（尚未分派 / legacy 路径为 null）。</summary>
+    public string? MotorStageId { get; private set; }
+
+    /// <summary>活动分支 id（尚未分派 / legacy 路径为 null）。</summary>
+    public string? MotorBranchId { get; private set; }
+
+    /// <summary>
+    /// 声音层实际使用的声学映射 id：VVVF 合成器在播放时取合成器已应用的映射，否则取本步请求的映射
+    /// （缺失映射时为请求 id；<see cref="MotorMissingStageMap"/> 标出回退）。
+    /// </summary>
+    public string? MotorAcousticMapId { get; private set; }
+
+    /// <summary>活动阶段索引（无程序时为 0）。</summary>
+    public int MotorStageIndex { get; private set; }
+
+    /// <summary>是否有已加载的程序在执行（<see cref="MotorProgramStatus"/> == Loaded）。</summary>
+    public bool MotorProgramActive { get; private set; }
+
+    /// <summary>同步状态（Locked 才表示平均载波关系精确成立）。</summary>
+    public SynchronizationState MotorSyncState { get; private set; }
+
+    /// <summary>载波关系（异步 / 同步 / 不适用）。</summary>
+    public MotorCarrierRelation MotorCarrierRelation { get; private set; }
+
+    /// <summary>逆变器是否在合法调制（false 且 <see cref="MotorProgramActive"/> = 合法无载波阶段）。</summary>
+    public bool MotorCarrierAvailable { get; private set; }
+
+    /// <summary>请求载波是否被硬件范围钳位。</summary>
+    public bool MotorCarrierLimited { get; private set; }
+
+    /// <summary>请求的同步脉冲比 q（异步阶段为 0）。</summary>
+    public float MotorRequestedPulseRatio { get; private set; }
+
+    /// <summary>最近一次程序转换类型。</summary>
+    public TractionTransitionKind MotorTransitionKind { get; private set; }
+
+    /// <summary>最近一次程序转换进度 [0,1]。</summary>
+    public float MotorTransitionProgress { get; private set; }
+
+    /// <summary>有效运行工况（Disabled / ExcitedIdle / Motoring / Coasting / Regenerating / Faulted）。</summary>
+    public ElectricOperatingMode MotorOperatingMode { get; private set; }
+
+    /// <summary>电气工作区（由实现工作点判定）。</summary>
+    public ElectricPowerRegion MotorPowerRegion { get; private set; }
+
+    /// <summary>电压利用率（未限幅请求 / 可用电压；不可用时为 0，可大于 1）。</summary>
+    public float MotorVoltageUtilization { get; private set; }
+
+    /// <summary>阶段音色交叉进度（VVVF 合成器运行时；0 = 公共音色，1 = 映射完全生效）。</summary>
+    public float MotorAcousticMapBlend01 { get; private set; }
+
+    /// <summary>已应用的阶段音色切换次数（VVVF 合成器运行时）。</summary>
+    public int MotorAcousticMapSwitchCount { get; private set; }
+
+    /// <summary>是否发生过“请求的映射在 Profile 中不存在”的回退（一次性诊断，不影响物理）。</summary>
+    public bool MotorMissingStageMap { get; private set; }
+
+    /// <summary>最近一次缺失的声学映射 id（从未缺失时为 null）。</summary>
+    public string? MotorMissingAcousticMapId { get; private set; }
+
+    // ---------------------------------------------------------------------------------------------
+    // TP4-TP7 reference modulation telemetry (read-only; HUD / VvvfProgramTest scene / smoke tests).
+    // The physical layer owns pattern, phase anchor and voltage capability; the audio layer only
+    // renders them (six-step/fold must sound without a carrier and never fabricate 4000 Hz).
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>参考调制图案 id（legacy / 无图案时为 null）。</summary>
+    public string? MotorPatternId { get; private set; }
+
+    /// <summary>规范化调制种类（LegacyCarrier / AsynchronousPwm / SynchronousPwm / CornerFold / SixStep）。</summary>
+    public ModulationKind MotorModulationKind { get; private set; }
+
+    /// <summary>图案相位锁定证据（PhaseAnchored 才表示图案事件由共享电气相位导出）。</summary>
+    public PatternLockState MotorPatternLock { get; private set; }
+
+    /// <summary>每桥臂每电气周期高电平脉冲数（1 = 单脉冲/六步；0 = 异步载波）。</summary>
+    public int MotorPulseNumber { get; private set; }
+
+    /// <summary>每桥臂实际开关边沿率（Hz；六步为 2·|f_e|，不是三角载波）。</summary>
+    public float MotorEdgesPerLegHz { get; private set; }
+
+    /// <summary>实际折角（rad；非折角/六步终端为 0）。</summary>
+    public float MotorFoldAngleRad { get; private set; }
+
+    /// <summary>共享电气相位锚点（rad [0,2π)）。</summary>
+    public float MotorElectricalPhaseRad { get; private set; }
+
+    /// <summary>实际基波线间 RMS 电压（V；不可用时 0）。</summary>
+    public float MotorActualFundamentalV { get; private set; }
+
+    /// <summary>当前调制模式的基波线间 RMS 电压能力（V；不可用时 0）。</summary>
+    public float MotorAvailableFundamentalV { get; private set; }
+
+    /// <summary>未限幅基波线间 RMS 电压需求（V；不可用时 0）。</summary>
+    public float MotorVoltageDemandV { get; private set; }
+
+    /// <summary>调制限制原因位标志（0 = 精确执行）。</summary>
+    public ModulationLimitReason MotorModulationLimit { get; private set; }
+
+    /// <summary>固定幅值波形与电压需求/磁通不兼容（物理层会回退；声音只读取）。</summary>
+    public bool MotorVoltageIncompatible { get; private set; }
+
+    /// <summary>载波过渡策略（Slew / Step / PhaseBoundary）。</summary>
+    public CarrierTransitionKind MotorCarrierTransition { get; private set; }
+
+    /// <summary>合成立即应用的有意载波跳变次数（VVVF 合成器运行时；程序 B 500→175 Hz）。</summary>
+    public int MotorCarrierStepAppliedCount { get; private set; }
+
+    /// <summary>合成器有界相位锚点修正次数（只读诊断；从不 Reset 合成器）。</summary>
+    public int MotorPhaseAnchorCorrections { get; private set; }
+
+    /// <summary>合成器当前渲染的图案 id（以合成器实际状态为准；无图案时为 null）。</summary>
+    public string? MotorPatternIdInUse { get; private set; }
 
     /// <summary>电机声音后端选择的环境变量名（显式调试/AB 覆盖）。</summary>
     public const string MotorAudioModelEnvVariable = "BUSDRIVER_AUDIO_MODEL";
@@ -625,7 +756,9 @@ public partial class VehicleAudioController : Node3D {
     public static VehicleAudioController? Attach(
         VehicleController vehicle,
         AudioWorld? world = null,
-        CompiledVehicleAudioProfile? profileOverride = null) {
+        CompiledVehicleAudioProfile? profileOverride = null,
+        CompiledVehicleAudioProfile? siiProfile = null,
+        string siiProfileMessage = "") {
         if (vehicle == null || !GodotObject.IsInstanceValid(vehicle)) {
             return null;
         }
@@ -641,6 +774,8 @@ public partial class VehicleAudioController : Node3D {
             _vehicle = vehicle,
             _worldOverride = world,
             _profileOverride = profileOverride,
+            _siiProfile = siiProfile,
+            _siiProfileMessage = siiProfileMessage ?? "",
         };
         vehicle.AddChild(controller);
         return controller;
@@ -732,6 +867,7 @@ public partial class VehicleAudioController : Node3D {
         if (profile != null) {
             sb.Append("  profile=").Append(profile.ProfileId)
               .Append(" status=").Append(_profileStatus)
+              .Append(" source=").Append(_profileSource)
               .Append(" fidelity=").Append(profile.Fidelity)
               .Append(" layers=").Append(profile.Engine.Layers.Count)
               .Append(" fallback=").Append(profile.AllowGenericEngineFallback)
@@ -799,6 +935,45 @@ public partial class VehicleAudioController : Node3D {
               .Append(" frameAvailable=").Append(_frame.Motor.IsAvailable)
               .Append(" state=").Append(_frame.Motor.State)
               .Append(" playing=").Append(IsMotorVoicePlaying)
+              .AppendLine();
+            sb.Append("  motorProgram: status=").Append(MotorProgramStatus)
+              .Append(" id=").Append(MotorProgramId ?? "-")
+              .Append(" branch=").Append(MotorBranchId ?? "-")
+              .Append(" stage=").Append(MotorStageId ?? "-")
+              .Append(" stageIndex=").Append(MotorStageIndex)
+              .Append(" active=").Append(MotorProgramActive)
+              .Append(" mode=").Append(MotorOperatingMode)
+              .Append(" region=").Append(MotorPowerRegion)
+              .Append(" sync=").Append(MotorSyncState)
+              .Append(" relation=").Append(MotorCarrierRelation)
+              .Append(" carrierAvailable=").Append(MotorCarrierAvailable)
+              .Append(" carrierLimited=").Append(MotorCarrierLimited)
+              .Append(" q=").Append(MotorRequestedPulseRatio.ToString("0.###"))
+              .Append(" transition=").Append(MotorTransitionKind)
+              .Append('(').Append(MotorTransitionProgress.ToString("0.00")).Append(')')
+              .Append(" vUtil=").Append(MotorVoltageUtilization.ToString("0.00"))
+              .AppendLine();
+            sb.Append("  motorAcousticMap: id=").Append(MotorAcousticMapId ?? "-")
+              .Append(" blend=").Append(MotorAcousticMapBlend01.ToString("0.00"))
+              .Append(" switches=").Append(MotorAcousticMapSwitchCount)
+              .Append(" missing=").Append(MotorMissingStageMap)
+              .Append(" missingId=").Append(MotorMissingAcousticMapId ?? "-")
+              .AppendLine();
+            sb.Append("  motorPattern: kind=").Append(MotorModulationKind)
+              .Append(" id=").Append(MotorPatternIdInUse ?? MotorPatternId ?? "-")
+              .Append(" lock=").Append(MotorPatternLock)
+              .Append(" pulses=").Append(MotorPulseNumber)
+              .Append(" edgesLeg=").Append(MotorEdgesPerLegHz.ToString("0")).Append("Hz")
+              .Append(" fold=").Append((MotorFoldAngleRad * 180f / MathF.PI).ToString("0.0")).Append("deg")
+              .Append(" phase=").Append(MotorElectricalPhaseRad.ToString("0.000"))
+              .Append(" anchorCorr=").Append(MotorPhaseAnchorCorrections)
+              .Append(" carrierStep=").Append(MotorCarrierStepAppliedCount)
+              .Append(" Vfund=").Append(MotorActualFundamentalV.ToString("0")).Append('/')
+              .Append(MotorAvailableFundamentalV.ToString("0")).Append('/')
+              .Append(MotorVoltageDemandV.ToString("0")).Append('V')
+              .Append(" vIncompat=").Append(MotorVoltageIncompatible)
+              .Append(" limit=").Append(MotorModulationLimit)
+              .Append(" transition=").Append(MotorCarrierTransition)
               .AppendLine();
             sb.Append("  motorSynth: '").Append(_motorSynthStatus).Append('\'');
             if (_vvvfProfile != null) {
@@ -935,7 +1110,7 @@ public partial class VehicleAudioController : Node3D {
             _world.RegisterController(this);
             ProcessMode = ProcessModeEnum.Always;
 
-            VehicleAudioProfileLoadResult result = LoadProfile();
+            VehicleAudioProfileLoadResult result = LoadProfile(out _profileSource);
             _profile = result.Profile;
             _profileStatus = result.Status;
             _profileMessage = result.Message;
@@ -948,7 +1123,8 @@ public partial class VehicleAudioController : Node3D {
             SetState(PlaybackState.Priming, "");
             if (AudioWorld.LogEnabled) {
                 GD.Print($"[VehicleAudio] {_vehicle.Name}: profile={_profile.ProfileId} status={_profileStatus} " +
-                         $"layers={_layers.Count} audibleCapable={HasPlayableEngineSource()} " +
+                         $"profileSource={_profileSource} layers={_layers.Count} " +
+                         $"audibleCapable={HasPlayableEngineSource()} " +
                          $"motorBackend={MotorAudioBackend} source={_motorBackendSource} " +
                          $"motorSynth='{_motorSynthStatus}' msg='{_profileMessage}'");
             }
@@ -958,8 +1134,9 @@ public partial class VehicleAudioController : Node3D {
         }
     }
 
-    private VehicleAudioProfileLoadResult LoadProfile() {
+    private VehicleAudioProfileLoadResult LoadProfile(out string source) {
         if (_profileOverride != null) {
+            source = "caller";
             return new VehicleAudioProfileLoadResult {
                 Profile = _profileOverride,
                 Status = VehicleAudioProfileLoadStatus.LoadedFromVfs,
@@ -976,7 +1153,24 @@ public partial class VehicleAudioController : Node3D {
         } catch {
             profileId = null;
         }
-        return VehicleAudioProfile.Load(GamePaths.Vfs, profileId);
+        if (profileId != null) {
+            // Explicit debug/test override always wins over the per-vehicle SII group.
+            source = "env";
+            return VehicleAudioProfile.Load(GamePaths.Vfs, profileId);
+        }
+        if (_siiProfile != null) {
+            source = "sii";
+            return new VehicleAudioProfileLoadResult {
+                Profile = _siiProfile,
+                Status = VehicleAudioProfileLoadStatus.LoadedFromSii,
+                Message = string.IsNullOrWhiteSpace(_siiProfileMessage)
+                    ? $"compiled from vehicle SII sound group '{_siiProfile.ProfileId}'"
+                    : _siiProfileMessage,
+                VfsPath = "",
+            };
+        }
+        source = "builtin";
+        return VehicleAudioProfile.Load(GamePaths.Vfs, null);
     }
 
     private void BuildVoices() {
@@ -1441,6 +1635,26 @@ public partial class VehicleAudioController : Node3D {
         MotorRpm = available ? AudioSmoothing.Finite(motor.Rpm.OrZero, 0f) : 0f;
         MotorLoad01 = available ? MotorLoadFromFrame(motor) : 0f;
         MotorDriveModelKind = available ? motor.DriveModel : MotorDriveModel.Generic;
+        MotorProgramId = available ? motor.ProgramId : null;
+        MotorBranchId = available ? motor.BranchId : null;
+        MotorVoltageUtilization = available && motor.VoltageUtilizationAvailable
+            ? NonNegative(motor.VoltageUtilization)
+            : 0f;
+        MotorPatternId = available ? motor.PatternId : null;
+        MotorModulationKind = available ? motor.ModulationKind : ModulationKind.LegacyCarrier;
+        MotorPatternLock = available ? motor.PatternLock : PatternLockState.NotApplicable;
+        MotorPulseNumber = available && motor.PulseNumber > 0 ? motor.PulseNumber : 0;
+        MotorEdgesPerLegHz = available ? NonNegative(motor.EdgesPerLegHz) : 0f;
+        MotorFoldAngleRad = available && float.IsFinite(motor.FoldAngleRad) ? motor.FoldAngleRad : 0f;
+        MotorElectricalPhaseRad = available && float.IsFinite(motor.ElectricalPhaseRad)
+            ? motor.ElectricalPhaseRad
+            : 0f;
+        MotorActualFundamentalV = available ? NonNegative(motor.ActualFundamentalV) : 0f;
+        MotorAvailableFundamentalV = available ? NonNegative(motor.AvailableFundamentalV) : 0f;
+        MotorVoltageDemandV = available ? NonNegative(motor.VoltageDemandV) : 0f;
+        MotorModulationLimit = available ? motor.ModulationLimit : ModulationLimitReason.None;
+        MotorVoltageIncompatible = available && motor.VoltageIncompatible;
+        MotorCarrierTransition = available ? motor.CarrierTransition : CarrierTransitionKind.Slew;
 
         MotorSynthControl control = BuildMotorControl(motor);
         ApplyMotorControlDebug(control);
@@ -1483,6 +1697,19 @@ public partial class VehicleAudioController : Node3D {
                 // Report the actually smoothed values the synth is using, not just the target control.
                 MotorElectricalFrequencyHz = vvvfSynth.SmoothedElectricalHz;
                 MotorCarrierFrequencyHz = vvvfSynth.SmoothedCarrierHz;
+                // Acoustic-map telemetry: what the synth actually applied (missing ids fall back).
+                if (vvvfSynth.ActiveAcousticMapId is { } appliedMapId) {
+                    MotorAcousticMapId = appliedMapId;
+                }
+                MotorAcousticMapBlend01 = vvvfSynth.AcousticMapBlend01;
+                MotorAcousticMapSwitchCount = vvvfSynth.AcousticMapSwitchCount;
+                MotorMissingStageMap = vvvfSynth.MissingStageMap;
+                MotorMissingAcousticMapId = vvvfSynth.LastMissingAcousticMapId;
+                // TP4-TP7: what the synth actually rendered (pattern bank / bounded phase anchor /
+                // intentional carrier steps), not just the requested control snapshot.
+                MotorPatternIdInUse = vvvfSynth.PatternIdInUse;
+                MotorCarrierStepAppliedCount = vvvfSynth.CarrierStepAppliedCount;
+                MotorPhaseAnchorCorrections = vvvfSynth.PhaseAnchorCorrections;
             }
             MotorVoiceUnderruns = _motorVoice.SkipCount;
             AudioStreamPlayer3D? player = _motorVoice.Player;
@@ -1525,12 +1752,17 @@ public partial class VehicleAudioController : Node3D {
         float absRpm = MathF.Abs(signedRpm);
         float powerKw = available ? AudioSmoothing.Finite(motor.PowerKw.OrZero, 0f) : 0f;
 
+        // With physical authority the carrier command is the program/model-resolved value (a legal
+        // 0 Hz stays 0); without it the legacy path keeps using the published carrier value unchanged.
+        bool stateAuthority = available && motor.StateAuthority;
+        float carrierHz = stateAuthority
+            ? NonNegative(motor.TargetCarrierHz)
+            : (motor.CarrierFrequencyHz.IsAvailable
+                ? MathF.Max(0f, AudioSmoothing.Finite(motor.CarrierFrequencyHz.OrZero, 0f))
+                : 0f);
         float electricalHz = motor.ElectricalFrequencyHz.IsAvailable
             ? MathF.Max(0f, AudioSmoothing.Finite(motor.ElectricalFrequencyHz.OrZero, 0f))
             : absRpm / 60f * polePairs;
-        float carrierHz = motor.CarrierFrequencyHz.IsAvailable
-            ? MathF.Max(0f, AudioSmoothing.Finite(motor.CarrierFrequencyHz.OrZero, 0f))
-            : 0f;
         bool excitation = available && motor.ExcitationEnabled;
         // Generic drive models publish no inverter/excitation state; treat an active motor layer as
         // enabled so the generic synth keeps sounding (it gates on rpm/load itself). VVVF models gate on
@@ -1560,8 +1792,47 @@ public partial class VehicleAudioController : Node3D {
             StatorCurrentArms = motor.CurrentProvenance != MotorCurrentProvenance.Unavailable
                 ? MathF.Max(0f, AudioSmoothing.Finite(motor.StatorCurrentArms.OrZero, 0f))
                 : 0f,
+
+            // TP3 program / stage / carrier authority (only meaningful when the frame carries it).
+            ProgramStatus = available ? motor.ProgramStatus : DriveProgramStatus.Legacy,
+            StageId = available ? motor.StageId : null,
+            AcousticMapId = available ? motor.AcousticMapId : null,
+            StageIndex = available && motor.StageIndex > 0 ? motor.StageIndex : 0,
+            ProgramActive = available && motor.ProgramActive,
+            StateAuthority = stateAuthority,
+            CarrierAvailable = available && motor.CarrierAvailable,
+            CarrierRelation = available ? motor.CarrierRelation : MotorCarrierRelation.NotApplicable,
+            SynchronizationState = available ? motor.SynchronizationState : SynchronizationState.NotApplicable,
+            CarrierLimited = available && motor.CarrierLimited,
+            RequestedCarrierHz = stateAuthority ? carrierHz : 0f,
+            RequestedPulseRatio = available ? NonNegative(motor.RequestedPulseRatio) : 0f,
+            ResolvedPulseRatio = available ? NonNegative(motor.ResolvedPulseRatio) : 0f,
+            OperatingMode = available ? motor.OperatingMode : ElectricOperatingMode.Disabled,
+            PowerRegion = available ? motor.PowerRegion : ElectricPowerRegion.Unknown,
+            TransitionKind = available ? motor.TransitionKind : TractionTransitionKind.None,
+            TransitionProgress = available ? Clamp01(motor.TransitionProgress) : 0f,
+            AudioTransitionSeconds = available ? Math.Clamp(motor.AudioTransitionSeconds, 0f, 2f) : 0f,
+
+            // TP4-TP7 reference modulation (six-step / fold / synchronous pattern and phase anchor).
+            ModulationKind = available ? motor.ModulationKind : ModulationKind.LegacyCarrier,
+            Pattern = available ? motor.Pattern : null,
+            ElectricalPhaseRad = available && float.IsFinite(motor.ElectricalPhaseRad)
+                ? motor.ElectricalPhaseRad
+                : 0f,
+            PhaseAnchored = available && motor.PhaseAnchored,
+            FoldAngleRad = available ? NonNegative(motor.FoldAngleRad) : 0f,
+            PulseNumber = available && motor.PulseNumber > 0 ? Math.Clamp(motor.PulseNumber, 1, 2000) : 0,
+            EdgesPerLegHz = available ? NonNegative(motor.EdgesPerLegHz) : 0f,
+            CarrierStep = available && motor.CarrierStep,
+            ActualFundamentalV = available ? NonNegative(motor.ActualFundamentalV) : 0f,
+            VoltageDemandV = available ? NonNegative(motor.VoltageDemandV) : 0f,
+            PatternLock = available ? motor.PatternLock : PatternLockState.NotApplicable,
         };
     }
+
+    private static float NonNegative(float value) => float.IsFinite(value) && value >= 0f ? value : 0f;
+
+    private static float Clamp01(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 0f;
 
     /// <summary>Expose the control values for debug/HUD before/without a running synth voice.</summary>
     private void ApplyMotorControlDebug(in MotorSynthControl control) {
@@ -1572,6 +1843,40 @@ public partial class VehicleAudioController : Node3D {
         MotorSlip = control.Slip;
         MotorFluxPerUnit = control.FluxPerUnit;
         MotorStatorCurrentArms = control.StatorCurrentArms;
+
+        // Program / stage / carrier-authority telemetry (defaults are inert, so diesel/generic stays Legacy).
+        MotorProgramStatus = control.ProgramStatus;
+        MotorStageId = control.StageId;
+        MotorStageIndex = control.StageIndex;
+        MotorAcousticMapId = control.AcousticMapId;
+        MotorProgramActive = control.ProgramActive;
+        MotorSyncState = control.SynchronizationState;
+        MotorCarrierRelation = control.CarrierRelation;
+        MotorCarrierAvailable = control.CarrierAvailable;
+        MotorCarrierLimited = control.CarrierLimited;
+        MotorRequestedPulseRatio = control.RequestedPulseRatio;
+        MotorTransitionKind = control.TransitionKind;
+        MotorTransitionProgress = control.TransitionProgress;
+        MotorOperatingMode = control.OperatingMode;
+        MotorPowerRegion = control.PowerRegion;
+        MotorAcousticMapBlend01 = 0f;
+        MotorAcousticMapSwitchCount = 0;
+        MotorMissingStageMap = false;
+        MotorMissingAcousticMapId = null;
+
+        // Reference modulation telemetry (mirrors the control; synth-only probes stay 0 without a voice).
+        MotorPatternId = control.Pattern?.PatternId;
+        MotorModulationKind = control.ModulationKind;
+        MotorPatternLock = control.PatternLock;
+        MotorPulseNumber = control.PulseNumber;
+        MotorEdgesPerLegHz = control.EdgesPerLegHz;
+        MotorFoldAngleRad = control.FoldAngleRad;
+        MotorElectricalPhaseRad = control.ElectricalPhaseRad;
+        MotorActualFundamentalV = control.ActualFundamentalV;
+        MotorVoltageDemandV = control.VoltageDemandV;
+        MotorCarrierStepAppliedCount = 0;
+        MotorPhaseAnchorCorrections = 0;
+        MotorPatternIdInUse = null;
     }
 
     /// <summary>

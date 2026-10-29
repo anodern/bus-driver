@@ -1,4 +1,5 @@
 using System.Text;
+using BusDriver.Core.Vehicle.Powertrain;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -72,6 +73,7 @@ public partial class VehicleDebugHud : CanvasLayer {
                               $"fill {(int)(audio.MotorBufferFill01 * 100f)}% | underruns {audio.MotorVoiceUnderruns}");
             }
         }
+        AppendDriveProgramLines(sb, audio);
         sb.AppendLine("--- Wheels (G=ground | load N | cmp% | fSlip | sSlip) ---");
         foreach (VehicleAxle axle in Target.Axles) {
             sb.AppendLine(
@@ -81,6 +83,115 @@ public partial class VehicleDebugHud : CanvasLayer {
         _label.Text = sb.ToString();
         _label.Position = new Vector2(16, _warning.Visible ? _warning.Size.Y + 20f : 16f);
     }
+
+    /// <summary>
+    /// Traction-program (TP1/TP2) diagnostics. The <b>physical</b> layer is the authority, so the
+    /// state is read from the vehicle snapshot (<c>Electric/Hybrid.Snapshot.Drive.Program</c>); the
+    /// audio controller's mirrored properties are only a fallback for the short window before the
+    /// first committed step / when no adapter is attached. Read-only, dev HUD only — it never feeds
+    /// anything back into the powertrain.
+    /// </summary>
+    private void AppendDriveProgramLines(StringBuilder sb, VehicleAudioController audio) {
+        DriveProgramState program = default;
+        ElectricDriveState drive = default;
+        bool haveAdapter = false;
+        if (Target.Electric != null) {
+            program = Target.Electric.DriveProgramState;
+            drive = Target.Electric.Snapshot?.Drive ?? default;
+            haveAdapter = true;
+        } else if (Target.Hybrid != null) {
+            program = Target.Hybrid.DriveProgramState;
+            drive = Target.Hybrid.Snapshot?.Drive ?? default;
+            haveAdapter = true;
+        }
+
+        if (haveAdapter && (program.HasStage || program.Status != DriveProgramStatus.Legacy)) {
+            string id = string.IsNullOrEmpty(program.ProgramId) ? "(none)" : program.ProgramId;
+            sb.AppendLine($"Program: {id} | {program.Status} | schema v{program.SchemaVersion} | " +
+                          $"rev 0x{program.ProgramRevision:X8} | step {program.StepIndex} | " +
+                          $"t {program.ProgramTimeSeconds:0.000}s | audio xfade {program.AudioTransitionSeconds:0.00}s");
+            if (!string.IsNullOrEmpty(program.StatusMessage)) {
+                sb.AppendLine($"  status: {program.StatusMessage}");
+            }
+            // TP4: schedule authority. The axis value is what the program schedules on; a missing input
+            // is published as invalid (never silently treated as 0 Hz / 0 km/h).
+            sb.AppendLine($"  Schedule: axis {program.ScheduleAxis} | value {program.ScheduleValue:0.###} " +
+                          $"{Disp(program.ScheduleUnit)} | input valid {program.ScheduleInputValid}");
+            sb.AppendLine($"  Branch/Stage: {(string.IsNullOrEmpty(program.BranchId) ? "-" : program.BranchId)}" +
+                          $"[{program.BranchIndex}] -> " +
+                          $"{(string.IsNullOrEmpty(program.StageId) ? "-" : program.StageId)}[{program.StageIndex}] | " +
+                          $"acoustic map {Disp(program.AcousticMapId)}");
+            sb.AppendLine($"  Requested->Effective: {Disp(program.RequestedStageId)} -> " +
+                          $"{Disp(program.StageId)} | divergence " +
+                          $"{Disp(program.StageDivergenceReason)}");
+            sb.AppendLine($"  Mode: req {program.RequestedOperatingMode} -> {program.OperatingMode} | " +
+                          $"flow {program.RealizedPowerFlow} | region {program.PowerRegion} | " +
+                          $"rot {program.RotationDirection} | safety override {program.SafetyOverride}");
+            // TP5/TP6: executed reference modulation. CarrierAvailable=false is a legal SixStep/corner-fold
+            // state (the inverter is still excited and the event rate is still published).
+            sb.AppendLine($"  Waveform: {program.ModulationKind} | pattern {Disp(program.PatternId)} | " +
+                          $"{program.ModulationAlgorithm}" +
+                          (program.Pattern != null ? $" | ref {program.Pattern.PatternId}" : "") +
+                          $" | lock {program.PatternLock}");
+            sb.AppendLine($"  Events: pulses {program.PulseNumber}/cycle/leg | " +
+                          $"edges {program.EdgesPerLegPerCycle}/cycle/leg, " +
+                          $"{program.EdgesPerLegHz:0.#}/leg/s, total {program.TotalEdgesHz:0.#}/s | " +
+                          $"phase {program.ElectricalPhaseRad:0.000} rad | " +
+                          $"fold {program.FoldAngleRad * 180f / MathF.PI:0.0} deg");
+            sb.AppendLine($"  Carrier: req {program.RequestedCarrierHz:0.#} -> res {program.ResolvedCarrierHz:0.#} Hz" +
+                          $"{(program.CarrierLimited ? " LIMITED" : "")} | {program.CarrierRelation}/{program.CarrierLaw}" +
+                          $" | transition {program.CarrierTransition} | avail {program.CarrierAvailable} | " +
+                          $"src {program.CarrierSource} | " +
+                          $"q req {program.RequestedPulseRatio:0.##} -> res {program.ResolvedPulseRatio:0.###} | " +
+                          $"sync {program.SynchronizationState}");
+            sb.AppendLine($"  Electrical: f_e {(drive.Available ? $"{drive.ElectricalFrequencyHz:0.0} Hz" : "n/a")} | " +
+                          $"V req {program.VoltageRequestV:0} / avail {program.AvailableVoltageV:0} V" +
+                          (program.VoltageUtilizationAvailable
+                              ? $" | util {program.VoltageUtilization:0.00}"
+                              : " | util n/a") +
+                          $" | excitation {program.ExcitationEnabled}");
+            sb.AppendLine($"  Fundamental: demand {program.VoltageDemandV:0} / capability " +
+                          $"{program.AvailableFundamentalV:0} / actual {program.ActualFundamentalV:0} V " +
+                          $"(LL RMS) | MI {program.ModulationIndex:0.000} | limit {program.ModulationLimit} | " +
+                          $"incompatible {program.VoltageIncompatible} | drive loss " +
+                          $"{drive.ExtraLossKw:0.00} kW");
+            sb.AppendLine($"  Transition: {program.TransitionKind}" +
+                          (program.TransitionSequence > 0
+                              ? $" #{program.TransitionSequence} k={program.TransitionProgress:0.00} " +
+                                $"({Disp(program.FromStageId)} -> {Disp(program.ToStageId)}, {program.TransitionReason})"
+                              : " (none yet)"));
+            return;
+        }
+
+        // Fallback: the audio layer mirrors the last published program frame (§6). Properties are
+        // read defensively: the audio controller may be absent, or its backend may not publish them.
+        if (audio == null || !audio.MotorProgramActive) {
+            return;
+        }
+        sb.AppendLine($"ProgramAudio: {audio.MotorProgramId ?? "(none)"} | {audio.MotorProgramStatus} | " +
+                      $"branch {Disp(audio.MotorBranchId)} | stage {Disp(audio.MotorStageId)} | " +
+                      $"map {Disp(audio.MotorAcousticMapId)} | sync {audio.MotorSyncState} | " +
+                      $"{audio.MotorCarrierRelation} carrier " +
+                      $"{(audio.MotorCarrierAvailable ? $"{audio.MotorCarrierFrequencyHz:0} Hz" : "n/a")}" +
+                      $"{(audio.MotorCarrierLimited ? " LIMITED" : "")} | q {audio.MotorRequestedPulseRatio:0.##} | " +
+                      $"mode {audio.MotorOperatingMode} | region {audio.MotorPowerRegion} | " +
+                      $"util {audio.MotorVoltageUtilization:0.00} | blend {audio.MotorAcousticMapBlend01:0.00} | " +
+                      $"transition {audio.MotorTransitionKind} k={audio.MotorTransitionProgress:0.00}");
+        // TP5/TP6 audio mirror: executed pattern / event / voltage state as published to the synth. Only
+        // used before the first committed snapshot exists; the snapshot lines above are authoritative.
+        sb.AppendLine($"  WaveformAudio: {audio.MotorModulationKind} | pattern " +
+                      $"{Disp(audio.MotorPatternId ?? audio.MotorPatternIdInUse)} | lock " +
+                      $"{audio.MotorPatternLock} | pulses {audio.MotorPulseNumber} | " +
+                      $"edges {audio.MotorEdgesPerLegHz:0.#}/leg/s | " +
+                      $"fold {audio.MotorFoldAngleRad * 180f / MathF.PI:0.0} deg | " +
+                      $"phase {audio.MotorElectricalPhaseRad:0.000} rad | " +
+                      $"carrier transition {audio.MotorCarrierTransition} | " +
+                      $"V state demand {audio.MotorVoltageDemandV:0} -> actual " +
+                      $"{audio.MotorActualFundamentalV:0} / capability {audio.MotorAvailableFundamentalV:0} | " +
+                      $"limit {audio.MotorModulationLimit} | incompatible {audio.MotorVoltageIncompatible}");
+    }
+
+    private static string Disp(string? value) => string.IsNullOrEmpty(value) ? "-" : value;
 
     private void UpdateSuspensionWarning() {
         if (_warning == null) {

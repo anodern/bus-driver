@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using BusDriver;
+using BusDriver.Core;
+using BusDriver.Core.Audio;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.fs;
 using BusDriver.Core.fs.units;
@@ -107,10 +109,29 @@ public static class VehicleLoader {
         // and a failure leaves the vehicle completely silent instead of aborting the load. BEV/hybrid
         // profiles also get audio: the motor layer needs no profile samples, and a BEV must never fall
         // back to diesel engine sounds (that split is handled inside VehicleAudioController).
+        //
+        // The profile is compiled from this vehicle's own SII sound group (sdata_ext), so different
+        // buses use their own samples/rpm windows. Missing/invalid groups fall back to the built-in
+        // default diesel profile (the pre-existing behavior). BUSDRIVER_AUDIO_PROFILE still overrides
+        // the SII group for debugging/tests.
         if (!preset.IsTrailer && (preset.Engine != null || preset.Electrified != null)) {
             try {
-                VehicleAudioController.Attach(vehicle);
-                VehicleLoadLog.Info("Vehicle audio controller attached.");
+                CompiledVehicleAudioProfile? siiAudioProfile = null;
+                string siiAudioMessage = "SII audio profile build skipped";
+                try {
+                    siiAudioProfile = SiiVehicleSoundProfileBuilder.TryBuild(
+                        data, GamePaths.Vfs, out siiAudioMessage);
+                } catch (Exception e) {
+                    siiAudioMessage = $"SII audio profile build failed: {e.Message}";
+                }
+
+                VehicleAudioController.Attach(
+                    vehicle,
+                    siiProfile: siiAudioProfile,
+                    siiProfileMessage: siiAudioMessage);
+                VehicleLoadLog.Info(siiAudioProfile != null
+                    ? $"Vehicle audio: {siiAudioMessage}"
+                    : $"Vehicle audio: {siiAudioMessage}; using built-in default diesel profile");
             } catch (Exception e) {
                 VehicleLoadLog.Warn($"Vehicle audio attach failed (audio disabled for this vehicle): {e.Message}");
             }

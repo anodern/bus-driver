@@ -126,6 +126,10 @@ internal static class Program {
             return ElectricAudioTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--sii-audio-tests") {
+            return SiiAudioTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--vvvf-drive-tests") {
             return VvvfDriveTests.Run();
         }
@@ -136,6 +140,26 @@ internal static class Program {
 
         if (args.Length > 0 && args[0] == "--vvvf-integration-tests") {
             return VvvfIntegrationTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-program-tests") {
+            return TractionProgramTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-modulation-tests") {
+            return VvvfModulationTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-program-integration-tests") {
+            return VvvfProgramIntegrationTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-program-audio-tests") {
+            return VvvfProgramAudioTests.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--vvvf-program-preview") {
+            return VvvfProgramPreview.Run(args);
         }
 
         if (args.Length > 0 && args[0] == "--terrain-audit") {

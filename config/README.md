@@ -13,6 +13,23 @@
   - 未列出的车辆保持**原版柴油链**；同一 id/绑定键重复是配置错误。
   - 省略的字段保留核心模型标定默认值；`display_name` 会替换自动追加的 `[BEV]`/`[HYBRID]` 名称。
   - 允许 `//` 注释与尾逗号（`System.Text.Json` 宽松模式）。
+- **`powertrain/drive_programs/<id>.json`**：可选的 **VVVF 牵引程序**（TP1–TP7）：任意长度阶段表、
+  独立牵引/滑行/回收分支、入口区间、迟滞/Guard/最小驻留、唯一优先级、固定/曲线/分段/同步载波与
+  失锁回退。schema v2 增加显式调度轴（`electrical_hz_abs` / `vehicle_speed_kph_abs`）、阶段独立调制
+  （异步 PWM / 同步多脉冲 / 参考折角 / SixStep 单脉冲）、局部曲线、`step|slew|phase_boundary` 跳变
+  策略和窄窗口重分派。由 `profiles.json` 的 `motor.induction.drive_program` 按车辆引用；空/省略 =
+  旧固定载波路径。配置在加载/重建车辆时经 `GamePaths.Vfs` 重新读取，**改 JSON 不需要重编译 C#**；
+  非法/不支持的程序会报告 `InvalidFallback` 并继续旧路径（不会假装 `Loaded`）。
+  - 旧演示：`dev_im_program_a`（6 阶段，牵引 3 段）/ `dev_im_program_b`（7 阶段，牵引 4 段）。
+  - 参考程序 A：`reference_multisync_fold`（异步 300 Hz → 同步 21/15/9/5/3 → 参考折角 → 单脉冲/方波；
+    阈值与折角为**开发假设**，非 ONIX 原厂标定）。
+  - 参考程序 B：`reference_async_curve_onepulse`（按纵向地速调度；0–3.3 km/h 400 Hz、3.3–3.5
+    400→500 Hz、3.5–27.5 固定 500 Hz、27.5–27.8 175→388 Hz、27.8–33 388→350 Hz、33–44 同步 5
+    脉冲、44+ 单脉冲；段内线性插值来自**开发假设**，27.5 km/h 是有意跳变；160 km/h 只是截图范围，
+    不解除车辆限速）。
+  - 运行时用 `BUSDRIVER_DRIVE_PROGRAM=<id>` 切换、`=legacy` 关闭；各自绑定独立低频 profile
+    （`bydbus4-vvvf-ref-a` / `bydbus5-vvvf-ref-b`）。设计与验证见 `docs/vvvf-modulation-development-plan.md`、
+    `docs/vvvf-traction-program.md`。
 - **`vehicle/driveable/*.sii`**：可选的增量车辆定义。`bydbus2.sii` 用标准 SII
   （`driveable_vehicle_data` + `engine_data` + `transmission_data`）复用 bydbus 车身，提供
   混动发动机与 6 挡 AMT。
@@ -23,17 +40,20 @@
 |---|---|---|---|
 | `vehicle/driveable/bydbus1.sii` | `bydbus1-bev` | 纯电 | 350 kWh / 250 kW 中央电机、固定 6.2 减速比；原 SII 的 engine/transmission 在装配时被移除 |
 | `vehicle/driveable/bydbus2.sii`（本项目增量文件） | `bydbus2-hybrid` | 并联混动 | 120 kWh / 160 kW 电机 + SII 小排量发动机（legacy 标定约 1610 Nm）+ 6 挡 AMT，C0 1200 Nm |
-| `vehicle/driveable/bydbus3.sii`（本项目增量文件） | `bydbus3-vvvf` | 纯电（VVVF） | 复用 bydbus 车身；`drive_model=im_vvvf` 平均 V/f 异步电机 + `audio_model=vvvf` 声音后端，参数见 profile 的 `motor.induction` |
+| `vehicle/driveable/bydbus3.sii`（本项目增量文件） | `bydbus3-vvvf` | 纯电（VVVF） | 复用 bydbus 车身；`drive_model=im_vvvf` 平均 V/f 异步电机 + `audio_model=vvvf` 声音后端 + `drive_program=dev_im_program_a` 牵引程序，参数见 profile 的 `motor.induction` |
+| `vehicle/driveable/bydbus4.sii`（本项目增量文件） | `bydbus4-vvvf-ref-a` | 纯电（VVVF 参考 A） | 独立低频电机（基频 85 Hz、载波 150–1000 Hz）+ `reference_multisync_fold`；用于多级同步/折角/单脉冲演示 |
+| `vehicle/driveable/bydbus5.sii`（本项目增量文件） | `bydbus5-vvvf-ref-b` | 纯电（VVVF 参考 B） | 独立低频电机 + `reference_async_curve_onepulse`；按地速调度，用于 B 曲线/窄窗口/同步 5/单脉冲演示 |
 | 其他车辆 | 无绑定 | 原版柴油 | 读取路径、标定与原逻辑一致 |
 
 ### 选择车辆
 
 - 调试控制台：`vehicle list` 会列出 `config/vehicle/driveable/` 里的车辆；`vehicle bydbus1` /
-  `vehicle bydbus2` / `vehicle bydbus3` 直接切换（bydbus1=generic 纯电、bydbus2=混动、
-  bydbus3=VVVF 电驱+声音，便于 A/B 预听）。
+  `vehicle bydbus2` / `vehicle bydbus3` / `vehicle bydbus4` / `vehicle bydbus5` 直接切换
+  （bydbus1=generic 纯电、bydbus2=混动、bydbus3=VVVF 电驱+声音、bydbus4/5=参考程序 A/B）。
 - 开发场景 `MapDriveTest` / `RouteDriveTest` 通过任务/控制台选择车辆时自动按目录绑定。
 - 环境变量 `BUSDRIVER_POWERTRAIN=diesel|bev|hybrid` 可强制覆盖目录绑定（仅调试用；显式传入的
-  profile 优先级最高）；声音后端可单独用 `BUSDRIVER_AUDIO_MODEL=generic|vvvf` 强制切换（A/B）。
+  profile 优先级最高）；声音后端可单独用 `BUSDRIVER_AUDIO_MODEL=generic|vvvf` 强制切换（A/B）；
+  VVVF 牵引程序用 `BUSDRIVER_DRIVE_PROGRAM=<id>|legacy` 切换/关闭（程序 A/B 对比）。
 
 ### 失败行为
 

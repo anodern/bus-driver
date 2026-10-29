@@ -231,6 +231,12 @@ public enum VehicleAudioProfileLoadStatus : byte {
 
     /// <summary>没有挂载 VFS（<see cref="NullVfs"/>），只使用内置配置且全部素材视为缺失。</summary>
     NoVfs = 3,
+
+    /// <summary>
+    /// 从车辆 SII 的 <c>sdata_ext</c> 声组（<c>sound_group_data</c>）编译出的按车型配置。
+    /// 这是当前车辆加载的默认来源；缺少声组或声组无可用引擎层时才回退内置默认。
+    /// </summary>
+    LoadedFromSii = 4,
 }
 
 /// <summary>配置加载结果（含可显示给调试面板的一次性诊断信息）。</summary>

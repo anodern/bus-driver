@@ -148,6 +148,31 @@ public sealed class HybridPowertrain {
     public PowertrainStepResult? Snapshot => _snapshot;
 
     // ---------------------------------------------------------------------------------------------
+    // Traction program (TP1/TP2): read-only accessors, mirrored from the BEV adapter
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Authoritative per-step traction-program state. The hybrid topology has no <c>im_vvvf</c> drive
+    /// model in this round, so no program controller is created and this stays the published
+    /// Legacy/InvalidFallback state (no stage). Kept null-safe so a future hybrid VVVF model — or a
+    /// diagnostics consumer that reads both adapters uniformly — needs no special case.
+    /// </summary>
+    public DriveProgramState DriveProgramState =>
+        _snapshot?.Drive.Program ?? _controller.DriveProgram?.State ?? default;
+
+    /// <summary>Compiled program shared by the definition (null on the legacy carrier path).</summary>
+    public CompiledTractionProgram? TractionProgram => _definition.TractionProgram;
+
+    /// <summary>Observable program status (Legacy / Loaded / InvalidFallback / Limited).</summary>
+    public DriveProgramStatus DriveProgramStatus => _definition.TractionProgramStatus;
+
+    /// <summary>Compact one-line program summary (see <see cref="ElectricPowertrain.FormatDriveProgramStatus"/>).</summary>
+    public string DriveProgramStatusLine => ElectricPowertrain.FormatDriveProgramStatus(DriveProgramState);
+
+    /// <summary>Clears the per-vehicle program runtime state (no-op when no program controller exists).</summary>
+    public void ResetDriveProgram() => _controller.ResetDriveProgram();
+
+    // ---------------------------------------------------------------------------------------------
     // Hybrid-specific live state (read-only for HUD / telemetry)
     // ---------------------------------------------------------------------------------------------
 

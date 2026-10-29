@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BusDriver.Core.Vehicle.Powertrain;
 
 namespace BusDriver.Core.Audio;
@@ -35,6 +36,28 @@ namespace BusDriver.Core.Audio;
 /// 边界附近的小幅振荡不会产生抖动。载波中心频率再按 <c>slew_hz_per_second</c> 做斜率限制
 /// （0 = 立即跳变）。</para>
 ///
+/// <para><b>物理权威 vs 预听回退</b>：控制里的 <see cref="MotorSynthControl.StateAuthority"/> 表示物理层
+/// 已发布权威调制状态（im_vvvf 电驱快照）。此时载波<b>只</b>取 <see cref="MotorSynthControl.CarrierFrequencyHz"/>；
+/// <see cref="MotorSynthControl.CarrierAvailable"/> = false 表示“合法无载波”（例如程序的安全阶段），
+/// 目标载波为 0 Hz，<b>绝不</b>回退成 profile 的 4000 Hz 预听值。只有 <c>!StateAuthority</c>（无电气快照、
+/// 纯预听/Fixture）时才按下面的 profile 模式推导，使 diesel/generic 与旧 VVVF 行为完全不变。</para>
+///
+/// <para><b>阶段音色（stage_maps）</b>：<see cref="MotorSynthControl.AcousticMapId"/> 只映射到
+/// <see cref="VvvfAudioProfile.StageMaps"/> 里的音色 bank（阶次权重、转差/载波边带、纹理、共振增益、
+/// drive/coast/regen 增益），<b>不参与实车阶段/载波选择</b>。映射变化时在采样域做交叉淡化
+/// （时长优先级：map <c>transition_seconds</c> → 程序声明的 AudioTransitionSeconds → 0.08 s 默认值），
+/// 从不调用 <see cref="Reset"/>、不重启相位；缺失映射回退公共音色并给出一次性诊断
+/// （<see cref="MissingStageMap"/> / <see cref="LastMissingAcousticMapId"/>），不抛异常。</para>
+///
+/// <para><b>参考调制图案（TP4-TP7）</b>：<see cref="MotorSynthControl.Pattern"/> 有效时按实际执行的
+/// 模式渲染——单脉冲/六步与折角<b>没有三角载波</b>（目标载波 0 Hz，绝不回退 4000 Hz），改由图案实测
+/// 谐波族（<c>HarmonicOrders</c>／<c>HarmonicAmplitudeAt(fold)</c>）+ 基波从共享电气相位合成，折角
+/// beta 变化在采样域连续插值（不是一个固定 EQ 开关）；同步 PWM 的载波相位直接取 <c>q·φ_e</c>
+/// （共享相位锚定），不再各自平滑 fe 与 fc；异步阶段 <see cref="MotorSynthControl.CarrierStep"/>
+/// 令载波在 block 边界直接跳变（程序 B 500→175 Hz 不被 slew 抹平）。音频按仿真时钟自行积分相位，
+/// 只做每样本有界的相位修正（<see cref="PhaseAnchorCorrections"/>），图案/阶段切换只做采样域交叉
+/// 淡化，<b>从不</b>调用 <see cref="Reset"/>。</para>
+///
 /// <para><b>健康性</b>：任何高于 <c>0.45 × Fs</c> 的分量都不生成（抗混叠）；输出经 profile 的
 /// soft-knee 软限幅 + 硬限幅；所有控制量都做有限性/范围消毒；增益/频率/负载/Enable/嗡鸣包络
 /// 在采样域一阶平滑（约 15–30 ms），block 边界改控制值不产生阶跃。所有状态在构造时预分配，
@@ -43,7 +66,9 @@ namespace BusDriver.Core.Audio;
 ///
 /// <para><b>实现细节（可测口径）</b>：<see cref="SmoothedElectricalHz"/>、
 /// <see cref="SmoothedCarrierHz"/>、<see cref="CarrierBandIndex"/>、<see cref="EnableEnvelope"/>、
-/// <see cref="HumEnvelope"/>、<see cref="GainEnvelope"/> 是只读调试/验收探针，不参与控制回路。</para>
+/// <see cref="HumEnvelope"/>、<see cref="GainEnvelope"/>、<see cref="ActiveAcousticMapId"/>、
+/// <see cref="AcousticMapBlend01"/>、<see cref="AcousticMapSwitchCount"/>、<see cref="MissingStageMap"/>、
+/// <see cref="LastMissingAcousticMapId"/> 是只读调试/验收探针，不参与控制回路。</para>
 /// </summary>
 public sealed class VvvfMotorSynth : IMotorSynth {
     /// <summary>未提供极对数时用于由 |rpm| 推导 <c>f_e</c> 的默认值（4 极异步牵引电机）。</summary>
@@ -85,6 +110,12 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     /// <summary>载波频带在载波频率很低时的淡入宽度（Hz），避免 0 Hz 产生直流。</summary>
     private const float CarrierGateHz = 20f;
 
+    /// <summary>声学映射未声明交叉时长且没有程序转换声明时使用的默认交叉时长（秒）。</summary>
+    public const float DefaultAcousticMapTransitionSeconds = 0.08f;
+
+    /// <summary>接受的 <c>AcousticMapId</c> 最大长度（更长的输入按“未知/缺失”处理，不分配/不抛异常）。</summary>
+    private const int MaxAcousticMapIdLength = 64;
+
     private const double TwoPi = 2.0 * Math.PI;
     private const float TwoPiFloat = 2f * MathF.PI;
 
@@ -101,27 +132,31 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private readonly float _hardLimit;
     private readonly float _softWidth;
 
+    // Order union: the common profile orders first (identical values/indices as before, so the legacy
+    // path stays bit-for-bit unchanged) followed by map-only orders in ascending order. Per-order
+    // weights are timbre state (crossfade source/target), not constants.
     private readonly int[] _order;
-    private readonly float[] _orderWeight;
     private readonly float[] _orderStereoOffset;
+    private readonly float[] _commonOrderWeights;
+    private readonly float[] _timbreOrderWeights;
+    private readonly float[] _fromOrderWeights;
+
     private readonly int[] _slipOrder;
     private readonly float[] _slipStereoOffset;
-    private readonly float _slipWeightPerOrder;
 
-    private readonly float _carrierSidebandWeight;
-    private readonly float _carrierNoiseWeight;
     private readonly float _carrierNoiseNormalization;
+    private readonly float _carrierNoiseBwHz;
 
     private readonly Biquad[] _resonanceCoefficients;
-    private readonly float[] _resonanceGain;
+    private readonly bool[] _resonanceUsable;
     private readonly int[] _resonanceDriveOrder;
+    private readonly float[] _commonResonanceGain;
+    private readonly float[] _timbreResonanceGain;
+    private readonly float[] _fromResonanceGain;
 
     private readonly float _textureGain;
     private readonly float _textureNormalization;
 
-    private readonly float _driveGain;
-    private readonly float _coastGain;
-    private readonly float _regenGain;
     private readonly float _driveOrderBoost;
     private readonly float _regenSidebandBoost;
 
@@ -137,6 +172,85 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private readonly float[] _segmentMaxElectricalHz = Array.Empty<float>();
     private readonly float[] _segmentCarrierHz = Array.Empty<float>();
 
+    // ---- acoustic-map timbre banks (compiled once; every transition allocates nothing) ----
+    private readonly CompiledAcousticMap _commonTimbre;
+    private readonly Dictionary<string, CompiledAcousticMap> _compiledMaps;
+    private CompiledAcousticMap _targetTimbre;
+
+    // Current timbre state (equal to the target bank outside a crossfade) and its per-sample source.
+    private float _timbreSlipWeight;
+    private float _timbreCarrierSidebandWeight;
+    private float _timbreCarrierNoiseWeight;
+    private float _timbreTextureScale;
+    private float _timbreDriveGain;
+    private float _timbreCoastGain;
+    private float _timbreRegenGain;
+    private float _fromSlipWeight;
+    private float _fromCarrierSidebandWeight;
+    private float _fromCarrierNoiseWeight;
+    private float _fromTextureScale;
+    private float _fromDriveGain;
+    private float _fromCoastGain;
+    private float _fromRegenGain;
+
+    // ---- acoustic-map crossfade / diagnostics ----
+    private bool _crossfadeActive;
+    private float _mapBlend;
+    private float _crossfadeStep;
+    private string? _requestedAcousticMapId;
+    private string? _activeAcousticMapId;
+    private int _acousticMapSwitchCount;
+    private bool _missingStageMap;
+    private string? _lastMissingAcousticMapId;
+
+    // ---- TP4-TP7 reference modulation: pattern banks, shared-phase anchor, carrier step ----
+    /// <summary>Harmonic slots of the reference pattern family (fundamental + up to 12 harmonics).</summary>
+    private const int PatternHarmonicSlots = 1 + ModulationPattern.MaxHarmonics;
+
+    /// <summary>Time constant of the bounded shared-phase correction (s).</summary>
+    private const float PhaseAnchorTimeConstantSeconds = 0.05f;
+
+    /// <summary>Per-sample cap of the shared-phase correction, rad (bounded, never a phase jump).</summary>
+    private const float PhaseAnchorMaxCorrectionRad = 0.002f;
+
+    /// <summary>Residual phase error below which the bounded anchor stops correcting (rad).</summary>
+    private const float PhaseAnchorCorrectionEpsilon = 2e-6f;
+
+    /// <summary>Time constant used to fade the legacy order family in/out around pattern modes (s).</summary>
+    private const float OrderFamilyBlendSeconds = 0.04f;
+
+    /// <summary>Time constant of the per-slot pattern harmonic weight smoothing (s).</summary>
+    private const float PatternWeightSeconds = 0.02f;
+
+    private ModulationPattern? _pattern;
+    private ModulationPattern? _bankPattern;
+    private ModulationKind _modulationKind = ModulationKind.LegacyCarrier;
+    private bool _patternFamilyActive;
+    private bool _patternPhaseAnchored;
+    private bool _patternSyncLocked;
+    private int _patternSyncPulseNumber;
+    private float _patternFoldAngleRad;
+    private float _patternPhaseErrorRad;
+    private float _phaseAnchorCoefficient;
+    private int _phaseAnchorCorrections;
+    private int _carrierStepAppliedCount;
+    private bool _carrierStepRequested;
+    private float _orderFamilyBlendSmoothed = 1f;
+    private float _orderFamilyBlendTarget = 1f;
+    private float _orderFamilyBlendCoefficient;
+    private float _patternWeightCoefficient;
+    private int _patternHarmonicCount;
+
+    private readonly int[] _patternOrders = new int[PatternHarmonicSlots];
+    private readonly float[] _patternWeights = new float[PatternHarmonicSlots];
+    private readonly int[] _patternTargetOrders = new int[PatternHarmonicSlots];
+    private readonly float[] _patternTargetWeights = new float[PatternHarmonicSlots];
+    private readonly int[] _patternFromOrders = new int[PatternHarmonicSlots];
+    private readonly float[] _patternFromWeights = new float[PatternHarmonicSlots];
+    private bool _patternBankBlendActive;
+    private float _patternBankBlend;
+    private float _patternBankBlendStep;
+
     // ---- smoothing coefficients ----
     private readonly float _electricalCoeff;
     private readonly float _loadCoeff;
@@ -151,9 +265,9 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private float _targetLoad;
     private float _targetSlipMagnitude;
     private float _targetCarrierHz;
-    private float _targetModeGain;
     private float _targetHum;
     private float _targetTextureGain;
+    private float _audioTransitionSeconds;
     private float _fluxFactor = 1f;
     private float _voltageFactor = 1f;
     private float _rpm;
@@ -207,25 +321,32 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _hardLimit = _profile.Output.HardLimit;
         _softWidth = MathF.Max(_hardLimit - _softKnee, 1e-4f);
 
-        // ---- electromagnetic orders ----
+        // ---- electromagnetic orders: common bank first (identical to the legacy layout), then any
+        // map-only orders appended in ascending order so legacy sample values never shift. ----
         VvvfHarmonicSettings harmonics = _profile.Harmonics;
-        int orderCount = harmonics.ElectromagneticOrders.Count;
-        _order = new int[orderCount];
-        _orderWeight = new float[orderCount];
+        int[] orderUnion = BuildOrderUnion(harmonics, _profile.StageMaps, out int commonOrderCount);
+        _order = orderUnion;
+        int orderCount = orderUnion.Length;
         _orderStereoOffset = new float[orderCount];
+        _commonOrderWeights = new float[orderCount];
+        _timbreOrderWeights = new float[orderCount];
+        _fromOrderWeights = new float[orderCount];
         float weightSum = 0f;
-        for (int i = 0; i < orderCount; i++) {
-            _order[i] = Math.Clamp(harmonics.ElectromagneticOrders[i], 1, 64);
+        for (int i = 0; i < commonOrderCount; i++) {
             float weight = MathF.Max(harmonics.Weights[i], 0f);
-            _orderWeight[i] = weight;
+            _commonOrderWeights[i] = weight;
             weightSum += weight;
-            _orderStereoOffset[i] = 0.06f * i;
         }
         if (weightSum > 1e-6f) {
-            for (int i = 0; i < orderCount; i++) {
-                _orderWeight[i] /= weightSum;
+            for (int i = 0; i < commonOrderCount; i++) {
+                _commonOrderWeights[i] /= weightSum;
             }
         }
+        for (int i = 0; i < orderCount; i++) {
+            _orderStereoOffset[i] = 0.06f * i;
+        }
+        Array.Copy(_commonOrderWeights, _timbreOrderWeights, orderCount);
+        Array.Copy(_commonOrderWeights, _fromOrderWeights, orderCount);
 
         int slipCount = harmonics.SlipSidebandOrders.Count;
         _slipOrder = new int[slipCount];
@@ -234,29 +355,38 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             _slipOrder[i] = Math.Clamp(harmonics.SlipSidebandOrders[i], 1, 64);
             _slipStereoOffset[i] = 0.045f * (i + 1);
         }
-        _slipWeightPerOrder = slipCount > 0 ? harmonics.SlipSidebandWeight / slipCount : 0f;
 
         // ---- carrier band ----
-        _carrierSidebandWeight = MathF.Max(_profile.CarrierBand.SidebandWeight, 0f);
-        _carrierNoiseWeight = MathF.Max(_profile.CarrierBand.NoiseWeight, 0f);
+        _carrierNoiseBwHz = MathF.Max(_profile.CarrierBand.NoiseBwHz, 1f);
         _carrierNoiseCoeff = OnePoleCoefficient(_profile.CarrierBand.NoiseBwHz, sampleRate);
         _carrierNoiseNormalization = OnePoleNoiseNormalization(_carrierNoiseCoeff);
 
         // ---- resonances (biquad band-pass driven by an electromagnetic order) ----
+        // Coefficients are built for every usable resonance; the timbre gain (common or stage map)
+        // decides whether it contributes, so a stage map may raise a gain the common bank leaves at 0.
         int resonanceCount = _profile.Resonances.Count;
         _resonanceCoefficients = new Biquad[resonanceCount];
-        _resonanceGain = new float[resonanceCount];
+        _resonanceUsable = new bool[resonanceCount];
         _resonanceDriveOrder = new int[resonanceCount];
+        _commonResonanceGain = new float[resonanceCount];
+        _timbreResonanceGain = new float[resonanceCount];
+        _fromResonanceGain = new float[resonanceCount];
         _resonanceStateL = new BiquadState[resonanceCount];
         _resonanceStateR = new BiquadState[resonanceCount];
         for (int i = 0; i < resonanceCount; i++) {
             VvvfResonanceSettings resonance = _profile.Resonances[i];
             float gain = float.IsFinite(resonance.Gain) ? MathF.Max(resonance.Gain, 0f) : 0f;
-            _resonanceGain[i] = gain;
+            _commonResonanceGain[i] = gain;
             _resonanceDriveOrder[i] = Math.Clamp(resonance.DriveOrder, 1, 64);
+            bool usable = float.IsFinite(resonance.FreqHz) && resonance.FreqHz > 0f
+                          && resonance.FreqHz < 0.45f * sampleRate
+                          && float.IsFinite(resonance.Q) && resonance.Q > 0f;
+            _resonanceUsable[i] = usable;
             _resonanceCoefficients[i] = Biquad.BandPass(
-                resonance.FreqHz, resonance.Q, sampleRate, gain > 0f);
+                resonance.FreqHz, resonance.Q, sampleRate, usable);
         }
+        Array.Copy(_commonResonanceGain, _timbreResonanceGain, resonanceCount);
+        Array.Copy(_commonResonanceGain, _fromResonanceGain, resonanceCount);
 
         // ---- texture ----
         _textureGain = MathF.Max(_profile.Texture.NoiseGain, 0f);
@@ -264,9 +394,6 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _textureNormalization = OnePoleNoiseNormalization(_textureCoeff);
 
         // ---- traction / zero speed ----
-        _driveGain = MathF.Max(_profile.Traction.DriveGain, 0f);
-        _coastGain = MathF.Max(_profile.Traction.CoastGain, 0f);
-        _regenGain = MathF.Max(_profile.Traction.RegenGain, 0f);
         _driveOrderBoost = MathF.Max(_profile.Traction.DriveOrderBoost, 0f);
         _regenSidebandBoost = MathF.Max(_profile.Traction.RegenSidebandBoost, 0f);
         _humHz = Math.Clamp(_profile.ZeroSpeed.ExcitationHumHz, 0.1f, 0.45f * sampleRate);
@@ -297,6 +424,54 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _gainCoeff = SmoothingCoefficient(GainResponseSeconds, sampleRate);
         _enableCoeff = SmoothingCoefficient(EnableResponseSeconds, sampleRate);
         _humCoeff = SmoothingCoefficient(HumResponseSeconds, sampleRate);
+
+        // ---- stage acoustic-map timbre banks (compiled once; SetControl/Render allocate nothing) ----
+        var orderIndex = new Dictionary<int, int>(orderCount);
+        for (int i = 0; i < orderCount; i++) {
+            orderIndex.TryAdd(_order[i], i);
+        }
+        _commonTimbre = new CompiledAcousticMap {
+            Id = null,
+            OrderWeights = (float[])_commonOrderWeights.Clone(),
+            SlipSidebandWeight = MathF.Max(harmonics.SlipSidebandWeight, 0f),
+            CarrierSidebandWeight = MathF.Max(_profile.CarrierBand.SidebandWeight, 0f),
+            CarrierNoiseWeight = MathF.Max(_profile.CarrierBand.NoiseWeight, 0f),
+            TextureGain = 1f,
+            ResonanceGains = (float[])_commonResonanceGain.Clone(),
+            DriveGain = MathF.Max(_profile.Traction.DriveGain, 0f),
+            CoastGain = MathF.Max(_profile.Traction.CoastGain, 0f),
+            RegenGain = MathF.Max(_profile.Traction.RegenGain, 0f),
+            TransitionSeconds = -1f,
+        };
+        _compiledMaps = new Dictionary<string, CompiledAcousticMap>(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, VvvfAcousticMapSettings> entry in _profile.StageMaps) {
+            _compiledMaps[entry.Key] = CompileAcousticMap(entry.Value, orderIndex);
+        }
+        _targetTimbre = _commonTimbre;
+        CopyTimbre(_commonTimbre, _timbreOrderWeights, _timbreResonanceGain);
+        CopyTimbre(_commonTimbre, _fromOrderWeights, _fromResonanceGain);
+        _timbreSlipWeight = _commonTimbre.SlipSidebandWeight;
+        _fromSlipWeight = _timbreSlipWeight;
+        _timbreCarrierSidebandWeight = _commonTimbre.CarrierSidebandWeight;
+        _fromCarrierSidebandWeight = _timbreCarrierSidebandWeight;
+        _timbreCarrierNoiseWeight = _commonTimbre.CarrierNoiseWeight;
+        _fromCarrierNoiseWeight = _timbreCarrierNoiseWeight;
+        _timbreTextureScale = 1f;
+        _fromTextureScale = 1f;
+        _timbreDriveGain = _commonTimbre.DriveGain;
+        _fromDriveGain = _timbreDriveGain;
+        _timbreCoastGain = _commonTimbre.CoastGain;
+        _fromCoastGain = _timbreCoastGain;
+        _timbreRegenGain = _commonTimbre.RegenGain;
+        _fromRegenGain = _timbreRegenGain;
+        _crossfadeStep = 1f;
+        _mapBlend = 0f;
+
+        // ---- TP4-TP7 pattern / phase-anchor / carrier-step coefficients ----
+        _phaseAnchorCoefficient = SmoothingCoefficient(PhaseAnchorTimeConstantSeconds, sampleRate);
+        _patternWeightCoefficient = SmoothingCoefficient(PatternWeightSeconds, sampleRate);
+        _orderFamilyBlendCoefficient = SmoothingCoefficient(OrderFamilyBlendSeconds, sampleRate);
+        _patternBankBlendStep = 1f;
 
         Reset();
     }
@@ -335,6 +510,55 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     public float TargetCarrierHz => _targetCarrierHz;
 
     /// <summary>
+    /// 当前实际应用的阶段声学映射 id（共享不可变字符串；null = 公共音色 —— 未请求映射、映射缺失
+    /// 或回到 legacy 路径）。只反映音色选择，不代表实车阶段。
+    /// </summary>
+    public string? ActiveAcousticMapId => _activeAcousticMapId;
+
+    /// <summary>
+    /// 阶段音色交叉进度：交叉中 = 归一化时间 [0,1)（单调递增），完成后 = 1（应用了映射）或
+    /// 0（公共音色）。调试/验收探针。
+    /// </summary>
+    public float AcousticMapBlend01 => _crossfadeActive
+        ? _mapBlend
+        : (_targetTimbre != null && _targetTimbre.Id != null ? 1f : 0f);
+
+    /// <summary>已应用的阶段音色切换次数（含切回公共音色；调试/验收探针）。</summary>
+    public int AcousticMapSwitchCount => _acousticMapSwitchCount;
+
+    /// <summary>
+    /// 是否曾收到一个在 Profile <c>stage_maps</c> 中不存在的 <c>AcousticMapId</c>（一次性诊断；
+    /// 回退公共音色，绝不抛异常，也不改变电驱状态）。
+    /// </summary>
+    public bool MissingStageMap => _missingStageMap;
+
+    /// <summary>最近一次缺失的声学映射 id（共享字符串；从未缺失时为 null）。</summary>
+    public string? LastMissingAcousticMapId => _lastMissingAcousticMapId;
+
+    /// <summary>
+    /// 当前渲染的参考调制图案 id（共享字符串；legacy 载波 / 无图案时为 null）。这是合成器实际
+    /// 使用的图案，不参与物理选择。
+    /// </summary>
+    public string? PatternIdInUse => _pattern?.PatternId ?? _bankPattern?.PatternId;
+
+    /// <summary>当前图案族（不含基波）的有界谐波槽数（0 = 非图案模式 / 纯基波）。</summary>
+    public int PatternHarmonicCount => _patternHarmonicCount;
+
+    /// <summary>最近一次应用的折角（rad；非折角模式为 0），调试/验收探针。</summary>
+    public float LastAppliedFoldAngleRad => _patternFamilyActive || _patternBankBlendActive
+        ? _patternFoldAngleRad
+        : 0f;
+
+    /// <summary>合成立即应用的有意载波跳变次数（程序 B 500→175 Hz；不经过 slew）。</summary>
+    public int CarrierStepAppliedCount => _carrierStepAppliedCount;
+
+    /// <summary>
+    /// 有界共享相位修正次数。音频按仿真时钟自行积分相位，只按有界速率向共享相位锚点修正；
+    /// 该计数用于验收“相位对齐发生过，但没有 Reset/跳变”。
+    /// </summary>
+    public int PhaseAnchorCorrections => _phaseAnchorCorrections;
+
+    /// <summary>
     /// 写入本 block 的控制量。可在任意 block 边界调用；内部只记录目标值，平滑在采样域进行。
     /// </summary>
     public void SetControl(in MotorSynthControl control) {
@@ -356,7 +580,6 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _excitationEnabled = control.ExcitationEnabled;
         _driving = control.Enabled && control.Driving;
         _regenerating = control.Enabled && control.Regenerating;
-        _targetModeGain = _driving ? _driveGain : _regenerating ? _regenGain : _coastGain;
 
         // 磁通/电压只做有界激励因子；不可用（0/非有限）时视为额定 1.0。
         float flux = FiniteOr(control.FluxPerUnit, 0f);
@@ -367,6 +590,11 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         bool atZeroSpeed = MathF.Abs(_rpm) < HumRpmWindow && _targetElectricalHz < HumElectricalHzWindow;
         _targetHum = _enabled && _excitationEnabled && atZeroSpeed ? 1f : 0f;
         _targetTextureGain = _targetLoad;
+
+        float transitionSeconds = FiniteOr(control.AudioTransitionSeconds, 0f);
+        _audioTransitionSeconds = Math.Clamp(transitionSeconds, 0f, 1f);
+        ApplyAcousticMap(control.AcousticMapId);
+        UpdatePattern(control);
 
         UpdateCarrierTarget(control);
     }
@@ -386,18 +614,47 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         float slew = _slewPerSample;
 
         for (int frame = 0; frame < frames; frame++) {
+            // ---- acoustic-map timbre crossfade (sample domain, monotonic, never resets phases) ----
+            float blendT = 1f;
+            if (_crossfadeActive) {
+                _mapBlend += _crossfadeStep;
+                if (_mapBlend >= 1f) {
+                    _mapBlend = 1f;
+                    _crossfadeActive = false;
+                }
+                blendT = SmoothStep01(_mapBlend);
+            }
+            bool blending = blendT < 1f;
+            float currentSlipWeight = blending
+                ? _fromSlipWeight + (_timbreSlipWeight - _fromSlipWeight) * blendT
+                : _timbreSlipWeight;
+            float currentCarrierSidebandWeight = blending
+                ? _fromCarrierSidebandWeight + (_timbreCarrierSidebandWeight - _fromCarrierSidebandWeight) * blendT
+                : _timbreCarrierSidebandWeight;
+            float currentCarrierNoiseWeight = blending
+                ? _fromCarrierNoiseWeight + (_timbreCarrierNoiseWeight - _fromCarrierNoiseWeight) * blendT
+                : _timbreCarrierNoiseWeight;
+            float currentTextureScale = blending
+                ? _fromTextureScale + (_timbreTextureScale - _fromTextureScale) * blendT
+                : _timbreTextureScale;
+            float currentModeGainTarget = _driving
+                ? (blending ? _fromDriveGain + (_timbreDriveGain - _fromDriveGain) * blendT : _timbreDriveGain)
+                : _regenerating
+                    ? (blending ? _fromRegenGain + (_timbreRegenGain - _fromRegenGain) * blendT : _timbreRegenGain)
+                    : (blending ? _fromCoastGain + (_timbreCoastGain - _fromCoastGain) * blendT : _timbreCoastGain);
+
             // ---- smoothing (sampledomain one-pole, all targets are sanitized) ----
             _electricalHz += (_targetElectricalHz - _electricalHz) * _electricalCoeff;
             _load += (_targetLoad - _load) * _loadCoeff;
             _slip += (_targetSlipMagnitude - _slip) * _loadCoeff;
-            _modeGain += (_targetModeGain - _modeGain) * _gainCoeff;
+            _modeGain += (currentModeGainTarget - _modeGain) * _gainCoeff;
             _enableGain += ((_enabled ? 1f : 0f) - _enableGain) * _enableCoeff;
             _humEnvelope += (_targetHum - _humEnvelope) * _humCoeff;
             _textureGainSmoothed += (_targetTextureGain - _textureGainSmoothed) * _loadCoeff;
             if (!float.IsFinite(_electricalHz)) _electricalHz = _targetElectricalHz;
             if (!float.IsFinite(_load)) _load = _targetLoad;
             if (!float.IsFinite(_slip)) _slip = _targetSlipMagnitude;
-            if (!float.IsFinite(_modeGain)) _modeGain = _targetModeGain;
+            if (!float.IsFinite(_modeGain)) _modeGain = currentModeGainTarget;
             if (!float.IsFinite(_enableGain)) _enableGain = _enabled ? 1f : 0f;
             if (!float.IsFinite(_humEnvelope)) _humEnvelope = _targetHum;
             if (!float.IsFinite(_textureGainSmoothed)) _textureGainSmoothed = _targetTextureGain;
@@ -405,8 +662,65 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                 _enableGain = 0f;
             }
 
-            // ---- carrier slew ----
-            if (slew <= 0f) {
+            // ---- reference pattern banks: crossfade on pattern change, smooth fold-beta target ----
+            float patternBlendT = 1f;
+            if (_patternBankBlendActive) {
+                _patternBankBlend += _patternBankBlendStep;
+                if (_patternBankBlend >= 1f) {
+                    _patternBankBlend = 1f;
+                    _patternBankBlendActive = false;
+                    Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
+                    Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+                }
+                patternBlendT = SmoothStep01(_patternBankBlend);
+            } else if (_patternFamilyActive) {
+                // Fold beta / harmonic capability changes per control block: smooth each slot toward
+                // the new target so the spectrum morphs continuously instead of switching an EQ.
+                for (int i = 0; i < PatternHarmonicSlots; i++) {
+                    _patternWeights[i] += (_patternTargetWeights[i] - _patternWeights[i])
+                                          * _patternWeightCoefficient;
+                }
+            }
+            _orderFamilyBlendSmoothed += (_orderFamilyBlendTarget - _orderFamilyBlendSmoothed)
+                                         * _orderFamilyBlendCoefficient;
+            if (!float.IsFinite(_orderFamilyBlendSmoothed)) {
+                _orderFamilyBlendSmoothed = _orderFamilyBlendTarget;
+            }
+
+            // ---- bounded shared-phase anchor correction (never a Reset / never a phase jump) ----
+            if (_patternPhaseAnchored && _patternPhaseErrorRad != 0f) {
+                float correction = _patternPhaseErrorRad * _phaseAnchorCoefficient;
+                if (correction > PhaseAnchorMaxCorrectionRad) {
+                    correction = PhaseAnchorMaxCorrectionRad;
+                } else if (correction < -PhaseAnchorMaxCorrectionRad) {
+                    correction = -PhaseAnchorMaxCorrectionRad;
+                }
+                if (correction != 0f) {
+                    if (MathF.Abs(correction) <= PhaseAnchorCorrectionEpsilon) {
+                        // Alignment is close enough: snap the residual error away instead of counting a
+                        // perpetual sub-threshold correction every sample.
+                        _patternPhaseErrorRad = 0f;
+                    } else {
+                        _phaseElectrical += correction;
+                        if (_phaseElectrical >= TwoPi || _phaseElectrical < 0.0) {
+                            _phaseElectrical %= TwoPi;
+                            if (_phaseElectrical < 0.0) {
+                                _phaseElectrical += TwoPi;
+                            }
+                        }
+                        _patternPhaseErrorRad -= correction;
+                        _phaseAnchorCorrections++;
+                    }
+                }
+            }
+
+            // ---- carrier slew / intentional step (program B 500 → 175 Hz must stay visible) ----
+            if (_carrierStepRequested) {
+                if (MathF.Abs(_targetCarrierHz - _carrierHz) > 0.5f) {
+                    _carrierHz = _targetCarrierHz;
+                    _carrierStepAppliedCount++;
+                }
+            } else if (slew <= 0f) {
                 _carrierHz = _targetCarrierHz;
             } else {
                 float delta = _targetCarrierHz - _carrierHz;
@@ -426,28 +740,42 @@ public sealed class VvvfMotorSynth : IMotorSynth {
 
             float amp = MasterGain * _modeGain * excitation;
             float orderAmp = amp * (1f + (_driving ? _driveOrderBoost * _load : 0f));
+            // Reference pattern family (six-step / corner-fold): fundamental + measured harmonics.
+            // It replaces the legacy carrier order family inside these modes but still follows load,
+            // flux and the stage-map gains; no fake carrier is added.
+            float patternAmp = amp * (0.60f + 0.40f * _load);
             float sidebandBoost = _regenerating ? _regenSidebandBoost : 1f;
-            float sideAmp = amp * _slipWeightPerOrder * sidebandBoost * (0.55f + 0.45f * _load);
+            float slipWeightPerOrder = _slipOrder.Length > 0 ? currentSlipWeight / _slipOrder.Length : 0f;
+            float sideAmp = amp * slipWeightPerOrder * sidebandBoost * (0.55f + 0.45f * _load);
             float carrierGate = SmoothStep01(_carrierHz / CarrierGateHz);
             float carrierMod = carrierGate * (0.40f + 0.60f * _load);
-            float carrierAmp = amp * _carrierSidebandWeight * sidebandBoost * carrierMod;
-            float carrierNoiseAmp = amp * _carrierNoiseWeight * sidebandBoost * carrierMod;
+            float carrierAmp = amp * currentCarrierSidebandWeight * sidebandBoost * carrierMod;
+            float carrierNoiseAmp = amp * currentCarrierNoiseWeight * sidebandBoost * carrierMod;
             float noiseBandGate = Math.Clamp(
-                (nyquistGuard - _carrierHz) / MathF.Max(_profile.CarrierBand.NoiseBwHz, 1f), 0f, 1f);
-            float textureAmp = MasterGain * _textureGain * _textureNormalization
+                (nyquistGuard - _carrierHz) / _carrierNoiseBwHz, 0f, 1f);
+            float textureAmp = MasterGain * _textureGain * currentTextureScale * _textureNormalization
                                * (0.5f + 0.5f * _textureGainSmoothed);
 
             // ---- phase increments (modulo 2π, double accumulators) ----
             AdvancePhase(ref _phaseElectrical, electricalHz, nyquistGuard);
-            AdvancePhase(ref _phaseCarrier, _carrierHz, nyquistGuard);
+            float phaseE = (float)_phaseElectrical;
+            float phaseC;
+            // Strict synchronous PWM: the carrier phase is *derived* from the same electrical phase
+            // (φ_c = q·φ_e), so an exact q·f_e relation is phase-locked rather than smoothed separately.
+            bool syncCarrierLocked = _patternSyncLocked && _patternSyncPulseNumber > 0
+                                     && electricalHz * _patternSyncPulseNumber < nyquistGuard;
+            if (syncCarrierLocked) {
+                phaseC = WrapFloat(phaseE * _patternSyncPulseNumber);
+            } else {
+                AdvancePhase(ref _phaseCarrier, _carrierHz, nyquistGuard);
+                phaseC = (float)_phaseCarrier;
+            }
             float slipPlusHz = Math.Clamp(electricalHz * (1f + _slip), 0f, nyquistGuard);
             float slipMinusHz = Math.Clamp(electricalHz * (1f - _slip), 0f, nyquistGuard);
             AdvancePhase(ref _phaseSlipPlus, slipPlusHz, nyquistGuard);
             AdvancePhase(ref _phaseSlipMinus, slipMinusHz, nyquistGuard);
             AdvancePhase(ref _phaseHum, _humHz, nyquistGuard);
 
-            float phaseE = (float)_phaseElectrical;
-            float phaseC = (float)_phaseCarrier;
             float phaseSP = (float)_phaseSlipPlus;
             float phaseSM = (float)_phaseSlipMinus;
             float phaseHum = (float)_phaseHum;
@@ -460,10 +788,47 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                 if (frequency >= nyquistGuard || frequency <= 0f) {
                     continue;
                 }
+                float weight = blending
+                    ? _fromOrderWeights[i] + (_timbreOrderWeights[i] - _fromOrderWeights[i]) * blendT
+                    : _timbreOrderWeights[i];
+                if (weight == 0f) {
+                    continue;
+                }
                 // Phase continuity: every order is an integer multiple of the same electrical phase.
                 float radians = phaseE * _order[i];
-                orderSumL += _orderWeight[i] * MathF.Sin(radians);
-                orderSumR += _orderWeight[i] * MathF.Sin(radians + _orderStereoOffset[i]);
+                orderSumL += weight * MathF.Sin(radians);
+                orderSumR += weight * MathF.Sin(radians + _orderStereoOffset[i]);
+            }
+            // The legacy carrier order family fades out while a reference pattern family is active
+            // (and back in when leaving it), so pattern/stage switches never step the output level.
+            orderSumL *= _orderFamilyBlendSmoothed;
+            orderSumR *= _orderFamilyBlendSmoothed;
+
+            // ---- reference pattern harmonic family (six-step / corner-fold) ----
+            // The pattern's own measured harmonic family (relative to the fundamental) is rendered from
+            // the shared/native electrical phase; a pattern change crossfades the two banks sample-wise.
+            float patternSumL = 0f;
+            float patternSumR = 0f;
+            if (_patternFamilyActive || _patternBankBlendActive) {
+                if (_patternBankBlendActive) {
+                    float fromGain = 1f - patternBlendT;
+                    for (int i = 0; i < PatternHarmonicSlots; i++) {
+                        AccumulatePatternHarmonic(
+                            _patternFromOrders[i], _patternFromWeights[i] * fromGain, i,
+                            phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
+                    }
+                    for (int i = 0; i < PatternHarmonicSlots; i++) {
+                        AccumulatePatternHarmonic(
+                            _patternTargetOrders[i], _patternTargetWeights[i] * patternBlendT, i,
+                            phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
+                    }
+                } else {
+                    for (int i = 0; i < PatternHarmonicSlots; i++) {
+                        AccumulatePatternHarmonic(
+                            _patternOrders[i], _patternWeights[i], i,
+                            phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
+                    }
+                }
             }
 
             // ---- slip sidebands (f_e × (1 ± |slip|)), only when a slip is present ----
@@ -522,18 +887,25 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                 carrierNoiseR = _carrierNoiseLowPassR * _carrierNoiseNormalization * MathF.Sin(phaseC + 0.11f);
             }
 
-            // ---- structural resonances: biquad band-pass excited by the order family ----
+            // ---- structural resonances: biquad band-pass excited by the order/pattern family ----
+            float resonanceInputL = orderSumL + patternSumL;
+            float resonanceInputR = orderSumR + patternSumR;
             float resonanceSumL = 0f;
             float resonanceSumR = 0f;
             for (int i = 0; i < _resonanceCoefficients.Length; i++) {
-                if (_resonanceGain[i] <= 0f) {
+                if (!_resonanceUsable[i]) {
                     continue;
                 }
-                float gain = _resonanceGain[i];
+                float gain = blending
+                    ? _fromResonanceGain[i] + (_timbreResonanceGain[i] - _fromResonanceGain[i]) * blendT
+                    : _timbreResonanceGain[i];
+                if (gain <= 0f) {
+                    continue;
+                }
                 resonanceSumL += gain * Biquad.Process(
-                    in _resonanceCoefficients[i], ref _resonanceStateL[i], orderSumL);
+                    in _resonanceCoefficients[i], ref _resonanceStateL[i], resonanceInputL);
                 resonanceSumR += gain * Biquad.Process(
-                    in _resonanceCoefficients[i], ref _resonanceStateR[i], orderSumR);
+                    in _resonanceCoefficients[i], ref _resonanceStateR[i], resonanceInputR);
             }
 
             // ---- broadband texture (low-passed seeded noise) ----
@@ -551,12 +923,14 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             float hum = _humGain * _humEnvelope * MathF.Sin(phaseHum);
 
             float tonalL = orderAmp * orderSumL
+                           + patternAmp * patternSumL
                            + sideAmp * slipSumL
                            + carrierAmp * carrierSumL
                            + carrierNoiseAmpEffective * carrierNoiseL
                            + resonanceSumL * orderAmp
                            + textureAmp * textureL;
             float tonalR = orderAmp * orderSumR
+                           + patternAmp * patternSumR
                            + sideAmp * slipSumR
                            + carrierAmp * carrierSumR
                            + carrierNoiseAmpEffective * carrierNoiseR
@@ -596,10 +970,37 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _load = _targetLoad;
         _slip = _targetSlipMagnitude;
         _carrierHz = _targetCarrierHz;
-        _modeGain = _targetModeGain;
+        _modeGain = _driving ? _timbreDriveGain : _regenerating ? _timbreRegenGain : _timbreCoastGain;
         _enableGain = _enabled ? 1f : 0f;
         _humEnvelope = _targetHum;
         _textureGainSmoothed = _targetTextureGain;
+
+        // Snap an in-flight timbre crossfade to its target: a respawn/seek must not replay a timbre
+        // sweep, and Reset is never used for ordinary stage changes (those crossfade continuously).
+        if (_crossfadeActive) {
+            Array.Copy(_timbreOrderWeights, _fromOrderWeights, _fromOrderWeights.Length);
+            Array.Copy(_timbreResonanceGain, _fromResonanceGain, _fromResonanceGain.Length);
+            _fromSlipWeight = _timbreSlipWeight;
+            _fromCarrierSidebandWeight = _timbreCarrierSidebandWeight;
+            _fromCarrierNoiseWeight = _timbreCarrierNoiseWeight;
+            _fromTextureScale = _timbreTextureScale;
+            _fromDriveGain = _timbreDriveGain;
+            _fromCoastGain = _timbreCoastGain;
+            _fromRegenGain = _timbreRegenGain;
+            _crossfadeActive = false;
+            _mapBlend = _targetTimbre.Id != null ? 1f : 0f;
+        }
+
+        // Pattern state is snapped to the already-selected target: a respawn/seek must not replay a
+        // pattern-bank sweep or a phase-anchor capture. Ordinary stage changes never call Reset.
+        _patternPhaseErrorRad = 0f;
+        _orderFamilyBlendSmoothed = _orderFamilyBlendTarget;
+        Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
+        Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+        _patternBankBlendActive = false;
+        _patternBankBlend = _bankPattern != null && _patternFamilyActive ? 1f : 0f;
+        _patternBankBlendStep = 1f;
+        _carrierStepRequested = false;
 
         _carrierBandInitialized = false;
         RecomputeCarrierBand(force: true);
@@ -610,6 +1011,29 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     // ---------------------------------------------------------------------------------------------
 
     private void UpdateCarrierTarget(in MotorSynthControl control) {
+        // Six-step / corner-fold have no triangular carrier. They must sound from the pattern family
+        // without a carrier and must never fall back to the configured 4000 Hz audition value — this
+        // holds even for an audition fixture that passes a pattern without physical authority.
+        if (_patternFamilyActive
+            || _modulationKind is ModulationKind.SixStep or ModulationKind.CornerFold
+            || control.Modulation is MotorModulationMode.SixStep or MotorModulationMode.CornerFold) {
+            _targetCarrierHz = 0f;
+            return;
+        }
+
+        // Physical authority wins: with an authoritative modulation state the audio layer must NOT run
+        // the legacy profile fallback. A missing/absent carrier is reported as 0 Hz (legal no-modulation
+        // program stage) instead of the configured 4000 Hz audition fallback.
+        if (control.StateAuthority) {
+            if (!control.CarrierAvailable) {
+                _targetCarrierHz = 0f;
+                return;
+            }
+            float authoritativeCarrier = FiniteOr(control.CarrierFrequencyHz, 0f);
+            _targetCarrierHz = Math.Clamp(authoritativeCarrier, 0f, 0.45f * _sampleRate);
+            return;
+        }
+
         RecomputeCarrierBand(force: false);
 
         float profileCarrier;
@@ -679,6 +1103,426 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                && _targetElectricalHz < _segmentMaxElectricalHz[_carrierBandIndex - 1] - _hysteresisHz) {
             _carrierBandIndex--;
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Stage acoustic maps: compile-once timbre banks + sample-domain crossfade
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Order union for the timbre bank: the common profile orders first (so the legacy layout and
+    /// sample values are preserved), then any map-only orders appended in ascending order.
+    /// </summary>
+    private static int[] BuildOrderUnion(
+        VvvfHarmonicSettings harmonics,
+        IReadOnlyDictionary<string, VvvfAcousticMapSettings> maps,
+        out int commonCount) {
+        commonCount = harmonics.ElectromagneticOrders.Count;
+        var union = new List<int>(commonCount + 8);
+        for (int i = 0; i < commonCount; i++) {
+            union.Add(Math.Clamp(harmonics.ElectromagneticOrders[i], 1, 64));
+        }
+
+        var extras = new List<int>(8);
+        foreach (VvvfAcousticMapSettings map in maps.Values) {
+            foreach (int order in map.ElectromagneticOrders) {
+                int clamped = Math.Clamp(order, 1, 64);
+                if (!union.Contains(clamped) && !extras.Contains(clamped)) {
+                    extras.Add(clamped);
+                }
+            }
+        }
+        extras.Sort();
+        union.AddRange(extras);
+        return union.ToArray();
+    }
+
+    /// <summary>
+    /// Compile one <c>stage_maps</c> entry into a flat, union-indexed timbre bank. Every optional field
+    /// inherits the common profile value when unset (negative sentinel / empty list); values are
+    /// re-clamped defensively even though the parser already validated them.
+    /// </summary>
+    private CompiledAcousticMap CompileAcousticMap(
+        VvvfAcousticMapSettings map,
+        Dictionary<int, int> orderIndex) {
+        var compiled = new CompiledAcousticMap { Id = map.Id };
+
+        bool hasOrders = map.ElectromagneticOrders.Count > 0
+                         && map.Weights.Count == map.ElectromagneticOrders.Count;
+        if (hasOrders) {
+            var weights = new float[_order.Length];
+            float sum = 0f;
+            for (int i = 0; i < map.ElectromagneticOrders.Count; i++) {
+                int order = Math.Clamp(map.ElectromagneticOrders[i], 1, 64);
+                if (!orderIndex.TryGetValue(order, out int index)) {
+                    continue;
+                }
+                float weight = float.IsFinite(map.Weights[i]) ? MathF.Max(map.Weights[i], 0f) : 0f;
+                weights[index] += weight;
+                sum += weight;
+            }
+            if (sum > 1e-6f) {
+                for (int i = 0; i < weights.Length; i++) {
+                    weights[i] /= sum;
+                }
+            } else {
+                Array.Copy(_commonOrderWeights, weights, weights.Length);
+            }
+            compiled.OrderWeights = weights;
+        } else {
+            compiled.OrderWeights = (float[])_commonOrderWeights.Clone();
+        }
+
+        compiled.SlipSidebandWeight = ResolveTimbreValue(
+            map.SlipSidebandWeight, _commonTimbre.SlipSidebandWeight);
+        compiled.CarrierSidebandWeight = ResolveTimbreValue(
+            map.CarrierSidebandWeight, _commonTimbre.CarrierSidebandWeight);
+        compiled.CarrierNoiseWeight = ResolveTimbreValue(
+            map.CarrierNoiseWeight, _commonTimbre.CarrierNoiseWeight);
+        compiled.TextureGain = float.IsFinite(map.TextureGain) && map.TextureGain >= 0f
+            ? Math.Clamp(map.TextureGain, 0f, 1f)
+            : 1f;
+        compiled.DriveGain = ResolveTimbreValue(map.DriveGain, _commonTimbre.DriveGain);
+        compiled.CoastGain = ResolveTimbreValue(map.CoastGain, _commonTimbre.CoastGain);
+        compiled.RegenGain = ResolveTimbreValue(map.RegenGain, _commonTimbre.RegenGain);
+
+        if (map.ResonanceGains.Count == _commonResonanceGain.Length && map.ResonanceGains.Count > 0) {
+            compiled.ResonanceGains = new float[map.ResonanceGains.Count];
+            for (int i = 0; i < map.ResonanceGains.Count; i++) {
+                float gain = map.ResonanceGains[i];
+                compiled.ResonanceGains[i] = float.IsFinite(gain) && gain >= 0f
+                    ? Math.Clamp(gain, 0f, 2f)
+                    : _commonResonanceGain[i];
+            }
+        } else {
+            compiled.ResonanceGains = (float[])_commonResonanceGain.Clone();
+        }
+
+        compiled.TransitionSeconds = map.HasTransitionSeconds && float.IsFinite(map.TransitionSeconds)
+            ? Math.Clamp(map.TransitionSeconds, 0f, 1f)
+            : -1f;
+        return compiled;
+    }
+
+    private static float ResolveTimbreValue(float configured, float common) =>
+        float.IsFinite(configured) && configured >= 0f ? Math.Clamp(configured, 0f, 4f) : common;
+
+    /// <summary>Copy a compiled bank into a mutable timbre array pair (no allocation).</summary>
+    private static void CopyTimbre(
+        CompiledAcousticMap timbre,
+        float[] orderWeights,
+        float[] resonanceGains) {
+        Array.Copy(timbre.OrderWeights, orderWeights, orderWeights.Length);
+        Array.Copy(timbre.ResonanceGains, resonanceGains, resonanceGains.Length);
+    }
+
+    /// <summary>
+    /// Select the timbre bank for <paramref name="acousticMapId"/>. The id is only ever mapped to a
+    /// timbre; it never selects a physical stage, and a missing map falls back to the common timbre with
+    /// a one-time diagnostic instead of throwing (sound must never fail the drive).
+    /// </summary>
+    private void ApplyAcousticMap(string? acousticMapId) {
+        string? requested = SanitizeAcousticMapId(acousticMapId);
+        if (string.Equals(requested, _requestedAcousticMapId, StringComparison.Ordinal)) {
+            return;
+        }
+        _requestedAcousticMapId = requested;
+        _acousticMapSwitchCount++;
+
+        CompiledAcousticMap target = _commonTimbre;
+        string? appliedId = null;
+        if (requested != null) {
+            if (_compiledMaps.TryGetValue(requested, out CompiledAcousticMap? map)) {
+                target = map;
+                appliedId = requested;
+            } else {
+                _missingStageMap = true;
+                _lastMissingAcousticMapId = requested;
+            }
+        }
+        _activeAcousticMapId = appliedId;
+        BeginTimbreCrossfade(target);
+    }
+
+    /// <summary>
+    /// Start (or restart) a sample-domain crossfade from the *currently rendered* timbre to
+    /// <paramref name="target"/>. Restarting during an in-flight crossfade snaps the source to the
+    /// interpolated values, so timbre changes stay continuous even when stages change back-to-back.
+    /// </summary>
+    private void BeginTimbreCrossfade(CompiledAcousticMap target) {
+        float currentBlend = _crossfadeActive ? SmoothStep01(_mapBlend) : 1f;
+        if (currentBlend < 1f) {
+            for (int i = 0; i < _fromOrderWeights.Length; i++) {
+                _fromOrderWeights[i] += (_timbreOrderWeights[i] - _fromOrderWeights[i]) * currentBlend;
+            }
+            for (int i = 0; i < _fromResonanceGain.Length; i++) {
+                _fromResonanceGain[i] += (_timbreResonanceGain[i] - _fromResonanceGain[i]) * currentBlend;
+            }
+            _fromSlipWeight += (_timbreSlipWeight - _fromSlipWeight) * currentBlend;
+            _fromCarrierSidebandWeight +=
+                (_timbreCarrierSidebandWeight - _fromCarrierSidebandWeight) * currentBlend;
+            _fromCarrierNoiseWeight +=
+                (_timbreCarrierNoiseWeight - _fromCarrierNoiseWeight) * currentBlend;
+            _fromTextureScale += (_timbreTextureScale - _fromTextureScale) * currentBlend;
+            _fromDriveGain += (_timbreDriveGain - _fromDriveGain) * currentBlend;
+            _fromCoastGain += (_timbreCoastGain - _fromCoastGain) * currentBlend;
+            _fromRegenGain += (_timbreRegenGain - _fromRegenGain) * currentBlend;
+        } else {
+            Array.Copy(_timbreOrderWeights, _fromOrderWeights, _fromOrderWeights.Length);
+            Array.Copy(_timbreResonanceGain, _fromResonanceGain, _fromResonanceGain.Length);
+            _fromSlipWeight = _timbreSlipWeight;
+            _fromCarrierSidebandWeight = _timbreCarrierSidebandWeight;
+            _fromCarrierNoiseWeight = _timbreCarrierNoiseWeight;
+            _fromTextureScale = _timbreTextureScale;
+            _fromDriveGain = _timbreDriveGain;
+            _fromCoastGain = _timbreCoastGain;
+            _fromRegenGain = _timbreRegenGain;
+        }
+
+        CopyTimbre(target, _timbreOrderWeights, _timbreResonanceGain);
+        _timbreSlipWeight = target.SlipSidebandWeight;
+        _timbreCarrierSidebandWeight = target.CarrierSidebandWeight;
+        _timbreCarrierNoiseWeight = target.CarrierNoiseWeight;
+        _timbreTextureScale = target.TextureGain;
+        _timbreDriveGain = target.DriveGain;
+        _timbreCoastGain = target.CoastGain;
+        _timbreRegenGain = target.RegenGain;
+        _targetTimbre = target;
+
+        // Duration priority: map transition_seconds > program-declared audio_transition_seconds > default.
+        float duration = target.TransitionSeconds >= 0f
+            ? target.TransitionSeconds
+            : (_audioTransitionSeconds > 0f
+                ? _audioTransitionSeconds
+                : DefaultAcousticMapTransitionSeconds);
+        if (duration > 0f) {
+            _mapBlend = 0f;
+            _crossfadeStep = 1f / (duration * _sampleRate);
+            _crossfadeActive = true;
+        } else {
+            _mapBlend = target.Id != null ? 1f : 0f;
+            _crossfadeActive = false;
+        }
+    }
+
+    /// <summary>
+    /// Null/empty/hostile map id sanitization: trims without allocating in the common case and treats
+    /// over-long ids as "no map" (never throws, never allocates per sample).
+    /// </summary>
+    private static string? SanitizeAcousticMapId(string? acousticMapId) {
+        if (acousticMapId == null || acousticMapId.Length == 0) {
+            return null;
+        }
+        int start = 0;
+        int end = acousticMapId.Length;
+        while (start < end && char.IsWhiteSpace(acousticMapId[start])) {
+            start++;
+        }
+        while (end > start && char.IsWhiteSpace(acousticMapId[end - 1])) {
+            end--;
+        }
+        if (start == end) {
+            return null;
+        }
+        string trimmed = start == 0 && end == acousticMapId.Length
+            ? acousticMapId
+            : acousticMapId.Substring(start, end - start);
+        return trimmed.Length <= MaxAcousticMapIdLength ? trimmed : null;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // TP4-TP7 reference modulation: pattern selection, phase anchor and pattern harmonic banks
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Consume the reference modulation snapshot of this block: select the pattern family, rebuild the
+    /// harmonic target bank (fold beta included), and capture the shared-phase anchor error for bounded
+    /// correction. Never allocates and never changes any physical state.
+    /// </summary>
+    private void UpdatePattern(in MotorSynthControl control) {
+        ModulationPattern? pattern = control.Pattern;
+        ModulationKind kind = pattern != null
+            ? SanitizeModulationKind(pattern.Kind)
+            : SanitizeModulationKind(control.ModulationKind);
+        bool patternFamily = pattern != null
+                             && kind is ModulationKind.SixStep or ModulationKind.CornerFold;
+        float fold = 0f;
+        if (patternFamily) {
+            fold = Math.Clamp(FiniteOr(control.FoldAngleRad, 0f),
+                0f, ModulationReference.MaxCornerFoldAngleRad);
+            if (!float.IsFinite(fold)) {
+                fold = 0f;
+            }
+        }
+        // Pulse number: for synchronous PWM the phase-locked carrier must use the *commanded* ratio q
+        // (RequestedPulseRatio / the pattern's nominal pulse number) rather than the measured pulse
+        // count, so φ_c = q·φ_e stays exactly the physical average relation.
+        int pulse;
+        if (pattern == null) {
+            pulse = 0;
+        } else if (kind == ModulationKind.SynchronousPwm) {
+            float requestedRatio = FiniteOr(control.RequestedPulseRatio, 0f);
+            if (requestedRatio >= 1f && requestedRatio <= 2000f) {
+                pulse = (int)MathF.Round(requestedRatio);
+            } else if (pattern.PulseNumberNominal > 0) {
+                pulse = pattern.PulseNumberNominal;
+            } else {
+                pulse = control.PulseNumber > 0 ? Math.Clamp(control.PulseNumber, 1, 2000) : 0;
+            }
+        } else {
+            pulse = control.PulseNumber > 0
+                ? Math.Clamp(control.PulseNumber, 0, 2000)
+                : Math.Clamp(pattern.PulseNumberNominal, 0, 2000);
+        }
+
+        _modulationKind = kind;
+        _pattern = pattern;
+        _patternFamilyActive = patternFamily;
+        _patternFoldAngleRad = fold;
+        _patternSyncPulseNumber = kind == ModulationKind.SynchronousPwm && pattern != null ? pulse : 0;
+        _patternSyncLocked = _patternSyncPulseNumber > 0;
+        _patternPhaseAnchored = control.PhaseAnchored && pattern != null
+                                && kind is ModulationKind.SynchronousPwm
+                                    or ModulationKind.CornerFold or ModulationKind.SixStep;
+        _orderFamilyBlendTarget = patternFamily ? 0f : 1f;
+        // Intentional asynchronous carrier steps only (the pattern family has no triangular carrier).
+        _carrierStepRequested = control.CarrierStep && !patternFamily;
+
+        if (patternFamily) {
+            if (!ReferenceEquals(pattern, _bankPattern)) {
+                BeginPatternBankSwitch(pattern, fold);
+            } else {
+                RebuildPatternBankTarget(pattern, fold);
+            }
+        } else if (_bankPattern != null) {
+            BeginPatternBankSwitch(null, 0f);
+        }
+
+        if (_patternPhaseAnchored) {
+            float shared = WrapTwoPi(FiniteOr(control.ElectricalPhaseRad, 0f));
+            // The physical phase is signed by rotation direction; the audio oscillator is always
+            // positive (|f_e|), so compare magnitudes.
+            float sign = _rpm < 0f ? -1f : 1f;
+            _patternPhaseErrorRad = WrapPi(sign * shared - (float)_phaseElectrical);
+        } else {
+            _patternPhaseErrorRad = 0f;
+        }
+    }
+
+    private static ModulationKind SanitizeModulationKind(ModulationKind kind) => kind switch {
+        ModulationKind.AsynchronousPwm or ModulationKind.SynchronousPwm
+            or ModulationKind.CornerFold or ModulationKind.SixStep => kind,
+        _ => ModulationKind.LegacyCarrier,
+    };
+
+    /// <summary>Start (or restart) a sample-domain crossfade between two pattern harmonic banks.</summary>
+    private void BeginPatternBankSwitch(ModulationPattern? pattern, float foldAngle) {
+        // Finalize an in-flight blend onto its target first: that target is what currently sounds.
+        if (_patternBankBlendActive) {
+            Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
+            Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+            _patternBankBlendActive = false;
+        }
+        Array.Copy(_patternOrders, _patternFromOrders, PatternHarmonicSlots);
+        Array.Copy(_patternWeights, _patternFromWeights, PatternHarmonicSlots);
+        RebuildPatternBankTarget(pattern, foldAngle);
+        _bankPattern = pattern;
+
+        float duration = _audioTransitionSeconds > 0f
+            ? _audioTransitionSeconds
+            : DefaultAcousticMapTransitionSeconds;
+        if (duration > 0f) {
+            _patternBankBlend = 0f;
+            _patternBankBlendStep = 1f / (duration * _sampleRate);
+            _patternBankBlendActive = true;
+        } else {
+            Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
+            Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+            _patternBankBlend = pattern != null ? 1f : 0f;
+            _patternBankBlendActive = false;
+        }
+    }
+
+    /// <summary>
+    /// Rebuild the pattern harmonic target bank from the immutable pattern: slot 0 is the fundamental,
+    /// slots 1..N are the measured harmonic family relative to the fundamental at the actual fold
+    /// angle. Harmonics are ordered by amplitude in the pattern (deterministic, capped at 12).
+    /// </summary>
+    private void RebuildPatternBankTarget(ModulationPattern? pattern, float foldAngle) {
+        int count = 0;
+        int harmonicCount = 0;
+        if (pattern != null) {
+            _patternTargetOrders[0] = 1;
+            _patternTargetWeights[0] = 1f;
+            count = 1;
+            int length = pattern.HarmonicOrders.Length;
+            for (int i = 0; i < length && count < PatternHarmonicSlots; i++) {
+                int order = Math.Clamp(pattern.HarmonicOrders[i], 1, 64);
+                float weight = pattern.HarmonicAmplitudeAt(i, foldAngle);
+                if (!float.IsFinite(weight) || weight < 0f) {
+                    weight = 0f;
+                } else if (weight > 4f) {
+                    weight = 4f;
+                }
+                _patternTargetOrders[count] = order;
+                _patternTargetWeights[count] = weight;
+                if (weight > 0f) {
+                    harmonicCount++;
+                }
+                count++;
+            }
+        }
+        for (int i = count; i < PatternHarmonicSlots; i++) {
+            _patternTargetOrders[i] = 0;
+            _patternTargetWeights[i] = 0f;
+        }
+        _patternHarmonicCount = harmonicCount;
+    }
+
+    private static void AccumulatePatternHarmonic(
+        int order,
+        float weight,
+        int slot,
+        float phaseE,
+        float electricalHz,
+        float nyquistGuard,
+        ref float sumL,
+        ref float sumR) {
+        if (order <= 0 || weight <= 0f) {
+            return;
+        }
+        if (order > 1 && order * electricalHz >= nyquistGuard) {
+            return;
+        }
+        float radians = phaseE * order;
+        sumL += weight * MathF.Sin(radians);
+        sumR += weight * MathF.Sin(radians + 0.05f * slot);
+    }
+
+    private static float WrapTwoPi(float angle) {
+        float wrapped = angle % TwoPiFloat;
+        if (wrapped < 0f) {
+            wrapped += TwoPiFloat;
+        }
+        return wrapped;
+    }
+
+    private static float WrapPi(float angle) {
+        float wrapped = angle % TwoPiFloat;
+        if (wrapped > MathF.PI) {
+            wrapped -= TwoPiFloat;
+        } else if (wrapped < -MathF.PI) {
+            wrapped += TwoPiFloat;
+        }
+        return wrapped;
+    }
+
+    private static float WrapFloat(double angle) {
+        double wrapped = angle % TwoPi;
+        if (wrapped < 0.0) {
+            wrapped += TwoPi;
+        }
+        return (float)wrapped;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -794,5 +1638,39 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private struct BiquadState {
         public float Z1;
         public float Z2;
+    }
+
+    /// <summary>
+    /// 编译后的阶段音色 bank（构造时一次性分配；切换/渲染只读，不再分配）。数组按阶次并集索引，
+    /// 权重已归一化；标量字段为最终音色值（已解析继承）。
+    /// </summary>
+    private sealed class CompiledAcousticMap {
+        /// <summary>映射 id（null = 公共音色 bank）。</summary>
+        public string? Id;
+
+        /// <summary>按阶次并集归一化的权重。</summary>
+        public float[] OrderWeights = Array.Empty<float>();
+
+        /// <summary>转差边带总权重。</summary>
+        public float SlipSidebandWeight;
+
+        /// <summary>载波离散边带权重。</summary>
+        public float CarrierSidebandWeight;
+
+        /// <summary>载波带限噪声权重。</summary>
+        public float CarrierNoiseWeight;
+
+        /// <summary>纹理增益缩放（相对公共 <c>texture.noise_gain</c>）。</summary>
+        public float TextureGain = 1f;
+
+        /// <summary>各结构共振的增益（与公共共振等长）。</summary>
+        public float[] ResonanceGains = Array.Empty<float>();
+
+        public float DriveGain;
+        public float CoastGain;
+        public float RegenGain;
+
+        /// <summary>交叉时长（秒；-1 = 未声明，由转换声明或合成器默认值决定）。</summary>
+        public float TransitionSeconds = -1f;
     }
 }

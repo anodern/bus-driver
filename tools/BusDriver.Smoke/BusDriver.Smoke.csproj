@@ -17,6 +17,7 @@
     <Compile Remove="..\..\src\core\fs\SiiPlacementParser.cs" />
     <Compile Remove="..\..\src\core\fs\SiiVehicleCoordinates.cs" />
     <Compile Remove="..\..\src\core\fs\SiiCameraUnitResolver.cs" />
+    <Compile Remove="..\..\src\core\fs\SiiSoundGroupResolver.cs" />
     <Compile Remove="..\..\src\core\fs\units\**\*.cs" />
     <!-- Headless projection of the SII unit pipeline: SiiNunit itself now takes an IUnitFactory and
          the Godot-coupled unit classes (ActorBehindCamera, DriveableVehicleData, UI, ...) are no

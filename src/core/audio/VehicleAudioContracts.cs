@@ -182,6 +182,143 @@ public struct ElectricMotorAudioFrame {
     /// <summary>电流值的来源（不可用/估计/模型）。</summary>
     public MotorCurrentProvenance CurrentProvenance;
 
+    // ---------------------------------------------------------------------------------------------
+    // TP3 drive-program / stage / carrier-authority snapshot (docs/vvvf-traction-program-design.md
+    // §5.3, §6; docs/vvvf-drive-audio.md). Defaults are inert, so diesel/generic frames keep their
+    // existing meaning. The audio layer reads these only to choose a timbre bank and to distinguish a
+    // legal no-carrier stage from a missing value; it never feeds anything back into physics.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Observable drive-program status (Legacy/Loaded/InvalidFallback/Limited).</summary>
+    public DriveProgramStatus ProgramStatus;
+
+    /// <summary>Program id (shared immutable string; null in the legacy path).</summary>
+    public string ProgramId;
+
+    /// <summary>Active branch id (null before the first dispatch / in the legacy path).</summary>
+    public string BranchId;
+
+    /// <summary>Active stage id (null before the first dispatch / in the legacy path).</summary>
+    public string StageId;
+
+    /// <summary>Acoustic map id the audio layer should select (never used to pick a physical stage).</summary>
+    public string AcousticMapId;
+
+    /// <summary>Active stage index (0 when unavailable).</summary>
+    public int StageIndex;
+
+    /// <summary>True when a loaded drive program is executing (<see cref="ProgramStatus"/> == Loaded).</summary>
+    public bool ProgramActive;
+
+    /// <summary>
+    /// True when this frame carries authoritative modulation state (im_vvvf drive model with an
+    /// available electrical snapshot). False keeps the legacy profile carrier fallback.
+    /// </summary>
+    public bool StateAuthority;
+
+    /// <summary>True when the inverter is legally modulating (a legal 0 Hz carrier is not missing).</summary>
+    public bool CarrierAvailable;
+
+    /// <summary>Carrier relation of the active stage.</summary>
+    public MotorCarrierRelation CarrierRelation;
+
+    /// <summary>Synchronization state of the active stage.</summary>
+    public SynchronizationState SynchronizationState;
+
+    /// <summary>True when the resolved carrier was clamped by the hardware range.</summary>
+    public bool CarrierLimited;
+
+    /// <summary>
+    /// Authoritative carrier target for this step, Hz (program-resolved carrier, 0 when not
+    /// modulating). Only meaningful when <see cref="StateAuthority"/> is true; otherwise use
+    /// <see cref="CarrierFrequencyHz"/>.
+    /// </summary>
+    public float TargetCarrierHz;
+
+    /// <summary>Requested synchronous pulse ratio q (0 for asynchronous stages).</summary>
+    public float RequestedPulseRatio;
+
+    /// <summary>Resolved carrier / electrical frequency (0 when unavailable).</summary>
+    public float ResolvedPulseRatio;
+
+    /// <summary>Effective operating mode (never used to select a physical stage from audio).</summary>
+    public ElectricOperatingMode OperatingMode;
+
+    /// <summary>Working region derived from the implemented electrical operating point.</summary>
+    public ElectricPowerRegion PowerRegion;
+
+    /// <summary>Kind of the last published program transition.</summary>
+    public TractionTransitionKind TransitionKind;
+
+    /// <summary>Progress of the last published transition [0,1].</summary>
+    public float TransitionProgress;
+
+    /// <summary>Program-declared audio crossfade duration, s (0 = unset).</summary>
+    public float AudioTransitionSeconds;
+
+    /// <summary>True when <see cref="VoltageUtilization"/> has a valid denominator.</summary>
+    public bool VoltageUtilizationAvailable;
+
+    /// <summary>Voltage request / available voltage (can exceed 1; 0 when unavailable).</summary>
+    public float VoltageUtilization;
+
+    // ---------------------------------------------------------------------------------------------
+    // TP4-TP7 reference modulation snapshot (docs/vvvf-modulation-development-plan.md §5, §6, §8).
+    // Mirrors DriveProgramState's pattern / phase / voltage capability. Defaults are inert, so
+    // diesel/generic frames and schema-v1 stages keep their existing meaning. Audio only.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Normalized modulation kind of the effective stage</summary>
+    public ModulationKind ModulationKind;
+
+    /// <summary>
+    /// Shared immutable reference modulation pattern of the effective stage (null = legacy carrier
+    /// / no pattern authority). The audio layer must not mutate or retain ownership.
+    /// </summary>
+    public ModulationPattern? Pattern;
+
+    /// <summary>Pattern id (shared string; null in the legacy path).</summary>
+    public string PatternId;
+
+    /// <summary>Phase-lock evidence level of the active pattern.</summary>
+    public PatternLockState PatternLock;
+
+    /// <summary>Shared electrical phase anchor, rad [0,2π) (signed by rotation in the physical layer).</summary>
+    public float ElectricalPhaseRad;
+
+    /// <summary>True when the pattern events are derived from <see cref="ElectricalPhaseRad"/>.</summary>
+    public bool PhaseAnchored;
+
+    /// <summary>Actual fold angle, rad (0 for non-fold modes / six-step terminal).</summary>
+    public float FoldAngleRad;
+
+    /// <summary>High pulses per bridge leg per electrical cycle (1 = single pulse / six-step).</summary>
+    public int PulseNumber;
+
+    /// <summary>Switching edge rate per bridge leg, Hz (six-step: 2·|f_e|; no triangular carrier).</summary>
+    public float EdgesPerLegHz;
+
+    /// <summary>True when this step requests an intentional carrier step (no audio slew).</summary>
+    public bool CarrierStep;
+
+    /// <summary>Actual fundamental line-line RMS voltage used for flux/torque, V (0 = unavailable).</summary>
+    public float ActualFundamentalV;
+
+    /// <summary>Fundamental line-line RMS capability of the executed modulation, V (0 = unavailable).</summary>
+    public float AvailableFundamentalV;
+
+    /// <summary>Unclamped fundamental line-line RMS voltage demand, V (0 = unavailable).</summary>
+    public float VoltageDemandV;
+
+    /// <summary>Non-zero when the requested modulation could not be executed exactly.</summary>
+    public ModulationLimitReason ModulationLimit;
+
+    /// <summary>True when the stage's fixed waveform amplitude is incompatible with the demand.</summary>
+    public bool VoltageIncompatible;
+
+    /// <summary>Requested/executed carrier transition policy.</summary>
+    public CarrierTransitionKind CarrierTransition;
+
     /// <summary>权威电机数据是否可用（柴油车为 false）。</summary>
     public readonly bool IsAvailable => State != ElectricMotorAudioState.Unknown && Rpm.IsAvailable;
 

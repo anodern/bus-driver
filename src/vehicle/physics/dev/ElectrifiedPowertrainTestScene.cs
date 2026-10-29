@@ -2911,7 +2911,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             PowertrainProfileCatalogLoader.Reload();
             PowertrainProfileCatalog? catalog = PowertrainProfileCatalogLoader.Catalog;
             bool catalogOk = catalog != null;
-            bool catalogCountOk = catalog != null && catalog.Profiles.Count == 3;
+            bool catalogCountOk = catalog != null && catalog.Profiles.Count == 5;
             bool catalogSourceOk = PowertrainProfileCatalogLoader.SourceDescription.Contains("profiles.json");
             string catalogError = PowertrainProfileCatalogLoader.LastError;
             string catalogSource = PowertrainProfileCatalogLoader.SourceDescription;
@@ -3387,7 +3387,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         try {
             PowertrainProfileCatalogLoader.Reload();
             PowertrainProfileCatalog? catalog = PowertrainProfileCatalogLoader.Catalog;
-            bool catalogOk = catalog != null && catalog.Profiles.Count == 3;
+            bool catalogOk = catalog != null && catalog.Profiles.Count == 5;
             PowertrainProfileBinding? binding = catalog?.Profiles.FirstOrDefault(p => p.Id == "bydbus3-vvvf");
             bool catalogVvvfOk = binding != null
                                  && binding.Definition.Motor.DriveModel == MotorDriveModel.ImVvvf
@@ -3409,6 +3409,9 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             ElectrifiedPowertrainPreset? preset = vehicle?.Preset.Electrified;
             bool driveModelOk = preset?.DriveModel == MotorDriveModel.ImVvvf;
             bool audioModelOk = preset?.AudioModel == MotorAudioModel.Vvvf;
+            bool programLoadedOk = preset?.TractionProgramStatus == DriveProgramStatus.Loaded
+                                   && preset.TractionProgram != null
+                                   && !string.IsNullOrWhiteSpace(preset.DriveProgramId);
             bool inductionOk = preset != null && preset.InductionPolePairs == 4
                                && preset.InductionBaseFrequencyHz > 1f;
             int wheelCount = vehicle?.GetWheels().Count ?? 0;
@@ -3458,7 +3461,14 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                                            && audioFrame.Motor.ElectricalFrequencyHz.Value > 0f
                                            && audioFrame.Motor.CarrierFrequencyHz.IsAvailable
                                            && audioFrame.Motor.CarrierFrequencyHz.Value > 0f
-                                           && audioFrame.Motor.Modulation == MotorModulationMode.FixedCarrier;
+                                           && audioFrame.Motor.Modulation is MotorModulationMode.FixedCarrier
+                                               or MotorModulationMode.AsynchronousCurve
+                                               or MotorModulationMode.SynchronousPwm
+                                               or MotorModulationMode.SegmentedCarrier
+                                           && audioFrame.Motor.ProgramStatus == DriveProgramStatus.Loaded
+                                           && !string.IsNullOrWhiteSpace(audioFrame.Motor.StageId)
+                                           && audioFrame.Motor.StateAuthority
+                                           && audioFrame.Motor.CarrierAvailable;
                     }
                 } finally {
                     audio.Dispose();
@@ -3471,7 +3481,12 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                                 && drive.ElectricalFrequencyHz > 1f
                                 && drive.CarrierFrequencyHz >= 2000f - 1f
                                 && drive.CarrierFrequencyHz <= 6000f + 1f
-                                && drive.Modulation == MotorModulationMode.FixedCarrier
+                                && drive.Modulation is MotorModulationMode.FixedCarrier
+                                    or MotorModulationMode.AsynchronousCurve
+                                    or MotorModulationMode.SynchronousPwm
+                                    or MotorModulationMode.SegmentedCarrier
+                                && drive.Program.Status == DriveProgramStatus.Loaded
+                                && !string.IsNullOrWhiteSpace(drive.Program.StageId)
                                 && drive.ExcitationEnabled
                                 && drive.Load01 > 0f
                                 && drive.CurrentProvenance == MotorCurrentProvenance.Estimated;
@@ -3486,6 +3501,9 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
             result.Actual("no_engine_preset", noEnginePreset);
             result.Actual("drive_model_im_vvvf", driveModelOk);
             result.Actual("audio_model_vvvf", audioModelOk);
+            result.Actual("drive_program_loaded", programLoadedOk);
+            result.Actual("drive_program_id", preset?.DriveProgramId ?? "missing");
+            result.Actual("drive_program_stage", drive.Program.StageId ?? "missing");
             result.Actual("induction_params", inductionOk);
             result.Actual("wheels", wheelCount);
             result.Actual("ready", ready);
@@ -3527,6 +3545,11 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
                 }
                 if (!audioModelOk) {
                     result.Fail("preset AudioModel is not Vvvf");
+                }
+                if (!programLoadedOk) {
+                    result.Fail("preset drive program is not loaded (status="
+                                + $"{preset?.TractionProgramStatus}, id='{preset?.DriveProgramId}', "
+                                + $"message='{preset?.TractionProgramStatusMessage}')");
                 }
                 if (!inductionOk) {
                     result.Fail("induction parameters were not copied into the preset");

@@ -67,6 +67,7 @@ public sealed class ElectrifiedPowertrainController {
     double _externalUnfulfilledKwh;
 
     readonly InductionMotorVvvfModel? _vvvf;
+    readonly TractionProgramController? _driveProgram;
     ElectricDriveState _begunDriveState;
     float _begunVvvfLossKw;
 
@@ -81,6 +82,13 @@ public sealed class ElectrifiedPowertrainController {
         _battery.AmbientTempC = _definition.Battery.AmbientTempC;
         if (_definition.Motor.DriveModel == MotorDriveModel.ImVvvf) {
             _vvvf = new InductionMotorVvvfModel(_definition.Motor);
+        }
+
+        if (_definition.TractionProgram != null && _definition.Motor.DriveModel == MotorDriveModel.ImVvvf) {
+            string? statusMessage = string.IsNullOrWhiteSpace(_definition.TractionProgramStatusMessage)
+                ? null
+                : _definition.TractionProgramStatusMessage;
+            _driveProgram = new TractionProgramController(_definition.TractionProgram, statusMessage);
         }
     }
 
@@ -104,6 +112,12 @@ public sealed class ElectrifiedPowertrainController {
 
     /// <summary>DC charging model (P3; shared with the depot charging state machine).</summary>
     public ChargingModel ChargingModel => _chargingModel;
+
+    /// <summary>
+    /// Per-vehicle traction-program runtime (null when no valid program is attached: the legacy
+    /// carrier path runs). The compiled program itself is shared and immutable.
+    /// </summary>
+    public TractionProgramController? DriveProgram => _driveProgram;
 
     /// <summary>Last accepted end-of-step snapshot, or null before the first commit.</summary>
     public PowertrainStepResult? LastResult => _lastResult;
@@ -417,6 +431,44 @@ public sealed class ElectrifiedPowertrainController {
 
         float driveScale = 1f;
         float regenScale = 1f;
+        float dcBusVoltageV = EstimateDcBusVoltage();
+        float previousResolvedCarrierHz = _begunDriveState.CarrierFrequencyHz;
+        DriveProgramCommand programCommand = default;
+        DriveProgramInput programInput = default;
+        if (_driveProgram != null && _vvvf != null) {
+            // Pure candidate point (no state advance): the program selects the stage from the same
+            // operating point the average model is about to execute, so command and execution agree.
+            InductionMotorVvvfModel.CandidatePoint candidate = _vvvf.EstimateOperatingPoint(
+                motorOmega, driveRequestMagnitude, regenRequestMagnitude, dcBusVoltageV);
+            InductionMotorDefinition induction = _definition.Motor.Induction ?? new InductionMotorDefinition();
+            programInput = new DriveProgramInput {
+                StepIndex = request.StepIndex,
+                Dt = _begunPaused ? 0f : dt,
+                ElectricalHz = candidate.ElectricalFrequencyHz,
+                MotoringRequestNm = driveRequestMagnitude,
+                RegeneratingRequestNm = regenRequestMagnitude,
+                Load01 = candidate.Load01,
+                PreviousResolvedCarrierHz = previousResolvedCarrierHz,
+                VehicleSpeedKphAbs = MathF.Abs(request.ForwardSpeedMs) * 3.6f,
+                VehicleSpeedValid = float.IsFinite(request.ForwardSpeedMs),
+                BrakePedal01 = request.BrakePedal,
+                MechanicalRpm = PowertrainConversions.RadPerSecToRpm(motorOmega),
+                DcBusVoltageV = dcBusVoltageV,
+                BaseFrequencyHz = induction.BaseFrequencyHz,
+                CarrierMinHz = induction.CarrierMinHz,
+                CarrierMaxHz = induction.CarrierMaxHz,
+                MaxSpeedRadPerSec = MaxSpeedRadPerSec(),
+                HvReady = _begunHvClosed,
+                DrivePermitted = _begunDrivePermitted,
+                Grounded = request.Grounded,
+                MechanicalPathEngaged = request.MechanicalPathEngaged,
+                AbsActive = request.AbsActive,
+                ShiftInProgress = request.ShiftInProgress,
+                SafetyFault = false,
+            };
+            programCommand = _driveProgram.BeginStep(programInput);
+        }
+
         if (_vvvf != null) {
             // Average induction V/f model: it only shapes the torque boundary and adds model losses;
             // the torque response, efficiency and thermal state still come from ElectricMotorModel,
@@ -426,10 +478,11 @@ public sealed class ElectrifiedPowertrainController {
                 motorOmega,
                 driveRequestMagnitude,
                 regenRequestMagnitude,
-                EstimateDcBusVoltage(),
+                dcBusVoltageV,
                 _begunHvClosed,
                 _begunDrivePermitted,
-                request.Grounded);
+                request.Grounded,
+                programCommand);
             driveScale = Math.Clamp(vvvf.DriveTorqueScale, 0f, 1f);
             regenScale = Math.Clamp(vvvf.RegenTorqueScale, 0f, 1f);
             _begunDriveState = vvvf.State;
@@ -441,6 +494,21 @@ public sealed class ElectrifiedPowertrainController {
             }
             if (regenScale < 0.999f) {
                 regenLimit |= RegenLimitReason.PowerLimit;
+            }
+
+            if (_driveProgram != null) {
+                // Record the resolved implementation (actual carrier / voltage utilization / working
+                // region) and publish the controller's authoritative program state.
+                _driveProgram.ObserveImplementation(vvvf.State, _begunPaused);
+                _begunDriveState.Program = _driveProgram.State;
+            } else {
+                // Legacy path: still publish the observable program status (Legacy / InvalidFallback)
+                // and id so a broken explicit reference is visible instead of silently "loaded".
+                DriveProgramState legacy = _begunDriveState.Program;
+                legacy.Status = _definition.TractionProgramStatus;
+                legacy.ProgramId = NullIfEmpty(_definition.Motor.Induction?.DriveProgram);
+                legacy.StatusMessage = NullIfEmpty(_definition.TractionProgramStatusMessage);
+                _begunDriveState.Program = legacy;
             }
         } else {
             _begunVvvfLossKw = 0f;
@@ -456,6 +524,11 @@ public sealed class ElectrifiedPowertrainController {
                     1f),
                 ExcitationEnabled = _begunHvClosed,
                 CurrentProvenance = MotorCurrentProvenance.Unavailable,
+                Program = new DriveProgramState {
+                    Status = _definition.TractionProgramStatus,
+                    ProgramId = NullIfEmpty(_definition.Motor.Induction?.DriveProgram),
+                    StatusMessage = NullIfEmpty(_definition.TractionProgramStatusMessage),
+                },
             };
         }
 
@@ -653,6 +726,14 @@ public sealed class ElectrifiedPowertrainController {
         result.DistanceTravelledM = (float)stepDistanceM;
         result.RangeKmEstimate = RangeKmEstimate;
 
+        // Realized power flow comes from the committed execution work, not from the requested branch:
+        // an interlock-blocked regen request must not be reported as charging.
+        ElectricPowerFlow realizedFlow = ClassifyRealizedPowerFlow(
+            driveWorkKwh, regenWorkKwh, generatorWorkKwh, crankWorkKwh);
+        ElectricDriveState driveState = result.Drive;
+        driveState.Program.RealizedPowerFlow = realizedFlow;
+        result.Drive = driveState;
+
         _lastResult = result;
         return result;
     }
@@ -708,6 +789,7 @@ public sealed class ElectrifiedPowertrainController {
         _externalChargeApplied = false;
         _externalChargeStepIndex = long.MinValue;
         _chargingModel.ResetSession();
+        _driveProgram?.Reset();
     }
 
     /// <summary>
@@ -799,6 +881,36 @@ public sealed class ElectrifiedPowertrainController {
 
     static float SanitizeWork(float workJ) =>
         float.IsFinite(workJ) && workJ > 0f ? workJ : 0f;
+
+    /// <summary>
+    /// Reset only the traction-program runtime state (branch/stage/guard/sync/transition log). Used on
+    /// teleport, respawn and vehicle-pool reuse without touching the energy ledger.
+    /// </summary>
+    public void ResetDriveProgram() => _driveProgram?.Reset();
+
+    static ElectricPowerFlow ClassifyRealizedPowerFlow(double driveKwh, double regenKwh,
+                                                       double generatorKwh, double crankKwh) {
+        double delivered = Math.Max(0.0, driveKwh) + Math.Max(0.0, crankKwh);
+        double absorbed = Math.Max(0.0, regenKwh) + Math.Max(0.0, generatorKwh);
+        const double epsilonKwh = 1e-12;
+        if (delivered > absorbed + epsilonKwh) {
+            return ElectricPowerFlow.Discharging;
+        }
+
+        if (absorbed > delivered + epsilonKwh) {
+            return ElectricPowerFlow.Charging;
+        }
+
+        return ElectricPowerFlow.None;
+    }
+
+    static string? NullIfEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
+    float MaxSpeedRadPerSec() {
+        float rpm = _definition.Motor.MaxSpeedRpm;
+        return float.IsFinite(rpm) && rpm > 0f ? rpm * (2f * MathF.PI) / 60f : 0f;
+    }
 
     /// <summary>
     /// DC-bus voltage estimate used only by the average VVVF model (no electrical network is

@@ -1,6 +1,16 @@
 using System.Collections.Generic;
 
 namespace BusDriver.Core.fs.units {
+    /// <summary>
+    /// SII <c>sound_group_data</c> unit: the legacy per-vehicle sound bundle referenced by
+    /// <c>driveable_vehicle_data.sdata_ext</c> (exterior) / <c>sdata_int</c> (interior).
+    ///
+    /// <para>The engine sound needs the four <see cref="SoundEngineData"/> slots
+    /// (<c>idle</c>/<c>tick</c>/<c>low_freq</c>/<c>high_freq</c>); body sounds such as horn and
+    /// doors are plain <see cref="SoundData"/>. All nested references are relative unit names in the
+    /// same document (e.g. <c>idle: .idle</c>), so <see cref="Init"/> resolves them from the
+    /// document's unit map, exactly like other SII units with nested references.</para>
+    /// </summary>
     public class SoundGroupData: Unit {
         public override string ClassName => "sound_group_data";
 
@@ -77,7 +87,56 @@ namespace BusDriver.Core.fs.units {
         public SoundData Blinker { get; set; }
 
         public override void Init(Dictionary<string, Unit> unit) {
+            if (rawData == null) {
+                return;
+            }
 
+            Idle = ResolveEngine("idle", unit);
+            Tick = ResolveEngine("tick", unit);
+            LowFreq = ResolveEngine("low_freq", unit);
+            HighFreq = ResolveEngine("high_freq", unit);
+
+            Horn = ResolveSound("horn", unit);
+            DoorOpen = ResolveSound("door_open", unit);
+            DoorClose = ResolveSound("door_close", unit);
+            ChangeGear = ResolveSound("change_gear", unit);
+            ExitRequest = ResolveSound("exit_request", unit);
+            Money = ResolveSound("money", unit);
+            MinusBonus = ResolveSound("minus_bonus", unit);
+            PlusBonus = ResolveSound("plus_bonus", unit);
+            PassengerHappy = ResolveSound("passenger_happy", unit);
+            PassengerUnhappy = ResolveSound("passenger_unhappy", unit);
+            PassengerEnter = ResolveSound("passenger_enter", unit);
+            NextStop = ResolveSound("next_stop", unit);
+            CurrentStop = ResolveSound("current_stop", unit);
+            Reverse = ResolveSound("reverse", unit);
+            Blinker = ResolveSound("blinker", unit);
+        }
+
+        private SoundEngineData ResolveEngine(string key, Dictionary<string, Unit> unit) =>
+            Resolve<SoundEngineData>(key, unit);
+
+        private SoundData ResolveSound(string key, Dictionary<string, Unit> unit) =>
+            Resolve<SoundData>(key, unit);
+
+        /// <summary>
+        /// Resolves one nested relative unit reference (e.g. <c>.idle</c>) from the same SII
+        /// document. Missing/wrong-type references return null instead of throwing so a broken
+        /// group only loses that voice.
+        /// </summary>
+        private T Resolve<T>(string key, Dictionary<string, Unit> unit) where T : Unit {
+            if (!rawData.HasKey(key) || unit == null) {
+                return null;
+            }
+            string name = rawData[key];
+            if (string.IsNullOrWhiteSpace(name)) {
+                return null;
+            }
+            name = name.Trim().Trim('"');
+            if (unit.TryGetValue(name, out Unit resolved)) {
+                return resolved as T;
+            }
+            return null;
         }
     }
 }

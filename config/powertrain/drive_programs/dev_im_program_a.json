@@ -1,0 +1,112 @@
+{
+  // Bus Driver — data-driven VVVF traction program A (development substitute, not a manufacturer
+  // calibration). Read through GamePaths.Vfs at powertrain/drive_programs/<id>.json; the bydbus3-vvvf
+  // profile references this id. Switch to program B at runtime with:
+  //   BUSDRIVER_DRIVE_PROGRAM=dev_im_program_b
+  // Disable the program (legacy fixed-carrier baseline) with:
+  //   BUSDRIVER_DRIVE_PROGRAM=legacy
+  //
+  // Program A: fully asynchronous low speed, then synchronous pulse-ratio stages 15/9 (average
+  // carrier relation; per-switch phase synchronization is not simulated), separate regen branch,
+  // and a coasting hold stage.
+  "schema_version": 1,
+  "id": "dev_im_program_a",
+  "control_strategy": "legacy_average_vf",
+  "waveform_family": "legacy_average_pwm",
+  "modulation_region": "linear",
+  "idle_policy": "legacy_excitation",
+  "curves": {
+    "async_carrier": {
+      "input": "electrical_hz_abs",
+      "output_unit": "hz",
+      "interpolation": "linear_clamped",
+      "points": [[0, 2000], [60, 3000], [160, 4000]]
+    }
+  },
+  "stages": [
+    {
+      "id": "traction_async",
+      "carrier": { "relation": "asynchronous", "law": "curve", "curve": "async_carrier" },
+      "min_hold_seconds": 0.15,
+      "acoustic_map": "traction_async"
+    },
+    {
+      "id": "traction_sync15",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 15 },
+      "min_hold_seconds": 0.15,
+      "acoustic_map": "traction_sync15"
+    },
+    {
+      "id": "traction_sync9",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 9 },
+      "min_hold_seconds": 0.15,
+      "acoustic_map": "traction_sync9"
+    },
+    {
+      "id": "regen_async",
+      "carrier": { "relation": "asynchronous", "law": "fixed", "frequency_hz": 3200 },
+      "min_hold_seconds": 0.10,
+      "acoustic_map": "regen_async"
+    },
+    {
+      "id": "regen_sync9",
+      "carrier": { "relation": "synchronous", "pulse_ratio": 9 },
+      "min_hold_seconds": 0.10,
+      "acoustic_map": "regen_sync9"
+    },
+    {
+      "id": "coast_hold",
+      "carrier": { "relation": "asynchronous", "law": "fixed", "frequency_hz": 3000 },
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "coast"
+    }
+  ],
+  "branches": {
+    "motoring": {
+      "entry_regions": [
+        { "electrical_hz": [0, 160], "stage": "traction_async" },
+        { "electrical_hz": [160, 260], "stage": "traction_sync15" },
+        { "electrical_hz": [260, null], "stage": "traction_sync9" }
+      ],
+      "transitions": [
+        { "from": "traction_async", "to": "traction_sync15", "priority": 1,
+          "when": { "electrical_hz_gte": 160 }, "guard_hold_seconds": 0.05,
+          "transition": "synchronize" },
+        { "from": "traction_sync15", "to": "traction_async", "priority": 1,
+          "when": { "electrical_hz_lte": 150 }, "guard_hold_seconds": 0.05,
+          "transition": "release_synchronization" },
+        { "from": "traction_sync15", "to": "traction_sync9", "priority": 2,
+          "when": { "electrical_hz_gte": 260 }, "guard_hold_seconds": 0.05,
+          "transition": "change_pulse_ratio" },
+        { "from": "traction_sync9", "to": "traction_sync15", "priority": 1,
+          "when": { "electrical_hz_lte": 250 }, "guard_hold_seconds": 0.05,
+          "transition": "change_pulse_ratio" }
+      ]
+    },
+    "regenerating": {
+      "entry_regions": [
+        { "electrical_hz": [0, 260], "stage": "regen_async" },
+        { "electrical_hz": [260, null], "stage": "regen_sync9" }
+      ],
+      "transitions": [
+        { "from": "regen_async", "to": "regen_sync9", "priority": 1,
+          "when": { "electrical_hz_gte": 260 }, "guard_hold_seconds": 0.05,
+          "transition": "synchronize" },
+        { "from": "regen_sync9", "to": "regen_async", "priority": 1,
+          "when": { "electrical_hz_lte": 250 }, "guard_hold_seconds": 0.05,
+          "transition": "release_synchronization" }
+      ]
+    },
+    "coasting": {
+      "entry_regions": [{ "electrical_hz": [0, null], "stage": "coast_hold" }],
+      "transitions": []
+    }
+  },
+  "fallback_stage": "traction_async",
+  "synchronization": {
+    "capture_timeout_seconds": 0.60,
+    "frequency_ratio_tolerance": 0.002,
+    "lost_lock_policy": "fallback_stage"
+  },
+  "audio_transition_seconds": 0.08
+}

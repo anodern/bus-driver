@@ -81,7 +81,7 @@ internal static class VvvfIntegrationTests {
             return;
         }
 
-        Check(catalog.Profiles.Count == 3, $"catalog has 3 profiles (count={catalog.Profiles.Count})");
+        Check(catalog.Profiles.Count == 5, $"catalog has 5 profiles (count={catalog.Profiles.Count})");
         PowertrainProfileBinding? generic = catalog.Profiles.FirstOrDefault(p => p.Id == "bydbus1-bev");
         PowertrainProfileBinding? hybrid = catalog.Profiles.FirstOrDefault(p => p.Id == "bydbus2-hybrid");
         PowertrainProfileBinding? vvvf = catalog.Profiles.FirstOrDefault(p => p.Id == "bydbus3-vvvf");

@@ -9,6 +9,8 @@ using BusDriver.Core;
 using BusDriver.Core.Audio;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.Vfs;
+using BusDriver.Core.fs;
+using BusDriver.Core.fs.units;
 using BusDriver.World;
 using Godot;
 
@@ -251,6 +253,7 @@ public partial class VehicleAudioTestScene : Node3D {
         await RunGroupAsync("[A7]", RunA7Async);
         await RunGroupAsync("[A6]", RunA6Async);
         await RunGroupAsync("[A8]", RunA8Async);
+        await RunGroupAsync("[A9]", RunA9Async);
 
         PrintDebugReport();
     }
@@ -2237,6 +2240,150 @@ public partial class VehicleAudioTestScene : Node3D {
         await Frames(5);
         await ProcessFrames(2);
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // A9 — per-vehicle SII sound group (sdata_ext → sound_group_data → profile)
+    // ---------------------------------------------------------------------------------------------
+
+    private async Task RunA9Async() {
+        GD.Print("---- A9: per-vehicle SII sound group ----");
+
+        string[] required = {
+            "vehicle/driveable/XMQ61271.sii",
+            "vehicle/driveable/remark1.sii",
+            "def/vehicle/sound/xmq-ext.sii",
+            "def/vehicle/sound/old-ext.sii",
+            "sound/vehicle/xmq/idle_xmq.ogg",
+            "sound/vehicle/xmq/low_xmq.ogg",
+            "sound/vehicle/xmq/high_xmq.ogg",
+            "sound/vehicle/ext/tick_new.ogg",
+            "sound/vehicle/byd/horn.ogg",
+        };
+        List<string> missing = required.Where(path => !VfsHas(path)).ToList();
+        if (missing.Count > 0) {
+            Skip("[A9]", "sii-sound-group",
+                $"no game data: missing {missing.Count}/{required.Length} VFS files (first='{missing[0]}')");
+            return;
+        }
+
+        // Rebuild the cross-file sound-unit index against the currently mounted VFS.
+        SiiSoundGroupResolver.ResetIndex();
+
+        DriveableVehicleData? xmq = VehicleLoader.ParseDriveableVehicle("/vehicle/driveable/XMQ61271.sii");
+        SoundGroupData? xmqGroup = xmq?.sdataExt;
+        bool parsed = xmq != null
+                      && xmqGroup != null
+                      && xmqGroup.UnitName == "sound.xmq.ext"
+                      && xmqGroup.Idle != null
+                      && xmqGroup.Idle.Name == "sound/vehicle/xmq/idle_xmq.ogg"
+                      && Mathf.IsEqualApprox(xmqGroup.Idle.MinRpm, 100f)
+                      && Mathf.IsEqualApprox(xmqGroup.Idle.MaxRpm, 500f)
+                      && Mathf.IsEqualApprox(xmqGroup.Idle.MinFrequency, 0.78f)
+                      && Mathf.IsEqualApprox(xmqGroup.Idle.MaxFrequency, 1.65f)
+                      && xmqGroup.LowFreq?.Name == "sound/vehicle/xmq/low_xmq.ogg"
+                      && xmqGroup.HighFreq?.Name == "sound/vehicle/xmq/high_xmq.ogg"
+                      && xmqGroup.Tick?.Name == "sound/vehicle/ext/tick_new.ogg"
+                      && xmqGroup.Horn?.Name == "sound/vehicle/byd/horn.ogg"
+                      && xmqGroup.DoorOpen?.Name == "sound/vehicle/ext/door_open1.ogg"
+                      && xmqGroup.DoorClose?.Name == "sound/vehicle/ext/door_close1.ogg";
+        Check("[A9]", "parse-sdata-ext", parsed,
+            xmqGroup == null
+                ? "sdataExt=null"
+                : $"group='{xmqGroup.UnitName}' idle='{xmqGroup.Idle?.Name}' "
+                  + $"idleRpm={xmqGroup.Idle?.MinRpm}..{xmqGroup.Idle?.MaxRpm} "
+                  + $"idleFreq={xmqGroup.Idle?.MinFrequency}..{xmqGroup.Idle?.MaxFrequency} "
+                  + $"tick='{xmqGroup.Tick?.Name}' horn='{xmqGroup.Horn?.Name}'");
+
+        CompiledVehicleAudioProfile? xmqProfile =
+            SiiVehicleSoundProfileBuilder.TryBuild(xmq, GamePaths.Vfs, out string xmqMessage);
+        CompiledEngineAudioLayer? idle = Layer(xmqProfile, "idle");
+        CompiledEngineAudioLayer? low = Layer(xmqProfile, "combustion_low");
+        CompiledEngineAudioLayer? high = Layer(xmqProfile, "combustion_high");
+        CompiledEngineAudioLayer? tick = Layer(xmqProfile, "mechanical_tick");
+        bool profileOk = xmqProfile != null
+                         && xmqProfile.ProfileId == "sii:sound.xmq.ext"
+                         && xmqProfile.Fidelity == "sii"
+                         && xmqProfile.Engine.Layers.Count == 4
+                         && xmqProfile.Samples.Count == 7
+                         && xmqProfile.Samples.All(sample => sample.Available)
+                         && idle is { Kind: EngineAudioLayerKind.Idle, MinRpm: 100f, MaxRpm: 500f,
+                                      PitchMode: EngineAudioPitchMode.Natural,
+                                      GainMode: EngineAudioGainMode.RpmFadeOut }
+                         && idle != null && Mathf.IsEqualApprox(idle.MinPitch, 0.78f)
+                                         && Mathf.IsEqualApprox(idle.MaxPitch, 1.65f)
+                         && low is { Kind: EngineAudioLayerKind.Combustion, MinRpm: 500f, MaxRpm: 2200f,
+                                      PitchMode: EngineAudioPitchMode.RpmMapped,
+                                      GainMode: EngineAudioGainMode.Constant }
+                         && high is { Kind: EngineAudioLayerKind.Combustion, MinRpm: 1600f, MaxRpm: 3200f,
+                                       GainMode: EngineAudioGainMode.RpmLoadMix }
+                         && high != null && Mathf.IsEqualApprox(high.GainRpmWeight, 1.3f)
+                                          && Mathf.IsEqualApprox(high.GainLoadWeight, 0.5f)
+                         && tick is { Kind: EngineAudioLayerKind.Mechanical, MinRpm: 3500f, MaxRpm: 4000f,
+                                       GainMode: EngineAudioGainMode.RpmLoadMix }
+                         && tick != null && Mathf.IsEqualApprox(tick.MinPitch, 1f)
+                                          && Mathf.IsEqualApprox(tick.MaxPitch, 1f)
+                         && xmqProfile.Door.OpenSampleId == "sii_door_open"
+                         && xmqProfile.Horn.SampleId == "sii_horn"
+                         && xmqProfile.IsSampleAvailable("sii_engine_idle");
+        Check("[A9]", "compile-xmq-profile", profileOk,
+            xmqProfile == null
+                ? $"profile=null msg='{Shorten(xmqMessage, 140)}'"
+                : $"id={xmqProfile.ProfileId} layers={xmqProfile.Engine.Layers.Count} "
+                  + $"samples={xmqProfile.Samples.Count(sample => sample.Available)}/{xmqProfile.Samples.Count} "
+                  + $"idle={idle?.MinRpm}..{idle?.MaxRpm}@{idle?.MinPitch:F2}..{idle?.MaxPitch:F2} "
+                  + $"low={low?.MinRpm}..{low?.MaxRpm} high={high?.MinRpm}..{high?.MaxRpm} "
+                  + $"tick={tick?.MinRpm}..{tick?.MaxRpm} msg='{Shorten(xmqMessage, 100)}'");
+
+        // Different vehicles must select different groups (old-ext is the tutorial bus group).
+        DriveableVehicleData? remark = VehicleLoader.ParseDriveableVehicle("/vehicle/driveable/remark1.sii");
+        CompiledVehicleAudioProfile? oldProfile =
+            SiiVehicleSoundProfileBuilder.TryBuild(remark, GamePaths.Vfs, out string oldMessage);
+        string xmqIdlePath = xmqProfile?.FindSample("sii_engine_idle")?.VfsPath ?? "";
+        string oldIdlePath = oldProfile?.FindSample("sii_engine_idle")?.VfsPath ?? "";
+        bool perVehicle = oldProfile != null
+                          && oldProfile.ProfileId == "sii:sound.old.ext"
+                          && oldProfile.Engine.Layers.Count == 4
+                          && oldIdlePath == "sound/vehicle/ext/idle_old.ogg"
+                          && xmqIdlePath == "sound/vehicle/xmq/idle_xmq.ogg"
+                          && xmqIdlePath != oldIdlePath
+                          && oldProfile.Engine.Layers.First(layer => layer.Id == "idle").MaxRpm == 1500f;
+        Check("[A9]", "per-vehicle-selection", perVehicle,
+            $"xmq='{xmqProfile?.ProfileId}' idle='{xmqIdlePath}' | old='{oldProfile?.ProfileId}' "
+            + $"idle='{oldIdlePath}' msg='{Shorten(oldMessage, 80)}'");
+
+        // End-to-end: VehicleLoader must attach the profile compiled from this vehicle's own SII.
+        VehicleController? loaded = null;
+        try {
+            loaded = VehicleLoader.LoadFromSii(
+                "/vehicle/driveable/XMQ61271.sii", this, groundY: 0f, readPlayerInput: false);
+            await Frames(8);
+            await ProcessFrames(4);
+            VehicleAudioController? audio = VehicleAudioController.Find(loaded);
+            bool attached = audio != null
+                            && audio.ProfileSource == "sii"
+                            && audio.ProfileStatus == VehicleAudioProfileLoadStatus.LoadedFromSii
+                            && audio.Profile?.ProfileId == "sii:sound.xmq.ext"
+                            && audio.Profile?.Engine.Layers.Count == 4
+                            && audio.ProfileMessage.Contains("sound.xmq.ext", StringComparison.Ordinal);
+            Check("[A9]", "loader-attaches-sii-profile", attached,
+                audio == null
+                    ? "VehicleAudioController.Find=null"
+                    : $"source={audio.ProfileSource} status={audio.ProfileStatus} "
+                      + $"id={audio.Profile?.ProfileId} layers={audio.Profile?.Engine.Layers.Count} "
+                      + $"msg='{Shorten(audio.ProfileMessage, 100)}'");
+        } catch (Exception e) {
+            RecordFailure("[A9]", "loader-attaches-sii-profile", $"{e.GetType().Name}: {e.Message}");
+        } finally {
+            if (loaded != null) {
+                loaded.QueueFree();
+                await Frames(5);
+                await ProcessFrames(2);
+            }
+        }
+    }
+
+    private static CompiledEngineAudioLayer? Layer(CompiledVehicleAudioProfile? profile, string id) =>
+        profile?.Engine.Layers.FirstOrDefault(layer => layer.Id == id);
 
     // ---------------------------------------------------------------------------------------------
     // Live vehicle / free-rev helpers

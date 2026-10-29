@@ -1,0 +1,47 @@
+SiiNunit
+{
+driveable_vehicle_data: vehicle.bydbus4
+{
+	# -------------------------------------------------------------------------------------
+	# bydbus4 — VVVF induction-motor development vehicle for audio/drive A/B.
+	#
+	# ADDITIVE project configuration (config/ overlay is the lowest-priority read-only VFS layer;
+	# base/mods win). It reuses the original bydbus body and the base child units; the powertrain
+	# identity comes from config/powertrain/profiles.json (profile bydbus4-vvvf):
+	#   battery_electric + drive_model=im_vvvf + audio_model=vvvf.
+	#
+	# The loader strips the legacy engine/transmission for a battery-electric profile exactly like
+	# bydbus1, so the SII child-unit references below are schema-compatible placeholders. Keep every
+	# comment inside the first unit body: the legacy SII scanner derives the class name from the text
+	# before the body brace and would otherwise merge between-unit comments into it.
+	# -------------------------------------------------------------------------------------
+
+	model: "/vehicle/driveable/bydbus/bydbus.pmd"
+	animated_model: "/vehicle/driveable/bydbus/anim.pmd"
+	collision: "/vehicle/driveable/bydbus/bydbus.pmc"
+
+	fwheel_model: "/vehicle/wheel/10/wheel.pmd"
+	rwheel_model: "/vehicle/wheel/10r/wheel.pmd"
+
+	wheel_mass: 75.0
+
+	chasis_data: chasis.remark
+	wheel_data: wheel.0.0
+
+	engine_data: engine.byd
+	transmission_data: trans.byd
+	brakes_data: brakes.byd
+
+	sdata_ext: sound.byd.ext
+	sdata_int: sound.0.int
+
+	camera_behind: camera.behind1
+	camera_front: camera.front1
+	camera_door: camera.door1
+	camera_start: camera.start1
+	camera_driver: camera.driver1
+
+	capacity_sitting: 25
+	capacity_standing: 35
+}
+}
