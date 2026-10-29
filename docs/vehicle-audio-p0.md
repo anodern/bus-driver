@@ -30,6 +30,10 @@ src/core/audio/                      # 纯 C#，禁止 using Godot（无头烟�
   VehicleAudioProfileJsonParser.cs   # profile.json 解析/严格校验/编译（schema 见 XML 文档）
   VehicleAudioProfileLoader.cs       # VFS audio/vehicles/<id>/profile.json → 内置默认回退，永不抛
   DefaultDieselProfileFactory.cs     # 内置默认柴油配置（7 个采样、4 个引擎层）
+  SiiVehicleAudioProfileBuilder.cs   # SII sound_group_data → CompiledVehicleAudioProfile（纯 C#）
+
+src/core/fs/
+  SiiSoundGroupResolver.cs           # def/vehicle/sound/*.sii 跨文件声组索引（sdata_ext）
 
 src/audio/                           # Godot 4.8 播放/混音层
   AudioWorld.cs                      # 场景服务：Vehicles 总线、声部租约、控制器注册、纪元、诊断
@@ -41,6 +45,7 @@ src/audio/                           # Godot 4.8 播放/混音层
 src/vehicle/audio/
   PlayerVehicleAudioSource.cs        # 步末只读快照 + 有序事件（门/挡/喇叭/discontinuity）
   VehicleAudioController.cs          # 一辆车的播放组合器：profile、引擎层、门、喇叭、暂停/销毁
+  SiiVehicleSoundProfileBuilder.cs   # SII 单元（SoundGroupData）→ 纯数据 sound definition
 
 src/vehicle/physics/VehicleController.cs   # 仅新增只读步末通知与步序号（不改物理求解）
 src/vehicle/VehicleLoader.cs               # SII 车辆装配完成后挂接音频（失败不影响加载）
@@ -73,18 +78,27 @@ src/vehicle/audio/dev/VehicleAudioTestScene.cs
 
 ## 4. 配置、素材与降级
 
-运行链固定为 **VFS JSON**：
-`GamePaths.Vfs` 读取 `audio/vehicles/<profileId>/profile.json` → 校验 → 编译为不可变
-`CompiledVehicleAudioProfile`（数值配置，不含播放状态）。素材同样只经 `GamePaths.Vfs` 读取。
+运行链有两条来源，最终都编译为不可变 `CompiledVehicleAudioProfile`（数值配置，不含播放状态）。
+素材始终只经 `GamePaths.Vfs` 读取。
 
-- 未提供配置文件 → `BuiltInDefault`（内置 `default_diesel`，引用现有游戏素材
+1. **车辆 SII 声组（当前车辆加载默认）**：`driveable_vehicle_data.sdata_ext` →
+   `sound_group_data`（`def/vehicle/sound/*.sii`，跨文件索引解析）→
+   `SiiVehicleSoundProfileBuilder`（SII 单元适配）→ `SiiVehicleAudioProfileBuilder`（纯 C# 编译）。
+   详见下面 §10。
+2. **通用 profile.json（手动/调试/电驱补充）**：`GamePaths.Vfs` 读取
+   `audio/vehicles/<profileId>/profile.json` → 校验 → 编译；`BUSDRIVER_AUDIO_PROFILE=<id>` 可覆盖
+   车辆 SII 声组。
+
+优先级：调用方显式 override（测试）> `BUSDRIVER_AUDIO_PROFILE` > 车辆 SII 声组 > 内置默认。
+
+- 车辆 SII 无声组 / 声组无可用引擎循环 → `BuiltInDefault`（内置 `default_diesel`，引用现有游戏素材
   `sound/vehicle/ext/{idle_old,low_old,high_old,tick_old,door_open1,door_close1,bus_horn_v3}.ogg`）。
-- 配置存在但无效 → `InvalidFallback`（回退内置默认 + 一次诊断，不刷屏）。
+- 配置文件存在但无效 → `InvalidFallback`（回退内置默认 + 一次诊断，不刷屏）。
 - 未挂载 VFS / `NullVfs` → `NoVfs`（配置可用、素材全部标记缺失）。
 - 单个素材缺失 → 该声部静音 + `Available=false`/`MissingReason` 记录，其他声部继续工作；不抛异常。
 - 引擎主循环素材全部缺失：默认静音（`AllowGenericEngineFallback=false`）；把 profile 的
   `allowGenericEngineFallback` 设为 true 时使用明确标记 generic 的合成引擎声（`EngineFallbackSynth`）。
-- 可选环境变量 `BUSDRIVER_AUDIO_PROFILE=<id>` 指定 profile；未设置时使用 `default_diesel`。
+- 未提供 SII 声组且未设置 `BUSDRIVER_AUDIO_PROFILE` 时使用 `default_diesel`。
 
 `profile.json` 字段（P0，`schemaVersion=1`）：
 
@@ -314,7 +328,8 @@ runner 终止，退出码 124 是超时非失败）：VFS 解码 7 个素材/223
 
 ## 9. 已知限制与后续阶段接口
 
-- 素材/音色为 **generic**：RPM/音高映射沿用旧声组参数，未做录音标定或盲听拟合；不是某车型声纹。
+- 素材/音色为 **generic**：现已按车辆 SII 声组取素材与 RPM/音高窗口，但仍沿用旧声组参数，
+  未做录音标定或盲听拟合；不是某车型实测声纹。
 - 只有 P0 声源：无起动/熄火（物理层没有启停状态）、无进气/排气/涡轮、无轮胎/风噪/制动气路/设备声。
 - 电驱、混动、SOC、空压机、启停等权威状态不存在；接口（`ElectricMachineFrame` 等）留待后续阶段，
   不会用踏板/车速冒充。
@@ -328,3 +343,63 @@ runner 终止，退出码 124 是超时非失败）：VFS 解码 7 个素材/223
 - 无头 Dummy 驱动不能证明可听输出/延迟/无欠载；本轮播放证据见第 8 节的口径说明。
 - 已知良性告警：旧 SCS Ogg 的解码器 "Invalid comment" 警告；进程退出时共享 Ogg 流可能产生一次
   ObjectDB 泄漏提示（场景内无增长）。
+
+## 10. 按车型 SII 声组（2026-10-28 追加）
+
+### 10.1 链路
+
+```text
+vehicle/driveable/<vehicle>.sii
+  driveable_vehicle_data.sdata_ext: sound.xmq.ext
+        │  （跨文件：DriveableVehicleData.Init）
+        ▼
+SiiSoundGroupResolver 索引 def/vehicle/sound/*.sii → sound_group_data: sound.xmq.ext
+        │  SoundGroupData.Init 解析同文件相对引用 idle/tick/low_freq/high_freq/horn/door_*
+        ▼
+SiiVehicleSoundProfileBuilder（src/vehicle/audio）
+        │  SoundEngineData/SoundData → SiiVehicleSoundDefinition（纯数据）
+        ▼
+SiiVehicleAudioProfileBuilder（src/core/audio，纯 C#）
+        │  四层映射 + VFS 素材存在性标记
+        ▼
+CompiledVehicleAudioProfile（profile id: sii:<group>）
+        ▼
+VehicleAudioController.Attach(siiProfile: …) → LoadedFromSii
+```
+
+`VehicleLoadLog` 会打印 `Vehicle audio: loaded SII sound group 'sound.xmq.ext' (...)`；控制器日志
+`[VehicleAudio]` 与调试报告新增 `source=sii`（`ProfileSource`）。
+
+### 10.2 SII 字段 → 层映射
+
+SII 只提供素材、RPM 窗口和音高窗口；四层增益公式是原版代码常量（recon §11.5），因此沿用 P0 parity：
+
+| SII 槽 | 编译层 id | Kind | PitchMode | GainMode | SII 字段 |
+|---|---|---|---|---|---|
+| `idle` | `idle` | Idle | `Natural`（恒 1.0；原版 idle 不写音高） | `RpmFadeOut` | `name/looped`, `min_rpm..max_rpm`, `min_frequency..max_frequency`（频率仅记录） |
+| `low_freq` | `combustion_low` | Combustion | `RpmMapped` | `Constant`（base 0.330） | 同上 |
+| `high_freq` | `combustion_high` | Combustion | `RpmMapped` | `RpmLoadMix`（1.3 rpm / 0.5 load） | 同上 |
+| `tick` | `mechanical_tick` | Mechanical | `RpmMapped` | `RpmLoadMix`（1.0 rpm / 0.3 load） | 同上 |
+
+四层共用 `GainDb = -9.63 dB`（0.330 线性，原版 `base`）；RPM/负载 slew、反拖/排气参考、油门负载
+目标与 `normalizeLayerGains=false` 均沿用内置 parity 配置。门/喇叭取同组 `door_open/door_close/horn`；
+喇叭循环、门一次性。
+
+### 10.3 回退与边界
+
+- `sdata_ext` 缺失 / 未能在 `def/vehicle/sound/*.sii` 找到 / 四层全部无效 → builder 返回 null，
+  沿用内置 `default_diesel`（不静音、不阻断加载）。
+- 单个层 RPM 窗口非法（`max_rpm <= min_rpm`）只跳过该层，其余层仍生效（诊断写入 `ProfileMessage`）。
+- `sdata_int` 已解析但**尚未使用**：发行数据里是空组，且当前没有车内传递/遮挡音频阶段。
+- 原版单位换算（`RpmScale=0.63`）未用于本链：本移植的物理 RPM 与 SII 窗口同域，取 1.0（与内置
+  parity 配置一致）；若某 mod 的窗口与物理量程明显不同，可在后续 profile 层增加标定，而不是改代码。
+- 不同车辆现在会选不同声组（如 `XMQ61271 → sound.xmq.ext`、`remark1 → sound.old.ext`），
+  不再全部共用 `old-ext` 素材。
+
+### 10.4 验证
+
+| 命令 | 结果 |
+|---|---|
+| `dotnet run --project tools/BusDriver.Smoke -- --sii-audio-tests` | 6/6 PASS（四层映射、窗口/音高、VFS 可用性、null/skip 回退） |
+| `… --headless --fixed-fps 60 scenes/dev/VehicleAudioTest.tscn` | **PASS 87/87，0 skipped，exit 0**；A9 覆盖 `sdata_ext` 解析、XMQ profile 编译、按车型选择（XMQ vs old-ext）、`VehicleLoader` 端到端挂接 `LoadedFromSii` |
+| `… --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn` | PASS 40/40（车辆加载/门/灯/HUD 无回归） |

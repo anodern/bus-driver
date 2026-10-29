@@ -36,11 +36,11 @@
 ### A.2 已有音频代码与资源：必须区分四种状态
 
 1. **节点存在但未形成系统**：[`ui.tscn`](../ui.tscn) 有一个未配置 stream 的 `AudioStreamPlayer`。[`test.gd`](../test.gd) 的 `load_ogg` 是整段注释的旧版文件读取实验，不是可复用加载器。当前 `src/` 未发现 AudioStreamPlayer3D、AudioServer 或 AudioEffect 的运行时使用，也未发现声音管理器或默认 bus layout 资源。
-2. **有声音格式占位类，但没有完成解析**：[`SoundData.cs`](../src/core/fs/units/SoundData.cs)、[`SoundEngineData.cs`](../src/core/fs/units/SoundEngineData.cs)、[`SoundGroupData.cs`](../src/core/fs/units/SoundGroupData.cs) 的 `Init()` 均为空。`GameUnitFactory` 已注册类型，但 `SiiNunit.LinkNodes()` 调用 `Init()`，不因 `[UnitValue]` 就自动填字段。`SoundEngineData` 的 `maxFrequency` 标注还与数据中的 `max_frequency` 不一致。
-3. **车辆引用未接通**：[`DriveableVehicleData.cs`](../src/core/fs/units/DriveableVehicleData.cs) 中 `sdataExt/sdataInt` 字段存在，但 `Init()` 内赋值被注释；字段还声明为 `SoundData`，而本机样本引用的是 `sound_group_data`。因此不能直接用这两个字段加载完整声组。优先增加独立旧声组读取适配器，验证引用/类型/相对 unit 名，再决定是否修复旧类型；不要只改一个属性名便认为链路完成。
+2. **旧声组解析已实现（2026-10-28）**：[`SoundData.cs`](../src/core/fs/units/SoundData.cs)、[`SoundEngineData.cs`](../src/core/fs/units/SoundEngineData.cs)、[`SoundGroupData.cs`](../src/core/fs/units/SoundGroupData.cs) 的 `Init()` 已读取 `name/looped/min_frequency/max_frequency/min_rpm/max_rpm` 及同文件相对引用；`SoundEngineData.MaxFrequency` 键名已修正为 `max_frequency`。注意 `SiiNunit.LinkNodes()` 仍只调 `Init()`，不会因 `[UnitValue]` 自动填字段。
+3. **车辆引用已接通（2026-10-28）**：[`DriveableVehicleData.cs`](../src/core/fs/units/DriveableVehicleData.cs) 的 `sdataExt/sdataInt` 已改为 `SoundGroupData`，并由 [`SiiSoundGroupResolver.cs`](../src/core/fs/SiiSoundGroupResolver.cs) 跨文件解析 `def/vehicle/sound/*.sii`；`VehicleLoader` 把该声组编译成每车 `CompiledVehicleAudioProfile`（`LoadedFromSii`）。`sdata_int` 仍只解析不使用（发行数据为空组，且无车内传递阶段）。
 4. **本机有素材，仓库未分发**：本轮用临时 .NET 10 只读探针链接现有 `GamePaths`/VFS 源码，在临时目录运行，未增加仓库工具。`GamePaths.Vfs.EnumerateFiles("")` 清点得到 **140 个 `.ogg`，未见 `.wav/.mp3`**。例：`sound/vehicle/ext/idle_old.ogg`、`tick_new.ogg`、`low_old.ogg`、`sound/vehicle/ext/door_open1.ogg`、`door_close1.ogg`、`bus_horn_v3.ogg`、`sound/ai/aihorn0.ogg`；另有 `sound/vehicle/byd/idle_byd.ogg` 等本机内容。`git ls-files` 未列出受版本控制的 WAV/Ogg/MP3。该数量仅描述本机当时挂载集合，可能包含 mod，不能推广为所有用户的数据包。
 
-VFS 抽查 `vehicle/driveable/remark1.sii` 可见 `sdata_ext: sound.old.ext`、`sdata_int: sound.0.int`；`def/vehicle/sound/old-ext.sii` 等定义包含 `idle/tick/low/high`、`name/looped/min_frequency/max_frequency/min_rpm/max_rpm`。这些旧频率参数是待核对的播放配置，**不能直接解释成 Hz、真实录制 RPM、负载层或电机电气频率**。未试听、未解码审计、未验证循环点，也未验证许可；文件名含 byd 不能证明已有纯电动力学或可靠的某厂商声纹。
+VFS 抽查 `vehicle/driveable/remark1.sii` 可见 `sdata_ext: sound.old.ext`、`sdata_int: sound.0.int`；`def/vehicle/sound/old-ext.sii` 等定义包含 `idle/tick/low/high`、`name/looped/min_frequency/max_frequency/min_rpm/max_rpm`。这些旧频率参数是待核对的播放配置，**不能直接解释成 Hz、真实录制 RPM、负载层或电机电气频率**。未试听、未解码审计、未验证循环点，也未验证许可；文件名含 byd 不能证明已有纯电动力学或可靠的某厂商声纹。现已按车辆 `sdata_ext` 选择对应声组，但“选对组”不等于“声纹标定”：增益公式仍是原版代码常量。
 
 [`src/core/fs/MoverDefLoader.cs`](../src/core/fs/MoverDefLoader.cs) 已保存 `SoundPath/SoundDistance`，世界 mover 的存在不等于其声音已播放。车辆音频资产缓存将来可供 mover 复用，但本次不把世界环境音系统纳入实施范围。
 
@@ -801,7 +801,7 @@ metadata 至少记录：sampleId、来源哈希、录制/授权主体、源 URL/
 
 - 实现纯数据契约、PlayerVehicleAudioSource、步末只读发布、事件初始基准；音频开关不影响物理。
 - 实现 AudioWorld 简版、VehicleAudioController、VFS JSON Profile/样本加载与共享缓存、基本 buses/voice 上限/释放。
-- 先用有权使用的少量 idle/低高 RPM loop 跟随真实 Engine.Rpm 与燃烧负载，门/喇叭走权威状态。旧声组可选适配，不依赖其空 Init 自动生效。
+- 先用有权使用的少量 idle/低高 RPM loop 跟随真实 Engine.Rpm 与燃烧负载，门/喇叭走权威状态。旧声组已实现适配（`sdata_ext` → `sound_group_data` → 四层 profile，见 [`vehicle-audio-p0.md`](vehicle-audio-p0.md) §10）；仍保留 VFS JSON profile 作为手动/调试来源。
 - 做一个最小 C# Generator 单音/有限阶次后端，用实际 SDK 确认 PushBuffer、水位/Skips/暂停/销毁；生成器探针不是虚构电驱实车。
 - 提供独奏/音量/来源标签/缓冲水位调试面板与声音全禁用模式。
 

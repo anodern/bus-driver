@@ -4,7 +4,11 @@
 > `audio_model=generic|vvvf`。动力拓扑仍是 `battery_electric` / `parallel_hybrid`，VVVF 不是新的能源
 > 类型。所有数值为项目开发用平均模型标定，**不是**电机厂家数据或实测声纹。
 
+可配置的牵引/滑行/回收程序、阶段调度与按阶段音色映射已实现（TP1–TP3，2026-10-27）：设计见 [VVVF 牵引驱动程序设计](vvvf-traction-program-design.md)，实际接口/语义/运行调参与验证记录见 [VVVF 牵引程序（TP1–TP3）实现与验证记录](vvvf-traction-program.md)。本文 §1–§8 记录的既有 generic/VVVF 固定/同步/分段载波行为与验收口径保持不变（无 `drive_program` 时即 legacy 路径）。
+
 ## 1. 选择与运行
+
+下一轮调制能力扩展见 [两类典型调制程序后续开发方案（TP4–TP7，尚未实现）](vvvf-modulation-development-plan.md)：以多级同步＋折角＋方波、异步曲线＋5 脉冲＋1 脉冲为典型；方波与 1 脉冲统一为 SixStep。
 
 配置在 VFS 最低优先级层 `config/`：
 
