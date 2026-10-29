@@ -11,8 +11,8 @@ config_version=5
 [application]
 
 config/name="Bus Driver"
-config/version="0.1"
 config/description="Bus Driver rewrite in godot"
+config/version="0.1"
 run/main_scene="res://ui.tscn"
 config/features=PackedStringArray("4.8", "C#")
 run/max_fps=60
