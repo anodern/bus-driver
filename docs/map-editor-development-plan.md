@@ -7,7 +7,7 @@
 
 > **研究稿（不入库）**：本方案的原版行为、代码清点与 MBD 字节核验三份研究稿放在 `recon/map-editor-notes/`（`recon/` 已 gitignore）：`recon-evidence.md`、`code-inventory.md`、`mbd-fidelity.md`。本文只引用其中可复核的事实结论与证据级别；具体地址、反汇编与诊断产物按项目约定不入库。
 
-> **修订 2026-10-29**：并入用户提供的原版保存样本（`base/map/ui.mbd` 主界面地图、`base/map/nj.mbd` 第三方 mod 地图）与非汉化编辑器 HUD（`mod/editorhud.sii`）；同日用户用原版编辑器保存了受控 A/B 三样本（`test-default`/`test-move-camera`/`test-move-start`）→ 40 B 尾块字段分组升级为 **observed**（`+0x00` 起点、`+0x18` 相机、`+0x24` 相机参数 V7），保存策略仍 raw 原样保留。相应更新 B1/B6、样本集与跨 base 负例（见 §2.3/§2.4/§2.5/§8.5）。补充取证记录：`recon/map-editor-notes/extra-evidence-2026-10-29.md`、`out/extra/ab-report.md`。
+> **修订 2026-10-29**：并入用户提供的原版保存样本（`base/map/ui.mbd` 主界面地图、`base/map/nj.mbd` 第三方 mod 地图）与非汉化编辑器 HUD（`mod/editorhud.sii`）；同日用户用原版编辑器保存了受控 A/B 三样本（`test-default`/`test-move-camera`/`test-move-start`）→ 40 B 尾块字段分组升级为 **observed**；随后反汇编确认 **V7 = top_camera 高度/缩放参数，`cameraY = V7×10250−250`**（15/15 地图零误差）。保存策略更新为：起点与相机 X/Y/Z 可写，相机 V7 按公式重算。实现已启动：E1（MBD 尾块保真 + `--mbd-editor-tests`）落地，E2/E3 进行中（见 `docs/map-editor-impl.md`）。补充取证记录：`recon/map-editor-notes/extra-evidence-2026-10-29.md`、`v7-recon-2026-10-29.md`。
 
 ## 1. 目标、范围与验收出口
 
@@ -75,7 +75,7 @@ M6-10…M6-16 的勾选只认上述门禁产生的证据（见 §11.3 映射表�
 | origin 区 | 每条 = 4 B 类型码 + 记录体；13 个合法码中，10 张可完整解析的 base 地图只出现 11 种（无 `0x05 MissionPoint`、`0x0F AnimatedModel` 样本）；`0x06/0x09/0x0C` 为非法码 |
 | 节点数组 | 固定 **37 B/节点**：`Vec3 position`(12) + `Vec3 direction`(12) + `u32 backOrigin`(4) + `u32 thisOrigin`(4) + `u32 flag`(4) + `u8 divF`(1) |
 | 尾部编辑器块 | **40 B**，起点 = `EOF−40`；`+0x00` 3×f32、`+0x0C` 12 B ASCII 口令、`+0x18` 3×f32、`+0x24` 1×f32。14 张 `base/map/*.mbd`（含 3 张 `test-*` 原版保存 A/B 样本、2016 第三方 mod 图 `nj.mbd`、2020 主界面 `ui.mbd`）+ `opalin/new1.mbd` 共 **15/15** 个 `.mbd` 均存在且口令相同 |
-| 尾块语义（2026-10-29 A/B，observed） | `+0x00` = **Run Map 起点**（3f）；`+0x18` = **编辑器相机位置**（3f）；`+0x24` = **相机相关参数 V7**（1f，语义仍 unknown）。证据：同一张 1-Model 地图的 3 份原版保存（`test-default`/`test-move-camera`/`test-move-start`，均 174 B）——move-camera **只**改尾块（V5 258.400→168.200、V7 0.0496→0.0408），move-start **只**改 `+0x00..+0x0B`（起点 (0,0,0)→(50.888,0,−39.196)），**地图体三份逐字节相同**。读侧是否校验、保存时哪些操作更新尾块仍 unknown |
+| 尾块语义（2026-10-29 A/B + 反汇编，observed） | `+0x00` = **Run Map 起点**（3f）；`+0x18` = **编辑器相机位置**（3f）；`+0x24` = **top_camera 高度/缩放参数 V7**（1f），满足 **`cameraY = V7×10250 − 250`**。证据：A/B 三样本只改对应字段、地图体逐字节相同；反汇编重算函数 `0x501FD0`（`fld[esi+0x58]; fmul 0x6AB488; fsub 0x6AB480; fstp[esi+0x24]`）与 15/15 个 `.mbd` 复算零误差（`test-default` 0.0496→258.4、`test-move-camera` 0.0408→168.2）。相机不能旋转；V7 上限 clamp 1.0、下限未取证（暂取 0） |
 | 尾块口令 | 落盘字节是 leet 拼写 **`3d1t0rh34d3r`**（e→3、i→1、o→0、a→4，即 "editorheader"），**不是** 明文字符串 `editorheader`；`.rdata 0x6945A8` 处也是同样字节 |
 | 长度恒等式 | `12 + origin区字节数 + 37×nodeCount + 40 == 文件长度`，15/15 个 `.mbd`（含 `test-*`、`nj`、`new1`）精确成立；节点区之后**无对齐填充** |
 | 当前写侧缺口 | `SaveToFile` 只写 header+origins+nodes，**尾块丢失**（输出恒短 40 B）；`origins[i]==null`/`nodes[i]==null` 会被静默跳过而头里计数照写 → 可能写出错位文件 |
@@ -135,7 +135,7 @@ M6-10…M6-16 的勾选只认上述门禁产生的证据（见 §11.3 映射表�
 
 | # | 缺口 | 影响 | 处理策略 |
 |---|---|---|---|
-| B1 | 尾块字段分组已 observed（A/B：`+0x00` 起点、`+0x18` 相机、`+0x24` 相机参数 V7）；**V7 含义、原版读侧是否校验、保存时哪些操作更新尾块**仍 unknown | 保存时是否要重写尾块字段 | v1 仍 raw 原样保留、不写语义；若实现起点/相机保存，只写已知两组并保留/记录 V7，须标注偏差；补"只旋转/只缩放"等 A/B 可定 V7 |
+| B1 | **已解决（2026-10-29）**：尾块三组字段与 V7 公式均由 A/B + 反汇编观测（`cameraY = V7×10250−250`）。剩余：V7 下限、free_camera 模式原版越界写 `+0x58`（inferred）、读侧对缺尾块的运行时行为 | 无（可写起点/相机） | 保存时写起点 `+0x00..+0x0B`、相机 `+0x18..+0x23` 并按公式重算 `+0x24`；读侧：载入器强制读 12 B 起点（EOF 即失败），编辑器口令不匹配静默跳过、不报错 |
 | B2 | `edit_27…31`（F7/9/0/G/F3）功能 | 快捷键 5 条 | 先不绑定；取证后补 |
 | B3 | `Import` 语义（偏移从哪来、合并还是替换） | M6-15 | 后置到 E6；未取证前只做"导入为只读副本/拒绝" |
 | B4 | 剪贴板 `~clpbrd.mbd` 的局部内容与索引规则；Undo 深度/Redo | M6-13 | 采用"子集 MBD + 局部索引"的自洽方案（与主格式同构），行为标为项目实现 |
@@ -154,7 +154,7 @@ M6-10…M6-16 的勾选只认上述门禁产生的证据（见 §11.3 映射表�
 | `docs/mbd-verify-exe-recon.md` §3.4 | `None/New Item/...` 称为"菜单命令" | 实为 `Current Edit Mode` 15 项模式表前 6 项 |
 | `AGENTS.md` / §2.1 | "12 个 handler" | 实际注册 13 个 handler（含 MissionPoint） |
 | `docs/mbd-verify-exe-recon.md` §4.5 | 尾块存在于"10/10 张地图" | 现为 **14 张 `base/map` 图 + `opalin/new1.mbd`（15/15）**；含 3 张 `test-*` 原版保存 A/B 样本与 2016 第三方 mod 图 `nj.mbd` |
-| `docs/mbd-verify-exe-recon.md` §4.5 | 尾块语义未推断 | 2026-10-29 A/B（`test-default`/`move-camera`/`move-start`）：`+0x00` 起点、`+0x18` 相机、`+0x24` 相机参数 V7（observed，见 §2.3） |
+| `docs/mbd-verify-exe-recon.md` §4.5 | 尾块语义未推断 | 2026-10-29 A/B + 反汇编：`+0x00` 起点、`+0x18` 相机、`+0x24` V7=`(cameraY+250)/10250`（observed，见 §2.3） |
 | `MbdFile.cs` | `MapData`（36 B：3f+3×u32+3f） | 死代码，且比真实尾块少 1 个 f32，**不能直接接线** |
 
 ## 3. 总体设计
@@ -257,7 +257,7 @@ MbdDocument.Serialize() → byte[]（header + origins + nodes + tail）
 - 引用完整性：所有 `thisOrigin/backOrigin`、`nodeIndex/indexs/startIndex/endIndex/index0..3/index1/2` 必须落在 `[0, originCount)` 或 `0xFFFFFFFF`；
 - 节点方向：`|direction| ≈ 1`（新数据允许非单位时明确标注，不静默改）；
 - 记录长度：`Prefab` 记录体长度必须与当前 `prefab.def`/PDD 的 `nodeCount` 一致，否则拒绝保存该文档并提示 Prefab 不兼容；
-- 尾块：必须 40 B 且口令字节不变（编辑器不重写口令）。**尾块写入策略**：v1 **原样保留**（起点/相机/V7 全部沿用打开时字节）；E6 可选实现"保存编辑器状态"——写 `+0x00..+0x0B`（起点）与 `+0x18..+0x23`（相机位置），`+0x24` V7 含义未解前保留原值并在文档标注偏差，**不得**在未解 V7 时把相机组与 V7 拆开改写；
+- 尾块：必须 40 B 且口令字节不变（编辑器不重写口令）。**尾块写入策略**：保存编辑器状态时写 `+0x00..+0x0B`（起点）与 `+0x18..+0x23`（相机位置），`+0x24` **V7 按 `V7=(cameraY+250)/10250` 重算**（上限 1.0，下限暂取 0；反汇编 `0x501FD0` 已 observed）；只移动起点时可保留相机组原值，反之亦然。读侧：载入器强制读 12 B 起点（EOF 即加载失败）；编辑器读 12 B 口令做 memcmp，不匹配则静默跳过相机恢复（不报错）；
 - 索引/包围盒：保存前可选择重算 `dataHead`（见 §5.4），重算规则与加载期 `WorldChunkIndex` 消费一致。
 
 ### 4.3 风险与对策（来自字节核验）
@@ -366,14 +366,15 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 
 ### 7.1 场景与相机
 
-- `MapEditorScene`：持有 `WorldChunkManager`（编辑期固定范围或全图模式）、`EditorViewport`、`EditorHud`、拾取/Gizmo、文档与控制器。入口：控制台 `edit [map]`、`scenes/dev/MapEditorTest.tscn`（开发/自检）。
-- 相机：自由飞行（原版 `edit_camera`/`free_camera` 语义，鼠标观察 + 方向键平移 + PgUp/PgDn 升降 + `C` 切换 `top_camera` 俯视）；移动速度可调（复用 `g_flyspeed` cvar 风格参数）。
+- `MapEditorScene`：持有 `WorldChunkManager`、`EditorViewport`、`EditorHud`、拾取/Gizmo、文档与控制器。入口：控制台 `edit [map]`、`scenes/dev/MapEditorTest.tscn`（开发/自检）。**默认地图 `bus1`、默认流式加载**（`BUSDRIVER_EDITOR_LOAD_ALL=1` 才全图）：流式半径由俯视相机高度与 FOV/aspect 计算（`viewR=√((h·tan(fov/2))²+(h·tan(fov/2)·aspect)²)`，`LoadRadius=clamp(viewR×1.15,256,4096)`、`UnloadRadius=×1.6`），画面外内容不加载；pin 同样按半径过滤（选中 pin 强制保留）。
+- 相机（2026-10-29 用户按原版截图确认）：**默认俯视 top_camera，固定朝下、不能旋转**；**按住鼠标右键拖动 = 平移视角位置（XZ）**；滚轮 / PgUp / PgDn 调整缩放/高度（即尾块 V7，`cameraY=V7×10250−250`）；保存时把相机 XZ+Y 与派生 V7 写回尾块。`C` 切 free_camera 为可选调试（原版 free 模式写 `top_camera+0x58` 有越界风险，inferred，移植不照抄）。
 
 ### 7.2 拾取、框选与高亮
 
-- 拾取优先用"代理几何 + `set_meta` 记录 origin 索引"的物理射线（`Area3D`/静态代理），避免依赖渲染 mesh；对无几何类型（City/QuestPoint 等）使用 pin 图标平面拾取（图标来自 `base/material/editor/ico_node_*.dds`）。
-- 框选：屏幕矩形 → 候选 origin 中心/包围盒投影相交；结果写入选择集（句柄）。
-- 高亮：自发光/轮廓材质覆盖选中节点，不修改文档数据；提示当前类型/坐标/长度（原版 pin 标签文案格式 `Road:%d, len:%.2fm`、`Buildings:%d, len:%.2fm` 已取证）。
+- 原版编辑器视觉（2026-10-29 用户截图 + 反汇编 observed）：节点以彩色 pin 显示，左键单击选中节点。**颜色 100% 来自 `ico_node_*.dds` 像素**（16×16 24-bit RGB，`.mat` 不传颜色），官方映射：origin 节点（节点 `flag` bit0=1）→ `ico_node_in`（红 246,3,43）；普通节点（bit0=0）→ `ico_node_all`（绿 3,246,36）；NoTraffic 路 origin → `ico_node_in_nt`（红+白 X）；sign → `ico_node_sign`（蓝 109,128,237）；cut plane → `ico_node_cut`（黄 255,242,0）；BusStop(0x0E) → **`ico_node_start`**（橙 227,178,98；命名误导，起点实际用 `startpos.mat`）；mission point(0x05) → `ico_node_mission`；其它 item → `ico_node_item`（紫）；悬停/选中覆盖 `ico_node_sel`（黄星芒）。绘制调度：仅 top_camera 活动时；当前物体类型为 BusStop 时只画车站 pin。
+- pin 为**固定 12×12 屏幕像素**、轴对齐屏幕 billboard、无旋转/无距离缩放（原版 `push 0xC,0xC`、半宽 6.0 @0x6AB250）；实现用 MultiMesh+按深度缩放 shader 或 Sprite3D FixedSize，保留 2 万+ pin 性能。
+- 拾取优先屏幕空间 pin 最近命中；保留"代理几何 + `set_meta` 记录 origin 索引"的物理射线作为后备。框选：屏幕矩形 → 候选 pin 投影相交；结果写入选择集（句柄）。
+- 高亮：选中 pin 换成 `ico_node_sel` + 放大/白框，不修改文档数据；提示当前类型/坐标/长度（原版 pin 标签文案格式 `Road:%d, len:%.2fm`、`Buildings:%d, len:%.2fm` 已取证）。
 
 ### 7.3 移动/旋转/高度/吸附
 
@@ -382,7 +383,7 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 
 ### 7.4 HUD / Help / 下拉
 
-- 工具栏按 §2.4 id 复刻（New/Load/Save/Build/Set Defaults/Run/Help/Quit/Settings），底部或右侧状态区显示坐标、`Item count`/`Node count`、当前物品类型、当前编辑模式、Grid。
+- 工具栏按 §2.4 id 复刻，**底部栏布局**（原版截图 2026-10-29 确认）：左列 `New Map` / `Load Map` / `Save Map`，第二列 `Set Defaults` / `Build Map` / `Run Map`，第三列 `Quit` / `Help` / `Settings`；中间坐标 `[ x , z ]`；右侧 `Current Edit Mode` / `Current Item Type` / `Grid` 三行 + 值（如 `None` / `Model` / `10 cm`）。本机汉化版把 Help 改写为"现代旗舰汉化"、按钮文字为中文；移植用 `editorhud.esc` 英文原件文案，中文后置。
 - `Grid` 7 档；`Current Item Type` 14 项（含 `Services point` 只读项）；`Current Edit Mode` 15 项。
 - 帮助窗（F1）从 `editorhelp.esc` 生成：分组标题 + 键位/功能两列（`Set Defaults/Find Edge/Camera Mode/…/Item type shortcuts/Other shortcuts`），`Close` 按钮；文本用英文原件的字符串，中文/本地化后置。
 - 图标/指针：DDS→`ImageTexture`（`DdsFile`）；背景地图层用 `bcgmap`/`startpos` 占位，后续可替换为俯视缩略图。
@@ -458,14 +459,16 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 | 批次 | 交付 | 关键门禁 | 量 | 对应 |
 |---|---|---|---|---|
 | **E0 取证收口与入口骨架** | `edit [map]` 命令接编辑器（空场景/退出）；`MapEditorTest.tscn` 骨架；B1–B7 取证任务列表与批量 recon 脚本 | `edit` 不再打印未实现；场景可进可退 | S | 7.3.1 |
-| **E1 读写保真** | `EditorTail` + `SaveToFile` 不变量 + `MbdDocumentSerializer` + `--mbd-editor-tests`（F1–F4 + 13 张可解析图 + new1 + `nj.mbd` 负例） | **G-A 逐字节（13 张可解析图 + new1）**；负例全部报错且不写坏文件 | S–M | 7.3.2 |
-| **E2 文档模型** | `MbdDocument` + 稳定句柄 + CRUD + `MbdIndexRemap` + `MbdNodeBounds` + `MbdValidation` + 剪贴板 + Undo 栈（全部 core，无头可测） | `--mbd-editor-tests` 全绿；构造型地图编辑/撤销/保存重载断言 | M–L | 7.3.3 |
-| **E3 只读浏览** | 场景 + 相机 + 拾取/框选 + 高亮 + origin 信息面板（先不做原版 HUD 皮肤） | 全部可解析图打开不崩（14 张 `base/map` 中除 `nj` 需 mod base）；`bus1` 7615 origins 全加载；截图 | M | 7.3.4 |
+| **E1 读写保真** ✅ | `EditorTail` + `SaveToFile` 不变量 + `MbdTailBlock`/`MapFileWriter` + `--mbd-editor-tests`（F1–F4 + 13 张可解析图 + new1 + `nj.mbd` 负例） | **G-A 逐字节（13 张可解析图 + new1）**；负例全部报错且不写坏文件 | S–M | 7.3.2 |
+| **E2 文档模型**（✅ E2-lite） | `MbdDocument` + 稳定句柄 + 索引重映射 + `MbdValidation` + Undo 栈 + 起点/相机 V7 + 原子保存（全部 core，无头可测）；新建 origin/剪贴板/包围盒重算留待 E4 | `--mbd-editor-tests` 全绿；构造型地图编辑/撤销/保存重载断言 | M–L | 7.3.3 |
+| **E3 只读浏览 → 可编辑闭环** ✅ | 场景 + 相机 + 拾取 + 高亮 + HUD + 网格吸附移动 + 改起点/相机 + Undo/Redo + 原子保存/重载 + `edit` 控制台入口（原版 HUD 皮肤/属性面板/Gizmo 留待 E4/E5） | 10 张图打开；`test-default` 编辑闭环 PASS；截图 | M | 7.3.4 |
 | **E4 编辑与热重建** | `RespawnOrigin(s)` + 索引重建 + 脏邻域 + registry 幂等 + 编辑期暂停流式；L1 类型变换/属性编辑 | 移动/改属性 → 视图更新 → 保存 → 重载断言一致；`MapDriveTest` 回归 | M | 7.3.4 |
 | **E5 HUD/快捷键/文件对话框** | `editorhud.esc`/`editorhelp.esc` 布局、9 按钮 + 3 下拉 + 状态区、31 条快捷键、Grid 7 档、Load/Save/另存 | 截图对照布局；键位逐条自检；M6-16 证据 | L | 7.3.4/7.3.6 |
 | **E6 保存/导入/兼容/验收** | 覆盖 base 的显式导出（含 `.bak`）、Import 安全路径、Prefab 兼容、`Services point` 策略、10 图保存-重载、原版手工门禁 | G-B/G-C；M6-10…16 逐项证据 | M–L | 7.3.5/7.3.6 |
 
 **排期建议**：E0+E1 立即启动（不依赖 M3 验收，且是最小风险交付）；E2 与 E1 尾段重叠；E3 在 E1 后即可交付"只读浏览器"（roadmap 风险缓解要求的第一个可用形态）；E4/E5 在 M3 收尾后投入；E6 依赖 B3/B5 取证，可与 E5 并行。
+
+**实施进度（2026-10-29）**：E1 ✅、E2-lite ✅、E3 ✅、E4a ✅（俯视相机 + 官方 DDS pin + 底部 HUD）、E4b ✅（默认 bus1 + 视距流式 + pin 半径过滤 + mover 跨区块整条加载验证）。回归：`--mbd-editor-tests` E1 81 + E2 297 checks；Godot `MapEditorTest` **165 checks**，均 exit 0；bus1 初始 `chunks=4/485`、`pins=335/24162`，远移不累计；mover 4700（span 3123 m）实例 1→1→0→1。V7 与 pin 图标映射均由反汇编确定（`cameraY=V7×10250−250`；pin 颜色来自 `ico_node_*.dds` 像素）。剩余：E4b 的热重建/新建/属性/Gizmo/包围盒与 E5/E6，详见 [map-editor-impl.md](map-editor-impl.md)。
 
 ## 11. 测试与验收
 
@@ -534,29 +537,25 @@ dotnet run --project tools/BusDriver.Smoke -- --mbd-editor-tests "E:\path\to\bas
 
 ## 13. 文件级实施入口
 
+> 实际落地文件与 E1–E3 验证结果见 [map-editor-impl.md](map-editor-impl.md)；下表保留原规划（E4–E6 仍需新建的项以"待建"标注）。
+
 **新增（core，自动进 smoke）**
 
-- `src/core/editor/MbdDocument.cs`、`MbdTailBlock.cs`、`MbdDocumentSerializer.cs`、`MbdWriter.cs`
-- `IMapSource.cs`、`IMapWriteStore.cs`、`HostFileMapWriteStore.cs`、`MbdTailFormat.cs`
-- `MbdIndexRemap.cs`、`MbdNodeBounds.cs`、`MbdValidation.cs`、`PrefabCompatibility.cs`
-- `MbdClipboard.cs`、`MbdEditCommands.cs`、`MbdUndoStack.cs`、`EditorSelection.cs`
+- ✅ 已落地：`MbdTailBlock.cs`、`MapFileWriter.cs`、`MbdDocument.cs`、`MbdIndexRemap.cs`、`MbdValidation.cs`、`MbdUndoStack.cs`、`MbdEditCommands.cs`、`EditorSelection.cs`
+- 待建（E4/E6）：`MbdNodeBounds.cs`（包围盒重算）、`PrefabCompatibility.cs`（交互式兼容检查）、`MbdClipboard.cs`（`~clpbrd.mbd`）、`IMapSource.cs`（任意路径打开，当前用 VFS + `FromBytes`）
 
 **新增（Godot）**
 
-- `src/editor/MapEditorScene.cs`、`MapEditorController.cs`、`EditorViewport.cs`、`EditorCamera.cs`
-- `EditorPickService.cs`、`EditorGizmo.cs`、`EditorHud.cs`、`EditorHelpPanel.cs`、`EditorPropertiesPanel.cs`
-- `EditorFileDialogs.cs`、`EditorOriginRespawner.cs`、`EditorConsoleHost.cs`
-- `src/editor/dev/MapEditorTestScene.cs` + `scenes/dev/MapEditorTest.tscn`
-- `src/console/hosts/MapEditorConsoleCommands.cs`、`MapEditorConsoleHost.cs`
+- ✅ 已落地：`src/editor/dev/MapEditorTestScene.cs` + `scenes/dev/MapEditorTest.tscn`、`MapEditorController.cs`、`MbdDocumentAdapter.cs`、`IMapEditorDocument.cs`、`EditorCamera.cs`、`EditorPickService.cs`、`SelectionOverlay.cs`、`src/console/hosts/MapEditorConsoleCommands.cs`
+- 待建（E4/E5）：`EditorGizmo.cs`、`EditorHud.cs`（原版 HUD 皮肤）、`EditorHelpPanel.cs`、`EditorPropertiesPanel.cs`、`EditorFileDialogs.cs`、`EditorOriginRespawner.cs`
 
 **修改（最小侵入）**
 
-- `src/core/fs/MbdFile.cs`：尾块读写、保存不变量、`PrefabTerrain.reserved`、错误信息带偏移、删除 `MapData` 死代码
-- `src/world/WorldChunkManager.cs`、`WorldChunkIndex.cs`、`WorldChunk.cs`：索引重建、origin→Node 映射、`RespawnOrigin(s)`、编辑期暂停流式、chunk 重建通知
-- `src/world/handlers/` 的 4 个 registry handler：幂等登记
-- `src/core/console/ConsoleBuiltins.cs`：`edit` 委托 host（无 host 时保留原文案）；`src/autoload/DebugConsole.cs`：注册/注销编辑器宿主
-- `tools/BusDriver.Smoke/Program.cs` + `MbdEditorTests.cs`：`--mbd-editor-tests`
-- 文档：`docs/vfs.md`（写路径）、`docs/debug-console.md`（`edit` 状态）、`docs/parity-checklist.md` §6.2（勾选与证据）、`AGENTS.md`（13 handler、编辑器入口）、`roadmap.md`（进度/变更记录）、实施记录 `docs/map-editor-impl.md`（后续新增）
+- ✅ `src/core/fs/MbdFile.cs`：尾块读写、保存不变量、`PrefabTerrain.reserved`、错误信息带偏移、删除 `MapData` 死代码
+- ✅ `src/core/console/ConsoleBuiltins.cs`（`edit` 委托 host + bridge）、`src/autoload/DebugConsole.cs`（注册/注销宿主）
+- ✅ `tools/BusDriver.Smoke/Program.cs` + `MbdEditorTests.cs` + `MbdEditorDocumentTests.cs`：`--mbd-editor-tests`
+- ✅ 文档：`docs/vfs.md`、`docs/debug-console.md`、`docs/parity-checklist.md` §6.2、`AGENTS.md`、`roadmap.md`、`docs/map-editor-impl.md`
+- 待做（E4）：`src/world/WorldChunkManager.cs`、`WorldChunkIndex.cs`、`WorldChunk.cs`（索引重建/origin→Node 映射/`RespawnOrigin(s)`/chunk 重建通知）、4 个 registry handler 幂等登记
 
 **约定**：新增 `.cs` 的 `.uid` 由 Godot 生成并提交；不提交 `base/` 或任何 MBD 黄金样本二进制；研究脚本与诊断产物只在 `recon/`。
 
@@ -566,7 +565,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mbd-editor-tests "E:\path\to\bas
 
 | # | 问题 | 阻塞 | 回退 |
 |---|---|---|---|
-| Q1 | 尾块 `+0x24` V7 语义（相机参数）、原版读侧是否校验、保存时哪些操作更新尾块（`+0x00` 起点 / `+0x18` 相机已 observed） | 不阻塞保真（raw 保留） | 不解释、不重算；若要做尾块写入，先补"只旋转/只滚轮缩放/只平移"等 A/B 样本定位 V7；否则 raw 原样保留并标注偏差 |
+| Q1 | ~~尾块 V7 语义~~ **已解决**：V7=`(cameraY+250)/10250`（observed）。剩余：V7 下限、free_camera 模式原版越界写 `+0x58`（inferred）、缺尾块旧文件的运行时表现 | 不阻塞 | 实现按 top_camera 语义写；free 模式统一迁移到 top_camera 语义并标注；下限取 0（可后续 A/B 修正） |
 | Q2 | `Import` 合并/替换语义与偏移来源 | M6-15 对等 | 先实现"只读参考/整体另开"安全路径 |
 | Q3 | 剪贴板 `~clpbrd.mbd` 内容与 Undo 深度/Redo | M6-13 对等 | 采用 §5.5 项目实现并标注 |
 | Q4 | `Services point` 存储/枚举归属 | M6-14 | 只读显示 + 明确拒绝 |
@@ -582,5 +581,8 @@ dotnet run --project tools/BusDriver.Smoke -- --mbd-editor-tests "E:\path\to\bas
 
 | 日期 | 变更 |
 |---|---|
+| 2026-10-29（E4b） | **默认 bus1 + 视距流式 + mover 整条加载**：默认地图改为 `bus1`、默认流式（`LOAD_ALL=1` 才全图）；流式半径由俯视相机高度/FOV/aspect 计算（`LoadRadius=clamp(viewR×1.15,256,4096)`、`Unload=×1.6`）并随平移/V7 重算；pin 按相机半径过滤（选中强制保留）；沿用 `WorldChunkIndex` 多区块引用计数验证 mover 整条加载。自检 132→**165 checks**：bus1 初始 4/485 chunks、335/24162 pins，远移 3/485 且不累计，mover 4700（span 3123 m）实例 1→1→0→1；截图 `recon/map-editor-notes/out/map-editor-e4b-stream.png`。 |
+| 2026-10-29（E4a） | **原版交互落地**：按用户提供的原版截图 + 反汇编实现——①相机固定俯视、不可旋转；RMB 拖动平移 XZ、滚轮/PgUp/PgDn 改 V7（`cameraY=V7×10250−250`）；②节点 pin 使用官方 `ico_node_*` DDS（颜色来自 DDS 像素：origin 红、普通节点绿、sign 蓝、cut plane 黄、BusStop 橙、mission 蓝方块、其它 item 紫、选中黄星芒；12px 屏幕尺寸、MultiMesh 2 万+、距离裁剪、屏幕空间拾取）；③底部 HUD 按 `editorhud.esc`（9 按钮 + 坐标 + Grid/Item Type/Edit Mode）。selftest 64→132 checks PASS；截图 `recon/map-editor-notes/out/map-editor-e4a-ui.png`（`ui.mbd` 1547 pins）。pin 官方映射证据：`recon/map-editor-notes/pin-icons-2026-10-29.md`（不入库）。 |
+| 2026-10-29（实现启动） | **E1–E3 落地 + V7 反查完成**：①反汇编确认 V7＝`top_camera` 高度/缩放参数，`cameraY = V7×10250 − 250`（重算函数 `0x501FD0`，常量 `.rdata 0x6AB488/0x6AB480`；15/15 地图复算零误差；写尾块 `0x491A60` 序列 `0x491C74–0x491CA2`；读侧入口 `0x4914C0`，载入器强制读 12 B 起点）。②E1：`MbdFile` 40 B 尾块 raw 保留、`ToBytes/FromBytes`、保存前置断言、`PrefabTerrain.reserved` 保留、错误带偏移；新增 `MbdTailBlock`（V7 公式与写入辅助）与 `MapFileWriter`（tmp→重读校验→`.bak`→Move）。③E2-lite：`MbdDocument`/`MbdIndexRemap`/`MbdValidation`/`MbdUndoStack`/`EditorSelection`/`MbdEditCommands`（句柄、索引重映射、校验、Undo、起点/相机 V7）。④E3：`scenes/dev/MapEditorTest.tscn` + `src/editor/`（场景/控制器/相机/拾取/高亮/文档适配）+ `edit` 控制台入口与 `editor` 扩展命令。验证：`--mbd-editor-tests` E1 81 + E2 297 checks、Godot `MapEditorTest` 64 checks，均 exit 0；默认 smoke/`--mbd-tests`/`--console-tests` PASS；截图 `recon/map-editor-notes/out/map-editor-e3.png`。E4–E6 未开始。实现记录见 `docs/map-editor-impl.md`。 |
 | 2026-10-29 | 修订（两轮）：①并入用户提供的原版保存样本 `base/map/ui.mbd`（主界面）/ `base/map/nj.mbd`（第三方 mod）与非汉化 `mod/editorhud.sii`；②用户用原版编辑器保存受控 A/B 三样本（`test-default` / `test-move-camera` / `test-move-start`，均 174 B）→ **尾块字段分组升级为 observed**：`+0x00`=Run Map 起点、`+0x18`=编辑器相机位置、`+0x24`=相机参数 V7（语义仍 unknown）；三份唯一差异都在尾块内、地图体逐字节相同，证明尾块是保存时写入的纯编辑器状态。保存策略仍 raw 原样保留（V7 未解，暂不合成写入）。`nj.mbd` 因引用当前 `prefab.def` 不存在的 prefab #59 作为跨 base 负例（M6-14 真实案例）；`w.mbd` 来源存疑（用户指出可能原版无法加载）不再作为 G-C 证据，改由 `test-default.mbd` 承担。样本集：`base/map` 14 张 + `opalin/new1.mbd` = 15 个 `.mbd`（13 张可完整解析 + `nj` 负例）。B6 部分解决：HUD 文案/控件 id 以 `mod/editorhud.sii` + `.esc` 为准。补充取证：`recon/map-editor-notes/extra-evidence-2026-10-29.md`、`out/extra/ab-report.md`（不入库）。 |
 | 2026-10-28 | 初版：基于 roadmap Phase 7.3、M6 验收项、原版行为/资产核验（31 条快捷键、15 项编辑模式、Grid 7 档、类型表 14 项、40 B 尾块、剪贴板/Undo/保存流程）与仓库代码清点（写侧仅缺尾块、10/10 字节保真可达成、13 个 handler、索引引用 38,907 个）编写。设计 6 批 E0–E6、三层测试与 G-A/G-B/G-C 门禁；明确暂无代码实现。 |

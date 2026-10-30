@@ -64,4 +64,4 @@ Expected output includes `FsSmokeRunner OK` or Godot prints `DefReader OK` / MBD
 
 ## Write path
 
-`MbdFile` map **writing** still uses direct `FileStream` on a host path (dev/editor tooling only). VFS is read-only in Phase 0.
+VFS 仍为只读。`MbdFile` 的字节出口是 `ToBytes()`（含 40 B 编辑器尾块）；`SaveToFile(path)` 只作为宿主路径的裸字节写（开发/工具用）。编辑器保存走 `src/core/editor/MapFileWriter.cs`：内存往返校验 → `<target>.tmp` → 读回逐字节比对 → `.bak` 备份 → 原子 `Move`，默认写入用户目录（`BUSDRIVER_EDITOR_HOME` 可覆盖），不会静默覆盖 `base/`。见 `docs/map-editor-impl.md`。

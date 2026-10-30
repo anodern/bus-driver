@@ -114,6 +114,13 @@ internal static class Program {
             return MissionPointLayoutTest.Run() == 0 ? 0 : 4;
         }
 
+        if (args.Length > 0 && args[0] == "--mbd-editor-tests") {
+            string? editorBase = args.Length > 1 ? args[1] : null;
+            int editorCode = MbdEditorTests.Run(editorBase);
+            editorCode += MbdEditorDocumentTests.Run(editorBase);
+            return editorCode == 0 ? 0 : 12;
+        }
+
         if (args.Length > 0 && args[0] == "--vegetation-tests") {
             return VegetationCoreTests.Run() == 0 ? 0 : 6;
         }

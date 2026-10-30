@@ -64,10 +64,35 @@ public enum OriginType: uint {
 
 public class MbdFile {
     public const uint fileHead = 0xD4;
+
+    /// <summary>地图文件尾部编辑器块长度（原版写方固定产物，位于节点数组之后、EOF 之前）。</summary>
+    public const int EditorTailSize = 40;
+
+    /// <summary>尾部编辑器块口令在块内的偏移。</summary>
+    public const int EditorTailMarkerOffset = 12;
+
+    /// <summary>尾部编辑器块口令字节。落盘是 leet 拼写（e→3,i→1,o→0,a→4），不是明文 "editorheader"。</summary>
+    public const string EditorTailMarker = "3d1t0rh34d3r";
+
     public uint nodeCount;
     public uint originCount;
     public Origin[] origins;
     public MbdNode[] nodes;
+
+    /// <summary>40 B 原始尾块；null = 旧版/无尾块文件（读取兼容，保存时不自行编造）。</summary>
+    public byte[]? editorTail;
+
+    /// <summary>打开来源（VFS 相对路径或物理路径），仅用于诊断。</summary>
+    public string? sourcePath;
+
+    /// <summary>是否含有 40 B 编辑器尾块。</summary>
+    public bool HasEditorTail => editorTail is { Length: EditorTailSize };
+
+    /// <summary>尾块口令字节是否为原版值（"3d1t0rh34d3r"）。</summary>
+    public bool HasValidEditorTailMarker => HasEditorTail &&
+        editorTail.AsSpan(EditorTailMarkerOffset, EditorTailMarker.Length)
+            .SequenceEqual(Encoding.ASCII.GetBytes(EditorTailMarker));
+
 
     public MbdNode GetNode(uint i) => nodes[i];
     public Origin GetOrigin(uint i) => origins[i];
@@ -84,18 +109,77 @@ public class MbdFile {
 
     public MbdFile(string mapPath) {
         var normalized = GamePaths.NormalizeRelativePath(mapPath);
+        sourcePath = normalized;
         using var br = FsIO.OpenBinaryReader(normalized);
-        if (br.ReadUInt32() != fileHead) {
-            CoreLog.Error("MBD文件格式错误");
+        ReadFrom(br);
+    }
+
+    /// <summary>测试/工具用：从内存字节解析（不经过 VFS）。</summary>
+    public static MbdFile FromBytes(byte[] data) {
+        using var ms = new MemoryStream(data, writable: false);
+        using var br = new BinaryReader(ms, Encoding.UTF8, leaveOpen: false);
+        var mbd = new MbdFile();
+        mbd.ReadFrom(br);
+        return mbd;
+    }
+
+    /// <summary>从流解析（调用方负责流的生命周期）。</summary>
+    public MbdFile(Stream stream) {
+        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        ReadFrom(br);
+    }
+
+    /// <summary>读文件头 + origin 区 + 节点区 + 40 B 编辑器尾块。</summary>
+    public void ReadFrom(BinaryReader br) {
+        long headerOffset = br.BaseStream.CanSeek ? br.BaseStream.Position : 0;
+        uint magic = br.ReadUInt32();
+        if (magic != fileHead) {
+            throw new InvalidDataException(
+                $"MBD 文件头魔数错误：期望 0x{fileHead:X}，实际 0x{magic:X}（偏移 0x{headerOffset:X}）");
         }
         nodeCount = br.ReadUInt32();
         originCount = br.ReadUInt32();
 
         // DefLib.Load();
-        Cache.PreLoadPrefabDef();
+        // prefab.def 是 Prefab 记录长度的来源；未挂载 base（如纯内存 fixture）时跳过，
+        // 只有真正解析到 Prefab 才会因缺少 PDD 失败。
+        if (GamePaths.Vfs.Exists("def/world/prefab.def")) {
+            Cache.PreLoadPrefabDef();
+        }
         origins = new Origin[originCount];
         nodes = new MbdNode[nodeCount];
         ReadFile(br);
+        ReadEditorTail(br);
+    }
+
+    /// <summary>
+    /// 读取节点区之后的 40 B 编辑器尾块：恰好 40 B 则原样保留；0 B 视为无尾块的旧文件；
+    /// 其它长度视为损坏（抛 <see cref="InvalidDataException"/>，不做猜测）。
+    /// </summary>
+    public void ReadEditorTail(BinaryReader br) {
+        long tailOffset = br.BaseStream.CanSeek ? br.BaseStream.Position : -1;
+        byte[] rest;
+        if (br.BaseStream.CanSeek) {
+            long remain = br.BaseStream.Length - tailOffset;
+            if (remain == 0) {
+                editorTail = null;
+                return;
+            }
+            if (remain < 0 || remain > EditorTailSize) {
+                throw new InvalidDataException(
+                    $"MBD 节点区之后剩余 {remain} B（期望 0 或 {EditorTailSize} B 尾块；偏移 0x{tailOffset:X}）");
+            }
+            rest = br.ReadBytes((int)remain);
+        } else {
+            using var ms = new MemoryStream();
+            br.BaseStream.CopyTo(ms);
+            rest = ms.ToArray();
+        }
+        if (rest.Length != EditorTailSize) {
+            throw new InvalidDataException(
+                $"MBD 编辑器尾块长度 {rest.Length} B（期望 {EditorTailSize} B；偏移 0x{tailOffset:X}）");
+        }
+        editorTail = rest;
     }
 
     public void ReadFile(BinaryReader br) {
@@ -119,9 +203,10 @@ public class MbdFile {
                     // 原版对未知类型直接报错；0x06/0x09/0x0C 都属于该情形。
                     // 这里必须**致命失败**：如果只记录错误并 continue，记录体不会被消费，
                     // 后续所有 origin 都会错位（静默数据损坏），比直接报错危险得多。
+                    long recordOffset = br.BaseStream.CanSeek ? br.BaseStream.Position - 4 : -1;
                     CoreLog.Error($"原点:{i:D}|错误的原点类型:{nodeType}");
                     throw new InvalidDataException(
-                        $"MBD origin[{i}] 的类型码 0x{nodeType:X} 未知；继续解析会导致整表错位");
+                        $"MBD origin[{i}] 的类型码 0x{nodeType:X} 未知（记录偏移 0x{recordOffset:X}）；继续解析会导致整表错位");
                 }
             }
         }
@@ -129,7 +214,6 @@ public class MbdFile {
             nodes[i] = new MbdNode(br);
             
         }
-        br.Close();
     }
 
     public void WriteFile(BinaryWriter bw) {
@@ -147,19 +231,65 @@ public class MbdFile {
                 nodes[i].Write(bw);
             }
         }
+
+        // 40 B 编辑器尾块（原样写回；无尾块的旧文件不凭空生成）
+        if (editorTail != null) {
+            if (editorTail.Length != EditorTailSize) {
+                throw new InvalidDataException(
+                    $"MBD 编辑器尾块长度 {editorTail.Length} B（期望 {EditorTailSize} B）");
+            }
+            bw.Write(editorTail);
+        }
     }
-    
-    public void SaveToFile(string mapPath) {
-        using (BinaryWriter bw = new BinaryWriter(new FileStream(mapPath, FileMode.Create))) {
-            // Write file header
+
+    /// <summary>序列化为完整 MBD 字节（header + origins + nodes + tail），供原子写/往返测试使用。</summary>
+    public byte[] ToBytes() {
+        using var ms = new MemoryStream();
+        using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true)) {
             bw.Write(fileHead);
             bw.Write(nodeCount);
             bw.Write(originCount);
-            
-            // Write file content
             WriteFile(bw);
+            bw.Flush();
         }
-        CoreLog.Info($"MBD文件已保存到: {mapPath}");
+        return ms.ToArray();
+    }
+
+    /// <summary>保存前不变量断言：计数与数组一致、无 null 元素、尾块长度合法。</summary>
+    public void ValidateForSave() {
+        if (origins == null || origins.Length != originCount) {
+            throw new InvalidOperationException(
+                $"MBD 保存前置检查失败：origins 数组长度 {origins?.Length ?? 0} ≠ originCount {originCount}");
+        }
+        if (nodes == null || nodes.Length != nodeCount) {
+            throw new InvalidOperationException(
+                $"MBD 保存前置检查失败：nodes 数组长度 {nodes?.Length ?? 0} ≠ nodeCount {nodeCount}");
+        }
+        for (int i = 0; i < origins.Length; i++) {
+            if (origins[i] == null) {
+                throw new InvalidOperationException($"MBD 保存前置检查失败：origin[{i}] 为 null（写出会错位）");
+            }
+        }
+        for (int i = 0; i < nodes.Length; i++) {
+            if (nodes[i] == null) {
+                throw new InvalidOperationException($"MBD 保存前置检查失败：node[{i}] 为 null（写出会错位）");
+            }
+        }
+        if (editorTail != null && editorTail.Length != EditorTailSize) {
+            throw new InvalidOperationException(
+                $"MBD 保存前置检查失败：尾块长度 {editorTail.Length} B（期望 {EditorTailSize} B）");
+        }
+        if (editorTail != null && !HasValidEditorTailMarker) {
+            CoreLog.Warn("MBD 尾块口令不是原版值 \"3d1t0rh34d3r\"：仍按 raw 原样写回，请确认来源");
+        }
+    }
+
+    /// <summary>保存到宿主路径（VFS 只读；编辑器工具链使用 <c>MapFileWriter</c> 做原子写/备份）。</summary>
+    public void SaveToFile(string mapPath) {
+        ValidateForSave();
+        byte[] bytes = ToBytes();
+        File.WriteAllBytes(mapPath, bytes);
+        CoreLog.Info($"MBD文件已保存到: {mapPath}（{bytes.Length} B，尾块 {(editorTail != null ? "有" : "无")})");
     }
 
     public sealed class Road: Origin {
@@ -589,6 +719,7 @@ public class MbdFile {
         public ushort terrType;    // terrain.def 剖面索引（Terrain profile）
         public float terCoef;      // 剖面高度系数（Profile coef.）
         public ushort tree;        // 植被
+        public ushort reserved;    // 保留字段（原版写 0；读存写回以保证 Import 保真）
 
         public PrefabTerrain() {
             terrQuad = 0x00;
@@ -596,12 +727,13 @@ public class MbdFile {
             terrType = 0x00;
             terCoef = 1.0f;
             tree = 0xFFFF;
+            reserved = 0x00;
         }
 
         public PrefabTerrain(BinaryReader br) {
             terrQuad = br.ReadByte();
             terrType = br.ReadByte();
-            _ = br.ReadUInt16(); // reserved; all known Bus Driver data stores zero
+            reserved = br.ReadUInt16();
             terrMatNum = br.ReadUInt16();
             terCoef = br.ReadSingle();
             tree = br.ReadUInt16();
@@ -610,7 +742,7 @@ public class MbdFile {
         public void Write(BinaryWriter bw) {
             bw.Write(terrQuad);
             bw.Write((byte)terrType);
-            bw.Write((ushort)0); // reserved
+            bw.Write(reserved);
             bw.Write(terrMatNum);
             bw.Write(terCoef);
             bw.Write(tree);
@@ -1272,23 +1404,7 @@ public class MbdFile {
         }
     }
 
-    public class MapData {
-        public Vec3 runmap;    // runmap位置
-        public uint str1, str2, str3; // 固定串3d1t0rh34d3r
-        public Vec3 camera;    // 视角位置
-        
-        public MapData() {
-            runmap = Vec3.Zero;
-            camera = Vec3.Zero;
-        }
-        
-        public MapData(BinaryReader br) {
-            runmap = Util.ReadVector3(br);
-            str1 = br.ReadUInt32();
-            str2 = br.ReadUInt32();
-            str3 = br.ReadUInt32();
-            camera = Util.ReadVector3(br);
-        }
-    }
+    // 旧的 MapData（36 B：3f + 3×u32 + 3f）已删除：它是死代码，且与真实 40 B 尾块布局不同
+    // （少 1 个 f32），不能接线；真实尾块走 MbdFile.editorTail + BusDriver.Core.Editor.MbdTailBlock。
 }
 }

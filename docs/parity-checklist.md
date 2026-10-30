@@ -292,17 +292,17 @@
 
 ### 6.2 地图编辑器
 
-> 开发方案：[map-editor-development-plan.md](map-editor-development-plan.md)（2026-10-28，设计稿，尚未实现；本组验收项的证据在批次 E1–E6 完成后回填）。
+> 开发方案：[map-editor-development-plan.md](map-editor-development-plan.md)（2026-10-28，设计）；实现记录：[map-editor-impl.md](map-editor-impl.md)（2026-10-29：E1/E2-lite/E3 已完成并通过自动回归，E4–E6 未开始）。
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M6-10 | 打开 `*.mbd`（文件对话框/命令行）并渲染全部 origin 类型 | ☐ | | |
-| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | |
-| M6-12 | 保存 `.mbd` 往返保真（含 40 B 编辑器尾块；原版可再打开） | ☐ | | 尾块字段分组已由原版受控 A/B（`test-default`/`test-move-camera`/`test-move-start`）确认：`+0x00` 起点、`+0x18` 相机、`+0x24` 相机参数 V7（语义 unknown）；G-C 手工样本改用 `test-default.mbd` |
-| M6-13 | 复制/粘贴（`/home/~clpbrd.mbd`）与 Undo/Redo（原版有无待取证） | ☐ | | |
+| M6-10 | 打开 `*.mbd`（文件对话框/命令行）并渲染全部 origin 类型 | ☐ | | E3/E4a 可通过 `edit [map]`/场景打开（`ui.mbd` 全图 1547 pins 已跑通）；E4b 默认 `bus1`、默认视距流式（初始 4/485 chunks、335/24162 pins、远移不累计，mover 4700 整条加载 1→1→0→1）。文件对话框与 13 类型全覆盖尚未做 |
+| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | E3/E4a 已支持 pin/线框拾取、网格吸附拖动、改起点/改相机、Undo/Redo；新建、Item/Node Properties 面板与 Gizmo 未做（E4b） |
+| M6-12 | 保存 `.mbd` 往返保真（含 40 B 编辑器尾块；原版可再打开） | ☐ | | 2026-10-29：V7 语义反查完成（`cameraY=V7×10250−250`，反汇编 0x501FD0）；E1 尾块读写已落地，`--mbd-editor-tests` 对 13 张可解析图 + `new1.mbd` 逐字节 PASS、A/B 尾块字段断言 PASS、`nj.mbd` 明确拒绝（G-C 原版手工门禁仍待做，样本 `bus1` + `test-default`） |
+| M6-13 | 复制/粘贴（`/home/~clpbrd.mbd`）与 Undo/Redo（原版有无待取证） | ☐ | | E2/E3 已实现二进制快照 Undo/Redo（默认 32 步，自检覆盖三级撤销+重做）；剪贴板 `/home/~clpbrd.mbd` 未做 |
 | M6-14 | 编辑器私有类型（`Services point`）与 Prefab 兼容检查 | ☐ | | 真实负例：`base/map/nj.mbd`（第三方 mod 地图）引用当前 `prefab.def` 不存在的 prefab #59 → 必须明确拒绝；`Services point` 只显示不新建 |
 | M6-15 | Import 语义（外部地图/资产导入）与原版一致 | ☐ | | |
-| M6-16 | 快捷键/操作流程与原版对等（`edit_1..edit_31` + `editorhelp.sii`/`editorhelp.esc`） | ☐ | | 内嵌默认绑定实为 31 条（`edit_30`=g、`edit_31`=f3）；`edit_27..31` 功能仍 unknown |
+| M6-16 | 快捷键/操作流程与原版对等（`edit_1..edit_31` + `editorhelp.sii`/`editorhelp.esc`） | ☐ | | 内嵌默认绑定实为 31 条（`edit_30`=g、`edit_31`=f3）；`edit_27..31` 功能仍 unknown。E4a 已实现 HUD 底部栏布局（`editorhud.esc` 像素/文案）+ 俯视相机操作（RMB/滚轮/PgUp/PgDn），但完整 31 键与 HUD 皮肤/中文化属 E5 |
 
 ### 6.3 任务结果存档
 
