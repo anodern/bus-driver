@@ -57,6 +57,9 @@ public partial class DebugConsole : CanvasLayer {
     /// <summary>Active route/mission provider registered by a drivable route scene (null when none).</summary>
     public IRouteConsoleHost? RouteHost { get; private set; }
 
+    /// <summary>Active map-editor provider registered by the editor scene (null when none).</summary>
+    public IMapEditorConsoleHost? MapEditorHost { get; private set; }
+
     /// <summary>True while the full console panel is visible.</summary>
     public bool IsOpen { get; private set; }
 
@@ -123,6 +126,7 @@ public partial class DebugConsole : CanvasLayer {
         Session.InputBindings = _userBindings;
         Session.Register(new VehicleConsoleCommands());
         Session.Register(new RouteConsoleCommands());
+        Session.Register(new MapEditorConsoleCommands());
 
         // Original order: /autoexec.cfg runs before the console window is created (recon §4.5/§5.4).
         Session.ExecuteAutoExec();
@@ -310,6 +314,31 @@ public partial class DebugConsole : CanvasLayer {
         }
         RouteHost = null;
         ConsoleHostRegistry.RouteHost = null;
+    }
+
+    /// <summary>
+    /// Registers the scene's map-editor provider (last registration wins). The <c>edit</c> command and
+    /// the port-extension <c>editor</c> command module reach it through
+    /// <see cref="MapEditorConsoleBridge"/>, so no Godot type leaks into <c>src/core/console</c>.
+    /// </summary>
+    public void RegisterMapEditorHost(IMapEditorConsoleHost host) {
+        if (host == null) {
+            return;
+        }
+        MapEditorHost = host;
+        MapEditorConsoleBridge.Current = host;
+    }
+
+    /// <summary>Unregisters the map-editor provider; with null clears the active host.</summary>
+    public void UnregisterMapEditorHost(IMapEditorConsoleHost? host = null) {
+        if (host != null && !ReferenceEquals(MapEditorHost, host) &&
+            !ReferenceEquals(MapEditorConsoleBridge.Current, host)) {
+            return;
+        }
+        MapEditorHost = null;
+        if (host == null || ReferenceEquals(MapEditorConsoleBridge.Current, host)) {
+            MapEditorConsoleBridge.Current = null;
+        }
     }
 
     /// <summary>

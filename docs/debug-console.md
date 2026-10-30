@@ -134,7 +134,7 @@
 | `quit` / `exit` | 入消息队列 1，游戏壳帧末退出 | ✅ 立即调用 `IConsoleHost.Quit()`（移植为主线程立即执行，偏差见 §10） |
 | `map <...>` | 进入地图 | ⚠️ **未实现**：注册但打印 `map: not implemented in this port`（场景切换由 `MapDriveTest` 等开发场景承担） |
 | `preview` | 预览 | ⚠️ 同上（`preview: not implemented in this port`） |
-| `edit` | 进入地图编辑器 | ⚠️ 同上（编辑器未实现，Phase 7.3） |
+| `edit [map]` | 进入地图编辑器 | ✅ **有宿主时**委托 `IMapEditorConsoleHost`（`MapEditorTest` 场景注册；无地图名重载当前图，有地图名重载该图）；无宿主（菜单/驾驶/无头工具）**逐字**保留 `edit: not implemented in this port`。移植扩展命令：`editor info\|reload\|save\|select <i>\|start\|camera\|undo\|redo`（仅编辑器宿主存在时可用）。见 `docs/map-editor-impl.md` |
 | `g_path <n>` | 选择渲染路径 | ⚠️ 同上（Godot 渲染路径不可运行时切换） |
 | `pause` | 暂停（默认绑定带 privileged） | ✅ `SceneTree.Paused` 切换并打印 `[sys] pause: paused/resumed`；命令保留 privileged 标记 |
 | `screenshot` | 截图到 `/home/screenshot/bus_%05u.png` | ✅ 窗口模式写入 `<home>/screenshot/bus_%05d.png`（1–99999，自动建目录）；headless 报 `screenshot: not available in headless mode` |
@@ -385,7 +385,7 @@ $env:BUSDRIVER_CONSOLE_CAPTURE_FRAMES = '30'
 
 ## 9. 已知限制与偏差
 
-1. **`map` / `preview` / `edit` / `g_path` 未实现**：注册为无操作并打印 `... : not implemented in this port`；地图编辑器属 Phase 7.3，场景切换由开发场景承担。
+1. **`map` / `preview` / `g_path` 未实现**：注册为无操作并打印 `... : not implemented in this port`；`edit` 仅在编辑器场景注册宿主后转发（无宿主时保持原版提示），见 `docs/map-editor-impl.md`。
 2. **`set` / `s_info` 保持空 stub**、`gps`/`sleep`/`wakeup` 不注册 —— 与原版本构建一致，不臆造行为。
 3. **`g_sel_dist` / `g_sel_type` / `g_item_count` 未实现**（原版世界选择工具依赖编辑器内部对象），打印未实现提示。
 4. **`bind_imp`/`imp_alias` 为适配语义**：原版编号式 impulse 表改为命名/输入层映射；`unbind_imp` 同理。

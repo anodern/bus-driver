@@ -7,6 +7,56 @@ using System.Text;
 namespace BusDriver.Core.Terminal;
 
 /// <summary>
+/// Map-editor console host contract used by the <c>edit</c> command (and the port-extension
+/// <c>editor</c> command module).
+///
+/// <para>The interface is defined in core (instead of <c>src/console/hosts</c>) because
+/// <see cref="ConsoleBuiltins"/> is compiled into the headless <c>BusDriver.Smoke</c> project, which
+/// only links <c>src/core/**</c>; a host type in the Godot layer would not resolve there. The Godot
+/// editor scene implements it and publishes the active instance through
+/// <see cref="MapEditorConsoleBridge"/> (set by <c>DebugConsole.RegisterMapEditorHost</c>).</para>
+///
+/// <para>没有宿主时（菜单/普通玩法场景/无头工具）<c>edit</c> 保持原版行为，打印
+/// <c>edit: not implemented in this port</c> 并返回 -2。</para>
+/// </summary>
+public interface IMapEditorConsoleHost {
+    /// <summary>Current VFS map path (e.g. <c>/map/test-default.mbd</c>).</summary>
+    string CurrentMap { get; }
+
+    /// <summary>True when the open document has unsaved edits.</summary>
+    bool IsDirty { get; }
+
+    /// <summary>
+    /// Enters/reloads the editor. <paramref name="mapArgument"/> empty = reload the open map;
+    /// otherwise open that map (name or <c>/map/...mbd</c> path).
+    /// </summary>
+    bool EnterEditor(string mapArgument, out string message);
+
+    bool SaveMap(out string message);
+
+    bool ReloadMap(out string message);
+
+    bool SelectOrigin(uint originIndex, out string message);
+
+    bool SetStartPositionFromSelection(out string message);
+
+    bool SetEditorCameraFromViewport(out string message);
+
+    bool Undo(out string message);
+
+    bool Redo(out string message);
+
+    /// <summary>Multi-line editor state (<c>editor info</c>).</summary>
+    string DescribeState();
+}
+
+/// <summary>Process-wide bridge that publishes the active <see cref="IMapEditorConsoleHost"/>.</summary>
+public static class MapEditorConsoleBridge {
+    /// <summary>Active editor host, or null when no editor scene is loaded.</summary>
+    public static IMapEditorConsoleHost? Current { get; set; }
+}
+
+/// <summary>
 /// Original console commands + a few port extensions. Every command returns the original-style int
 /// code: -2 handled, -3 failure/unknown. Strings used by the original are copied verbatim where the
 /// recon documented them.
@@ -79,7 +129,9 @@ public static class ConsoleBuiltins {
         }, help: "Save a screenshot to /home/screenshot/bus_%05u.png"));
         commands.Register(Spec("map", ctx => NotInPort(ctx, "map"), help: "Original: load a map (not in port)"));
         commands.Register(Spec("preview", ctx => NotInPort(ctx, "preview"), help: "Original: preview (not in port)"));
-        commands.Register(Spec("edit", ctx => NotInPort(ctx, "edit"), help: "Original: map editor (not in port)"));
+        commands.Register(Spec("edit", ctx => Edit(ctx),
+            help: "Enter/reload the map editor (port: needs an active editor scene)",
+            usage: "edit [map]"));
         commands.Register(Spec("g_path", ctx => NotInPort(ctx, "g_path"), help: "Original: render path (not in port)"));
         commands.Register(Spec("g_mode", ctx => {
             if (ctx.Session.Host.TrySetWindowMode(out string message)) {
@@ -459,6 +511,26 @@ public static class ConsoleBuiltins {
 
     static int NotInPort(ConsoleCommandContext ctx, string name) {
         ctx.Session.Log.Add($"{name}: not implemented in this port");
+        return -2;
+    }
+
+    /// <summary>
+    /// <c>edit [map]</c>: delegates to the active map-editor host (Godot editor scene). Without a host
+    /// it keeps the original port behaviour (prints the not-implemented line).
+    /// </summary>
+    static int Edit(ConsoleCommandContext ctx) {
+        IMapEditorConsoleHost? host = MapEditorConsoleBridge.Current;
+        if (host == null) {
+            return NotInPort(ctx, "edit");
+        }
+
+        string mapArgument = ctx.Arg(1).Trim();
+        if (!host.EnterEditor(mapArgument, out string message)) {
+            ctx.Session.Log.Add(message, ConsoleLineType.Error);
+            return -3;
+        }
+
+        ctx.Session.Log.Add(message);
         return -2;
     }
 
