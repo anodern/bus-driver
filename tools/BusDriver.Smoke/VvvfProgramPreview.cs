@@ -511,6 +511,14 @@ internal static class VvvfProgramPreview {
                         TransitionKind = lastProgram.TransitionKind,
                         TransitionProgress = lastProgram.TransitionProgress,
                         AudioTransitionSeconds = lastProgram.AudioTransitionSeconds,
+                        Pattern = lastProgram.Pattern,
+                        FoldAngleRad = lastProgram.FoldAngleRad,
+                        ModulationKind = lastProgram.ModulationKind,
+                        PatternLock = lastProgram.PatternLock,
+                        ElectricalPhaseRad = lastProgram.ElectricalPhaseRad,
+                        PhaseAnchored = lastProgram.PatternLock == PatternLockState.PhaseAnchored,
+                        CarrierStep = lastProgram.CarrierTransition == CarrierTransitionKind.Step,
+                        PulseNumber = lastProgram.Pattern?.PulseNumberNominal ?? 0,
                     };
                     synth.SetControl(control);
                     synth.Render(block.AsSpan(0, frames * 2));
@@ -564,6 +572,12 @@ internal static class VvvfProgramPreview {
         public TractionTransitionKind TransitionKind;
         public float TransitionProgress;
         public float AudioTransitionSeconds;
+        public ModulationPattern? Pattern;
+        public float FoldAngleRad;
+        public ModulationKind ModulationKind;
+        public PatternLockState PatternLock;
+        public float ElectricalPhaseRad;
+        public CarrierTransitionKind CarrierTransition;
 
         public static ProbeState Of(in DriveProgramState state) => new() {
             StageId = state.StageId,
@@ -580,6 +594,12 @@ internal static class VvvfProgramPreview {
             TransitionKind = state.TransitionKind,
             TransitionProgress = state.TransitionProgress,
             AudioTransitionSeconds = state.AudioTransitionSeconds,
+            Pattern = state.Pattern,
+            FoldAngleRad = state.FoldAngleRad,
+            ModulationKind = state.ModulationKind,
+            PatternLock = state.PatternLock,
+            ElectricalPhaseRad = state.ElectricalPhaseRad,
+            CarrierTransition = state.CarrierTransition,
         };
     }
 

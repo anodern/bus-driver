@@ -50,13 +50,15 @@ namespace BusDriver.Core.Audio;
 /// （<see cref="MissingStageMap"/> / <see cref="LastMissingAcousticMapId"/>），不抛异常。</para>
 ///
 /// <para><b>参考调制图案（TP4-TP7）</b>：<see cref="MotorSynthControl.Pattern"/> 有效时按实际执行的
-/// 模式渲染——单脉冲/六步与折角<b>没有三角载波</b>（目标载波 0 Hz，绝不回退 4000 Hz），改由图案实测
-/// 谐波族（<c>HarmonicOrders</c>／<c>HarmonicAmplitudeAt(fold)</c>）+ 基波从共享电气相位合成，折角
+/// 模式渲染——单脉冲/六步与折角<b>没有三角载波</b>（目标载波 0 Hz，绝不回退 4000 Hz），改由图案的
+/// 线电压谐波对映射成感应电机声学力波阶次（5/7→6、11/13→12、17/19→18、23/25→24、29/31→30、
+/// 35/37→36，成对取幅度并做轻微滚降；电压基波不参与，避免低频嗡鸣）从共享电气相位合成，折角
 /// beta 变化在采样域连续插值（不是一个固定 EQ 开关）；同步 PWM 的载波相位直接取 <c>q·φ_e</c>
 /// （共享相位锚定），不再各自平滑 fe 与 fc；异步阶段 <see cref="MotorSynthControl.CarrierStep"/>
-/// 令载波在 block 边界直接跳变（程序 B 500→175 Hz 不被 slew 抹平）。音频按仿真时钟自行积分相位，
-/// 只做每样本有界的相位修正（<see cref="PhaseAnchorCorrections"/>），图案/阶段切换只做采样域交叉
-/// 淡化，<b>从不</b>调用 <see cref="Reset"/>。</para>
+/// 令载波在 block 边界直接跳变（程序 B 500→175 Hz 不被 slew 抹平）。参考阶段 map 的
+/// <c>order_family_gain</c> 把电磁力波族压在开关载波之下，让载波成为主要音调。音频按仿真时钟自行
+/// 积分相位，只做每样本有界的相位修正（<see cref="PhaseAnchorCorrections"/>），图案/阶段切换只做
+/// 采样域交叉淡化，<b>从不</b>调用 <see cref="Reset"/>。</para>
 ///
 /// <para><b>健康性</b>：任何高于 <c>0.45 × Fs</c> 的分量都不生成（抗混叠）；输出经 profile 的
 /// soft-knee 软限幅 + 硬限幅；所有控制量都做有限性/范围消毒；增益/频率/负载/Enable/嗡鸣包络
@@ -185,6 +187,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private float _timbreDriveGain;
     private float _timbreCoastGain;
     private float _timbreRegenGain;
+    private float _timbreOrderFamilyGain;
     private float _fromSlipWeight;
     private float _fromCarrierSidebandWeight;
     private float _fromCarrierNoiseWeight;
@@ -192,6 +195,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private float _fromDriveGain;
     private float _fromCoastGain;
     private float _fromRegenGain;
+    private float _fromOrderFamilyGain;
 
     // ---- acoustic-map crossfade / diagnostics ----
     private bool _crossfadeActive;
@@ -204,8 +208,28 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private string? _lastMissingAcousticMapId;
 
     // ---- TP4-TP7 reference modulation: pattern banks, shared-phase anchor, carrier step ----
-    /// <summary>Harmonic slots of the reference pattern family (fundamental + up to 12 harmonics).</summary>
-    private const int PatternHarmonicSlots = 1 + ModulationPattern.MaxHarmonics;
+    /// <summary>Harmonic slots of the reference pattern acoustic family (acoustic force-wave orders).</summary>
+    private const int PatternHarmonicSlots = ModulationPattern.MaxHarmonics;
+
+    /// <summary>
+    /// Acoustic force-wave orders of the pattern family: the pattern's line-voltage harmonic pairs
+    /// (5,7) / (11,13) / (17,19) / (23,25) / (29,31) / (35,37) map to the induction-motor force-wave
+    /// orders 6 / 12 / 18 / 24 / 30 / 36 (a pair is one acoustic order, not two voltage lines).
+    /// </summary>
+    /// <summary>Odd line-voltage harmonics kept in the reconstructed switched waveform.</summary>
+    private static readonly int[] PatternWaveformOrders = { 5, 7, 11, 13, 17, 19, 23, 25 };
+
+    /// <summary>Motor force orders blended under the waveform (6/12/18 × f_e).</summary>
+    private static readonly int[] PatternForceOrders = { 6, 12, 18 };
+
+    /// <summary>Fundamental gain of the reconstructed switched waveform.</summary>
+    private const float PatternWaveformFundamentalGain = 0.45f;
+
+    /// <summary>Harmonic gain of the reconstructed switched waveform (relative to the fundamental).</summary>
+    private const float PatternWaveformHarmonicGain = 0.45f;
+
+    /// <summary>Scale of the low-level motor force family (kept below the waveform fundamental).</summary>
+    private const float PatternForceScale = 0.4f;
 
     /// <summary>Time constant of the bounded shared-phase correction (s).</summary>
     private const float PhaseAnchorTimeConstantSeconds = 0.05f;
@@ -221,6 +245,9 @@ public sealed class VvvfMotorSynth : IMotorSynth {
 
     /// <summary>Time constant of the per-slot pattern harmonic weight smoothing (s).</summary>
     private const float PatternWeightSeconds = 0.02f;
+
+    /// <summary>One-pole acoustic low-pass cutoff for the switched-waveform pattern family (Hz).</summary>
+    private const float PatternLowPassHz = 1800f;
 
     private ModulationPattern? _pattern;
     private ModulationPattern? _bankPattern;
@@ -239,14 +266,22 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private float _orderFamilyBlendTarget = 1f;
     private float _orderFamilyBlendCoefficient;
     private float _patternWeightCoefficient;
+    private float _patternLowPassCoeff;
+    private float _patternLowPassL;
+    private float _patternLowPassR;
     private int _patternHarmonicCount;
+    private int _patternSwitchDeclickSamples;
+    private int _patternSwitchDeclickTotal;
 
     private readonly int[] _patternOrders = new int[PatternHarmonicSlots];
     private readonly float[] _patternWeights = new float[PatternHarmonicSlots];
+    private readonly float[] _patternPhases = new float[PatternHarmonicSlots];
     private readonly int[] _patternTargetOrders = new int[PatternHarmonicSlots];
     private readonly float[] _patternTargetWeights = new float[PatternHarmonicSlots];
+    private readonly float[] _patternTargetPhases = new float[PatternHarmonicSlots];
     private readonly int[] _patternFromOrders = new int[PatternHarmonicSlots];
     private readonly float[] _patternFromWeights = new float[PatternHarmonicSlots];
+    private readonly float[] _patternFromPhases = new float[PatternHarmonicSlots];
     private bool _patternBankBlendActive;
     private float _patternBankBlend;
     private float _patternBankBlendStep;
@@ -464,12 +499,15 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _fromCoastGain = _timbreCoastGain;
         _timbreRegenGain = _commonTimbre.RegenGain;
         _fromRegenGain = _timbreRegenGain;
+        _timbreOrderFamilyGain = _commonTimbre.OrderFamilyGain;
+        _fromOrderFamilyGain = _timbreOrderFamilyGain;
         _crossfadeStep = 1f;
         _mapBlend = 0f;
 
         // ---- TP4-TP7 pattern / phase-anchor / carrier-step coefficients ----
         _phaseAnchorCoefficient = SmoothingCoefficient(PhaseAnchorTimeConstantSeconds, sampleRate);
         _patternWeightCoefficient = SmoothingCoefficient(PatternWeightSeconds, sampleRate);
+        _patternLowPassCoeff = 1f - MathF.Exp(-2f * MathF.PI * PatternLowPassHz / sampleRate);
         _orderFamilyBlendCoefficient = SmoothingCoefficient(OrderFamilyBlendSeconds, sampleRate);
         _patternBankBlendStep = 1f;
 
@@ -541,7 +579,10 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     /// </summary>
     public string? PatternIdInUse => _pattern?.PatternId ?? _bankPattern?.PatternId;
 
-    /// <summary>当前图案族（不含基波）的有界谐波槽数（0 = 非图案模式 / 纯基波）。</summary>
+    /// <summary>
+    /// 当前图案声学族的有界力波阶次数（6/12/18/24/30/36；0 = 非图案模式）。线电压谐波对已映射为
+    /// 声学力波阶次，电压基波（1 阶）不参与，避免低频嗡鸣。
+    /// </summary>
     public int PatternHarmonicCount => _patternHarmonicCount;
 
     /// <summary>最近一次应用的折角（rad；非折角模式为 0），调试/验收探针。</summary>
@@ -642,6 +683,11 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                 : _regenerating
                     ? (blending ? _fromRegenGain + (_timbreRegenGain - _fromRegenGain) * blendT : _timbreRegenGain)
                     : (blending ? _fromCoastGain + (_timbreCoastGain - _fromCoastGain) * blendT : _timbreCoastGain);
+            // Electromagnetic force-wave family level relative to the switching carrier band. Reference
+            // program maps lower it so the carrier dominates; legacy maps inherit 1.0 (bit-identical).
+            float currentOrderFamilyGain = blending
+                ? _fromOrderFamilyGain + (_timbreOrderFamilyGain - _fromOrderFamilyGain) * blendT
+                : _timbreOrderFamilyGain;
 
             // ---- smoothing (sampledomain one-pole, all targets are sanitized) ----
             _electricalHz += (_targetElectricalHz - _electricalHz) * _electricalCoeff;
@@ -739,7 +785,8 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             float excitation = Math.Clamp(_fluxFactor * _voltageFactor, 0.3f, 1.8f);
 
             float amp = MasterGain * _modeGain * excitation;
-            float orderAmp = amp * (1f + (_driving ? _driveOrderBoost * _load : 0f));
+            float orderAmp = amp * (1f + (_driving ? _driveOrderBoost * _load : 0f))
+                             * currentOrderFamilyGain;
             // Reference pattern family (six-step / corner-fold): fundamental + measured harmonics.
             // It replaces the legacy carrier order family inside these modes but still follows load,
             // flux and the stage-map gains; no fake carrier is added.
@@ -814,22 +861,31 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                     float fromGain = 1f - patternBlendT;
                     for (int i = 0; i < PatternHarmonicSlots; i++) {
                         AccumulatePatternHarmonic(
-                            _patternFromOrders[i], _patternFromWeights[i] * fromGain, i,
-                            phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
+                            _patternFromOrders[i], _patternFromWeights[i] * fromGain,
+                            _patternFromPhases[i], i, phaseE, electricalHz, nyquistGuard,
+                            ref patternSumL, ref patternSumR);
                     }
                     for (int i = 0; i < PatternHarmonicSlots; i++) {
                         AccumulatePatternHarmonic(
-                            _patternTargetOrders[i], _patternTargetWeights[i] * patternBlendT, i,
-                            phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
+                            _patternTargetOrders[i], _patternTargetWeights[i] * patternBlendT,
+                            _patternTargetPhases[i], i, phaseE, electricalHz, nyquistGuard,
+                            ref patternSumL, ref patternSumR);
                     }
                 } else {
                     for (int i = 0; i < PatternHarmonicSlots; i++) {
                         AccumulatePatternHarmonic(
-                            _patternOrders[i], _patternWeights[i], i,
+                            _patternOrders[i], _patternWeights[i], _patternPhases[i], i,
                             phaseE, electricalHz, nyquistGuard, ref patternSumL, ref patternSumR);
                     }
                 }
             }
+
+            // Speaker/motor acoustic rolloff: a raw switched waveform has many high odd harmonics;
+            // a gentle low-pass removes the piercing edge while keeping the f_e + 5/7 character.
+            _patternLowPassL += _patternLowPassCoeff * (patternSumL - _patternLowPassL);
+            _patternLowPassR += _patternLowPassCoeff * (patternSumR - _patternLowPassR);
+            patternSumL = _patternLowPassL;
+            patternSumR = _patternLowPassR;
 
             // ---- slip sidebands (f_e × (1 ± |slip|)), only when a slip is present ----
             float slipSumL = 0f;
@@ -937,9 +993,20 @@ public sealed class VvvfMotorSynth : IMotorSynth {
                            + resonanceSumR * orderAmp
                            + textureAmp * textureR;
 
+            float declick = 1f;
+            if (_patternSwitchDeclickSamples > 0) {
+                _patternSwitchDeclickSamples--;
+                float progress = 1f - _patternSwitchDeclickSamples /
+                    (float)Math.Max(1, _patternSwitchDeclickTotal);
+                declick = progress < (1f / 3f)
+                    ? progress * 3f
+                    : (progress - (1f / 3f)) * 1.5f;
+                declick = Math.Clamp(declick, 0f, 1f);
+            }
+
             float enable = _enableGain;
-            interleavedStereo[frame * 2] = SoftLimit((speedEnvelope * tonalL + hum) * enable);
-            interleavedStereo[frame * 2 + 1] = SoftLimit((speedEnvelope * tonalR + hum) * enable);
+            interleavedStereo[frame * 2] = SoftLimit((speedEnvelope * tonalL + hum) * enable * declick);
+            interleavedStereo[frame * 2 + 1] = SoftLimit((speedEnvelope * tonalR + hum) * enable * declick);
         }
     }
 
@@ -987,6 +1054,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             _fromDriveGain = _timbreDriveGain;
             _fromCoastGain = _timbreCoastGain;
             _fromRegenGain = _timbreRegenGain;
+            _fromOrderFamilyGain = _timbreOrderFamilyGain;
             _crossfadeActive = false;
             _mapBlend = _targetTimbre.Id != null ? 1f : 0f;
         }
@@ -997,6 +1065,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _orderFamilyBlendSmoothed = _orderFamilyBlendTarget;
         Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
         Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+        Array.Copy(_patternTargetPhases, _patternPhases, PatternHarmonicSlots);
         _patternBankBlendActive = false;
         _patternBankBlend = _bankPattern != null && _patternFamilyActive ? 1f : 0f;
         _patternBankBlendStep = 1f;
@@ -1185,6 +1254,9 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         compiled.DriveGain = ResolveTimbreValue(map.DriveGain, _commonTimbre.DriveGain);
         compiled.CoastGain = ResolveTimbreValue(map.CoastGain, _commonTimbre.CoastGain);
         compiled.RegenGain = ResolveTimbreValue(map.RegenGain, _commonTimbre.RegenGain);
+        compiled.OrderFamilyGain = float.IsFinite(map.OrderFamilyGain) && map.OrderFamilyGain >= 0f
+            ? Math.Clamp(map.OrderFamilyGain, 0f, 1f)
+            : 1f;
 
         if (map.ResonanceGains.Count == _commonResonanceGain.Length && map.ResonanceGains.Count > 0) {
             compiled.ResonanceGains = new float[map.ResonanceGains.Count];
@@ -1267,6 +1339,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             _fromDriveGain += (_timbreDriveGain - _fromDriveGain) * currentBlend;
             _fromCoastGain += (_timbreCoastGain - _fromCoastGain) * currentBlend;
             _fromRegenGain += (_timbreRegenGain - _fromRegenGain) * currentBlend;
+            _fromOrderFamilyGain += (_timbreOrderFamilyGain - _fromOrderFamilyGain) * currentBlend;
         } else {
             Array.Copy(_timbreOrderWeights, _fromOrderWeights, _fromOrderWeights.Length);
             Array.Copy(_timbreResonanceGain, _fromResonanceGain, _fromResonanceGain.Length);
@@ -1277,6 +1350,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
             _fromDriveGain = _timbreDriveGain;
             _fromCoastGain = _timbreCoastGain;
             _fromRegenGain = _timbreRegenGain;
+            _fromOrderFamilyGain = _timbreOrderFamilyGain;
         }
 
         CopyTimbre(target, _timbreOrderWeights, _timbreResonanceGain);
@@ -1287,6 +1361,10 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _timbreDriveGain = target.DriveGain;
         _timbreCoastGain = target.CoastGain;
         _timbreRegenGain = target.RegenGain;
+        _timbreOrderFamilyGain = target.OrderFamilyGain;
+        if (!ReferenceEquals(_targetTimbre, target)) {
+            TriggerDeclick();
+        }
         _targetTimbre = target;
 
         // Duration priority: map transition_seconds > program-declared audio_transition_seconds > default.
@@ -1416,15 +1494,26 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     };
 
     /// <summary>Start (or restart) a sample-domain crossfade between two pattern harmonic banks.</summary>
+    /// <summary>Short bounded output fade used when switching timbre banks/maps (not a phase reset).</summary>
+    private void TriggerDeclick() {
+        _patternSwitchDeclickTotal = Math.Max(1, (int)(0.012f * _sampleRate));
+        _patternSwitchDeclickSamples = _patternSwitchDeclickTotal;
+    }
+
     private void BeginPatternBankSwitch(ModulationPattern? pattern, float foldAngle) {
+        // A short (<=12 ms) gain dip lets the two phase-shifted harmonic banks crossfade without a
+        // transient click at a single-pulse / fold entry. It is not a phase reset.
+        TriggerDeclick();
         // Finalize an in-flight blend onto its target first: that target is what currently sounds.
         if (_patternBankBlendActive) {
             Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
             Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+            Array.Copy(_patternTargetPhases, _patternPhases, PatternHarmonicSlots);
             _patternBankBlendActive = false;
         }
         Array.Copy(_patternOrders, _patternFromOrders, PatternHarmonicSlots);
         Array.Copy(_patternWeights, _patternFromWeights, PatternHarmonicSlots);
+        Array.Copy(_patternPhases, _patternFromPhases, PatternHarmonicSlots);
         RebuildPatternBankTarget(pattern, foldAngle);
         _bankPattern = pattern;
 
@@ -1438,50 +1527,124 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         } else {
             Array.Copy(_patternTargetOrders, _patternOrders, PatternHarmonicSlots);
             Array.Copy(_patternTargetWeights, _patternWeights, PatternHarmonicSlots);
+            Array.Copy(_patternTargetPhases, _patternPhases, PatternHarmonicSlots);
             _patternBankBlend = pattern != null ? 1f : 0f;
             _patternBankBlendActive = false;
         }
     }
 
     /// <summary>
-    /// Rebuild the pattern harmonic target bank from the immutable pattern: slot 0 is the fundamental,
-    /// slots 1..N are the measured harmonic family relative to the fundamental at the actual fold
-    /// angle. Harmonics are ordered by amplitude in the pattern (deterministic, capped at 12).
+    /// Rebuild the pattern target bank from the immutable reference waveform. The switched line-to-line
+    /// waveform is reconstructed from its Fourier series (fundamental + odd harmonics with phases); this
+    /// keeps the real electrical pitch (f_e) and the edge character of PWM/single-pulse instead of
+    /// emitting only a single force-wave tone. A low-level 6/12/18 force family is blended in because a
+    /// real induction motor emphasises the torque-ripple orders, not the raw voltage spectrum.
     /// </summary>
     private void RebuildPatternBankTarget(ModulationPattern? pattern, float foldAngle) {
         int count = 0;
         int harmonicCount = 0;
         if (pattern != null) {
-            _patternTargetOrders[0] = 1;
-            _patternTargetWeights[0] = 1f;
-            count = 1;
-            int length = pattern.HarmonicOrders.Length;
-            for (int i = 0; i < length && count < PatternHarmonicSlots; i++) {
-                int order = Math.Clamp(pattern.HarmonicOrders[i], 1, 64);
-                float weight = pattern.HarmonicAmplitudeAt(i, foldAngle);
-                if (!float.IsFinite(weight) || weight < 0f) {
-                    weight = 0f;
-                } else if (weight > 4f) {
-                    weight = 4f;
+            // Fundamental of the actual switched waveform: the dominant low-pitch component.
+            _patternTargetOrders[count] = 1;
+            _patternTargetWeights[count] = PatternWaveformFundamentalGain;
+            _patternTargetPhases[count] = pattern.FundamentalPhaseAt(foldAngle);
+            harmonicCount++;
+            count++;
+
+            // Odd line-voltage harmonics (5,7,11,...): these make the waveform buzzy/rough instead of a
+            // pure sine. Amplitudes are relative to the fundamental, already folded continuously.
+            int[] waveformOrders = PatternWaveformOrders;
+            for (int i = 0; i < waveformOrders.Length && count < PatternHarmonicSlots; i++) {
+                int order = waveformOrders[i];
+                float amplitude = VoltageHarmonicAmplitude(pattern, foldAngle, order);
+                if (!(amplitude > 0f)) {
+                    continue;
                 }
+
+                float phase = VoltageHarmonicPhase(pattern, foldAngle, order);
                 _patternTargetOrders[count] = order;
-                _patternTargetWeights[count] = weight;
-                if (weight > 0f) {
-                    harmonicCount++;
+                _patternTargetWeights[count] = Math.Clamp(
+                    amplitude * PatternWaveformHarmonicGain, 0f, 1f);
+                _patternTargetPhases[count] = phase;
+                harmonicCount++;
+                count++;
+            }
+
+            // Low-level motor force family (6/12/18 * f_e), derived from the (5,7), (11,13), (17,19)
+            // voltage harmonic pairs with a phase difference; kept below the waveform fundamental.
+            int[] forceOrders = PatternForceOrders;
+            for (int i = 0; i < forceOrders.Length && count < PatternHarmonicSlots; i++) {
+                int forceOrder = forceOrders[i];
+                float low = VoltageHarmonicAmplitude(pattern, foldAngle, forceOrder - 1);
+                float high = VoltageHarmonicAmplitude(pattern, foldAngle, forceOrder + 1);
+                if (!(low > 0f) && !(high > 0f)) {
+                    continue;
                 }
+
+                float amplitude;
+                float phase;
+                if (low > 0f && high > 0f) {
+                    amplitude = MathF.Sqrt(low * high);
+                    phase = VoltageHarmonicPhase(pattern, foldAngle, forceOrder - 1)
+                            - VoltageHarmonicPhase(pattern, foldAngle, forceOrder + 1);
+                } else if (low > 0f) {
+                    amplitude = low;
+                    phase = VoltageHarmonicPhase(pattern, foldAngle, forceOrder - 1);
+                } else {
+                    amplitude = high;
+                    phase = VoltageHarmonicPhase(pattern, foldAngle, forceOrder + 1);
+                }
+
+                _patternTargetOrders[count] = forceOrder;
+                _patternTargetWeights[count] = Math.Clamp(
+                    amplitude * PatternForceScale, 0f, 1f);
+                _patternTargetPhases[count] = phase;
+                harmonicCount++;
                 count++;
             }
         }
         for (int i = count; i < PatternHarmonicSlots; i++) {
             _patternTargetOrders[i] = 0;
             _patternTargetWeights[i] = 0f;
+            _patternTargetPhases[i] = 0f;
         }
         _patternHarmonicCount = harmonicCount;
+    }
+
+    /// <summary>Voltage-harmonic amplitude of one order relative to the fundamental at the fold angle.</summary>
+    private static float VoltageHarmonicAmplitude(
+        ModulationPattern pattern,
+        float foldAngle,
+        int order) {
+        int[] orders = pattern.HarmonicOrders;
+        for (int i = 0; i < orders.Length; i++) {
+            if (orders[i] == order) {
+                float amplitude = pattern.HarmonicAmplitudeAt(i, foldAngle);
+                return float.IsFinite(amplitude) && amplitude > 0f ? amplitude : 0f;
+            }
+        }
+        return 0f;
+    }
+
+    /// <summary>Voltage-harmonic Fourier phase of one order at the fold angle (rad).</summary>
+    private static float VoltageHarmonicPhase(
+        ModulationPattern pattern,
+        float foldAngle,
+        int order) {
+        int[] orders = pattern.HarmonicOrders;
+        for (int i = 0; i < orders.Length; i++) {
+            if (orders[i] == order) {
+                float phase = pattern.HarmonicPhaseAt(i, foldAngle);
+                return float.IsFinite(phase) ? phase : 0f;
+            }
+        }
+        return 0f;
     }
 
     private static void AccumulatePatternHarmonic(
         int order,
         float weight,
+        float phaseOffset,
         int slot,
         float phaseE,
         float electricalHz,
@@ -1494,7 +1657,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         if (order > 1 && order * electricalHz >= nyquistGuard) {
             return;
         }
-        float radians = phaseE * order;
+        float radians = phaseE * order + phaseOffset;
         sumL += weight * MathF.Sin(radians);
         sumR += weight * MathF.Sin(radians + 0.05f * slot);
     }
@@ -1669,6 +1832,9 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         public float DriveGain;
         public float CoastGain;
         public float RegenGain;
+
+        /// <summary>电磁阶次族相对载波带的混音增益（1 = 继承公共行为）。</summary>
+        public float OrderFamilyGain = 1f;
 
         /// <summary>交叉时长（秒；-1 = 未声明，由转换声明或合成器默认值决定）。</summary>
         public float TransitionSeconds = -1f;

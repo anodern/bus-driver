@@ -185,8 +185,18 @@ public sealed record VvvfAcousticMapSettings {
     /// <summary>回收工况基础增益（-1 = 继承；[0,4]）。</summary>
     public float RegenGain { get; init; } = -1f;
 
+    /// <summary>
+    /// 电磁阶次族相对载波带的混音增益（-1 = 继承默认 1.0；[0,1]）。真实 VVVF 公交的开关载波通常比
+    /// 电磁力波更突出：参考程序 map 用 0.3 左右让载波主导，同时保留 6/12/18 阶结构声。该字段只影响
+    /// 音色混音，不改变频率、相位或物理量。
+    /// </summary>
+    public float OrderFamilyGain { get; init; } = -1f;
+
     /// <summary>是否显式配置了交叉时长。</summary>
     public bool HasTransitionSeconds => TransitionSeconds >= 0f;
+
+    /// <summary>是否显式配置了阶次族混音增益。</summary>
+    public bool HasOrderFamilyGain => OrderFamilyGain >= 0f;
 }
 
 /// <summary>
@@ -246,7 +256,9 @@ public sealed record VvvfAcousticMapSettings {
 ///       "carrier_noise_weight": 0.09,                 // optional [0,2]
 ///       "texture_gain": 0.85,                         // optional [0,1]; scale on texture.noise_gain
 ///       "resonance_gains": [0.16, 0.20],              // optional; length == common resonances count; each [0,2]
-///       "drive_gain": 1.05, "coast_gain": 0.50, "regen_gain": 0.78  // optional; each [0,4]
+///       "drive_gain": 1.05, "coast_gain": 0.50, "regen_gain": 0.78,  // optional; each [0,4]
+///       "order_family_gain": 0.32                     // optional [0,1]; electromagnetic order family mix
+///                                                     //   relative to the carrier band (default 1.0)
 ///     }
 ///   }
 /// }
@@ -332,7 +344,8 @@ public sealed record VvvfAudioProfile {
             float[] resonanceGains,
             float driveGain,
             float coastGain,
-            float regenGain) {
+            float regenGain,
+            float orderFamilyGain = -1f) {
             maps.Add(id, new VvvfAcousticMapSettings {
                 Id = id,
                 TransitionSeconds = transitionSeconds,
@@ -346,6 +359,7 @@ public sealed record VvvfAudioProfile {
                 DriveGain = driveGain,
                 CoastGain = coastGain,
                 RegenGain = regenGain,
+                OrderFamilyGain = orderFamilyGain,
             });
         }
 
@@ -372,49 +386,55 @@ public sealed record VvvfAudioProfile {
             0.40f, 0.52f, 0.16f, 0.60f, new[] { 0.11f, 0.28f }, 0.80f, 0.45f, 1.05f);
 
         // ---- TP4-TP7 reference programs (docs/vvvf-modulation-development-plan.md §3, §8) ----
+        // Reference acoustic mapping (audible-tuning revision): the electromagnetic family is the real
+        // induction-motor force-wave family 6/12/18/24/30/36 × f_e (NO 1/2/3 low-order main tone), the
+        // switching carrier band is raised to dominate, carrier noise/texture are reduced, and
+        // order_family_gain (~0.32) mixes the force-wave family under the carrier. This is an acoustic
+        // estimate, not a manufacturer sound measurement.
+        //
         // Program A (`reference_multisync_fold`): async 300 Hz -> sync 21/15/9/5/3 -> corner-fold ->
         // six-step terminal, plus independent regen/coast async stages.
-        Add("ref_a_async300", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.46f, 0.22f, 0.14f, 0.10f, 0.08f },
-            0.20f, 0.34f, 0.08f, 0.85f, new[] { 0.20f, 0.12f }, 1.00f, 0.55f, 0.80f);
-        Add("ref_a_sync21", 0.07f, new[] { 1, 2, 6, 12 }, new[] { 0.34f, 0.18f, 0.28f, 0.20f },
-            0.16f, 0.40f, 0.09f, 0.80f, new[] { 0.16f, 0.20f }, 1.03f, 0.50f, 0.78f);
-        Add("ref_a_sync15", 0.07f, new[] { 1, 2, 6, 12 }, new[] { 0.33f, 0.18f, 0.29f, 0.20f },
-            0.15f, 0.44f, 0.10f, 0.78f, new[] { 0.15f, 0.21f }, 1.05f, 0.50f, 0.77f);
-        Add("ref_a_sync9", 0.06f, new[] { 1, 3, 6, 9, 12 }, new[] { 0.28f, 0.16f, 0.24f, 0.14f, 0.18f },
-            0.14f, 0.48f, 0.11f, 0.76f, new[] { 0.14f, 0.22f }, 1.07f, 0.49f, 0.76f);
-        Add("ref_a_sync5", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.30f, 0.14f, 0.18f, 0.12f, 0.14f, 0.12f },
-            0.12f, 0.52f, 0.12f, 0.72f, new[] { 0.13f, 0.23f }, 1.09f, 0.48f, 0.75f);
-        Add("ref_a_sync3", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.34f, 0.16f, 0.16f, 0.12f, 0.12f, 0.10f },
-            0.10f, 0.56f, 0.14f, 0.68f, new[] { 0.12f, 0.24f }, 1.10f, 0.47f, 0.74f);
-        Add("ref_a_fold", 0.08f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.50f, 0.20f, 0.14f, 0.10f, 0.06f },
-            0.08f, 0.10f, 0.03f, 0.55f, new[] { 0.13f, 0.20f }, 1.04f, 0.55f, 0.78f);
-        Add("ref_a_sixstep", 0.06f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.55f, 0.19f, 0.13f, 0.08f, 0.05f },
-            0.06f, 0.02f, 0.01f, 0.45f, new[] { 0.12f, 0.18f }, 1.05f, 0.58f, 0.80f);
-        Add("ref_a_coast", 0.10f, new[] { 1, 2, 3 }, new[] { 0.55f, 0.28f, 0.17f },
-            0.10f, 0.16f, 0.04f, 0.50f, new[] { 0.10f, 0.06f }, 0.45f, 0.60f, 0.55f);
-        Add("ref_a_regen", 0.09f, new[] { 1, 2, 3, 6 }, new[] { 0.42f, 0.24f, 0.18f, 0.16f },
-            0.40f, 0.28f, 0.09f, 0.68f, new[] { 0.14f, 0.16f }, 0.85f, 0.50f, 0.95f);
+        Add("ref_a_async300", 0.08f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.22f, 0.12f, 0.08f, 0.05f, 0.03f },
+            0.08f, 0.86f, 0.03f, 0.34f, new[] { 0.16f, 0.10f }, 1.00f, 0.55f, 0.80f, 0.32f);
+        Add("ref_a_sync21", 0.07f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.52f, 0.22f, 0.12f, 0.07f, 0.04f, 0.03f },
+            0.06f, 0.88f, 0.03f, 0.30f, new[] { 0.15f, 0.12f }, 1.03f, 0.50f, 0.78f, 0.32f);
+        Add("ref_a_sync15", 0.07f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.23f, 0.12f, 0.08f, 0.04f, 0.03f },
+            0.06f, 0.88f, 0.03f, 0.30f, new[] { 0.14f, 0.13f }, 1.05f, 0.50f, 0.77f, 0.32f);
+        Add("ref_a_sync9", 0.06f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.48f, 0.24f, 0.13f, 0.08f, 0.04f, 0.03f },
+            0.06f, 0.87f, 0.035f, 0.29f, new[] { 0.13f, 0.14f }, 1.07f, 0.49f, 0.76f, 0.32f);
+        Add("ref_a_sync5", 0.05f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.44f, 0.26f, 0.14f, 0.09f, 0.04f, 0.03f },
+            0.05f, 0.86f, 0.04f, 0.28f, new[] { 0.12f, 0.15f }, 1.09f, 0.48f, 0.75f, 0.32f);
+        Add("ref_a_sync3", 0.05f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.40f, 0.28f, 0.15f, 0.09f, 0.05f, 0.03f },
+            0.05f, 0.85f, 0.045f, 0.26f, new[] { 0.11f, 0.16f }, 1.10f, 0.47f, 0.74f, 0.32f);
+        Add("ref_a_fold", 0.08f, new[] { 6, 12, 18, 24 }, new[] { 0.50f, 0.28f, 0.14f, 0.08f },
+            0.04f, 0.02f, 0.01f, 0.22f, new[] { 0.10f, 0.14f }, 1.04f, 0.55f, 0.78f, 0.32f);
+        Add("ref_a_sixstep", 0.06f, new[] { 6, 12, 18, 24 }, new[] { 0.50f, 0.28f, 0.14f, 0.08f },
+            0.03f, 0.01f, 0.01f, 0.20f, new[] { 0.09f, 0.13f }, 1.05f, 0.58f, 0.80f, 0.32f);
+        Add("ref_a_coast", 0.10f, new[] { 6, 12, 18 }, new[] { 0.58f, 0.28f, 0.14f },
+            0.04f, 0.80f, 0.03f, 0.25f, new[] { 0.08f, 0.05f }, 0.45f, 0.60f, 0.55f, 0.32f);
+        Add("ref_a_regen", 0.09f, new[] { 6, 12, 18, 24 }, new[] { 0.48f, 0.26f, 0.15f, 0.11f },
+            0.12f, 0.84f, 0.035f, 0.32f, new[] { 0.12f, 0.13f }, 0.85f, 0.50f, 0.95f, 0.32f);
 
-        // Program B (`reference_async_curve_onepulse`): async carriercurve (400/ramp/500/jump/taper),
+        // Program B (`reference_async_curve_onepulse`): async carrier curve (400/ramp/500/jump/taper),
         // sync 5 pulses, six-step terminal, plus independent regen/coast stages.
-        Add("ref_b_async400", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.48f, 0.21f, 0.14f, 0.10f, 0.07f },
-            0.18f, 0.30f, 0.07f, 0.84f, new[] { 0.20f, 0.12f }, 1.00f, 0.55f, 0.80f);
-        Add("ref_b_ramp", 0.05f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.47f, 0.22f, 0.14f, 0.10f, 0.07f },
-            0.19f, 0.32f, 0.08f, 0.82f, new[] { 0.19f, 0.13f }, 1.01f, 0.54f, 0.80f);
-        Add("ref_b_async500", 0.08f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.46f, 0.22f, 0.14f, 0.11f, 0.07f },
-            0.20f, 0.34f, 0.08f, 0.80f, new[] { 0.18f, 0.14f }, 1.02f, 0.54f, 0.81f);
-        Add("ref_b_jump", 0.04f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.45f, 0.22f, 0.15f, 0.11f, 0.07f },
-            0.21f, 0.36f, 0.09f, 0.78f, new[] { 0.17f, 0.15f }, 1.02f, 0.53f, 0.81f);
-        Add("ref_b_taper", 0.06f, new[] { 1, 2, 3, 6, 12 }, new[] { 0.47f, 0.21f, 0.15f, 0.10f, 0.07f },
-            0.19f, 0.33f, 0.08f, 0.80f, new[] { 0.18f, 0.14f }, 1.01f, 0.54f, 0.80f);
-        Add("ref_b_sync5", 0.05f, new[] { 1, 3, 5, 7, 9, 11 }, new[] { 0.30f, 0.14f, 0.18f, 0.12f, 0.14f, 0.12f },
-            0.12f, 0.52f, 0.12f, 0.72f, new[] { 0.13f, 0.23f }, 1.09f, 0.48f, 0.75f);
-        Add("ref_b_sixstep", 0.06f, new[] { 1, 5, 7, 11, 13 }, new[] { 0.55f, 0.19f, 0.13f, 0.08f, 0.05f },
-            0.06f, 0.02f, 0.01f, 0.45f, new[] { 0.12f, 0.18f }, 1.05f, 0.58f, 0.80f);
-        Add("ref_b_coast", 0.10f, new[] { 1, 2, 3 }, new[] { 0.55f, 0.28f, 0.17f },
-            0.10f, 0.17f, 0.04f, 0.50f, new[] { 0.10f, 0.06f }, 0.45f, 0.60f, 0.55f);
-        Add("ref_b_regen", 0.09f, new[] { 1, 2, 3, 6 }, new[] { 0.42f, 0.24f, 0.18f, 0.16f },
-            0.42f, 0.30f, 0.10f, 0.66f, new[] { 0.14f, 0.16f }, 0.85f, 0.50f, 0.96f);
+        Add("ref_b_async400", 0.08f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.22f, 0.12f, 0.08f, 0.05f, 0.03f },
+            0.08f, 0.85f, 0.03f, 0.34f, new[] { 0.16f, 0.10f }, 1.00f, 0.55f, 0.80f, 0.32f);
+        Add("ref_b_ramp", 0.05f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.22f, 0.12f, 0.08f, 0.05f, 0.03f },
+            0.08f, 0.855f, 0.03f, 0.33f, new[] { 0.16f, 0.11f }, 1.01f, 0.54f, 0.80f, 0.32f);
+        Add("ref_b_async500", 0.08f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.22f, 0.12f, 0.08f, 0.05f, 0.03f },
+            0.09f, 0.86f, 0.03f, 0.32f, new[] { 0.16f, 0.11f }, 1.02f, 0.54f, 0.81f, 0.32f);
+        Add("ref_b_jump", 0.04f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.48f, 0.23f, 0.13f, 0.08f, 0.05f, 0.03f },
+            0.10f, 0.86f, 0.035f, 0.30f, new[] { 0.15f, 0.12f }, 1.02f, 0.53f, 0.81f, 0.32f);
+        Add("ref_b_taper", 0.06f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.50f, 0.22f, 0.12f, 0.08f, 0.05f, 0.03f },
+            0.08f, 0.85f, 0.03f, 0.32f, new[] { 0.16f, 0.11f }, 1.01f, 0.54f, 0.80f, 0.32f);
+        Add("ref_b_sync5", 0.05f, new[] { 6, 12, 18, 24, 30, 36 }, new[] { 0.44f, 0.26f, 0.14f, 0.09f, 0.04f, 0.03f },
+            0.05f, 0.86f, 0.04f, 0.28f, new[] { 0.12f, 0.15f }, 1.09f, 0.48f, 0.75f, 0.32f);
+        Add("ref_b_sixstep", 0.06f, new[] { 6, 12, 18, 24 }, new[] { 0.50f, 0.28f, 0.14f, 0.08f },
+            0.03f, 0.01f, 0.01f, 0.20f, new[] { 0.09f, 0.13f }, 1.05f, 0.58f, 0.80f, 0.32f);
+        Add("ref_b_coast", 0.10f, new[] { 6, 12, 18 }, new[] { 0.58f, 0.28f, 0.14f },
+            0.04f, 0.80f, 0.03f, 0.25f, new[] { 0.08f, 0.05f }, 0.45f, 0.60f, 0.55f, 0.32f);
+        Add("ref_b_regen", 0.09f, new[] { 6, 12, 18, 24 }, new[] { 0.48f, 0.26f, 0.15f, 0.11f },
+            0.12f, 0.84f, 0.035f, 0.30f, new[] { 0.12f, 0.13f }, 0.85f, 0.50f, 0.96f, 0.32f);
 
         return new ReadOnlyDictionary<string, VvvfAcousticMapSettings>(maps);
     }
@@ -916,6 +936,7 @@ internal static class VvvfAudioProfileJsonParser {
         float driveGain = ReadOptionalFloat(map, "drive_gain", -1f, path, 0f, 4f, -1f);
         float coastGain = ReadOptionalFloat(map, "coast_gain", -1f, path, 0f, 4f, -1f);
         float regenGain = ReadOptionalFloat(map, "regen_gain", -1f, path, 0f, 4f, -1f);
+        float orderFamilyGain = ReadOptionalFloat(map, "order_family_gain", -1f, path, 0f, 1f, -1f);
         IReadOnlyList<float> resonanceGains = ParseAcousticMapResonanceGains(map, path, resonanceCount);
 
         return new VvvfAcousticMapSettings {
@@ -931,6 +952,7 @@ internal static class VvvfAudioProfileJsonParser {
             DriveGain = driveGain,
             CoastGain = coastGain,
             RegenGain = regenGain,
+            OrderFamilyGain = orderFamilyGain,
         };
     }
 

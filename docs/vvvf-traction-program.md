@@ -153,14 +153,15 @@ v1 保持原字段/默认值/载波限制/legacy 数值路径，通过编译适�
 
 - 声音仍不选实车阶段：`MotorSynthControl/ElectricMotorAudioFrame` 增加 `Pattern`、`ModulationKind`、`ElectricalPhaseRad`、`PhaseAnchored`、`FoldAngleRad`、`PulseNumber`、`EdgesPerLegHz`、`CarrierStep`、`ActualFundamentalV`、`VoltageDemandV`、`PatternLock` 等只读字段。
 - 同步 PWM：载波相位直接由共享电气相位构造（`φ_c=q·φ_e`，q 取请求脉冲比/图案标称），不再独立平滑 fc/fe 破坏关系；边带变为 `(q±k)·f_e`。
-- SixStep/折角：移除独立载波频带，改由图案实测谐波族（基波+`HarmonicOrders`，幅度按折角插值）从共享相位合成；**无 carrier 不等于静音**，不会回退 4000 Hz，仍受纹理/共振/限幅与 stage_maps 增益控制。折角 β 在控制块间按 20 ms 平滑连续变化，不是固定 EQ 切换。
+- SixStep/折角：移除独立载波频带，按**实际开关线电压波形**重建声音：以图案傅里叶级数的 1 次基波（真实 `f_e` 音高）+ 5/7/11/13… 奇次谐波（各自相位）为主，再叠很低电平的 6/12/18 倍力矩力波（由 `(5,7)/(11,13)/(17,19)` 对的几何平均幅度与相位差得到），并通过 1.8 kHz 一阶低通去掉开关波形过尖的高次边沿。这样单脉冲是低频基波+少量边沿的“嗡嗡”声，而不是纯 6·f_e 正弦/蚊音；谐波有相位关系，不会全部峰值对齐造成尖刺。**无 carrier 不等于静音**，不会回退 4000 Hz，仍受纹理/共振/限幅与 stage_maps 增益控制。折角 β 在控制块间按 20 ms 平滑连续变化，不是固定 EQ 切换；图案/音色 bank 切换有 ≤12 ms 的去点击增益凹口（不是相位 Reset）。
 - 异步 B 跳变：`CarrierStep` 在下一渲染 block 直接吸附目标（500→175 Hz 首块到达），增益/音色交叉只用于去点击；slew 路径仅用于旧配置/未标记 step 的阶段。
 - 相位锚定采用有界逐样本修正（不 `Reset()`、不跳相），是平均/参考图案级渲染，不声称开关级相位同步。Render 无托管分配；跨 block 128/512/1024 对同一控制序列逐样本一致（见 §9）。
-- 新增 19 个参考阶段 stage_maps（共 28 个 map）；旧 9 个 map 与历史音色语义保持不变。
+- 新增 19 个参考阶段 stage_maps（共 28 个 map）；参考 map 的 `orders` 使用 `[6,12,18,24,30,36]`，`carrier_sideband_weight` 提高到 0.80–0.88，`carrier_noise_weight`/`texture_gain` 调低，避免 1/2/3 阶低频主音；新增可选 `order_family_gain`（缺省继承 1.0）把力波族压在开关载波之下。旧 9 个 dev map 不写该字段，历史音色语义保持不变。
+- 实测（Goertzel/FFT）：A async300 carrier/low ≈ **50 dB**、peak **300 Hz**；B async500 ≈ **60 dB**、peak **500 Hz**；SixStep fe=100 时 **peak = f_e（约 100 Hz）**，H(f_e)≈0.092、H(5f_e)≈0.025、H(6f_e)≈0.018，稳态 RMS≈0.092、peak≈0.156；预览真实 map 下 RMS≈0.120、peak≈0.235，频谱质心≈149 Hz，>1 kHz 能量≈1.7%（低通前约 14%）——不再像纯 6·f_e 正弦/蚊音。fold 稳态 peak≈**f_e（约 110 Hz）**，质心≈169 Hz，>1 kHz≈1.7%。B jump peak **175.8 Hz**。预览工具现在也把真实 `Pattern/FoldAngle/PhaseAnchored/ElectricalPhase` 喂给合成器，WAV 与游戏内一致。
 
 ## 7. HUD、日志与试听
 
-- HUD（[`VehicleDebugHud.cs`](../src/vehicle/physics/dev/VehicleDebugHud.cs)）显示：程序 id/状态/版本、调度轴/值/单位/输入有效性、RequestedStage→EffectiveStage 与 divergence/limit 原因、ModulationKind/PatternId/算法、脉冲数、每桥臂与三桥臂边沿率、`ElectricalPhaseRad`、折角、载波可用/请求/实际/limited/transition、PatternLock、f_e、电压需求/能力/实际/利用率、`ModulationLimit` flags、`VoltageIncompatible`、损耗。无程序时显示 legacy。
+- **VVVF 车辆默认打开** `VehicleDebugHud`（MapDrive/RouteDrive/VehicleLoad 开发场景）：只要车辆为 `MotorDriveModel.ImVvvf`/有牵引程序/VVVF 音频后端就自动显示；`BUSDRIVER_DEBUG_HUD=0` 强制关闭，`=1` 强制所有车辆打开。柴油/generic 保持旧的默认关闭行为。HUD 显示：程序 id/状态/版本、调度轴/值/单位/输入有效性、RequestedStage→EffectiveStage 与 divergence/limit 原因、ModulationKind/PatternId/算法、脉冲数、每桥臂与三桥臂边沿率、`ElectricalPhaseRad`、折角、载波可用/请求/实际/limited/transition、PatternLock、f_e、电压需求/能力/实际/利用率、`ModulationLimit` flags、`VoltageIncompatible`、损耗。无程序时显示 legacy。
 - 转换日志：物理层有界环（仿真 step/程序时间、from/to、kind/reason、Guard 是否满足、是否被最小驻留阻挡、载波/同步），适配器每步仅在确实发生转换时排空并计数，不会逐物理帧写盘。设置 `BUSDRIVER_DRIVE_PROGRAM_LOG=1` 时每条转换打印一次 `[DriveProgram] ...`（自然按转换频率限频）；`ElectricPowertrain.DriveProgramTransitionCount` / `TryDequeueDriveProgramTransition` 供 HUD/工具读取。
 - 试听/波形证据：`dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview [--program <id>]` 使用真实选中 profile/program（不是硬编码 2000–6000 Hz/645 V/140 Hz）渲染。选择：`--program` > `BUSDRIVER_DRIVE_PROGRAM` > 默认 `reference_multisync_fold`；支持 `reference_async_curve_onepulse`，旧 `dev_im_program_a` 仍可用。固定物理 tick（1/120 s，独立于音频 block 256/480），输出到 `artifacts/vvvf-program/`（`BUSDRIVER_VVVF_PROGRAM_ARTIFACT_DIR` 可覆盖）：
   `*_preview.wav`、`*_spectrum.csv`、`*_timeline.csv`、`*_waveform.csv`（Sa/Sb/Sc/Vab/Vbc/Vca/phase，理想参考）、`*_flux.csv`（理想 ∫V 磁链轨迹，注明无 R/饱和）、`*_waveform.svg`、`*_flux.svg`。时间线含每 tick 的轴值、fe、requested/effective stage、pattern/kind/pulses/edges/carrier/fold/voltage/limit/acoustic map/mode，用于核对 B 的 27.5 跳变与 A 的八段。WAV 可直接用系统播放器试听；波形/磁链是理想图案参考，不是开关级电磁仿真。
@@ -302,7 +303,7 @@ TP2 覆盖：真实 `ElectrifiedPowertrainController` 执行程序 A：`traction
 | `--vvvf-modulation-tests`（TP4–TP6 专项：v2 加载/编译、别名、B/A 表、图案数学、折角收敛、电压/损耗/能量、相位/块独立、分配） | **826 checks / 0 failures PASS** |
 | `--vvvf-program-tests`（TP1） | **443 / 0 PASS** |
 | `--vvvf-program-integration-tests`（TP2） | **102 / 0 PASS** |
-| `--vvvf-program-audio-tests`（TP3+TP5/6 音频） | **201 / 0 PASS** |
+| `--vvvf-program-audio-tests`（TP3+TP5/6 音频，试听调音后） | **237 / 0 PASS**；async carrier/低频能量比 30–60 dB，SixStep/折角峰在 6·fe 力波族，B jump 175.8 Hz |
 | `--vvvf-drive-tests` | **134 / 0 PASS** |
 | `--vvvf-audio-tests` | **137 / 0 PASS** |
 | `--vvvf-integration-tests` | **137 / 0 PASS** |

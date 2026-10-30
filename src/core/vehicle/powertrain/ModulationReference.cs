@@ -104,6 +104,12 @@ public sealed class FoldReferencePoint {
     public int PulsesPerCycle;
     public int EdgesPerLegPerCycle;
     public float[] HarmonicAmplitudes = Array.Empty<float>();
+
+    /// <summary>Harmonic phase relative to the fundamental (rad, waveform Fourier phase).</summary>
+    public float[] HarmonicPhases = Array.Empty<float>();
+
+    /// <summary>Fundamental (1st) Fourier phase, rad.</summary>
+    public float FundamentalPhaseRad;
 }
 
 /// <summary>
@@ -147,6 +153,12 @@ public sealed class ModulationPattern {
     /// <summary>Harmonic amplitudes relative to the fundamental RMS (same length as orders).</summary>
     public float[] HarmonicAmplitudes = Array.Empty<float>();
 
+    /// <summary>Harmonic phases (rad, waveform Fourier phase, same order as <see cref="HarmonicOrders"/>).</summary>
+    public float[] HarmonicPhases = Array.Empty<float>();
+
+    /// <summary>Fundamental (1st) Fourier phase, rad (for the low-level body layer).</summary>
+    public float FundamentalPhaseRad;
+
     /// <summary>State segments over [0, 2π); empty for asynchronous PWM patterns.</summary>
     public ModulationStateSegment[] Segments = Array.Empty<ModulationStateSegment>();
 
@@ -178,6 +190,28 @@ public sealed class ModulationPattern {
         }
 
         return MathF.Sqrt(MathF.Max(0f, sum));
+    }
+
+    /// <summary>Fundamental phase at the actual fold angle (shortest-angle interpolation).</summary>
+    public float FundamentalPhaseAt(float foldAngleRad) {
+        if (!IsFold || FoldPoints.Length == 0) {
+            return FundamentalPhaseRad;
+        }
+
+        FoldReferencePoint low = InterpolateFoldPair(foldAngleRad,
+            out FoldReferencePoint high, out float t);
+        float a = low.FundamentalPhaseRad;
+        float b = high.FundamentalPhaseRad;
+        float difference = b - a;
+        while (difference > MathF.PI) {
+            difference -= 2f * MathF.PI;
+        }
+
+        while (difference < -MathF.PI) {
+            difference += 2f * MathF.PI;
+        }
+
+        return a + difference * t;
     }
 
     /// <summary>Fundamental RMS / Vdc for the actual fold angle (constant for non-fold patterns).</summary>
@@ -233,6 +267,32 @@ public sealed class ModulationPattern {
     public int TotalEdgesPerCycleAt(float foldAngleRad) =>
         3 * EdgesPerLegPerCycleAt(foldAngleRad);
 
+    /// <summary>Harmonic phase at the actual fold angle (shortest-angle interpolation, no allocation).</summary>
+    public float HarmonicPhaseAt(int index, float foldAngleRad) {
+        if (index < 0 || index >= HarmonicPhases.Length) {
+            return 0f;
+        }
+
+        if (!IsFold || FoldPoints.Length == 0) {
+            return HarmonicPhases[index];
+        }
+
+        FoldReferencePoint low = InterpolateFoldPair(foldAngleRad,
+            out FoldReferencePoint high, out float t);
+        float a = index < low.HarmonicPhases.Length ? low.HarmonicPhases[index] : 0f;
+        float b = index < high.HarmonicPhases.Length ? high.HarmonicPhases[index] : 0f;
+        float difference = b - a;
+        while (difference > MathF.PI) {
+            difference -= 2f * MathF.PI;
+        }
+
+        while (difference < -MathF.PI) {
+            difference += 2f * MathF.PI;
+        }
+
+        return a + difference * t;
+    }
+
     /// <summary>Minimum pulse width at the actual fold angle (constant for non-fold patterns).</summary>
     public float MinPulseWidthAt(float foldAngleRad) {
         if (!IsFold || FoldPoints.Length == 0) {
@@ -252,6 +312,7 @@ public sealed class ModulationPattern {
                 PulsesPerCycle = PulsesPerCycle,
                 EdgesPerLegPerCycle = EdgesPerLegPerCycle,
                 Amplitudes = HarmonicAmplitudes,
+                Phases = HarmonicPhases,
             };
         }
 
@@ -264,15 +325,30 @@ public sealed class ModulationPattern {
         public int PulsesPerCycle;
         public int EdgesPerLegPerCycle;
         public float[] Amplitudes;
+        public float[] Phases;
+        public float FundamentalPhaseRad;
     }
 
     FoldSample InterpolateFold(float beta) {
         FoldReferencePoint low = InterpolateFoldPair(beta, out FoldReferencePoint high, out float t);
         int count = Math.Min(low.HarmonicAmplitudes.Length, high.HarmonicAmplitudes.Length);
         var amps = new float[count];
+        var phases = new float[count];
         for (int i = 0; i < count; i++) {
             amps[i] = low.HarmonicAmplitudes[i] +
                       (high.HarmonicAmplitudes[i] - low.HarmonicAmplitudes[i]) * t;
+            float a = i < low.HarmonicPhases.Length ? low.HarmonicPhases[i] : 0f;
+            float b = i < high.HarmonicPhases.Length ? high.HarmonicPhases[i] : 0f;
+            float d = b - a;
+            while (d > MathF.PI) {
+                d -= 2f * MathF.PI;
+            }
+
+            while (d < -MathF.PI) {
+                d += 2f * MathF.PI;
+            }
+
+            phases[i] = a + d * t;
         }
 
         return new FoldSample {
@@ -282,6 +358,9 @@ public sealed class ModulationPattern {
             PulsesPerCycle = low.PulsesPerCycle,
             EdgesPerLegPerCycle = low.EdgesPerLegPerCycle,
             Amplitudes = amps,
+            Phases = phases,
+            FundamentalPhaseRad = low.FundamentalPhaseRad
+                                  + (high.FundamentalPhaseRad - low.FundamentalPhaseRad) * t,
         };
     }
 
@@ -509,9 +588,11 @@ public static class ModulationReference {
             float beta = startBeta + (endBeta - startBeta) * t;
             ModulationPattern pointPattern = BuildCornerFoldAt(beta);
             var amplitudes = new float[orders.Length];
+            var phases = new float[orders.Length];
             for (int h = 0; h < orders.Length; h++) {
                 int sourceIndex = Array.IndexOf(pointPattern.HarmonicOrders, orders[h]);
                 amplitudes[h] = sourceIndex >= 0 ? pointPattern.HarmonicAmplitudes[sourceIndex] : 0f;
+                phases[h] = sourceIndex >= 0 ? pointPattern.HarmonicPhases[sourceIndex] : 0f;
             }
 
             points[i] = new FoldReferencePoint {
@@ -521,6 +602,8 @@ public static class ModulationReference {
                 PulsesPerCycle = pointPattern.PulsesPerCycle,
                 EdgesPerLegPerCycle = pointPattern.EdgesPerLegPerCycle,
                 HarmonicAmplitudes = amplitudes,
+                HarmonicPhases = phases,
+                FundamentalPhaseRad = pointPattern.FundamentalPhaseRad,
             };
             worstMinWidth = MathF.Min(worstMinWidth, pointPattern.MinPulseWidthRad);
             maxPulses = Math.Max(maxPulses, pointPattern.PulsesPerCycle);
@@ -551,6 +634,8 @@ public static class ModulationReference {
         // Harmonic order list should be the union used by the table (fold patterns use odd orders).
         reference.HarmonicOrders = orders;
         reference.HarmonicAmplitudes = points[0].HarmonicAmplitudes;
+        reference.HarmonicPhases = points[0].HarmonicPhases;
+        reference.FundamentalPhaseRad = points[0].FundamentalPhaseRad;
         reference.FundamentalRatio = points[0].FundamentalRatio;
         return reference;
     }
@@ -767,6 +852,8 @@ public static class ModulationReference {
             FundamentalRatio = harmonics.FundamentalRatio,
             HarmonicOrders = harmonics.Orders,
             HarmonicAmplitudes = harmonics.Amplitudes,
+            HarmonicPhases = harmonics.Phases,
+            FundamentalPhaseRad = harmonics.FundamentalPhase,
             Segments = segmentArray,
             FoldPoints = foldPoints,
         };
@@ -785,8 +872,10 @@ public static class ModulationReference {
 
     struct HarmonicSet {
         public float FundamentalRatio;
+        public float FundamentalPhase;
         public int[] Orders;
         public float[] Amplitudes;
+        public float[] Phases;
     }
 
     static Measurements Measure(ModulationStateSegment[] segments) {
@@ -863,8 +952,10 @@ public static class ModulationReference {
         if (segments.Length == 0) {
             return new HarmonicSet {
                 FundamentalRatio = 0f,
+                FundamentalPhase = 0f,
                 Orders = EmptyOrders,
                 Amplitudes = Array.Empty<float>(),
+                Phases = Array.Empty<float>(),
             };
         }
 
@@ -886,23 +977,28 @@ public static class ModulationReference {
         double fundamentalSin = 2.0 * sinCoefficients[1] / samples;
         double fundamentalPeak = Math.Sqrt(fundamentalCos * fundamentalCos +
                                          fundamentalSin * fundamentalSin);
+        float fundamentalPhase = (float)Math.Atan2(fundamentalCos, fundamentalSin);
         double fundamentalRms = fundamentalPeak / Math.Sqrt(2.0);
         if (fundamentalRms < 1e-9) {
             return new HarmonicSet {
                 FundamentalRatio = 0f,
+                FundamentalPhase = 0f,
                 Orders = EmptyOrders,
                 Amplitudes = Array.Empty<float>(),
+                Phases = Array.Empty<float>(),
             };
         }
 
-        var candidates = new List<(int Order, double Amplitude)>(maxOrder);
+        var candidates = new List<(int Order, double Amplitude, double Phase)>(maxOrder);
         for (int n = 2; n <= maxOrder; n++) {
             double cos = 2.0 * cosCoefficients[n] / samples;
             double sin = 2.0 * sinCoefficients[n] / samples;
             double peak = Math.Sqrt(cos * cos + sin * sin);
             double relative = peak / fundamentalPeak;
             if (relative > 1e-5) {
-                candidates.Add((n, relative));
+                // a*cos(n*theta)+b*sin(n*theta) = A*sin(n*theta+phi), phi=atan2(a,b).
+                double phase = Math.Atan2(cos, sin);
+                candidates.Add((n, relative, phase));
             }
         }
 
@@ -910,15 +1006,19 @@ public static class ModulationReference {
         int count = Math.Min(storeCount, candidates.Count);
         var orders = new int[count];
         var amplitudes = new float[count];
+        var phases = new float[count];
         for (int i = 0; i < count; i++) {
             orders[i] = candidates[i].Order;
             amplitudes[i] = (float)candidates[i].Amplitude;
+            phases[i] = (float)candidates[i].Phase;
         }
 
         return new HarmonicSet {
             FundamentalRatio = (float)fundamentalRms,
+            FundamentalPhase = fundamentalPhase,
             Orders = orders,
             Amplitudes = amplitudes,
+            Phases = phases,
         };
     }
 

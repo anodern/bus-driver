@@ -37,7 +37,7 @@ public partial class VehicleLoadTestScene : Node3D {
         };
         AddChild(dash);
 
-        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD") == "1") {
+        if (VehicleDebugHud.ShouldAutoShow(vehicle)) {
             var hud = new VehicleDebugHud {
                 Name = "Hud",
                 Target = vehicle,

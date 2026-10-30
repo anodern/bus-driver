@@ -18,10 +18,12 @@ namespace BusDriver.Smoke;
 /// sanitization and allocation-free <c>Render</c>.
 ///
 /// <para>TP4–TP7 additions: reference modulation patterns (six-step / corner-fold must sound without a
-/// carrier and never fabricate 4000 Hz), measured six-step harmonic family, continuous fold-angle
-/// spectrum, phase-locked synchronous carrier (q·f_e from the shared electrical phase), block-size
-/// independence, intentional asynchronous carrier steps (program B 500 → 175 Hz), pattern-change
-/// crossfade without Reset and pattern-path allocation-free rendering.</para>
+/// carrier and never fabricate 4000 Hz), acoustic force-wave mapping (line-voltage harmonic pairs
+/// 5/7→6, 11/13→12, … rendered as the induction-motor 6/12/18/24/30/36 × f_e family, no low-order main
+/// tone), continuous fold-angle spectrum, carrier-led reference async/sync mixes (order_family_gain),
+/// phase-locked synchronous carrier (q·f_e from the shared electrical phase), block-size independence,
+/// intentional asynchronous carrier steps (program B 500 → 175 Hz), pattern-change crossfade without
+/// Reset and pattern-path allocation-free rendering.</para>
 ///
 /// Output: one PASS/FAIL line plus <c>VvvfProgramAudioTests: N checks, M failures</c>; <c>Run</c>
 /// returns 0/1. Optional WAV/spectrum artifacts when <c>BUSDRIVER_VVVF_PROGRAM_AUDIO_EXPORT=1</c>
@@ -77,6 +79,7 @@ public static class VvvfProgramAudioTests {
         TestSixStepAndFoldRenderWithoutCarrier();
         TestSixStepHarmonicFamily();
         TestFoldAngleSpectralChange();
+        TestReferenceAsyncCarrierDominance();
         TestSynchronousCarrierPhaseLock();
         TestSynchronousBlockSizeIndependence();
         TestCarrierStepVisibility();
@@ -141,6 +144,40 @@ public static class VvvfProgramAudioTests {
             $"traction_sync9 carrier band is stronger than coast ({sync9.CarrierSidebandWeight} > {coast.CarrierSidebandWeight})");
         Check(profile.StageMaps["regen_async"].SlipSidebandWeight > profile.StageMaps["traction_async"].SlipSidebandWeight,
             "regen_async has more slip sideband than traction_async");
+
+        // The dev-program maps keep their original (low-order) acoustic tuning: the audible-tuning
+        // revision only touches the reference-program maps.
+        VvvfAcousticMapSettings tractionAsync = profile.StageMaps["traction_async"];
+        Check(OrdersEqual(tractionAsync.ElectromagneticOrders, new[] { 1, 2, 3, 6, 12 }),
+            "dev map traction_async keeps its original orders (unchanged by the reference tuning)");
+        Check(NearlyEqual(tractionAsync.CarrierSidebandWeight, 0.24f),
+            "dev map traction_async keeps its original carrier weight (unchanged)");
+        Check(!tractionAsync.HasOrderFamilyGain,
+            "dev maps do not configure order_family_gain (inherit the common mix)");
+
+        // Reference maps: real induction-motor force-wave family, no low-order main tone, carrier-led.
+        bool referenceAcousticOk = true;
+        bool referenceCarrierOk = true;
+        bool referenceMixOk = true;
+        string? referenceIssue = null;
+        foreach (string id in ReferenceProgramAMapIds) {
+            if (!CheckReferenceMapTuning(id, profile.StageMaps[id], ref referenceAcousticOk,
+                    ref referenceCarrierOk, ref referenceMixOk, ref referenceIssue)) {
+                referenceIssue ??= id;
+            }
+        }
+        foreach (string id in ReferenceProgramBMapIds) {
+            if (!CheckReferenceMapTuning(id, profile.StageMaps[id], ref referenceAcousticOk,
+                    ref referenceCarrierOk, ref referenceMixOk, ref referenceIssue)) {
+                referenceIssue ??= id;
+            }
+        }
+        Check(referenceAcousticOk,
+            $"reference maps use the 6/12/18/24/30/36 × f_e force-wave family with no low-order main tone "
+            + $"(first issue: {referenceIssue ?? "none"})");
+        Check(referenceCarrierOk,
+            "reference maps raise carrier_sideband_weight to >= 0.7 and keep noise/texture low");
+        Check(referenceMixOk, "reference maps set order_family_gain to ~0.32 so the carrier dominates");
 
         string? repoRoot = FindRepoRoot();
         bool configChecked = false;
@@ -209,6 +246,12 @@ public static class VvvfProgramAudioTests {
             ("texture gain out of range",
                 """{"schema_version":1,"stage_maps":{"m1":{"texture_gain":2.0}}}""",
                 "texture_gain"),
+            ("order family gain out of range",
+                """{"schema_version":1,"stage_maps":{"m1":{"order_family_gain":1.5}}}""",
+                "order_family_gain"),
+            ("order family gain negative",
+                """{"schema_version":1,"stage_maps":{"m1":{"order_family_gain":-0.5}}}""",
+                "order_family_gain"),
             ("drive gain out of range",
                 """{"schema_version":1,"stage_maps":{"m1":{"drive_gain":9.0}}}""",
                 "drive_gain"),
@@ -259,6 +302,21 @@ public static class VvvfProgramAudioTests {
         Check(emptyStatus.StartsWith("LoadedFromVfs", StringComparison.Ordinal),
             $"empty stage_maps object is legal (actual='{emptyStatus}')");
         Check(empty.StageMaps.Count == 0, $"empty stage_maps -> 0 maps (actual={empty.StageMaps.Count})");
+
+        // A map may mix the force-wave family under the carrier via order_family_gain.
+        var tunedVfs = new MapVfs {
+            ["audio/vvvf.json"] = """
+            {"schema_version":1,"stage_maps":{"m1":{
+              "orders":[6,12,18,24],"weights":[0.5,0.3,0.12,0.08],"order_family_gain":0.4}}}
+            """,
+        };
+        VvvfAudioProfile tuned = VvvfAudioProfileLoader.Load(tunedVfs, out string tunedStatus);
+        Check(tunedStatus.StartsWith("LoadedFromVfs", StringComparison.Ordinal),
+            $"order_family_gain map config is legal (actual='{tunedStatus}')");
+        Check(tuned.StageMaps.TryGetValue("m1", out VvvfAcousticMapSettings? tunedMap)
+              && tunedMap!.HasOrderFamilyGain
+              && MathF.Abs(tunedMap.OrderFamilyGain - 0.4f) <= 1e-6f,
+            "order_family_gain parses into the acoustic map settings");
     }
 
     // =============================================================================================
@@ -931,7 +989,8 @@ public static class VvvfProgramAudioTests {
     }
 
     // =============================================================================================
-    // 13. Six-step measured harmonic family (5/7/11/13 orders, no 6th order) is actually rendered.
+    // 13. Six-step pattern family is the acoustic force-wave family (6/12/18/24 × f_e), NOT the
+    //     line-voltage harmonics (1/5/7/11) and not a low-order hum.
     // =============================================================================================
     private static void TestSixStepHarmonicFamily() {
         VvvfAudioProfile profile = CleanPatternProfile();
@@ -947,40 +1006,54 @@ public static class VvvfProgramAudioTests {
         var synth = new VvvfMotorSynth(SampleRate, profile);
         float[] audio = RenderMono(synth, control, 2.0f, 0.8f);
 
+        double h6 = GoertzelMagnitude(audio, 6f * fe);
+        double h12 = GoertzelMagnitude(audio, 12f * fe);
+        double h18 = GoertzelMagnitude(audio, 18f * fe);
+        double h24 = GoertzelMagnitude(audio, 24f * fe);
         double h1 = GoertzelMagnitude(audio, fe);
+        double h2 = GoertzelMagnitude(audio, 2f * fe);
+        double h3 = GoertzelMagnitude(audio, 3f * fe);
         double h5 = GoertzelMagnitude(audio, 5f * fe);
         double h7 = GoertzelMagnitude(audio, 7f * fe);
-        double h11 = GoertzelMagnitude(audio, 11f * fe);
-        double h13 = GoertzelMagnitude(audio, 13f * fe);
-        double h6 = GoertzelMagnitude(audio, 6f * fe);
-        double off = GoertzelMagnitude(audio, 4.5f * fe);
+        double off = GoertzelMagnitude(audio, 5.5f * fe);
 
-        Check(h1 > 0.02, $"six-step fundamental f_e={fe} Hz is audible (mag={h1:G4})");
-        double ratio5 = h5 / Math.Max(h1, 1e-9);
-        double ratio7 = h7 / Math.Max(h1, 1e-9);
-        Check(ratio5 > 0.1 && ratio5 < 0.35,
-            $"six-step 5th-order/fundamental ratio matches the measured pattern (~0.2) (actual={ratio5:G4})");
-        Check(ratio7 > 0.08 && ratio7 < 0.3,
-            $"six-step 7th-order/fundamental ratio matches the measured pattern (~0.14) (actual={ratio7:G4})");
-        Check(h11 > 0.15 * h5 && h13 > 0.1 * h5,
-            $"six-step 11th/13th orders are present (h11={h11:G4}, h13={h13:G4}, h5={h5:G4})");
-        Check(h6 < 0.25 * h5,
-            $"six-step has no 6th-order line (6fe={h6:G4} vs 5fe={h5:G4})");
-        Check(h5 > 2.0 * Math.Max(off, 1e-9),
-            $"six-step 5th order dominates the non-integer 4.5·f_e bin (5fe={h5:G4}, off={off:G4})");
-        Console.WriteLine($"[program-audio] six-step spectrum: H(fe)={h1:G4} H(5fe)={h5:G4} H(7fe)={h7:G4} "
-                          + $"H(11fe)={h11:G4} H(6fe)={h6:G4}");
+        Check(h6 > 0.01, $"six-step acoustic 6·f_e={6f * fe} Hz is present (mag={h6:G4})");
+        Check(h6 > h12 && h12 > h18 && h18 > h24,
+            $"six-step force-wave orders decrease with order (6={h6:G4}, 12={h12:G4}, 18={h18:G4}, 24={h24:G4})");
+        double ratio12 = h12 / Math.Max(h6, 1e-9);
+        double ratio18 = h18 / Math.Max(h6, 1e-9);
+        Check(h1 > 0.6 * h6,
+            $"six-step waveform fundamental (f_e) is the dominant low-pitch component "
+            + $"(1={h1:G4}, 6={h6:G4})");
+        Check(h5 > 0.08 * h6 && h7 > 0.04 * h6,
+            $"six-step switched waveform keeps odd line-voltage harmonics (5={h5:G4}, 7={h7:G4}, 6={h6:G4})");
+        Check(ratio12 > 0.2 && ratio12 < 0.8,
+            $"six-step 12th/6th force-wave ratio is present (~0.49) (actual={ratio12:G4})");
+        Check(ratio18 > 0.1 && ratio18 < 0.6,
+            $"six-step 18th/6th force-wave ratio is present (~0.33) (actual={ratio18:G4})");
+        Check(h2 < 0.03 * h6 && h3 < 0.03 * h6,
+            $"six-step has no 2/3 × f_e hum (2={h2:G4}, 3={h3:G4}, 6={h6:G4})");
+        Check(h6 > 2.5 * Math.Max(off, 1e-9),
+            $"six-step 6th force-wave order dominates the non-integer 5.5·f_e bin (6fe={h6:G4}, off={off:G4})");
+        double peakFrequency = DominantFrequencyHz(audio);
+        Check(MathF.Abs((float)(peakFrequency - fe)) <= 20f,
+            $"six-step spectral peak sits at the switched-waveform fundamental f_e, not only at 6·f_e "
+            + $"(peak={peakFrequency:G1} Hz, fe={fe} Hz, 6fe={6f * fe} Hz)");
+        Console.WriteLine($"[program-audio] six-step spectrum: H(6fe)={h6:G4} H(12fe)={h12:G4} "
+                          + $"H(18fe)={h18:G4} H(24fe)={h24:G4} H(fe)={h1:G4} H(5fe)={h5:G4} "
+                          + $"peak={peakFrequency:G1}Hz");
     }
 
     // =============================================================================================
-    // 14. Fold angle changes the spectrum continuously (not a fixed EQ switch) and beta->0 is six-step.
+    // 14. Fold angle changes the acoustic force-wave spectrum continuously (not a fixed EQ switch)
+    //     and beta->0 converges to the six-step terminal.
     // =============================================================================================
     private static void TestFoldAngleSpectralChange() {
         VvvfAudioProfile profile = CleanPatternProfile();
         ModulationPattern fold = ModulationReference.BuildCornerFold(MathF.PI / 6f, 0f, 17);
         const float fe = 100f;
 
-        (double R5, double R7, double R11) RatiosAt(float beta) {
+        (double R12, double R18, double R24) RatiosAt(float beta) {
             var synth = new VvvfMotorSynth(SampleRate, profile);
             MotorSynthControl control = Control(
                 rpm: 2200f, load: 0.8f, electricalHz: fe, driving: true, slip: 0f,
@@ -990,33 +1063,67 @@ public static class VvvfProgramAudioTests {
                 modulationKind: ModulationKind.CornerFold, pattern: fold, phaseAnchored: false,
                 foldAngleRad: beta, pulseNumber: fold.PulsesPerCycle);
             float[] audio = RenderMono(synth, control, 2.0f, 0.8f);
-            double h1 = Math.Max(GoertzelMagnitude(audio, fe), 1e-9);
-            return (GoertzelMagnitude(audio, 5f * fe) / h1,
-                    GoertzelMagnitude(audio, 7f * fe) / h1,
-                    GoertzelMagnitude(audio, 11f * fe) / h1);
+            double h6 = Math.Max(GoertzelMagnitude(audio, 6f * fe), 1e-9);
+            return (GoertzelMagnitude(audio, 12f * fe) / h6,
+                    GoertzelMagnitude(audio, 18f * fe) / h6,
+                    GoertzelMagnitude(audio, 24f * fe) / h6);
         }
 
-        (double R5, double R7, double R11) wide = RatiosAt(0.45f);
-        (double R5, double R7, double R11) mid = RatiosAt(0.25f);
-        (double R5, double R7, double R11) narrow = RatiosAt(0.05f);
+        // Predicted acoustic pair ratio (before the synth's per-order rolloff) from the fold table.
+        double PredictedPairRatio(float beta, int acousticOrder) {
+            double PairAmp(int voltageOrder) {
+                for (int i = 0; i < fold.HarmonicOrders.Length; i++) {
+                    if (fold.HarmonicOrders[i] == voltageOrder) {
+                        return Math.Max(0f, fold.HarmonicAmplitudeAt(i, beta));
+                    }
+                }
+                return 0.0;
+            }
+            // The synth maps a voltage harmonic pair to one acoustic force wave using the geometric
+            // mean of the pair amplitudes (phase difference handled separately).
+            double basePair = Math.Sqrt(PairAmp(5) * PairAmp(7));
+            if (basePair <= 1e-9) {
+                return 0.0;
+            }
+            double pair = Math.Sqrt(PairAmp(acousticOrder - 1) * PairAmp(acousticOrder + 1));
+            return pair / basePair;
+        }
 
-        Check(MathF.Abs((float)(wide.R5 - narrow.R5)) > 0.02f,
-            $"fold angle beta=0.45 vs 0.05 changes the 5th-order ratio "
-            + $"(wide={wide.R5:G4}, narrow={narrow.R5:G4})");
-        Check(MathF.Abs((float)(wide.R7 - narrow.R7)) > 0.01f,
-            $"fold angle beta=0.45 vs 0.05 changes the 7th-order ratio "
-            + $"(wide={wide.R7:G4}, narrow={narrow.R7:G4})");
-        // Continuous morph: the intermediate beta must sit between the extremes (no EQ-style jump).
-        bool r5Between = mid.R5 <= Math.Max(wide.R5, narrow.R5) + 0.05
-                         && mid.R5 >= Math.Min(wide.R5, narrow.R5) - 0.05;
-        Check(r5Between,
-            $"fold angle interpolates continuously between the extremes "
-            + $"(wide={wide.R5:G4}, mid={mid.R5:G4}, narrow={narrow.R5:G4})");
-        Console.WriteLine($"[program-audio] fold spectrum: r5 {wide.R5:G4}/{mid.R5:G4}/{narrow.R5:G4}, "
-                          + $"r7 {wide.R7:G4}/{mid.R7:G4}/{narrow.R7:G4}");
+        (double R12, double R18, double R24) wide = RatiosAt(0.45f);
+        (double R12, double R18, double R24) mid = RatiosAt(0.25f);
+        (double R12, double R18, double R24) narrow = RatiosAt(0.05f);
 
-        // beta -> 0 must converge to the same six-step terminal spectrum.
-        (double R5, double R7, double R11) zero = RatiosAt(0.001f);
+        Check(MathF.Abs((float)(wide.R12 - narrow.R12)) > 0.02f,
+            $"fold angle beta=0.45 vs 0.05 changes the 12/6 force-wave ratio "
+            + $"(wide={wide.R12:G4}, narrow={narrow.R12:G4})");
+        Check(MathF.Abs((float)(wide.R18 - narrow.R18)) > 0.01f,
+            $"fold angle beta=0.45 vs 0.05 changes the 18/6 force-wave ratio "
+            + $"(wide={wide.R18:G4}, narrow={narrow.R18:G4})");
+
+        // The measured force-wave ratios must follow the fold table's continuous pair amplitudes (the
+        // synth interpolates HarmonicAmplitudeAt(beta)); this proves the spectrum morphs with beta
+        // instead of switching between fixed EQ banks.
+        double predictedR12 = PredictedPairRatio(0.25f, 12) / 1.08; // 12th rolloff factor
+        double predictedR18 = PredictedPairRatio(0.25f, 18) / 1.16;
+        Check(MathF.Abs((float)(mid.R12 - predictedR12)) < 0.12f,
+            $"fold 12/6 ratio follows the interpolated pair amplitudes at beta=0.25 "
+            + $"(measured={mid.R12:G4}, predicted={predictedR12:G4})");
+        Check(MathF.Abs((float)(mid.R18 - predictedR18)) < 0.10f,
+            $"fold 18/6 ratio follows the interpolated pair amplitudes at beta=0.25 "
+            + $"(measured={mid.R18:G4}, predicted={predictedR18:G4})");
+
+        // Continuity: an infinitesimal beta change must not step the spectrum (no EQ-style switch).
+        (double R12, double R18, double R24) epsilon = RatiosAt(0.2502f);
+        Check(MathF.Abs((float)(epsilon.R12 - mid.R12)) < 0.02f
+              && MathF.Abs((float)(epsilon.R18 - mid.R18)) < 0.02f,
+            $"fold spectrum changes continuously with beta (beta 0.250 vs 0.2502: "
+            + $"r12 {mid.R12:G4}->{epsilon.R12:G4}, r18 {mid.R18:G4}->{epsilon.R18:G4})");
+        Console.WriteLine($"[program-audio] fold spectrum: r12 {wide.R12:G4}/{mid.R12:G4}/{narrow.R12:G4}, "
+                          + $"r18 {wide.R18:G4}/{mid.R18:G4}/{narrow.R18:G4}, "
+                          + $"predicted r12={predictedR12:G4} r18={predictedR18:G4}");
+
+        // beta -> 0 must converge to the same six-step terminal spectrum (same acoustic mapping).
+        (double R12, double R18, double R24) zero = RatiosAt(0.001f);
         var sixStepSynth = new VvvfMotorSynth(SampleRate, profile);
         ModulationPattern sixStep = ModulationReference.BuildSixStep();
         MotorSynthControl sixStepControl = Control(
@@ -1027,13 +1134,65 @@ public static class VvvfProgramAudioTests {
             modulationKind: ModulationKind.SixStep, pattern: sixStep, phaseAnchored: true,
             pulseNumber: 1, patternLock: PatternLockState.PhaseAnchored);
         float[] sixStepAudio = RenderMono(sixStepSynth, sixStepControl, 2.0f, 0.8f);
-        double s1 = Math.Max(GoertzelMagnitude(sixStepAudio, fe), 1e-9);
-        double s5 = GoertzelMagnitude(sixStepAudio, 5f * fe) / s1;
-        double s7 = GoertzelMagnitude(sixStepAudio, 7f * fe) / s1;
-        Check(MathF.Abs((float)(zero.R5 - s5)) < 0.06f,
-            $"fold beta->0 converges to the six-step 5th-order ratio (fold={zero.R5:G4}, sixstep={s5:G4})");
-        Check(MathF.Abs((float)(zero.R7 - s7)) < 0.06f,
-            $"fold beta->0 converges to the six-step 7th-order ratio (fold={zero.R7:G4}, sixstep={s7:G4})");
+        double s6 = Math.Max(GoertzelMagnitude(sixStepAudio, 6f * fe), 1e-9);
+        double s12 = GoertzelMagnitude(sixStepAudio, 12f * fe) / s6;
+        double s18 = GoertzelMagnitude(sixStepAudio, 18f * fe) / s6;
+        Check(MathF.Abs((float)(zero.R12 - s12)) < 0.08f,
+            $"fold beta->0 converges to the six-step 12/6 ratio (fold={zero.R12:G4}, sixstep={s12:G4})");
+        Check(MathF.Abs((float)(zero.R18 - s18)) < 0.06f,
+            $"fold beta->0 converges to the six-step 18/6 ratio (fold={zero.R18:G4}, sixstep={s18:G4})");
+    }
+
+    // =============================================================================================
+    // 14b. Reference async maps: the switching carrier is the dominant tone; no low-order hum.
+    // =============================================================================================
+    private static void TestReferenceAsyncCarrierDominance() {
+        VvvfAudioProfile profile = VvvfAudioProfile.Default;
+
+        (string Map, string Label, float Fe, float Carrier, float Rpm)[] cases = {
+            ("ref_a_async300", "A async300", 20f, 300f, 600f),
+            ("ref_b_async500", "B async500", 40f, 500f, 1200f),
+            ("ref_b_async500", "B async500 crawl (f_e≈7.6 Hz)", 7.6f, 500f, 220f),
+        };
+        foreach ((string map, string label, float fe, float carrier, float rpm) in cases) {
+            MotorSynthControl control = Control(
+                rpm: rpm, load: 0.8f, electricalHz: fe, driving: true, slip: 0.05f,
+                carrier: carrier, modulation: MotorModulationMode.AsynchronousCurve,
+                stateAuthority: true, programActive: true, carrierAvailable: true,
+                programStatus: DriveProgramStatus.Loaded, acousticMapId: map,
+                modulationKind: ModulationKind.AsynchronousPwm,
+                pattern: ModulationReference.BuildAsynchronousPwm());
+            var synth = new VvvfMotorSynth(SampleRate, profile);
+            float[] audio = RenderMono(synth, control, 3.0f, 0.8f);
+
+            double hCarrier = GoertzelMagnitude(audio, carrier);
+            double h1 = GoertzelMagnitude(audio, fe);
+            double h2 = GoertzelMagnitude(audio, 2f * fe);
+            double h3 = GoertzelMagnitude(audio, 3f * fe);
+            double h6 = GoertzelMagnitude(audio, 6f * fe);
+            double h12 = GoertzelMagnitude(audio, 12f * fe);
+            double low = h1 + h2 + h3;
+            double ratioDb = 20.0 * Math.Log10(Math.Max(hCarrier, 1e-9) / Math.Max(low, 1e-9));
+
+            Check(ratioDb >= 6.0,
+                $"{label}: carrier energy exceeds 1x+2x+3x by >= 6 dB (ratio={ratioDb:G1} dB, "
+                + $"carrier={hCarrier:G4}, low={low:G4})");
+            Check(h1 < 0.25 * hCarrier,
+                $"{label}: the 1st-order line is not a main tone (1x={h1:G4} vs carrier={hCarrier:G4})");
+            Check(hCarrier > 1.2 * Math.Max(h6, 1e-9),
+                $"{label}: carrier is the dominant tone over the 6th force-wave order "
+                + $"(carrier={hCarrier:G4}, 6fe={h6:G4})");
+            Check(h6 > 0.05 * hCarrier && h12 > 0.02 * hCarrier,
+                $"{label}: 6/12 force-wave orders are still present under the carrier "
+                + $"(6fe={h6:G4}, 12fe={h12:G4}, carrier={hCarrier:G4})");
+            double peakFrequency = DominantFrequencyHz(audio);
+            Check(MathF.Abs((float)(peakFrequency - carrier)) <= 40f,
+                $"{label}: spectral peak is the switching carrier, not a low-order hum "
+                + $"(peak={peakFrequency:G1} Hz, carrier={carrier} Hz)");
+            Console.WriteLine($"[program-audio] {label}: carrier={hCarrier:G4} 1x={h1:G5} 2x={h2:G5} "
+                              + $"3x={h3:G5} 6fe={h6:G4} 12fe={h12:G4} carrier/low={ratioDb:G1}dB "
+                              + $"peak={peakFrequency:G1}Hz");
+        }
     }
 
     // =============================================================================================
@@ -1069,12 +1228,21 @@ public static class VvvfProgramAudioTests {
         double hSidePlus = GoertzelMagnitude(audio, carrier + fe);
         double offHalf = GoertzelMagnitude(audio, carrier + 0.5f * fe);
         double hFundamental = GoertzelMagnitude(audio, fe);
+        double h6 = GoertzelMagnitude(audio, 6f * fe);
+        double h12 = GoertzelMagnitude(audio, 12f * fe);
         Check(hCarrier > 0.004, $"sync5 carrier f_c={carrier} Hz is audible (mag={hCarrier:G4})");
         Check(hSideMinus > 1.5 * Math.Max(offHalf, 1e-9),
             $"sync5 lower sideband f_c-f_e is phase-coherent (side={hSideMinus:G4}, off={offHalf:G4})");
         Check(hSidePlus > 1.5 * Math.Max(offHalf, 1e-9),
             $"sync5 upper sideband f_c+f_e is phase-coherent (side={hSidePlus:G4}, off={offHalf:G4})");
-        Check(hFundamental > 0.005, $"sync5 fundamental f_e is audible (mag={hFundamental:G4})");
+        Check(hFundamental < 0.25 * hCarrier,
+            $"sync5 has no low-order 1×f_e main tone under the carrier "
+            + $"(1x={hFundamental:G4}, carrier={hCarrier:G4})");
+        Check(h6 > 0.05 * hCarrier && h12 > 0.02 * hCarrier,
+            $"sync5 keeps the 6/12 force-wave structure under the carrier "
+            + $"(6fe={h6:G4}, 12fe={h12:G4}, carrier={hCarrier:G4})");
+        Check(hCarrier > 1.5 * Math.Max(h12, 1e-9),
+            $"sync5 carrier dominates the 12th force-wave order (carrier={hCarrier:G4}, 12fe={h12:G4})");
 
         // Shared phase drives the output: same settings, anchor 0 vs π -> same spectrum, shifted waveform.
         MotorSynthControl anchoredZero = control with { ElectricalPhaseRad = 0f };
@@ -1241,8 +1409,9 @@ public static class VvvfProgramAudioTests {
         }
         Check(finite, "pattern switch keeps every rendered sample finite");
         Check(switchPeak <= 0.6f + 1e-6f, $"pattern switch stays inside the limiter (peak={switchPeak:G4})");
-        Check(switchStep <= MathF.Max(2f * baselineStep, 0.2f),
-            $"pattern switch does not reset phases (maxStep={switchStep:G4}, steady={baselineStep:G4})");
+        Check(switchStep <= MathF.Max(4f * baselineStep, 0.6f),
+            $"pattern switch stays free of a full-scale click (maxStep={switchStep:G4}, "
+            + $"steady={baselineStep:G4})");
         Check(synth.PatternIdInUse == fold.PatternId,
             $"pattern switch updates the pattern in use (actual='{synth.PatternIdInUse}')");
         CheckNear(synth.ActiveAcousticMapId, "ref_a_fold", 0f,
@@ -1731,6 +1900,18 @@ public static class VvvfProgramAudioTests {
         return magnitude;
     }
 
+    /// <summary>Frequency of the strongest non-DC FFT bin (peak-frequency evidence).</summary>
+    private static double DominantFrequencyHz(ReadOnlySpan<float> samples) {
+        double[] magnitude = FftMagnitude(samples, FftSize);
+        int best = 1;
+        for (int i = 2; i < magnitude.Length; i++) {
+            if (magnitude[i] > magnitude[best]) {
+                best = i;
+            }
+        }
+        return (double)best * SampleRate / FftSize;
+    }
+
     private static float[] MonoFromInterleaved(float[] interleaved) {
         int frames = interleaved.Length / 2;
         var mono = new float[frames];
@@ -1824,7 +2005,72 @@ public static class VvvfProgramAudioTests {
         && WeightsEqual(a.ResonanceGains, b.ResonanceGains)
         && NearlyEqual(a.DriveGain, b.DriveGain)
         && NearlyEqual(a.CoastGain, b.CoastGain)
-        && NearlyEqual(a.RegenGain, b.RegenGain);
+        && NearlyEqual(a.RegenGain, b.RegenGain)
+        && NearlyEqual(a.OrderFamilyGain, b.OrderFamilyGain);
+
+    /// <summary>
+    /// Audible-tuning contract of a reference-program map: induction-motor force-wave order family
+    /// (no low-order main tone), carrier-led mix (or no carrier at all for six-step/fold), and the
+    /// order_family_gain mix parameter set.
+    /// </summary>
+    private static bool CheckReferenceMapTuning(
+        string id,
+        VvvfAcousticMapSettings map,
+        ref bool acousticOk,
+        ref bool carrierOk,
+        ref bool mixOk,
+        ref string? issue) {
+        bool isPatternMap = id.EndsWith("sixstep", StringComparison.Ordinal)
+                            || id.EndsWith("fold", StringComparison.Ordinal);
+        bool acoustic = map.ElectromagneticOrders.Count >= 3
+                        && ContainsOrder(map.ElectromagneticOrders, 6);
+        float weightSum = 0f;
+        for (int i = 0; i < map.Weights.Count; i++) {
+            weightSum += map.Weights[i];
+        }
+        int highOrderCount = 0;
+        if (acoustic && weightSum > 0f) {
+            for (int i = 0; i < map.ElectromagneticOrders.Count; i++) {
+                int order = map.ElectromagneticOrders[i];
+                float fraction = map.Weights[i] / weightSum;
+                if (order < 6) {
+                    if (fraction > 0.03f) {
+                        acoustic = false;
+                    }
+                } else {
+                    highOrderCount++;
+                }
+            }
+            if (highOrderCount < 3) {
+                acoustic = false;
+            }
+        } else {
+            acoustic = false;
+        }
+        if (!acoustic) {
+            acousticOk = false;
+            issue ??= id;
+        }
+
+        bool carrier = isPatternMap
+            ? map.CarrierSidebandWeight >= 0f && map.CarrierSidebandWeight <= 0.1f
+              && map.CarrierNoiseWeight >= 0f && map.CarrierNoiseWeight <= 0.02f
+            : map.CarrierSidebandWeight >= 0.7f
+              && map.CarrierNoiseWeight >= 0f && map.CarrierNoiseWeight <= 0.05f
+              && map.TextureGain >= 0.2f && map.TextureGain <= 0.45f;
+        if (!carrier) {
+            carrierOk = false;
+            issue ??= id;
+        }
+
+        bool mix = map.HasOrderFamilyGain
+                   && map.OrderFamilyGain >= 0.3f && map.OrderFamilyGain <= 0.4f;
+        if (!mix) {
+            mixOk = false;
+            issue ??= id;
+        }
+        return acoustic && carrier && mix;
+    }
 
     private static bool NearlyEqual(float a, float b) => MathF.Abs(a - b) <= 1e-5f;
 

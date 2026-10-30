@@ -15,6 +15,56 @@ public partial class VehicleDebugHud : CanvasLayer {
     private Label _label;
     private Label _warning;
 
+    /// <summary>
+    /// True when the vehicle uses the VVVF induction drive/program/audio path. These vehicles turn on
+    /// the debug telemetry by default so the physical program/stage/carrier state is visible while
+    /// driving; diesel/generic vehicles keep the old opt-in behaviour.
+    /// </summary>
+    public static bool IsVvvfVehicle(VehicleController? vehicle) {
+        if (vehicle == null) {
+            return false;
+        }
+
+        ElectricPowertrain? electric = vehicle.Electric;
+        if (electric != null) {
+            if (electric.Definition.Motor.DriveModel == MotorDriveModel.ImVvvf) {
+                return true;
+            }
+
+            if (electric.TractionProgram != null) {
+                return true;
+            }
+        }
+
+        ElectrifiedPowertrainPreset? preset = vehicle.Preset?.Electrified;
+        if (preset == null) {
+            return false;
+        }
+
+        return preset.DriveModel == MotorDriveModel.ImVvvf
+               || preset.TractionProgram != null
+               || preset.AudioModel == MotorAudioModel.Vvvf;
+    }
+
+    /// <summary>
+    /// Debug HUD visibility policy: <c>BUSDRIVER_DEBUG_HUD=1</c> forces it on, <c>=0</c> forces it off;
+    /// otherwise VVVF vehicles default to on and other vehicles stay off.
+    /// </summary>
+    public static bool ShouldAutoShow(VehicleController? vehicle) {
+        string? setting = System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD");
+        if (!string.IsNullOrWhiteSpace(setting)) {
+            if (setting.Trim() == "0") {
+                return false;
+            }
+
+            if (setting.Trim() == "1") {
+                return true;
+            }
+        }
+
+        return IsVvvfVehicle(vehicle);
+    }
+
     public override void _Ready() {
         _warning = new Label {
             Position = new Vector2(16, 16),

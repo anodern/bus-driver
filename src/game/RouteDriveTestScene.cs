@@ -82,6 +82,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     WorldChunkManager _manager = null!;
     RouteDriveController _controller = null!;
     VehicleDashboardHud? _dashboard;
+    VehicleDebugHud? _debugHud;
     string _vehicleSiiPath = "";
     /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
     ElectrifiedPowertrainPreset? _electrifiedProfile;
@@ -249,6 +250,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
         AddChild(_dashboard);
+        SyncDebugHud(_vehicle);
 
         _controller = new RouteDriveController { Name = "RouteDrive" };
         AddChild(_controller);
@@ -440,12 +442,38 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
             _dashboard.Target = newVehicle;
         }
+        SyncDebugHud(newVehicle);
 
         oldVehicle.QueueFree();
         message = $"vehicle: debug-switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}; " +
                   "route session, score and passengers were not reset";
         GD.PushWarning("RouteDriveTest: " + message);
         return true;
+    }
+
+    /// <summary>VVVF vehicles default to the text telemetry HUD; BUSDRIVER_DEBUG_HUD=0/1 overrides.</summary>
+    private void SyncDebugHud(VehicleController vehicle) {
+        bool want = VehicleDebugHud.ShouldAutoShow(vehicle);
+        if (!want) {
+            if (_debugHud != null) {
+                _debugHud.QueueFree();
+                _debugHud = null;
+            }
+            return;
+        }
+
+        if (_debugHud == null || !GodotObject.IsInstanceValid(_debugHud)) {
+            _debugHud = new VehicleDebugHud {
+                Name = "Hud",
+                Target = vehicle,
+                Camera = _vehicleCamera,
+            };
+            AddChild(_debugHud);
+            return;
+        }
+
+        _debugHud.Target = vehicle;
+        _debugHud.Camera = _vehicleCamera;
     }
 
     /// <summary>Lifts the bus 2.5 m and zeroes its velocities (console `unstuck`).</summary>

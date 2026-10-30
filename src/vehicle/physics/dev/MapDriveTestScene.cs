@@ -143,15 +143,9 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         };
         AddChild(_dashboard);
 
-        // The old text HUD is still useful when debugging physics, opt in with BUSDRIVER_DEBUG_HUD=1.
-        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD") == "1") {
-            _debugHud = new VehicleDebugHud {
-                Name = "Hud",
-                Target = _vehicle,
-                Camera = _camera,
-            };
-            AddChild(_debugHud);
-        }
+        // VVVF vehicles default to the text telemetry HUD (program/stage/carrier diagnostics);
+        // diesel/generic vehicles keep the old opt-in behaviour. BUSDRIVER_DEBUG_HUD=0/1 overrides.
+        SyncDebugHud(_vehicle, _camera);
 
         // Port-extension console commands (`vehicle`, `unstuck`) are driven through the active host.
         // DebugConsole is an autoload, so Instance already exists by the time this scene is ready.
@@ -245,14 +239,40 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
             _dashboard.Target = newVehicle;
         }
-        if (_debugHud != null && GodotObject.IsInstanceValid(_debugHud)) {
-            _debugHud.Target = newVehicle;
-        }
+        SyncDebugHud(newVehicle, _camera);
 
         oldVehicle.QueueFree();
         message = $"vehicle: switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}";
         GD.Print("MapDriveTest: " + message);
         return true;
+    }
+
+    /// <summary>
+    /// Create/retarget/remove the shared text HUD according to
+    /// <see cref="VehicleDebugHud.ShouldAutoShow"/> (VVVF vehicles default on).
+    /// </summary>
+    private void SyncDebugHud(VehicleController vehicle, VehicleMultiViewCamera? camera) {
+        bool want = VehicleDebugHud.ShouldAutoShow(vehicle);
+        if (!want) {
+            if (_debugHud != null) {
+                _debugHud.QueueFree();
+                _debugHud = null;
+            }
+            return;
+        }
+
+        if (_debugHud == null || !GodotObject.IsInstanceValid(_debugHud)) {
+            _debugHud = new VehicleDebugHud {
+                Name = "Hud",
+                Target = vehicle,
+                Camera = camera,
+            };
+            AddChild(_debugHud);
+            return;
+        }
+
+        _debugHud.Target = vehicle;
+        _debugHud.Camera = camera;
     }
 
     /// <summary>Lifts the bus 2.5 m and zeroes its velocities (console `unstuck`).</summary>
