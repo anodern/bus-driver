@@ -384,6 +384,8 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 ### 7.4 HUD / Help / 下拉
 
 - 工具栏按 §2.4 id 复刻，**底部栏布局**（原版截图 2026-10-29 确认）：左列 `New Map` / `Load Map` / `Save Map`，第二列 `Set Defaults` / `Build Map` / `Run Map`，第三列 `Quit` / `Help` / `Settings`；中间坐标 `[ x , z ]`；右侧 `Current Edit Mode` / `Current Item Type` / `Grid` 三行 + 值（如 `None` / `Model` / `10 cm`）。本机汉化版把 Help 改写为"现代旗舰汉化"、按钮文字为中文；移植用 `editorhud.esc` 英文原件文案，中文后置。
+- **属性编辑 UI 形态决定（2026-10-31）**：采用**浮动对话框窗口**（嵌入式 Godot `Window`，原版"模型设置"风格），不做右侧边栏。理由：原版即窗口式；3D 视口 + 底部 HUD 已占满屏幕；各类型字段差异大，用**一个窗口框架 + 按类型切换的 schema 行**能保证所有类型 UI 风格统一（同一标题栏/行布局/`OK`·`Use as Default`·`Cancel` 按钮），后续类型只加字段构建器，不新增窗口框架。边栏可作为以后 Settings 的可选形态，不在本轮。
+- **Model 属性窗口初版字段**（用户提供原版截图 2026-10-31；`Model` 记录/`model.def`/PMD 语义已核对）：`Position`（节点坐标 3f）、`Rotation`（3f，**度**，不归一化）、`Scale`（3f）、`Model`（`model.def` 条目下拉，值 `modelNum`）、`Type`（当前 PMD 的 look 下拉，值 `matNum`，失败回退 `default`）、`Depth`（`Model.distance` 0..3，显示 `Default (0)`/1/2/3，映射未取证不臆造）；`OK` 应用（Undo + 视图同步）、`Cancel` 不改文档、`Use as Default` 存会话内类型默认值。其它类型复用同一窗口框架，逐项补 schema。
 - `Grid` 7 档；`Current Item Type` 14 项（含 `Services point` 只读项）；`Current Edit Mode` 15 项。
 - 帮助窗（F1）从 `editorhelp.esc` 生成：分组标题 + 键位/功能两列（`Set Defaults/Find Edge/Camera Mode/…/Item type shortcuts/Other shortcuts`），`Close` 按钮；文本用英文原件的字符串，中文/本地化后置。
 - 图标/指针：DDS→`ImageTexture`（`DdsFile`）；背景地图层用 `bcgmap`/`startpos` 占位，后续可替换为俯视缩略图。
@@ -418,7 +420,7 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 
 ### 8.2 M6-11 选择 / 移动 / 新建 / 删除 + Item/Node Properties
 
-- 选择：射线/框选/列表（`Current Edit Mode` 切换工具）；属性面板分"Item"与"Node"两页，字段按类型分组（变换、材质/模型编号、道路参数、节点位置/方向/flag/divF、sign 列表等）；编辑即校验（范围/单位化/越界提示）。
+- 选择：射线/框选/列表（`Current Edit Mode` 切换工具）；属性编辑采用**统一浮动窗口 + 类型 schema**（见 §7.4）：Model 初版已定义 Position/Rotation/Scale/Model/Type/Depth；后续同框架补 Road/Prefab/Building/BusStop 等字段（Item/Node 分组）。编辑即校验（范围/单位化/越界提示）。
 - 新建：`Current Item Type` 选择类型 + `New Item` 在相机焦点放置；道路/Prefab 新建归 L4（后置）。
 - 删除：引用检查 + 确认 + Undo 快照。
 - 验收：移动一个 Model/BusStop 后视图更新、保存重载后位置一致；节点属性编辑后道路/地形重新生成且无裂缝；`--mbd-editor-tests` 覆盖 CRUD/重映射。
@@ -468,7 +470,7 @@ NotifyChunkRebuilt(chunk)                // 交通/派生缓存回调
 
 **排期建议**：E0+E1 立即启动（不依赖 M3 验收，且是最小风险交付）；E2 与 E1 尾段重叠；E3 在 E1 后即可交付"只读浏览器"（roadmap 风险缓解要求的第一个可用形态）；E4/E5 在 M3 收尾后投入；E6 依赖 B3/B5 取证，可与 E5 并行。
 
-**实施进度（2026-10-29）**：E1 ✅、E2-lite ✅、E3 ✅、E4a ✅（俯视相机 + 官方 DDS pin + 底部 HUD）、E4b ✅（默认 bus1 + 视距流式 + pin 半径过滤 + mover 跨区块整条加载验证）。回归：`--mbd-editor-tests` E1 81 + E2 297 checks；Godot `MapEditorTest` **165 checks**，均 exit 0；bus1 初始 `chunks=4/485`、`pins=335/24162`，远移不累计；mover 4700（span 3123 m）实例 1→1→0→1。V7 与 pin 图标映射均由反汇编确定（`cameraY=V7×10250−250`；pin 颜色来自 `ico_node_*.dds` 像素）。剩余：E4b 的热重建/新建/属性/Gizmo/包围盒与 E5/E6，详见 [map-editor-impl.md](map-editor-impl.md)。
+**实施进度（2026-10-31）**：E1 ✅、E2-lite ✅、E3 ✅、E4a ✅（俯视相机 + 官方 DDS pin + 底部 HUD）、E4b ✅（默认 bus1 + 视距流式 + pin 半径过滤 + mover 跨区块整条加载验证）、E5 初版 ✅（Model 属性窗口 + 通用 schema 框架；其它类型占位）。回归：`--mbd-editor-tests` E1 81 + E2 **392 checks**；Godot `MapEditorTest` **230 checks**，均 exit 0；bus1 初始 `chunks=4/485`、`pins=335/24162`，远移不累计；mover 4700（span 3123 m）实例 1→1→0→1；Model 属性 Apply/Undo/Cancel/Use as Default 自检通过。V7 与 pin 图标映射均由反汇编确定（`cameraY=V7×10250−250`；pin 颜色来自 `ico_node_*.dds` 像素）。剩余：E4b 热重建/新建/Gizmo/包围盒、其它类型属性 schema、E5 皮肤/31 键、E6 Import/原版门禁，详见 [map-editor-impl.md](map-editor-impl.md)。
 
 ## 11. 测试与验收
 
@@ -581,6 +583,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mbd-editor-tests "E:\path\to\bas
 
 | 日期 | 变更 |
 |---|---|
+| 2026-10-31（E5 初版） | **Model 属性窗口 + 通用 schema 框架**：决定采用**浮动嵌入式 `Window`**（原版"模型设置"风格）而非右侧边栏（原版窗口式；视口+底部 HUD 已占满；各类型字段差异大，同一窗口框架按类型换 schema 行最统一）。Model 字段 Position（节点坐标）/Rotation（度，不归一化）/Scale/Model（model.def 下拉，值 modelNum）/Type（PMD look，值 matNum）/Depth（`Model.distance` 0..3）；`OK` 应用（core `ApplyModelEdit` + Undo + Node3D/pin 同步）、`Cancel` 不改、`Use as Default` 存会话默认；`P`/双击 Model pin 打开，`Esc` 关；非 Model 显示占位。core 新增 `ModelEdit`/`TryReadModel`/`ApplyModelEdit` 与 `ModelDefLoader` 无 base 守卫。回归：`--mbd-editor-tests` E1 81 + E2 **392** checks；Godot selftest 165→**230 checks**；截图 `recon/map-editor-notes/out/map-editor-prop-model.png`。 |
 | 2026-10-29（E4b） | **默认 bus1 + 视距流式 + mover 整条加载**：默认地图改为 `bus1`、默认流式（`LOAD_ALL=1` 才全图）；流式半径由俯视相机高度/FOV/aspect 计算（`LoadRadius=clamp(viewR×1.15,256,4096)`、`Unload=×1.6`）并随平移/V7 重算；pin 按相机半径过滤（选中强制保留）；沿用 `WorldChunkIndex` 多区块引用计数验证 mover 整条加载。自检 132→**165 checks**：bus1 初始 4/485 chunks、335/24162 pins，远移 3/485 且不累计，mover 4700（span 3123 m）实例 1→1→0→1；截图 `recon/map-editor-notes/out/map-editor-e4b-stream.png`。 |
 | 2026-10-29（E4a） | **原版交互落地**：按用户提供的原版截图 + 反汇编实现——①相机固定俯视、不可旋转；RMB 拖动平移 XZ、滚轮/PgUp/PgDn 改 V7（`cameraY=V7×10250−250`）；②节点 pin 使用官方 `ico_node_*` DDS（颜色来自 DDS 像素：origin 红、普通节点绿、sign 蓝、cut plane 黄、BusStop 橙、mission 蓝方块、其它 item 紫、选中黄星芒；12px 屏幕尺寸、MultiMesh 2 万+、距离裁剪、屏幕空间拾取）；③底部 HUD 按 `editorhud.esc`（9 按钮 + 坐标 + Grid/Item Type/Edit Mode）。selftest 64→132 checks PASS；截图 `recon/map-editor-notes/out/map-editor-e4a-ui.png`（`ui.mbd` 1547 pins）。pin 官方映射证据：`recon/map-editor-notes/pin-icons-2026-10-29.md`（不入库）。 |
 | 2026-10-29（实现启动） | **E1–E3 落地 + V7 反查完成**：①反汇编确认 V7＝`top_camera` 高度/缩放参数，`cameraY = V7×10250 − 250`（重算函数 `0x501FD0`，常量 `.rdata 0x6AB488/0x6AB480`；15/15 地图复算零误差；写尾块 `0x491A60` 序列 `0x491C74–0x491CA2`；读侧入口 `0x4914C0`，载入器强制读 12 B 起点）。②E1：`MbdFile` 40 B 尾块 raw 保留、`ToBytes/FromBytes`、保存前置断言、`PrefabTerrain.reserved` 保留、错误带偏移；新增 `MbdTailBlock`（V7 公式与写入辅助）与 `MapFileWriter`（tmp→重读校验→`.bak`→Move）。③E2-lite：`MbdDocument`/`MbdIndexRemap`/`MbdValidation`/`MbdUndoStack`/`EditorSelection`/`MbdEditCommands`（句柄、索引重映射、校验、Undo、起点/相机 V7）。④E3：`scenes/dev/MapEditorTest.tscn` + `src/editor/`（场景/控制器/相机/拾取/高亮/文档适配）+ `edit` 控制台入口与 `editor` 扩展命令。验证：`--mbd-editor-tests` E1 81 + E2 297 checks、Godot `MapEditorTest` 64 checks，均 exit 0；默认 smoke/`--mbd-tests`/`--console-tests` PASS；截图 `recon/map-editor-notes/out/map-editor-e3.png`。E4–E6 未开始。实现记录见 `docs/map-editor-impl.md`。 |

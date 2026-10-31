@@ -279,6 +279,107 @@ public sealed class MbdDocument {
         TranslateOrigin(RequireOriginIndex(handle), delta);
 
     // ------------------------------------------------------------------
+    // 属性编辑：Model（E5 初版属性窗口的核心 API）
+    // ------------------------------------------------------------------
+
+    /// <summary>读取 Model origin 的可编辑字段；origin 不是 Model 或索引越界时返回 false。</summary>
+    public bool TryReadModel(uint originIndex, out ModelSnapshot snapshot) {
+        snapshot = default;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Model model) {
+            return false;
+        }
+        if (model.nodeIndex >= Payload.nodeCount || Payload.nodes[model.nodeIndex] == null) {
+            return false;
+        }
+        MbdNode node = Payload.nodes[model.nodeIndex]!;
+        snapshot = new ModelSnapshot {
+            OriginIndex = originIndex,
+            NodeIndex = model.nodeIndex,
+            Position = node.position,
+            RotationDegrees = model.rotation,
+            Scale = model.scale,
+            ModelNum = model.modelNum,
+            MatNum = model.matNum,
+            Distance = model.distance,
+        };
+        return true;
+    }
+
+    public bool TryReadModel(OriginHandle handle, out ModelSnapshot snapshot) =>
+        TryReadModel(RequireOriginIndex(handle), out snapshot);
+
+    /// <summary>
+    /// 应用一次 Model 属性编辑：位置写节点、旋转/缩放/模型编号/外观编号/distance 写 Model 记录。
+    /// 任何字段变化都记一步撤销；无变化返回 false（不产生撤销步）。
+    /// </summary>
+    public bool ApplyModelEdit(uint originIndex, ModelEdit edit) {
+        if (edit == null) {
+            throw new ArgumentNullException(nameof(edit));
+        }
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Model model) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Model（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (model.nodeIndex >= Payload.nodeCount || Payload.nodes[model.nodeIndex] == null) {
+            throw new InvalidOperationException(
+                $"Model origin[{originIndex}] 的 nodeIndex {model.nodeIndex} 无效（nodeCount={Payload.nodeCount}）");
+        }
+
+        CheckFinite(edit.Position, "位置");
+        CheckFinite(edit.RotationDegrees, "旋转");
+        CheckFinite(edit.Scale, "缩放");
+        if (ModelDefLoader.Count > 0 && edit.ModelNum >= ModelDefLoader.Count) {
+            throw new InvalidOperationException(
+                $"模型编号 {edit.ModelNum} 超出 model.def 条目数 {ModelDefLoader.Count}");
+        }
+        if (MathF.Abs(edit.Scale.x) + MathF.Abs(edit.Scale.y) + MathF.Abs(edit.Scale.z) < 1e-6f) {
+            CoreLog.Warn($"Model origin[{originIndex}] 缩放宽高深全为 0；保存后原版可能按退化变换处理");
+        }
+        if (edit.Distance > 3) {
+            CoreLog.Warn($"Model origin[{originIndex}] distance={edit.Distance} 超出原版钳制范围 0..3（仍按输入写入）");
+        }
+
+        MbdNode node = Payload.nodes[model.nodeIndex]!;
+        bool changed = !Vec3Equals(node.position, edit.Position)
+            || !Vec3Equals(model.rotation, edit.RotationDegrees)
+            || !Vec3Equals(model.scale, edit.Scale)
+            || model.modelNum != edit.ModelNum
+            || model.matNum != edit.MatNum
+            || model.distance != edit.Distance;
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        node.position = edit.Position;
+        model.rotation = edit.RotationDegrees;
+        model.scale = edit.Scale;
+        model.modelNum = edit.ModelNum;
+        model.matNum = edit.MatNum;
+        model.distance = edit.Distance;
+        _dirty = true;
+        return true;
+    }
+
+    public bool ApplyModelEdit(OriginHandle handle, ModelEdit edit) =>
+        ApplyModelEdit(RequireOriginIndex(handle), edit);
+
+    static void CheckFinite(Vec3 value, string field) {
+        if (!float.IsFinite(value.x) || !float.IsFinite(value.y) || !float.IsFinite(value.z)) {
+            throw new InvalidOperationException($"Model 属性 {field} 含 NaN/Inf：({value.x}, {value.y}, {value.z})");
+        }
+    }
+
+    static bool Vec3Equals(Vec3 a, Vec3 b) =>
+        a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z);
+
+    // ------------------------------------------------------------------
     // 结构编辑：删除 origin（连带删除其独占节点，并做两套索引重映射）
     // ------------------------------------------------------------------
 

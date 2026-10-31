@@ -35,6 +35,15 @@ public interface IMapEditorDocument {
 
     Origin? GetOrigin(uint originIndex);
 
+    /// <summary>Reads the editable fields of a Model origin (E5 property window).</summary>
+    bool TryReadModel(uint originIndex, out ModelSnapshot snapshot);
+
+    /// <summary>
+    /// Applies Model fields: position → MBD node, rotation/scale/modelNum/matNum/distance → Model record.
+    /// Returns false when nothing changed; validation/Undo are handled by the core document.
+    /// </summary>
+    bool ApplyModelEdit(uint originIndex, ModelEdit edit);
+
     Vec3 GetNodePosition(uint nodeIndex);
 
     /// <summary>First node a spawner anchors the origin to (Model → nodeIndex, Road → startIndex, …).</summary>

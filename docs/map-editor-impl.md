@@ -1,6 +1,6 @@
-# 地图编辑器实施记录（E1–E4b）
+# 地图编辑器实施记录（E1–E5）
 
-> 日期：2026-10-29。状态：**已实现并验证**（E1 MBD 保真 / E2-lite core 文档模型 / E3 编辑器闭环 + `edit` 控制台入口 / E4a 俯视相机 + 官方 DDS 节点 pin + 底部 HUD / E4b 默认 bus1 + 视距流式 + mover 整条加载）。
+> 日期：2026-10-31。状态：**已实现并验证**（E1 MBD 保真 / E2-lite core 文档模型 / E3 编辑器闭环 + `edit` 控制台入口 / E4a 俯视相机 + 官方 DDS 节点 pin + 底部 HUD / E4b 默认 bus1 + 视距流式 / E5 Model 属性窗口 + 通用 schema 框架）。
 > 对应设计：[map-editor-development-plan.md](map-editor-development-plan.md)（Phase 7.3 / M6）；相关原版取证：`recon/map-editor-notes/`（不入库）。
 > 本文只记录**实际实现的功能、命令、测试结果与已知限制**，不把未完成项写成已完成。
 
@@ -13,6 +13,7 @@
 | E3 | Godot 编辑器场景（打开/拾取/移动/改起点/改相机/撤销/保存/重载）+ `edit` 控制台入口 + 扩展 `editor` 命令 | ✅ 完成 |
 | E4a | 原版风格俯视相机（RMB 平移 / 滚轮=PgUp/PgDn=V7 缩放，不可旋转）、官方 `ico_node_*` DDS 节点 pin、底部 HUD 栏 | ✅ 完成 |
 | E4b | 默认地图 **bus1**、默认**视距流式加载**（画面外不加载）、pin 按半径过滤、mover 跨区块整条加载验证 | ✅ 完成 |
+| E5 | **Model 属性窗口**：浮动嵌入式 `Window` + 通用 schema 行框架（Position/Rotation/Scale/Model/Type/Depth + OK/Use as Default/Cancel），`P` 打开、应用后视图同步、Undo；core `TryReadModel/ApplyModelEdit` | ✅ 完成 |
 | V7 反查 | 尾块第 7 个 float 语义 | ✅ 已解：`cameraY = V7×10250 − 250` |
 | pin 反查 | 节点 pin 图标/颜色官方映射 | ✅ 已解：颜色来自 DDS 像素（见 §2.1） |
 
@@ -84,6 +85,29 @@
 - 自检实测（bus1 mover 4700，span 3123 m）：A 端实例 **1** → 移到 B 端（A 已卸载）仍 **1** → 远离整条航线 **0** → 回 A 端 **1**；`totalMovers` 最多 1。
 - 新增控制器 API：`StreamToAsync`、`WaitForStreamingSettledAsync`、`CountSpawnedMoverInstances`（供自检/诊断）。
 
+## 2.3 E5：Model 属性窗口（2026-10-31）
+
+**UI 形态决定**：**浮动嵌入式 `Window`**（`GuiEmbedSubwindows=true`，原版"模型设置"风格），不是右侧边栏。
+
+- 理由：原版即窗口式；3D 视口 + 底部 HUD 已占满屏幕；各类型字段差异大，用**同一窗口框架 + 按类型切换的 schema 行**能保证所有类型 UI 风格统一（同一标题栏/行布局/`OK`·`Use as Default`·`Cancel` 按钮），后续类型只加字段构建器；侧栏留作以后 Settings 的可选形态。
+- 通用框架 `PropertyWindow`：`AddTripleRow`（3×float，5 位小数）/`AddComboRow`/`AddTextRow`、内容自适应、对话框内 `Esc`/`X` 等同 Cancel；非 Model 选择显示占位行（同一框架）。
+- 打开：选中 Model origin 后 `P`（原版 Item Properties = edit_4），或双击 Model pin；选择切换时刷新字段；`Esc` 先关窗口。
+
+**Model 字段（用户提供原版截图 + MBD/def 语义核对）**
+
+| 行 | 绑定 | 说明 |
+|---|---|---|
+| Position | Model.nodeIndex 指向的节点 position | 5 位小数 |
+| Rotation | `Model.rotation` | **度**（`MbdModelSpawner` 直接当 RotationDegrees），不归一化（可 −423） |
+| Scale | `Model.scale` | — |
+| Model | `model.def` 条目（`ModelDefLoader`，显示 PmdPath，值=modelNum） | 空槽不列出/缺失槽标 `(missing) model N` |
+| Type | 当前 PMD 的 look 名（`PmdFile.looks[i].Text`，值=matNum） | 加载失败回退 `default (0)`；test-default 的 plaza PMD 只有 1 look |
+| Depth | `Model.distance`（0..3） | 显示 `Default (0)`/1/2/3（名称映射未取证，不臆造） |
+
+- 按钮：`OK` → core `MbdDocument.ApplyModelEdit`（自动 Undo/dirty）→ 已生成 Node3D 的 position/RotationDegrees/Scale 与 pin 立即同步；`Cancel`/`Esc`/`X` 不改文档；`Use as Default` 存会话内 `EditorPropertyDefaults.Model` 并状态提示。
+- core API：`MbdDocument.TryReadModel(uint/OriginHandle, out ModelSnapshot)`、`ApplyModelEdit(...)`；`src/core/editor/ModelEdit.cs`（快照/编辑 DTO）。校验：NaN/Inf 拒绝、ModelNum 越界（>= `ModelDefLoader.Count`）拒绝、distance>3 仅告警；无变化不产生 Undo。
+- 补充：`ModelDefLoader` 在 VFS 未挂 base 时现返回 0 条（不再抛 FileNotFoundException），便于无 base 的属性编辑回归。
+
 ## 3. 新增/修改文件
 
 **引擎无关 core（`BusDriver.Core.Editor`，不引用 Godot，自动进 smoke）**
@@ -108,7 +132,10 @@
 | `src/editor/EditorCamera.cs` | 固定俯视相机：RMB 拖动平移 XZ、滚轮/PgUp/PgDn 改 V7 并重算 Y、尊重 ConsoleInputLock |
 | `src/editor/EditorPins.cs` | 官方 `ico_node_*` DDS pin 层：MultiMesh 按纹理分批、12px 屏幕尺寸、距离裁剪、屏幕空间拾取、选中 sel 图标 |
 | `src/editor/EditorHud.cs` | 底部 HUD（`editorhud.esc` 布局）：9 按钮 + 坐标 + Grid/ItemType/EditMode；Save/Quit/Help/Set Defaults 已接线 |
-| `src/editor/MbdDocumentAdapter.cs`、`IMapEditorDocument.cs` | 视图 ↔ core `MbdDocument` 适配（V7 派生、保存校验走 core） |
+| `src/editor/PropertyWindow.cs` | **通用属性窗口框架**（E5）：浮动嵌入式 `Window`、schema 行（`AddTripleRow`/`AddComboRow`/`AddTextRow`）、内容自适应、`OK`/`Use as Default`/`Cancel`、`Esc`/`X`=Cancel；后续类型复用 |
+| `src/editor/ModelPropertyEditor.cs` | **Model schema**：Position/Rotation(度)/Scale/Model(model.def)/Type(PMD look)/Depth(distance)；非 Model 时显示占位行 |
+| `src/editor/EditorPropertyDefaults.cs` | 会话级类型默认值（当前 `Model`），供 `Use as Default` 存储、后续新建消费 |
+| `src/editor/MbdDocumentAdapter.cs`、`IMapEditorDocument.cs` | 视图 ↔ core `MbdDocument` 适配（V7 派生、保存校验、`TryReadModel/ApplyModelEdit` 委托 core） |
 | `src/editor/EditorPickService.cs`、`SelectionOverlay.cs` | E3 拾取/线框后备；绿色 AABB + 中心标记高亮（保留） |
 | `src/console/hosts/MapEditorConsoleCommands.cs` | 移植扩展命令 `editor info/reload/save/select <i>/start/camera/undo/redo` |
 | `src/core/console/ConsoleBuiltins.cs`（改） | `IMapEditorConsoleHost` + `MapEditorConsoleBridge`；`edit` 委托宿主，无宿主时逐字保留 `edit: not implemented in this port`（返回 -2） |
@@ -131,16 +158,18 @@ dotnet build "Bus Driver.csproj"
 # E1+E2 无头回归（挂 base 时覆盖真实地图；不挂 base 时跑合成套件）
 dotnet run --project tools/BusDriver.Smoke -- --mbd-editor-tests "D:\Code\Godot\bus-driver\base"
 
-# E3/E4a Godot 无头自检（打开 → pin 拾取 → 网格吸附移动 → 改起点/相机 → 保存 → 重读 → Undo/Redo → edit 命令 → 俯视相机/pin/HUD 断言）
+# E3–E5 Godot 无头自检（打开 → pin 拾取 → 网格吸附移动 → 改起点/相机 → 属性窗口 → 保存 → 重读 → Undo/Redo → 流式/pin/HUD 断言）
 $env:BUSDRIVER_EDITOR_SELFTEST='1'
 $env:BUSDRIVER_EDITOR_HOME="$env:TEMP\busdriver-editor-home"
 & 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/MapEditorTest.tscn
 
-# 可视截图（去掉 --headless）
-$env:BUSDRIVER_EDITOR_CAPTURE='recon\map-editor-notes\out\map-editor-e4a-ui.png'
+# 可视截图（去掉 --headless；属性窗口用 OPEN_PROPERTIES=1）
+$env:BUSDRIVER_EDITOR_CAPTURE='recon\map-editor-notes\out\map-editor-prop-model.png'
+$env:BUSDRIVER_EDITOR_MAP='test-default'; $env:BUSDRIVER_EDITOR_SELECT='0'
+$env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 ```
 
-**编辑器操作（E4a）**：`LMB` 选择 pin/拖动、`RMB` 平移视角、滚轮/PgUp/PgDn 缩放（V7）、方向键 nudge（`Shift` 精调）、`S` 写起点、`C` 写相机、`V` 看向相机、`Ctrl+S` 保存、`Ctrl+Z/Y` 撤销/重做、`R` 重载、`Esc` 清除选择；控制台 `edit [map]` / `editor …`。
+**编辑器操作（E4b/E5）**：`LMB` 选择 pin/拖动、`RMB` 平移视角、滚轮/PgUp/PgDn 缩放（V7）、方向键 nudge（`Shift` 精调）、`P` 打开 Item Properties（Model 属性窗口）、`S` 写起点、`C` 写相机、`V` 看向相机、`Ctrl+S` 保存、`Ctrl+Z/Y` 撤销/重做、`R` 重载、`Esc` 关窗/清除选择；控制台 `edit [map]` / `editor …`。
 
 **环境变量**
 
@@ -150,6 +179,8 @@ $env:BUSDRIVER_EDITOR_CAPTURE='recon\map-editor-notes\out\map-editor-e4a-ui.png'
 | `BUSDRIVER_EDITOR_LOAD_ALL` | `1` 全图加载；**默认流式**（未设/`0`） |
 | `BUSDRIVER_EDITOR_V7` | 初始相机缩放/高度（0..1；默认取尾块 V7） |
 | `BUSDRIVER_EDITOR_PIN_RADIUS` | pin 距离裁剪半径（默认由场景给） |
+| `BUSDRIVER_EDITOR_SELECT` | 启动后选中 origin（截图/调试用） |
+| `BUSDRIVER_EDITOR_OPEN_PROPERTIES` | `1` 截图/启动时打开属性窗口 |
 | `BUSDRIVER_EDITOR_HOME` | 保存目录根（默认 `Documents/Bus Driver`，写入其下 `map/`）；自检务必指向临时目录 |
 | `BUSDRIVER_EDITOR_SELFTEST` | `1` 跑无头自检，输出 `MapEditorTest PASS/FAIL` + exit 0/1 |
 | `BUSDRIVER_EDITOR_CAPTURE` | 截图输出路径（需去掉 `--headless`） |
@@ -159,12 +190,12 @@ $env:BUSDRIVER_EDITOR_CAPTURE='recon\map-editor-notes\out\map-editor-e4a-ui.png'
 | 命令 | 结果 |
 |---|---|
 | `dotnet build "Bus Driver.csproj"` | 0 error |
-| `--mbd-editor-tests <base>` | `MbdEditorTests PASS (81 checks)` + `MbdEditorDocumentTests PASS (297 checks)`，exit 0 |
-| 同上、不挂 base | 合成套件 PASS（E2 204 checks），真实数据 SKIP，exit 0 |
-| Godot `BUSDRIVER_EDITOR_SELFTEST=1` | **`MapEditorTest PASS (165 checks)`**，exit 0（先 bus1 流式段：初始 `chunks=4/485`、`pins=335/24162`、`loadR=256/viewR=47`；远移后 `3/485`、旧 chunk 卸载/新加载且不累计；mover 4700 span 3123 m 实例 1→1→0→1；再 `OpenMap("test-default")` 跑 E3/E4a 全部编辑/保存/Undo/控制台断言） |
+| `--mbd-editor-tests <base>` | `MbdEditorTests PASS (81 checks)` + `MbdEditorDocumentTests PASS (392 checks)`，exit 0（含 E5 core Model 属性回归：读取/应用/Undo/负例/保存重读） |
+| 同上、不挂 base | 合成套件 PASS（E2 216 checks，含 Model 只读回归），真实数据 SKIP，exit 0 |
+| Godot `BUSDRIVER_EDITOR_SELFTEST=1` | **`MapEditorTest PASS (230 checks)`**，exit 0（E4b 165 全保留 + E5 65 新项：窗口/字段/Apply/Undo/Cancel/Use as Default/P/Esc/非 Model 占位；bus1 流式段与 mover 断言仍通过） |
 | 变体：`BUSDRIVER_EDITOR_LOAD_ALL=1`（全图）/ `BUSDRIVER_EDITOR_MAP=test-move-camera` | 全图仍可用（较重）；非 bus1 地图时 E4b 流式段自动跳过，仅跑 test-default 编辑段 |
 | 默认 smoke / `--mbd-tests` / `--console-tests` / `DebugConsoleTest` | PASS / exit 0 |
-| 截图 | E4b 主图 `recon/map-editor-notes/out/map-editor-e4b-stream.png`（bus1 流式：4/485 chunks、335 pins、HUD 显示 loadR/viewR/pin 分类）；E4a `map-editor-e4a-ui.png`（ui.mbd 全图 1547 pins）；E3 `map-editor-e3.png` |
+| 截图 | E5 `recon/map-editor-notes/out/map-editor-prop-model.png`（内嵌 Model Properties 对话框：Position −24.50143/0/14.32170、Model `/model/plaza/corner1.pmd`、Type `default`、Depth `Default (0)` + 底部 HUD）；E4b `map-editor-e4b-stream.png`；E4a `map-editor-e4a-ui.png`；E3 `map-editor-e3.png` |
 
 > 注：headless 退出时仍会打印 Jolt/RID 资源泄漏日志（项目既有现象，与本次编辑器功能无关）；自检判定以 `PASS` 与 exit code 为准。
 
@@ -174,23 +205,25 @@ $env:BUSDRIVER_EDITOR_CAPTURE='recon\map-editor-notes\out\map-editor-e4a-ui.png'
 2. **流式细节**：LoadRadius 有 256 m 下限，近距 V7 时加载范围会略大于严格可视范围；pin 重建以"相机位移 >50 m / 半径变化 >20%"触发，chunk 集合单独变化不单独触发；全图模式（`LOAD_ALL=1`）很重；bus1 初始 `chunks=4/485`、`pins=335/24162` 已验证，长时间大范围漫游的内存/帧时未做长测。
 3. **pin 层未完成项**：原版 item 层紫色 `ico_node_item`（当前仅在其它 item 类型回退）、`ico_height_sel`、世界 `startpos` 信号模型、"当前物体类型==BusStop 时只画车站 pin" 未做；选中仍附加 E3 AABB 线框。
 4. **E2-lite 范围**：无新建/插入 origin/节点 API；删除被其它 origin 引用的节点会被拒绝（保护数据）。
-5. **HUD**：布局/文案按 `editorhud.esc` 英文原件；中文/字体/皮肤/指针（`editorhelp`、图标细节）属 E5；New/Load/Build/Run/Settings 仍 placeholder。
-6. **快捷键**仅实现操作子集（LMB/RMB/滚轮/PgUp/PgDn/方向键/S/C/V/Ctrl+S/Z/Y/R/Esc），原版 31 条 `edit_*` 未全接（E5/M6-16）。
-7. **剪贴板/Import/复制粘贴**未做（E6）。
-8. Undo 通过重新解析快照恢复；大图（bus1）Undo 延迟未实测（≤300 ms 目标未验证）。
-9. `dataHead` 包围盒未重算（E4b 后续），adapter 用锚点偏移兼容选择框/拾取中心。
-10. V7 下限 0 为项目假设；pin 缩放只在 V7/高度变化时重建（窗口 resize 后需一次缩放变化才更新）；`edit <newmap>` 在旧图异步加载中重载可能产生错误日志；selftest 只覆盖加载完成后的重载路径。
+5. **HUD/属性窗口**：布局/文案按 `editorhud.esc`/英文原件；中文/字体/皮肤/指针（`editorhelp`、图标细节）、`editorhud` 皮肤属 E5 后续。**属性窗口仅 Model 有完整 schema**；其它类型显示占位行（同一框架，逐类型补构建器）。`Use as Default` 仅会话存储，尚未被"新建 Model/新窗口初值"消费。
+6. **属性编辑不重建派生表现**：Model 的 Model/Type 改动只同步 Node3D transform，不重建 PMD 网格/材质（`R` 重载后可见新模型）；`dataHead`/chunk 不更新。
+7. **快捷键**仅实现操作子集（LMB/RMB/滚轮/PgUp/PgDn/方向键/P/S/C/V/Ctrl+S/Z/Y/R/Esc），原版 31 条 `edit_*` 未全接（E5/M6-16）。
+8. **剪贴板/Import/复制粘贴**未做（E6）。
+9. Undo 通过重新解析快照恢复；大图（bus1）Undo 延迟未实测（≤300 ms 目标未验证）。
+10. `dataHead` 包围盒未重算（E4b 后续），adapter 用锚点偏移兼容选择框/拾取中心。
+11. V7 下限 0 为项目假设；pin 缩放只在 V7/高度变化时重建（窗口 resize 后需一次缩放变化才更新）；`edit <newmap>` 在旧图异步加载中重载可能产生错误日志；selftest 只覆盖加载完成后的重载路径。
 
 ## 7. 下一步（与方案批次对应）
 
-- **E4b 后续**：`WorldChunkIndex.Rebuild`、`RespawnOrigin(s)`、脏邻域、`dataHead` 重算、新建/删除 origin、Gizmo/框选、Item/Node Properties；补 item 层 `ico_node_item`/`ico_height_sel`/`startpos`/BusStop-only pin。
-- **E5**：`editorhud.esc`/`editorhelp.esc` 皮肤与图标、中文/字体、31 条快捷键、Grid 7 档、文件对话框、Run/Build Map。
+- **E5 后续**：其它类型属性 schema（Road/Prefab/Building/BusStop/Mover…）、`Item`/`Node` 分组、`Use as Default` 接入新建、中文化/皮肤。
+- **E4b 后续**：`WorldChunkIndex.Rebuild`、`RespawnOrigin(s)`、脏邻域、`dataHead` 重算、新建/删除 origin、Gizmo/框选；补 item 层 `ico_node_item`/`ico_height_sel`/`startpos`/BusStop-only pin。
 - **E6**：Import 语义、Prefab 兼容交互、G-C 原版手工打开门禁（`bus1` + `test-default`）、性能与内存预算实测、M6 逐项验收证据。
 
 ## 8. 变更记录
 
 | 日期 | 变更 |
 |---|---|
+| 2026-10-31 | 追加 E5：**Model 属性窗口**（浮动嵌入式 `Window` + 通用 schema 框架，Position/Rotation/Scale/Model/Type/Depth + OK/Use as Default/Cancel；`P`/双击打开、应用后 Node3D/pin 同步、Undo；非 Model 占位）。core 新增 `ModelEdit`/`TryReadModel`/`ApplyModelEdit` 与 `ModelDefLoader` 无 base 守卫；回归：`--mbd-editor-tests` E1 81 + E2 **392** checks，Godot selftest 165→**230 checks**；截图 `map-editor-prop-model.png`。 |
 | 2026-10-29 | 追加 E4b：默认地图改 **bus1**、默认**视距流式**（半径由俯视相机高度/FOV/aspect 计算，画面外不加载）、pin 按半径过滤（bus1 初始 335/24162）、mover 跨区块整条加载自检（4700 span 3123 m：1→1→0→1）；selftest 132→**165 checks**；截图 `map-editor-e4b-stream.png`。 |
 | 2026-10-29 | 追加 E4a：原版俯视相机（RMB 平移 / 滚轮=PgUp/PgDn=V7，不可旋转）、官方 `ico_node_*` DDS 节点 pin（颜色来自 DDS，12px 屏幕尺寸、MultiMesh 2 万+）、底部 HUD（`editorhud.esc` 布局）；selftest 64→132 checks；补充 `EditorPins.cs`/`EditorHud.cs`/重写 `EditorCamera.cs`；截图 `map-editor-e4a-ui.png`。 |
 | 2026-10-29 | 初版：E1/E2-lite/E3 实现 + V7 反查结论；记录测试命令与结果、已知限制与 E4–E6 后续项。 |

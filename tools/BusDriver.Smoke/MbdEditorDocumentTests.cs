@@ -54,11 +54,13 @@ static class MbdEditorDocumentTests {
         ValidationChecks();
         AtomicSaveAndReload();
         SelectionAndHandleStability();
+        ModelEditSynthetic();
 
         bool baseReady = MountBase(basePath);
         if (baseReady) {
             RealDocumentByteIdentity();
             RealEndToEnd();
+            RealModelEdit();
             RealPrefabValidation();
         } else {
             Console.WriteLine("  [SKIP] 真实地图/端到端断言（base 未挂载）");
@@ -721,6 +723,42 @@ static class MbdEditorDocumentTests {
             "OriginIndex on unknown handle throws");
     }
 
+    // ------------------------------------------------------------------
+    // Model 属性读取 API（合成文档；不触发 ModelDefLoader，无 base 安全）
+    // ------------------------------------------------------------------
+
+    static void ModelEditSynthetic() {
+        Console.WriteLine("-- Model property read API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(0, 0, 0), V(0, 258.4f, 0)));
+        const uint modelOrigin = 0;
+
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot read), "TryReadModel(Model origin) returns true");
+        Assert(read.OriginIndex == modelOrigin && read.NodeIndex == 0, "ModelSnapshot.OriginIndex/NodeIndex");
+        var model = (MbdFile.Model)doc.GetOrigin(modelOrigin);
+        MbdNode node = doc.GetNode(model.nodeIndex);
+        Assert(VecExact(read.Position, node.position), "ModelSnapshot.Position == Model.nodeIndex 节点位置");
+        Assert(VecExact(read.RotationDegrees, model.rotation), "ModelSnapshot.RotationDegrees == Model.rotation");
+        Assert(VecExact(read.Scale, model.scale), "ModelSnapshot.Scale == Model.scale");
+        Assert(read.ModelNum == model.modelNum && read.MatNum == model.matNum && read.Distance == model.distance,
+            "ModelSnapshot.ModelNum/MatNum/Distance == Model 记录");
+
+        Assert(doc.TryReadModel(doc.HandleOfOrigin(modelOrigin), out ModelSnapshot readByHandle),
+            "TryReadModel(OriginHandle) returns true");
+        Assert(readByHandle.OriginIndex == read.OriginIndex && readByHandle.NodeIndex == read.NodeIndex
+               && VecExact(readByHandle.Position, read.Position),
+            "TryReadModel(handle) matches TryReadModel(index)");
+
+        Assert(!doc.TryReadModel(1, out _), "TryReadModel(非 Model origin) returns false");
+        Assert(!doc.TryReadModel(9999, out _), "TryReadModel(越界 originIndex) returns false");
+        ExpectThrows<KeyNotFoundException>(() => { doc.TryReadModel(OriginHandle.None, out _); },
+            "TryReadModel(无效句柄) throws KeyNotFoundException");
+
+        // 快照/编辑对象纯数据往返（不写文档）
+        ModelEdit cloned = ModelEdit.FromSnapshot(read);
+        Assert(VecExact(cloned.Position, read.Position) && cloned.ModelNum == read.ModelNum
+               && cloned.Distance == read.Distance, "ModelEdit.FromSnapshot copies fields");
+    }
+
     // ==================================================================
     // L2：真实数据（挂 base）
     // ==================================================================
@@ -858,6 +896,183 @@ static class MbdEditorDocumentTests {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Model 属性编辑 API（需 base：ApplyModelEdit 的 ModelNum 校验依赖 model.def）
+    // ------------------------------------------------------------------
+
+    static void RealModelEdit() {
+        Console.WriteLine("-- Model property edit API (base) --");
+        int modelDefCount = ModelDefLoader.Count;
+        Assert(modelDefCount > 0, "model.def loaded → ModelNum 越界校验可用");
+        if (modelDefCount <= 0) {
+            Console.WriteLine("  [SKIP] model.def 为空，跳过 ApplyModelEdit 断言");
+            return;
+        }
+
+        SyntheticModelApplyEdit(modelDefCount);
+        TestDefaultModelSaveReload();
+    }
+
+    /// <summary>
+    /// 合成文档上的 ApplyModelEdit 全路径（挂 base 后 model.def 可加载，才能测 ModelNum 越界）。
+    /// 覆盖：改 6 个字段 → 重读一致 + node.position 同步；无变化不产生 Undo；Undo/Redo 字节回滚；
+    /// NaN/Inf 与类型/索引/ModelNum 负例（拒绝时文档字节与 Undo 数均不变）；Distance&gt;3 仍写入。
+    /// </summary>
+    static void SyntheticModelApplyEdit(int modelDefCount) {
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(0, 0, 0), V(0, 258.4f, 0)));
+        const uint modelOrigin = 0;
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot before), "synthetic: TryReadModel before edit");
+        uint modelNodeIndex = before.NodeIndex;
+        byte[] baselineBytes = doc.Serialize();
+        int undoBefore = doc.UndoCount;
+
+        uint validModelNum = modelDefCount > 3 ? 3u : 0u;
+        var edit = new ModelEdit {
+            Position = V(123.5f, -4.25f, 67.75f),
+            RotationDegrees = V(10f, 20.5f, -30.25f),
+            Scale = V(1.5f, 2f, 0.75f),
+            ModelNum = validModelNum,
+            MatNum = 2,
+            Distance = 2,
+        };
+        Assert(doc.ApplyModelEdit(modelOrigin, edit), "ApplyModelEdit 改 6 字段返回 true");
+        Assert(doc.IsDirty, "ApplyModelEdit 标记 dirty");
+        Assert(doc.UndoCount == undoBefore + 1, "ApplyModelEdit 恰好记一步 Undo");
+        byte[] editedBytes = doc.Serialize();
+        Assert(!editedBytes.SequenceEqual(baselineBytes), "编辑后序列化字节与基线不同");
+        Assert(VecExact(doc.GetNode(modelNodeIndex).position, edit.Position),
+            "ApplyModelEdit 同步 node.position（Position 来源）");
+
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot applied), "ApplyModelEdit 后重读成功");
+        Assert(applied.OriginIndex == modelOrigin && applied.NodeIndex == modelNodeIndex,
+            "ApplyModelEdit 保持 OriginIndex/NodeIndex");
+        AssertModelMatches(applied, edit, "apply → re-read");
+
+        // 无变化再次 Apply → false，且不新增 Undo 步
+        Assert(!doc.ApplyModelEdit(modelOrigin, ModelEdit.FromSnapshot(applied)),
+            "无变化 ModelEdit.FromSnapshot 重放返回 false");
+        Assert(doc.UndoCount == undoBefore + 1, "无变化 Apply 不新增 Undo 步");
+
+        // Undo → 字节精确回到编辑前；Redo 恢复编辑后字节
+        Assert(doc.Undo(), "Undo Model 属性编辑");
+        Assert(doc.Serialize().SequenceEqual(baselineBytes), "Undo 后序列化字节 == 编辑前");
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot undone), "Undo 后重读成功");
+        AssertModelMatches(undone, ModelEdit.FromSnapshot(before), "Undo 恢复全部 Model 字段");
+        Assert(!doc.IsDirty, "Undo 回到基线清除 dirty");
+        Assert(doc.Redo(), "Redo Model 属性编辑");
+        Assert(doc.Serialize().SequenceEqual(editedBytes), "Redo 后序列化字节 == 编辑后");
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot redone), "Redo 后重读成功");
+        AssertModelMatches(redone, edit, "Redo 恢复全部 Model 字段");
+
+        // OriginHandle 入口
+        var handleEdit = EditFrom(redone, position: V(1, 2, 3), distance: 1);
+        Assert(doc.ApplyModelEdit(doc.HandleOfOrigin(modelOrigin), handleEdit), "ApplyModelEdit(handle) 返回 true");
+        Assert(doc.TryReadModel(doc.HandleOfOrigin(modelOrigin), out ModelSnapshot handleRead),
+            "TryReadModel(handle) 重读成功");
+        AssertModelMatches(handleRead, handleEdit, "handle apply → re-read");
+
+        // Distance > 3：原版钳制范围外仍按输入写入（仅告警）
+        var farEdit = EditFrom(handleRead, distance: 5);
+        Assert(doc.ApplyModelEdit(modelOrigin, farEdit), "Distance>3 仍写入（只告警）");
+        Assert(doc.TryReadModel(modelOrigin, out ModelSnapshot farRead), "Distance>3 重读成功");
+        Assert(farRead.Distance == 5, "Distance>3 原样写入");
+        var farReparsed = MbdFile.FromBytes(doc.Serialize());
+        Assert(((MbdFile.Model)farReparsed.origins[(int)modelOrigin]).distance == 5,
+            "Distance>3 serialize→reparse 保留");
+        Assert(VecExact(farReparsed.nodes[(int)modelNodeIndex].position, farRead.Position),
+            "serialize→reparse 节点位置一致");
+
+        // 负例：拒绝时文档字节与 Undo 数不变
+        byte[] beforeNegative = doc.Serialize();
+        int undoBeforeNegative = doc.UndoCount;
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplyModelEdit(modelOrigin, EditFrom(farRead, position: V(float.NaN, 0, 0))),
+            "NaN Position 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplyModelEdit(modelOrigin, EditFrom(farRead, rotation: V(0, float.PositiveInfinity, 0))),
+            "Inf Rotation 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplyModelEdit(modelOrigin, EditFrom(farRead, scale: V(1, float.NaN, 1))),
+            "NaN Scale 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyModelEdit(1, farEdit),
+            "ApplyModelEdit(非 Model origin) 抛 InvalidOperationException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyModelEdit(9999, farEdit),
+            "ApplyModelEdit(越界 originIndex) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyModelEdit(modelOrigin, null!),
+            "ApplyModelEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplyModelEdit(modelOrigin, EditFrom(farRead, modelNum: (uint)modelDefCount)),
+            "ModelNum >= ModelDefLoader.Count 抛 InvalidOperationException");
+        Assert(doc.Serialize().SequenceEqual(beforeNegative), "被拒绝的编辑不改变文档字节");
+        Assert(doc.UndoCount == undoBeforeNegative, "被拒绝的编辑不新增 Undo 步");
+    }
+
+    /// <summary>test-default 的 Model origin：改属性 → 序列化 → SaveAtomic 临时目录 → 重读断言一致。</summary>
+    static void TestDefaultModelSaveReload() {
+        const string path = "/map/test-default.mbd";
+        if (!GamePaths.Vfs.Exists(path)) {
+            Console.WriteLine("  [SKIP] test-default.mbd not in base");
+            return;
+        }
+        string dir = CreateTempDir("model-edit");
+        try {
+            byte[] originalBytes = ReadVfs(path);
+            MbdDocument doc = MbdDocument.Open(path);
+            Assert(doc.TryReadModel(0, out ModelSnapshot original), "test-default: TryReadModel(origin 0)");
+            var modelRecord = (MbdFile.Model)doc.GetOrigin(0);
+            Assert(original.NodeIndex == modelRecord.nodeIndex, "test-default: snapshot.NodeIndex == record.nodeIndex");
+            Assert(VecExact(original.Position, doc.GetNode(modelRecord.nodeIndex).position),
+                "test-default: snapshot.Position == node.position");
+            Assert(VecExact(original.RotationDegrees, modelRecord.rotation)
+                   && VecExact(original.Scale, modelRecord.scale),
+                "test-default: snapshot rotation/scale == Model 记录");
+            Assert(original.ModelNum == modelRecord.modelNum && original.MatNum == modelRecord.matNum
+                   && original.Distance == modelRecord.distance,
+                "test-default: snapshot ModelNum/MatNum/Distance == Model 记录");
+
+            var edit = new ModelEdit {
+                Position = V(original.Position.x + 3.5f, original.Position.y + 0.25f, original.Position.z - 1.75f),
+                RotationDegrees = V(15f, -45.5f, 90.25f),
+                Scale = V(1.25f, 1f, 0.5f),
+                ModelNum = original.ModelNum,
+                MatNum = original.MatNum,
+                Distance = 1,
+            };
+            Assert(doc.ApplyModelEdit(0, edit), "test-default: ApplyModelEdit 返回 true");
+            Assert(VecExact(doc.GetNode(modelRecord.nodeIndex).position, edit.Position),
+                "test-default: ApplyModelEdit 同步 node.position");
+
+            byte[] editedBytes = doc.Serialize();
+            var reparsed = MbdFile.FromBytes(editedBytes);
+            var reparsedModel = (MbdFile.Model)reparsed.origins[0];
+            Assert(VecExact(reparsed.nodes[(int)reparsedModel.nodeIndex].position, edit.Position),
+                "test-default: serialize→reparse 节点位置");
+            Assert(VecExact(reparsedModel.rotation, edit.RotationDegrees), "test-default: serialize→reparse 旋转");
+            Assert(VecExact(reparsedModel.scale, edit.Scale), "test-default: serialize→reparse 缩放");
+            Assert(reparsedModel.modelNum == edit.ModelNum && reparsedModel.matNum == edit.MatNum
+                   && reparsedModel.distance == edit.Distance,
+                "test-default: serialize→reparse ModelNum/MatNum/Distance");
+
+            string target = Path.Combine(dir, "test-default-model.mbd");
+            int saved = doc.SaveAtomic(target);
+            Assert(saved > 0 && File.Exists(target), "test-default: SaveAtomic 写盘");
+            Assert(File.ReadAllBytes(target).SequenceEqual(editedBytes), "test-default: 落盘字节 == 序列化字节");
+
+            MbdDocument reloaded = MbdDocument.FromBytes(File.ReadAllBytes(target));
+            Assert(reloaded.TryReadModel(0, out ModelSnapshot reloadedSnap), "reloaded: TryReadModel");
+            AssertModelMatches(reloadedSnap, edit, "reloaded Model 字段");
+            Assert(reloadedSnap.OriginIndex == 0 && reloadedSnap.NodeIndex == original.NodeIndex,
+                "reloaded: OriginIndex/NodeIndex 保持");
+            Assert(!reloaded.Validate().HasErrors, "reloaded: 校验 0 error");
+            Assert(reloaded.Serialize().SequenceEqual(editedBytes), "reloaded: 序列化字节与保存时一致");
+
+            Assert(doc.Undo(), "test-default: Undo Model 属性编辑");
+            Assert(doc.Serialize().SequenceEqual(originalBytes), "test-default: Undo 后字节 == 原始文件");
+        } finally {
+            CleanupDir(dir);
+        }
+    }
+
     static void RealPrefabValidation() {
         Console.WriteLine("-- real maps: Prefab ↔ PDD validation --");
         string? rel = null;
@@ -927,6 +1142,29 @@ static class MbdEditorDocumentTests {
 
     static bool VecNear(Vec3 a, Vec3 b, float eps = 1e-5f) =>
         Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
+
+    /// <summary>逐分量精确相等（Model 属性写/读/序列化都是 f32 直传，不应有误差）。</summary>
+    static bool VecExact(Vec3 a, Vec3 b) => a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z);
+
+    static void AssertModelMatches(ModelSnapshot actual, ModelEdit expected, string name) {
+        Assert(VecExact(actual.Position, expected.Position), $"{name}: Position");
+        Assert(VecExact(actual.RotationDegrees, expected.RotationDegrees), $"{name}: RotationDegrees");
+        Assert(VecExact(actual.Scale, expected.Scale), $"{name}: Scale");
+        Assert(actual.ModelNum == expected.ModelNum, $"{name}: ModelNum");
+        Assert(actual.MatNum == expected.MatNum, $"{name}: MatNum");
+        Assert(actual.Distance == expected.Distance, $"{name}: Distance");
+    }
+
+    /// <summary>基于快照构造 ModelEdit，只覆盖显式给出的字段（其余沿用快照）。</summary>
+    static ModelEdit EditFrom(ModelSnapshot snapshot, Vec3? position = null, Vec3? rotation = null,
+        Vec3? scale = null, uint? modelNum = null, uint? matNum = null, byte? distance = null) => new() {
+        Position = position ?? snapshot.Position,
+        RotationDegrees = rotation ?? snapshot.RotationDegrees,
+        Scale = scale ?? snapshot.Scale,
+        ModelNum = modelNum ?? snapshot.ModelNum,
+        MatNum = matNum ?? snapshot.MatNum,
+        Distance = distance ?? snapshot.Distance,
+    };
 
     static string CreateTempDir(string tag) {
         string dir = Path.Combine(Path.GetTempPath(),

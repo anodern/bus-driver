@@ -60,6 +60,11 @@ public sealed class MbdDocumentAdapter : IMapEditorDocument {
     public Origin? GetOrigin(uint originIndex) =>
         originIndex < _document.OriginCount ? _document.Payload.origins[originIndex] : null;
 
+    public bool TryReadModel(uint originIndex, out ModelSnapshot snapshot) =>
+        _document.TryReadModel(originIndex, out snapshot);
+
+    public bool ApplyModelEdit(uint originIndex, ModelEdit edit) => _document.ApplyModelEdit(originIndex, edit);
+
     public Vec3 GetNodePosition(uint nodeIndex) =>
         nodeIndex < _document.NodeCount
             ? _document.Payload.nodes[nodeIndex].position

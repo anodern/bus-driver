@@ -61,6 +61,9 @@ public partial class MapEditorController : Node3D {
     /// <summary>Bottom toolbar HUD (E4a).</summary>
     public EditorHud? BottomHud => _bottomHud;
 
+    /// <summary>Floating Model/type property editor (E5).</summary>
+    public ModelPropertyEditor? PropertyEditor => _propertyEditor;
+
     /// <summary>HUD "Current Edit Mode" value.</summary>
     public string EditMode => _dragActive ? "Move" : SelectedPin != null ? "Select" : "None";
 
@@ -135,6 +138,7 @@ public partial class MapEditorController : Node3D {
     SelectionOverlay? _overlay;
     EditorPins? _pins;
     EditorHud? _bottomHud;
+    ModelPropertyEditor? _propertyEditor;
     float _lastPinHeight = -1f;
     Vector3? _lastPinCenter;
     float _lastPinRadius = -1f;
@@ -166,6 +170,9 @@ public partial class MapEditorController : Node3D {
 
         _bottomHud = new EditorHud { Name = "EditorHud", Controller = this };
         AddChild(_bottomHud);
+
+        _propertyEditor = new ModelPropertyEditor(this);
+        _propertyEditor.EnsureWindow(this);
 
         LoadWholeMap = System.Environment.GetEnvironmentVariable(LoadAllEnv) == "1";
         UpdateHud();
@@ -446,6 +453,7 @@ public partial class MapEditorController : Node3D {
         SelectedPin = null;
         _pins?.SetSelected(null);
         RefreshSelectionVisual();
+        _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         message = $"editor: selected origin {originIndex} ({origin.nodeType})" +
                   (SelectedNode is uint n ? $", node {n}" : ", no anchor node");
@@ -459,6 +467,7 @@ public partial class MapEditorController : Node3D {
         SelectedPin = null;
         _overlay?.Clear();
         _pins?.SetSelected(null);
+        _propertyEditor?.Cancel();
         UpdateHud();
     }
 
@@ -516,6 +525,7 @@ public partial class MapEditorController : Node3D {
 
         _pins?.SetSelected(pin);
         RefreshSelectionVisual();
+        _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         string nodeText = pin.NodeIndex == EditorPin.NoNode ? "" : $", node {pin.NodeIndex}";
         message = $"editor: selected {pin.Category} pin (origin {pin.OriginIndex}{nodeText})";
@@ -796,12 +806,80 @@ public partial class MapEditorController : Node3D {
         }
 
         if (SelectedOrigin is uint originIndex) {
-            RefreshOriginVisual(originIndex);
+            if (Document.TryReadModel(originIndex, out _)) {
+                UpdateSpawnedModelTransform(originIndex);
+            } else {
+                RefreshOriginVisual(originIndex);
+            }
+
             RefreshSelectionVisual();
+            _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
         }
 
         UpdateHud();
     }
+
+    /// <summary>
+    /// Pushes a Model origin's document fields to its already-spawned Node3D (E5 property apply/undo).
+    /// No chunk rebuild: position/rotation/scale only, matching <c>MbdModelSpawner</c> conventions.
+    /// </summary>
+    public void SyncModelView(uint originIndex) {
+        if (Document == null) {
+            return;
+        }
+
+        UpdateSpawnedModelTransform(originIndex);
+        RefreshSelectionVisual();
+        RefreshPins(force: true);
+        UpdateHud();
+    }
+
+    void UpdateSpawnedModelTransform(uint originIndex) {
+        if (Document == null
+            || !Document.TryReadModel(originIndex, out ModelSnapshot snapshot)
+            || !_spawnedNodes.TryGetValue(originIndex, out Node3D? node)
+            || !GodotObject.IsInstanceValid(node)) {
+            return;
+        }
+
+        node.GlobalPosition = FsVec.ToGodot(snapshot.Position);
+        node.RotationDegrees = FsVec.ToGodot(snapshot.RotationDegrees);
+        node.Scale = FsVec.ToGodot(snapshot.Scale);
+    }
+
+    /// <summary>Transform of the spawned Node3D for a Model origin (self-test sync assertion).</summary>
+    public bool TryGetSpawnedModelTransform(uint originIndex, out Vector3 position, out Vector3 rotationDegrees,
+        out Vector3 scale) {
+        position = Vector3.Zero;
+        rotationDegrees = Vector3.Zero;
+        scale = Vector3.One;
+        if (!_spawnedNodes.TryGetValue(originIndex, out Node3D? node) || !GodotObject.IsInstanceValid(node)) {
+            return false;
+        }
+
+        position = node.GlobalPosition;
+        rotationDegrees = node.RotationDegrees;
+        scale = node.Scale;
+        return true;
+    }
+
+    // ------------------------------------------------------------------ property window (E5)
+
+    /// <summary>Opens the floating property window for the current selection (P / double-click).</summary>
+    public bool OpenPropertyEditor(out string message) {
+        message = "properties: select an origin first";
+        if (Document == null || SelectedOrigin is not uint originIndex) {
+            SetStatus(message, false);
+            return false;
+        }
+
+        bool opened = _propertyEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        SetStatus(message, opened);
+        return opened;
+    }
+
+    /// <summary>Closes the property window without modifying the document (Esc/Cancel).</summary>
+    public bool CancelPropertyEditor() => _propertyEditor?.Cancel() == true;
 
     /// <summary>Moves the already-spawned node of an edited origin (no full chunk reload in E3).</summary>
     public void RefreshOriginVisual(uint originIndex) {
@@ -1156,6 +1234,17 @@ public partial class MapEditorController : Node3D {
             return;
         }
 
+        if (button.Pressed && button.DoubleClick) {
+            // Double-clicking a Model pin opens the property dialog (original editor item properties).
+            if (TrySelectPinScreen(button.Position, out _)
+                && SelectedOrigin is uint doubleClicked
+                && Document?.GetOrigin(doubleClicked) is MbdFile.Model) {
+                OpenPropertyEditor(out _);
+            }
+
+            return;
+        }
+
         if (button.Pressed) {
             if (TrySelectScreen(button.Position, out _)) {
                 BeginDrag(button.Position);
@@ -1244,7 +1333,15 @@ public partial class MapEditorController : Node3D {
         bool shift = key.ShiftPressed;
         switch (key.Keycode) {
             case Key.Escape:
-                ClearSelection();
+                if (_propertyEditor?.IsOpen == true) {
+                    CancelPropertyEditor();
+                } else {
+                    ClearSelection();
+                }
+
+                break;
+            case Key.P when !ctrl:
+                OpenPropertyEditor(out _);
                 break;
             case Key.Left:
                 NudgeSelected(Vector3.Left, shift, out _);

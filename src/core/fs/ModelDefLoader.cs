@@ -29,6 +29,12 @@ public static class ModelDefLoader {
         }
         _loaded = true;
 
+        // 未挂载 base（纯内存 fixture / 无头只读测试）时视为 0 条，避免 DefReader 抛 FileNotFoundException；
+        // 真正需要 model.def 的调用方仍会在解析到 Model 时因缺少条目失败。
+        if (!GamePaths.Vfs.Exists("def/world/model.def")) {
+            return;
+        }
+
         var def = new DefReader("/def/world/model.def");
         if (!def.keys.TryGetValue("model_count", out var temp)) {
             return;

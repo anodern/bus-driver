@@ -26,6 +26,7 @@ namespace BusDriver.Editor;
 ///   改起点/相机 → 保存到临时目录 → 重读一致 → 撤销回滚 → 控制台 <c>editor</c>/<c>edit</c> 委托 →
 ///   输出 <c>MapEditorTest PASS/FAIL</c> 并以 0/1 退出。</item>
 /// <item><c>BUSDRIVER_EDITOR_CAPTURE=&lt;png&gt;</c> — 非 headless 截图后退出（默认第 60 帧；<c>_FRAMES</c> 可调）。</item>
+/// <item><c>BUSDRIVER_EDITOR_OPEN_PROPERTIES=1</c> — 截图前打开属性窗口（E5 截图用）。</item>
 /// <item><c>BUSDRIVER_EDITOR_CAMERA_POS</c>/<c>_TARGET</c> — 固定相机位姿（<c>x,y,z</c>，截屏复现用）。</item>
 /// </list>
 /// </summary>
@@ -39,6 +40,7 @@ public partial class MapEditorTestScene : Node3D {
     public const string ConsoleHomeEnv = "BUSDRIVER_CONSOLE_HOME";
     public const string SelectEnv = "BUSDRIVER_EDITOR_SELECT";
     public const string V7Env = "BUSDRIVER_EDITOR_V7";
+    public const string OpenPropertiesEnv = "BUSDRIVER_EDITOR_OPEN_PROPERTIES";
 
     MapEditorController _controller = null!;
     EditorCamera _camera = null!;
@@ -88,6 +90,11 @@ public partial class MapEditorTestScene : Node3D {
         FocusDefaultView();
         _controller.UpdateHud();
 
+        if (System.Environment.GetEnvironmentVariable(OpenPropertiesEnv) == "1") {
+            bool opened = _controller.OpenPropertyEditor(out string propertyMessage);
+            GD.Print($"[map-editor] capture open property window: {opened} ({propertyMessage})");
+        }
+
         string? capturePath = System.Environment.GetEnvironmentVariable(CaptureEnv);
         if (!string.IsNullOrWhiteSpace(capturePath)) {
             await CaptureAsync(capturePath.Trim());
@@ -103,6 +110,10 @@ public partial class MapEditorTestScene : Node3D {
     // ------------------------------------------------------------------ scene setup
 
     void BuildScene() {
+        // The property dialog is an embedded subwindow so it renders inside the main viewport
+        // (screenshot + headless runs see it exactly like the original modal dialog).
+        GetTree().Root.GuiEmbedSubwindows = true;
+
         AddChild(OutdoorSceneLighting.CreateSun());
         AddChild(OutdoorSceneLighting.CreateWorldEnvironment());
 
@@ -391,6 +402,31 @@ public partial class MapEditorTestScene : Node3D {
             Check(await _controller.StreamToAsync(moverA, 120f), "return to mover end A streaming settles");
             Check(_controller.CountSpawnedMoverInstances(moverOrigin) == 1,
                 "mover reappears exactly once at end A");
+        }
+
+        // E5 placeholder: non-Model selections reuse the same window frame with a schema placeholder.
+        uint nonModelOrigin = uint.MaxValue;
+        for (uint i = 0; i < document.OriginCount; i++) {
+            if (document.GetOrigin(i) is { } candidate && candidate is not MbdFile.Model) {
+                nonModelOrigin = i;
+                break;
+            }
+        }
+
+        Check(nonModelOrigin != uint.MaxValue, "E5: found a non-Model origin for the placeholder");
+        if (nonModelOrigin != uint.MaxValue) {
+            Check(_controller.SelectOrigin(nonModelOrigin, out _), "E5: select non-Model origin");
+            Check(_controller.OpenPropertyEditor(out string placeholderMessage),
+                "E5: property window opens for a non-Model origin");
+            GD.Print($"[map-editor] E5 placeholder: {placeholderMessage}");
+            ModelPropertyEditor? propertyEditor = _controller.PropertyEditor;
+            Check(propertyEditor is { IsOpen: true, IsModelOrigin: false },
+                "E5: non-Model uses the placeholder schema");
+            Check(propertyEditor?.Window?.Title == ModelPropertyEditor.PlaceholderTitle,
+                $"E5: placeholder title ({propertyEditor?.Window?.Title})");
+            Check(propertyEditor?.Window?.RowLabels.Contains("Properties") == true,
+                "E5: placeholder row present");
+            Check(propertyEditor?.Cancel() == true, "E5: placeholder window closes with Cancel");
         }
     }
 
@@ -745,8 +781,190 @@ public partial class MapEditorTestScene : Node3D {
             _ = beforeLog;
         }
 
+        RunPropertyWindowChecks();
         return _failures == 0;
     }
+
+    /// <summary>
+    /// E5: Model property window — schema rows, apply/undo, Cancel, Use as Default, P/Esc and
+    /// double-click pin opening, plus Node3D view synchronisation.
+    /// </summary>
+    void RunPropertyWindowChecks() {
+        GD.Print("=== E5: Model property window ===");
+
+        IMapEditorDocument? document = _controller.Document;
+        Check(document != null, "E5: document open");
+        if (document == null) {
+            return;
+        }
+
+        Check(document.OriginCount > 0 && document.GetOrigin(0) is MbdFile.Model, "E5: origin 0 is a Model");
+        Check(document.TryReadModel(0, out ModelSnapshot original), "E5: TryReadModel origin 0");
+        Check(_controller.SelectOrigin(0, out _), "E5: select Model origin 0");
+
+        ModelPropertyEditor? editor = _controller.PropertyEditor;
+        Check(editor != null, "E5: property editor exists");
+        if (editor == null) {
+            return;
+        }
+
+        Check(!editor.IsOpen, "E5: window closed initially");
+        Check(_controller.OpenPropertyEditor(out string openMessage), "E5: open property window");
+        GD.Print($"[map-editor] E5 open: {openMessage}");
+        Check(editor.IsOpen && editor.Window?.IsOpen == true, "E5: window visible");
+
+        PropertyWindow? window = editor.Window;
+        Check(window != null, "E5: PropertyWindow node exists");
+        if (window == null) {
+            return;
+        }
+
+        Check(window.Title == ModelPropertyEditor.ModelTitle, $"E5: window title ({window.Title})");
+        foreach (string label in new[] {
+                     PropertyWindow.OkLabel, PropertyWindow.UseAsDefaultLabel, PropertyWindow.CancelLabel }) {
+            Check(window.ButtonLabels.Contains(label), $"E5: button '{label}'");
+        }
+
+        Check(window.RowCount >= 6, $"E5: schema rows built ({window.RowCount})");
+        foreach (string label in new[] { "Position", "Rotation", "Scale", "Model", "Type", "Depth" }) {
+            Check(window.RowLabels.Contains(label), $"E5: row '{label}'");
+        }
+
+        Check(editor.Snapshot is ModelSnapshot windowSnapshot && SnapshotsEqual(windowSnapshot, original),
+            "E5: window fields equal TryReadModel");
+        Check(editor.PositionTexts.Count == 3
+              && editor.PositionTexts[0] == original.Position.x.ToString("F5", System.Globalization.CultureInfo.InvariantCulture),
+            $"E5: Position field decimals ({string.Join(",", editor.PositionTexts)})");
+
+        // Pick another real model.def entry (if available) so the Model/Type dropdowns are exercised.
+        ModelDefLoader.EnsureLoaded();
+        uint newModelNum = original.ModelNum;
+        for (int i = 0; i < ModelDefLoader.Count; i++) {
+            ModelDefEntry? entry = ModelDefLoader.GetEntry(i);
+            if (entry == null || string.IsNullOrEmpty(entry.PmdPath) || entry.ModelNum == original.ModelNum) {
+                continue;
+            }
+
+            newModelNum = entry.ModelNum;
+            break;
+        }
+
+        var newPosition = new Vec3(original.Position.x + 11.25f, original.Position.y + 2.5f,
+            original.Position.z - 3.75f);
+        var newRotation = new Vec3(original.RotationDegrees.x + 15f, -423f, original.RotationDegrees.z + 7.5f);
+        var newScale = new Vec3(1.25f, 0.75f, 2.5f);
+
+        Check(editor.SetFieldsForTest(newPosition, newRotation, newScale, newModelNum, 0, 2),
+            "E5: edit fields through the schema widgets");
+        Check(editor.TypeLookNames.Count >= 1, $"E5: Type list loaded ({string.Join("/", editor.TypeLookNames)})");
+        Check(editor.Apply(out string applyMessage), "E5: OK applies the edit");
+        GD.Print($"[map-editor] E5 apply: {applyMessage}");
+        Check(!editor.IsOpen, "E5: window closes on OK");
+
+        Check(document.TryReadModel(0, out ModelSnapshot edited), "E5: read applied Model");
+        Check(Vec3Near(edited.Position, newPosition, 1e-4f), "E5: document Position applied");
+        Check(Vec3Near(edited.RotationDegrees, newRotation, 1e-4f), "E5: document Rotation applied (degrees, unnormalised)");
+        Check(Vec3Near(edited.Scale, newScale, 1e-4f), "E5: document Scale applied");
+        Check(edited.ModelNum == newModelNum, $"E5: document ModelNum applied ({edited.ModelNum})");
+        Check(edited.MatNum == 0, "E5: document MatNum applied (default look)");
+        Check(edited.Distance == 2, $"E5: document depth applied ({edited.Distance})");
+        Check(document.IsDirty, "E5: document dirty after apply");
+
+        Check(_controller.TryGetSpawnedModelTransform(0, out Vector3 nodePosition, out Vector3 nodeRotation,
+                  out Vector3 nodeScale), "E5: spawned Model Node3D exists");
+        Check(Vec3Near(FsVec.ToGodot(edited.Position), nodePosition, 1e-3f), "E5: spawned Node3D position synced");
+        Check(Vec3Near(FsVec.ToGodot(edited.RotationDegrees), nodeRotation, 1e-3f), "E5: spawned Node3D rotation synced");
+        Check(Vec3Near(FsVec.ToGodot(edited.Scale), nodeScale, 1e-3f), "E5: spawned Node3D scale synced");
+
+        Check(_controller.Undo(out _), "E5: undo the property edit");
+        Check(document.TryReadModel(0, out ModelSnapshot undone) && SnapshotsEqual(undone, original),
+            "E5: undo restores the document fields");
+        Check(_controller.TryGetSpawnedModelTransform(0, out Vector3 restoredPosition, out Vector3 restoredRotation,
+                  out Vector3 restoredScale)
+              && Vec3Near(restoredPosition, FsVec.ToGodot(original.Position), 1e-3f)
+              && Vec3Near(restoredRotation, FsVec.ToGodot(original.RotationDegrees), 1e-3f)
+              && Vec3Near(restoredScale, FsVec.ToGodot(original.Scale), 1e-3f),
+            "E5: undo restores the spawned Node3D transform");
+
+        // Re-open, modify, Cancel: the document must stay untouched.
+        Check(_controller.OpenPropertyEditor(out _) && editor.IsOpen, "E5: reopen after undo");
+        Check(editor.SetFieldsForTest(newPosition, newRotation, newScale, newModelNum, 0, 3), "E5: modify before Cancel");
+        Check(editor.Cancel(), "E5: Cancel closes the window");
+        Check(document.TryReadModel(0, out ModelSnapshot afterCancel) && SnapshotsEqual(afterCancel, original),
+            "E5: Cancel does not modify the document");
+
+        // Use as Default stores the session default (no document change).
+        Check(_controller.OpenPropertyEditor(out _) && editor.IsOpen, "E5: reopen for Use as Default");
+        Check(editor.SetFieldsForTest(newPosition, newRotation, newScale, newModelNum, 0, 1),
+            "E5: set default fields");
+        Check(editor.UseAsDefault(out string defaultMessage), "E5: Use as Default succeeds");
+        GD.Print($"[map-editor] E5 default: {defaultMessage}");
+        Check(EditorPropertyDefaults.Model is ModelSnapshot stored
+              && Vec3Near(stored.Position, newPosition, 1e-4f)
+              && stored.ModelNum == newModelNum
+              && stored.Distance == 1,
+            "E5: session Model defaults stored");
+        Check(document.TryReadModel(0, out ModelSnapshot afterDefault) && SnapshotsEqual(afterDefault, original),
+            "E5: Use as Default does not modify the document");
+        Check(editor.Cancel(), "E5: close after Use as Default");
+
+        // P / Esc through the real input path.
+        _controller._UnhandledInput(new InputEventKey { Keycode = Key.P, Pressed = true });
+        Check(editor.IsOpen, "E5: P key opens the property window");
+        _controller._UnhandledInput(new InputEventKey { Keycode = Key.Escape, Pressed = true });
+        Check(!editor.IsOpen, "E5: Esc closes the property window");
+        Check(document.TryReadModel(0, out ModelSnapshot afterEsc) && SnapshotsEqual(afterEsc, original),
+            "E5: Esc does not modify the document");
+
+        // Double-click a Model pin opens the dialog.
+        Check(_controller.TryGetOriginCenter(0, out Vector3 originCenter), "E5: origin 0 centre available");
+        _camera.SetTopDownXz(new Vector3(originCenter.X, 0f, originCenter.Z));
+        _camera.SetV7FromHeight(160f);
+        _controller.RebuildPins();
+        EditorPins? pins = _controller.Pins;
+        bool pinFound = false;
+        EditorPin originPin = default;
+        if (pins != null) {
+            foreach (EditorPin candidate in pins.Pins) {
+                if (candidate.Category == EditorPinCategory.Origin && candidate.OriginIndex == 0) {
+                    originPin = candidate;
+                    pinFound = true;
+                    break;
+                }
+            }
+        }
+
+        Check(pinFound, "E5: origin 0 pin available for double-click");
+        if (pinFound) {
+            Vector2 pinScreen = _camera.UnprojectPosition(originPin.Position);
+            _controller._UnhandledInput(new InputEventMouseButton {
+                ButtonIndex = MouseButton.Left,
+                Pressed = true,
+                DoubleClick = true,
+                Position = pinScreen,
+            });
+            Check(editor.IsOpen, "E5: double-clicking the Model pin opens the window");
+            _controller._UnhandledInput(new InputEventKey { Keycode = Key.Escape, Pressed = true });
+            Check(!editor.IsOpen, "E5: Esc closes after double-click");
+        }
+    }
+
+    static bool SnapshotsEqual(ModelSnapshot a, ModelSnapshot b) =>
+        a.OriginIndex == b.OriginIndex && a.NodeIndex == b.NodeIndex
+        && Vec3Near(a.Position, b.Position, 1e-5f)
+        && Vec3Near(a.RotationDegrees, b.RotationDegrees, 1e-5f)
+        && Vec3Near(a.Scale, b.Scale, 1e-5f)
+        && a.ModelNum == b.ModelNum && a.MatNum == b.MatNum && a.Distance == b.Distance;
+
+    static bool Vec3Near(Vec3 a, Vec3 b, float epsilon = 1e-4f) =>
+        MathF.Abs(a.x - b.x) <= epsilon
+        && MathF.Abs(a.y - b.y) <= epsilon
+        && MathF.Abs(a.z - b.z) <= epsilon;
+
+    static bool Vec3Near(Vector3 a, Vector3 b, float epsilon = 1e-4f) =>
+        Mathf.Abs(a.X - b.X) <= epsilon
+        && Mathf.Abs(a.Y - b.Y) <= epsilon
+        && Mathf.Abs(a.Z - b.Z) <= epsilon;
 
     void Check(bool condition, string name) {
         _checks++;
