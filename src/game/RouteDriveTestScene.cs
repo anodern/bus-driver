@@ -247,6 +247,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         _manager.SetStreamingCamera(camera);
         _manager.StreamingEnabled = true;
+        await SettleStreamedSpawnAsync(spawnPosition);
 
         _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
         AddChild(_dashboard);
@@ -884,6 +885,75 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
     }
 
+    /// <summary>
+    /// Settles the streamed world around the spawn before the mission starts.
+    ///
+    /// <para>The mission vehicle is already in the physics world when streaming starts, so the first
+    /// streaming passes must keep the spawn chunk loaded: the bus free-falls through the map while the
+    /// road/terrain collision under it is unloaded, and on slow frames it drops below the terrain and
+    /// is never caught again. The streaming camera is snapped to the bus before streaming starts
+    /// (<see cref="VehicleMultiViewCamera.SnapToTarget"/>); this method additionally verifies that the
+    /// spawn chunk survives the first passes, forces it back if a pass ever drops it, and waits for the
+    /// ground raycast and the wheel contact before the route session is allowed to start.</para>
+    /// </summary>
+    async Task SettleStreamedSpawnAsync(Vector3 spawnPosition) {
+        int settleFrames = Mathf.Max(ParseEnvInt("BUSDRIVER_ROUTE_SPAWN_SETTLE_FRAMES", 12), 1);
+        int droppedFrames = 0;
+        for (int i = 0; i < settleFrames; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!_manager.IsPositionLoaded(spawnPosition)) {
+                droppedFrames++;
+                _manager.UpdateStreaming(spawnPosition);
+            }
+        }
+
+        int groundTimeout = Mathf.Max(ParseEnvInt("BUSDRIVER_ROUTE_SPAWN_GROUND_TIMEOUT", 300), 1);
+        int waited = 0;
+        while (waited < groundTimeout && !HasGroundUnder(spawnPosition)) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            waited++;
+        }
+
+        if (!HasGroundUnder(spawnPosition)) {
+            GD.PushError($"RouteDriveTest: no road/terrain collision under the spawn after {waited} frames; " +
+                         "the mission vehicle would fall through the map");
+            return;
+        }
+
+        int wheelTimeout = 120;
+        int wheelWaited = 0;
+        while (wheelWaited < wheelTimeout && _vehicle.GroundedWheelCount == 0) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            wheelWaited++;
+        }
+
+        if (droppedFrames > 0) {
+            GD.PushWarning($"RouteDriveTest: spawn chunk was unloaded during the first {settleFrames} " +
+                           $"streaming pass(es) ({droppedFrames} frame(s)); re-streamed it and the ground " +
+                           $"is present again (wheels grounded after {wheelWaited} frame(s))");
+            return;
+        }
+
+        GD.Print($"RouteDriveTest: spawn chunk kept loaded through {settleFrames} streaming pass(es), " +
+                 $"ground present, wheels grounded after {wheelWaited} frame(s) " +
+                 $"(bodyY={_vehicle.GlobalPosition.Y:F3}, terrainY={ResolveGroundY(spawnPosition):F3})");
+    }
+
+    /// <summary>True when the road/terrain collision layer has a surface under <paramref name="position"/>.</summary>
+    bool HasGroundUnder(Vector3 position) {
+        var space = GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            return false;
+        }
+
+        var query = PhysicsRayQueryParameters3D.Create(
+            position + new Vector3(0f, 300f, 0f),
+            position + new Vector3(0f, -300f, 0f),
+            WorldPhysicsLayers.VehicleGroundMask);
+        query.CollideWithAreas = false;
+        return space.IntersectRay(query).Count > 0;
+    }
+
     async Task WaitForSpawnAreaAsync(Vector3 spawnPosition) {
         int timeoutFrames = ParseEnvInt("BUSDRIVER_ROUTE_PRELOAD_TIMEOUT", 1800);
         int frame = 0;
@@ -1359,6 +1429,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         int failures = 0;
         failures += CheckSpawnPose();
         failures += CheckNoDuplicateStopVisuals();
+        failures += await CheckSpawnStabilityAsync();
 
         Node3D? initialTarget = await WaitForMapStopAsync(_route.Stops[1], 300);
         if (initialTarget == null) {
@@ -1819,6 +1890,64 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             GD.PushError($"RouteDriveTest self-test energy save: failed to read '{path}': {exception.Message}");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Regression check for "the bus free-falls through the map right after the route loads": the
+    /// spawn chunk must stay streamed in and the bus must stay on its wheels during the first
+    /// streaming passes (the bug was the streaming camera still at the node origin, which unloaded
+    /// the preloaded spawn chunk for ~10 frames).
+    /// </summary>
+    async Task<int> CheckSpawnStabilityAsync() {
+        int failures = 0;
+        Vector3 spawnPosition = ToGodot(_route.Spawn.Position);
+        Vector3 start = _vehicle.GlobalPosition;
+        int wheelCount = _vehicle.GetWheels().Count;
+        int unloadedFrames = 0;
+        int airborneFrames = 0;
+        float minY = start.Y;
+
+        for (int i = 0; i < 120; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!_manager.IsPositionLoaded(spawnPosition)) {
+                unloadedFrames++;
+            }
+            if (_vehicle.GroundedWheelCount < wheelCount) {
+                airborneFrames++;
+            }
+            minY = Mathf.Min(minY, _vehicle.GlobalPosition.Y);
+        }
+
+        if (unloadedFrames > 0) {
+            GD.PushError($"RouteDriveTest self-test spawn: spawn chunk unloaded for {unloadedFrames}/120 " +
+                         "frames while the bus is in the physics world (it can free-fall through the map)");
+            failures++;
+        }
+
+        if (airborneFrames > 3) {
+            GD.PushError($"RouteDriveTest self-test spawn: {airborneFrames}/120 frames without full wheel " +
+                         $"contact (grounded={_vehicle.GroundedWheelCount}/{wheelCount}, bodyY={_vehicle.GlobalPosition.Y:F3})");
+            failures++;
+        }
+
+        if (minY < start.Y - 0.5f) {
+            GD.PushError($"RouteDriveTest self-test spawn: body dropped {start.Y - minY:F3} m during the " +
+                         "first streaming passes");
+            failures++;
+        }
+
+        if (_vehicle.GroundedWheelCount < wheelCount) {
+            GD.PushError($"RouteDriveTest self-test spawn: bus is airborne after the streaming settle " +
+                         $"(grounded={_vehicle.GroundedWheelCount}/{wheelCount}, " +
+                         $"bodyY={_vehicle.GlobalPosition.Y:F3}, startY={start.Y:F3})");
+            failures++;
+        }
+
+        GD.Print($"RouteDriveTest self-test spawn: streamed spawn stable over 120 frames " +
+                 $"(unloadedFrames={unloadedFrames}, airborneFrames={airborneFrames}, " +
+                 $"bodyY={minY:F3}..{_vehicle.GlobalPosition.Y:F3}, " +
+                 $"grounded={_vehicle.GroundedWheelCount}/{wheelCount})");
+        return failures;
     }
 
     async Task CaptureAsync(string path) {

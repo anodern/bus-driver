@@ -65,14 +65,35 @@ public partial class VehicleMultiViewCamera : Camera3D {
         Profile ??= Target?.CameraProfile ?? new VehicleCameraProfile();
         ResetDistancesFromVehicle();
         UpdateMouseMode();
+        SnapToTarget();
+    }
+
+    /// <summary>
+    /// Places the camera at its target immediately instead of waiting for the first <c>_Process</c>.
+    ///
+    /// <para>Scenes attach the streaming camera and start streamed loading right after adding it; the
+    /// chunk manager samples <c>Camera3D.GlobalPosition</c> on its first pass. A camera still at the
+    /// node origin (0,0,0) would make that pass center on the origin, unload the preloaded spawn
+    /// chunk and let the already spawned vehicle free-fall through the map until it streams back in
+    /// (slow first frames can push it below the terrain, which then never catches it).</para>
+    /// </summary>
+    public void SnapToTarget() {
+        if (Target == null || !IsInsideTree()) {
+            return;
+        }
+
+        UpdateCamera(10f);
     }
 
     public override void _Process(double delta) {
+        UpdateCamera((float)delta);
+    }
+
+    void UpdateCamera(float dt) {
         if (Target == null) {
             return;
         }
 
-        float dt = (float)delta;
         switch (Mode) {
             case VehicleCameraMode.Cockpit:
                 UpdateCockpitCamera();
