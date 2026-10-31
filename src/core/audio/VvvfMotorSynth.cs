@@ -344,6 +344,10 @@ public sealed class VvvfMotorSynth : IMotorSynth {
     private int _carrierBandIndex;
     private bool _carrierBandInitialized;
 
+    // VA1-VA4 force-response backend (reference programs only; legacy path remains bit-identical).
+    private readonly MotorAcousticForceModel _forceModel;
+    private bool _forceResponseActive;
+
     public VvvfMotorSynth(int sampleRate, VvvfAudioProfile? profile = null) {
         if (sampleRate <= 0) {
             throw new ArgumentOutOfRangeException(nameof(sampleRate), "sample rate must be positive");
@@ -351,6 +355,7 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         _sampleRate = sampleRate;
         _invSampleRate = 1f / sampleRate;
         _profile = profile ?? VvvfAudioProfile.Default;
+        _forceModel = new MotorAcousticForceModel(sampleRate, _profile.ForceResponse);
 
         _softKnee = _profile.Output.SoftKnee;
         _hardLimit = _profile.Output.HardLimit;
@@ -638,6 +643,17 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         UpdatePattern(control);
 
         UpdateCarrierTarget(control);
+
+        _forceResponseActive = _profile.AcousticModel == VvvfAcousticModel.ForceResponseV1
+                               && _profile.ForceResponse.MatchesReferenceMap(control.AcousticMapId);
+        if (_forceResponseActive) {
+            _forceModel.Update(control);
+            if (System.Environment.GetEnvironmentVariable("BUSDRIVER_FORCE_DEBUG") == "1") {
+                Console.Error.WriteLine($"[force] map={control.AcousticMapId} fe={control.ElectricalFrequencyHz:F2} " +
+                    $"fields={_forceModel.FieldCount} forces={_forceModel.ForceCount} note={_forceModel.SourceNote} " +
+                    $"enabled={_enabled} drive={_driving} regen={_regenerating} mode={_timbreDriveGain:F2}");
+            }
+        }
     }
 
     /// <summary>渲染 2 声道交错样本（长度必须是偶数）。不分配托管内存、不加锁。</summary>
@@ -648,6 +664,11 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         }
         int frames = interleavedStereo.Length / 2;
         if (frames == 0) {
+            return;
+        }
+
+        if (_forceResponseActive) {
+            RenderForceResponse(interleavedStereo, frames);
             return;
         }
 
@@ -1010,11 +1031,63 @@ public sealed class VvvfMotorSynth : IMotorSynth {
         }
     }
 
+    /// <summary>VA1-VA4 force-response output: fixed structural modes, no legacy voltage/order mix.</summary>
+    private void RenderForceResponse(Span<float> interleavedStereo, int frames) {
+        _forceModel.Render(interleavedStereo);
+        float targetModeGain = _driving
+            ? _timbreDriveGain
+            : _regenerating
+                ? _timbreRegenGain
+                : _timbreCoastGain;
+        for (int frame = 0; frame < frames; frame++) {
+            // Keep the same carrier/map diagnostics and transitions as the legacy path even though
+            // the acoustic source is the field/force chain. The force model has no triangular carrier,
+            // but the physical authority still reports the stage's carrier for HUD/tests and for the
+            // next block's gain/envelope bookkeeping.
+            if (_crossfadeActive) {
+                _mapBlend += _crossfadeStep;
+                if (_mapBlend >= 1f) {
+                    _mapBlend = 1f;
+                    _crossfadeActive = false;
+                }
+            }
+            if (_carrierStepRequested) {
+                if (_carrierHz != _targetCarrierHz) {
+                    _carrierHz = _targetCarrierHz;
+                    _carrierStepAppliedCount++;
+                }
+            } else if (_carrierHz < _targetCarrierHz) {
+                _carrierHz = MathF.Min(_targetCarrierHz, _carrierHz + _slewPerSample);
+            } else if (_carrierHz > _targetCarrierHz) {
+                _carrierHz = MathF.Max(_targetCarrierHz, _carrierHz - _slewPerSample);
+            }
+
+            float declick = 1f;
+            if (_patternSwitchDeclickSamples > 0) {
+                _patternSwitchDeclickSamples--;
+                float progress = 1f - _patternSwitchDeclickSamples /
+                    (float)Math.Max(1, _patternSwitchDeclickTotal);
+                declick = progress < (1f / 3f)
+                    ? progress * 3f
+                    : (progress - (1f / 3f)) * 1.5f;
+                declick = Math.Clamp(declick, 0f, 1f);
+            }
+
+            _enableGain += ((_enabled ? 1f : 0f) - _enableGain) * _enableCoeff;
+            _modeGain += (targetModeGain - _modeGain) * _gainCoeff;
+            float gain = _enableGain * _modeGain * declick;
+            interleavedStereo[frame * 2] = SoftLimit(interleavedStereo[frame * 2] * gain);
+            interleavedStereo[frame * 2 + 1] = SoftLimit(interleavedStereo[frame * 2 + 1] * gain);
+        }
+    }
+
     /// <summary>
     /// 清空相位/滤波器/噪声状态（重生、传送、恢复播放时用）。相位归零、谐振状态与噪声种子复位；
     /// 载波/电气频率/负载/Enable/嗡鸣包络<b>吸附到当前控制目标</b>（避免重生后载波从 0 扫到工作点）。
     /// </summary>
     public void Reset() {
+        _forceModel.Reset();
+        _forceResponseActive = false;
         _phaseElectrical = 0.0;
         _phaseCarrier = 0.0;
         _phaseSlipPlus = 0.0;

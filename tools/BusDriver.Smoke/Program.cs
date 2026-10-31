@@ -165,6 +165,10 @@ internal static class Program {
             return VvvfProgramAudioTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--vvvf-acoustic-force-tests") {
+            return VvvfAcousticForceTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--vvvf-program-preview") {
             return VvvfProgramPreview.Run(args);
         }

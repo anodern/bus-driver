@@ -989,8 +989,9 @@ public static class VvvfProgramAudioTests {
     }
 
     // =============================================================================================
-    // 13. Six-step pattern family is the acoustic force-wave family (6/12/18/24 × f_e), NOT the
-    //     line-voltage harmonics (1/5/7/11) and not a low-order hum.
+    // 13. LEGACY-ONLY regression: this pins the old legacy_spectral recipe (waveform + f_e/6fe
+    //     expectations). The new force_response_v1 path is intentionally NOT judged by these main-peak
+    //     rules; see --vvvf-acoustic-force-tests (independent segment DFT / Maxwell products / modes).
     // =============================================================================================
     private static void TestSixStepHarmonicFamily() {
         VvvfAudioProfile profile = CleanPatternProfile();

@@ -151,6 +151,8 @@ v1 保持原字段/默认值/载波限制/legacy 数值路径，通过编译适�
 
 ### 6.1 v2 图案声学（TP5/TP6）
 
+> 本节记录已有电压谱近似及其数值验收，不能视为电机真实声压谱或听感已经验证。针对单脉冲／3 脉冲／折角听感问题，后续采用 [电磁力与结构响应声学改造方案（VA1–VA4）](vvvf-acoustic-force-development-plan.md)；该方案已按 VA1–VA4 实施工程参考模型（见 §9.8）；历史测试中的“fe 为主峰”等约束只作为 legacy_spectral 回归，不作为新模型的物理依据。
+
 - 声音仍不选实车阶段：`MotorSynthControl/ElectricMotorAudioFrame` 增加 `Pattern`、`ModulationKind`、`ElectricalPhaseRad`、`PhaseAnchored`、`FoldAngleRad`、`PulseNumber`、`EdgesPerLegHz`、`CarrierStep`、`ActualFundamentalV`、`VoltageDemandV`、`PatternLock` 等只读字段。
 - 同步 PWM：载波相位直接由共享电气相位构造（`φ_c=q·φ_e`，q 取请求脉冲比/图案标称），不再独立平滑 fc/fe 破坏关系；边带变为 `(q±k)·f_e`。
 - SixStep/折角：移除独立载波频带，按**实际开关线电压波形**重建声音：以图案傅里叶级数的 1 次基波（真实 `f_e` 音高）+ 5/7/11/13… 奇次谐波（各自相位）为主，再叠很低电平的 6/12/18 倍力矩力波（由 `(5,7)/(11,13)/(17,19)` 对的几何平均幅度与相位差得到），并通过 1.8 kHz 一阶低通去掉开关波形过尖的高次边沿。这样单脉冲是低频基波+少量边沿的“嗡嗡”声，而不是纯 6·f_e 正弦/蚊音；谐波有相位关系，不会全部峰值对齐造成尖刺。**无 carrier 不等于静音**，不会回退 4000 Hz，仍受纹理/共振/限幅与 stage_maps 增益控制。折角 β 在控制块间按 20 ms 平滑连续变化，不是固定 EQ 切换；图案/音色 bank 切换有 ≤12 ms 的去点击增益凹口（不是相位 Reset）。
@@ -182,7 +184,8 @@ dotnet build "Bus Driver.csproj"
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-modulation-tests            # TP4-TP6 schema/图案/电压/能量
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-tests               # TP1 加载/编译/控制器
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-integration-tests   # TP2 真实控制器+能量
-dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-audio-tests         # TP3-TP6 音频 stage_maps/图案
+dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-audio-tests         # legacy TP3-TP6 音频 stage_maps/图案
+dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-force-tests        # VA1-VA4 电磁力/结构响应（独立验证）
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview             # WAV/频谱/波形/磁链
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview --program reference_async_curve_onepulse
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-drive-tests                 # 既有 134
@@ -293,6 +296,28 @@ TP2 覆盖：真实 `ElectrifiedPowertrainController` 执行程序 A：`traction
 - 声音交叉时长是按音频层独立配置的包络，不是物理转换时长；不将其视为物理验证。
 - 未提交/未推送：本轮全部为 working tree 修改。
 
+
+### 9.8 VA1–VA4 电磁力—结构响应模型（2026-10-31，已实施工程参考模型）
+
+**状态**：代码与验证已实施，但**未做真人听感验收、未用厂家录音/锤击试验标定**；不能称为厂商声纹或声压级标定。
+
+**链路**（`src/core/audio/MotorAcousticForceModel.cs`）：
+
+```text
+Pattern 三相开关谱 / 异步解析源
+→ 相序（h mod 6；零序剔除）+ 参考等效电路的复数电流/气隙磁链
+→ Maxwell 压力（磁场分量的和/差频、空间和/差阶次）
+→ 固定空间阶次/固有频率的结构模态（二阶带通，状态跨阶段保持）
+→ 直达项 + 模态辐射 → 音频
+```
+
+- 配置：`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 与 `force_response`；仅 `ref_a_*`/`ref_b_*` 参考阶段启用，旧 dev/legacy/bybus3 maps 保持 `legacy_spectral`，旧测试与音色不变。
+- 参考参数（**工程假设，不是实测**）：Rs=0.012 Ω、Rr=0.010 Ω、Ls=Lr=0.12 mH、Lm=8 mH、p=4；等效电路按正/反序取转子相对转差并有界钳制；`field_scale=120`、`force_gain=8`、`direct_gain=0.10`、最大 32 个力分量；模态空间阶次/频率 2@320 Hz、6@780 Hz、12@1600 Hz、4@160 Hz（固定，不随 StageId 追踪）。
+- 源谱由图案谐波/折角表的三相平衡序列恢复；异步用基波 + `fc±k·fe` 有界解析边带进入同一链，不是完整异步 PWM 数值谱。
+- 旧主峰断言（`--vvvf-program-audio-tests` 的 f_e/6f_e 规则）只作为 legacy_spectral 回归保留；新路径由 `--vvvf-acoustic-force-tests` 的独立分段 DFT/双场乘积/模态/分配/块独立检查验证，不沿用“某单一主峰必须压倒一切”或“2/3fe 必须为零”的规则。
+- 验证：`--vvvf-acoustic-force-tests` **48 checks / 0 failures**；独立 8192 点分段 DFT 与图案表比对、零序剔除、`B1·B5/B7→6fe、B5·B7/B11·B13→12fe`、`beta→0` 与 SixStep 场/力数量收敛、固定模态、力输出有限/限幅、SetControl+Render **0 B** 分配、128/512 block 逐样本一致；`--vvvf-program-preview` A/B 均 PASS（force 模型下 raw RMS≈0.12/0.12、peak≈0.42/0.43；旧/新 fixture 匹配响度 WAV 见下）。
+- 导出（本地 gitignored，`artifacts/vvvf-acoustic/`）：`async|sync3|fold|sixstep` 各 `*_legacy.wav`、`*_force_raw.wav`、`*_force_matched.wav`（匹配 legacy RMS）及 `*_layers.csv`（电压/电流/磁场/力分层 + 旧/新 final 频谱）。生成：`BUSDRIVER_VVVF_FORCE_EXPORT=1 dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-force-tests`。
+- 已知限制：没有完整 FOC、电流环、开关暂态、有限元或实测声压；空间阶次/参考 R/L/模态为简化工程值；异步边带为解析近似；未验证真人听感是否能接受；听感结论不因测试 PASS 自动成立。
 
 ### 9.7 TP4–TP7 验证记录（2026-10-28，同一最终工作树）
 

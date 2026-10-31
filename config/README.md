@@ -69,3 +69,10 @@
 unit 之间或两个 unit 之间。`powertrain/profiles.json` 不受此限制（JSON 解析器允许注释）。
 
 实现与完整契约见 `docs/electrified-powertrain-impl.md` §5.8。
+
+## VVVF 声学模型（VA1–VA4）
+
+`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 只对 `force_response.reference_map_prefixes`
+（默认 `ref_a_`/`ref_b_`）命中的参考程序阶段启用“三相图案→复数电流/磁场→电磁力→结构响应”链；
+旧 dev/legacy/bybus3 阶段仍走 `legacy_spectral`。参考 R/L、结构模态、`field_scale`/`force_gain` 是工程参考参数，
+不是厂家标定；验证命令 `--vvvf-acoustic-force-tests`，产物见 `artifacts/vvvf-acoustic/`。

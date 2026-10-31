@@ -290,6 +290,16 @@ public sealed record VvvfAudioProfile {
     public VvvfOutputSettings Output { get; init; } = new();
 
     /// <summary>
+    /// 声学后端选择。缺省 legacy_spectral；force_response_v1 只对
+    /// <see cref="MotorAcousticForceSettings.ReferenceMapPrefixes"/> 命中的参考程序阶段启用，
+    /// 旧 dev/legacy 阶段仍走旧音色。
+    /// </summary>
+    public VvvfAcousticModel AcousticModel { get; init; } = VvvfAcousticModel.LegacySpectral;
+
+    /// <summary>参考电机/结构参数（相对声级；不是实车标定）。</summary>
+    public MotorAcousticForceSettings ForceResponse { get; init; } = new();
+
+    /// <summary>
     /// 按 <c>AcousticMapId</c> 索引的阶段音色 bank（<c>stage_maps</c>；ordinal 只读字典，加载时编译，
     /// 热路径只做一次字典查找）。空字典 = 没有阶段音色，全部使用公共音色。映射只影响音色，
     /// 绝不参与实车阶段/载波选择。
@@ -601,6 +611,8 @@ internal static class VvvfAudioProfileJsonParser {
             VvvfTractionSettings traction = ParseTraction(root);
             VvvfZeroSpeedSettings zeroSpeed = ParseZeroSpeed(root);
             VvvfOutputSettings output = ParseOutput(root);
+            VvvfAcousticModel acousticModel = ParseAcousticModel(root);
+            MotorAcousticForceSettings forceResponse = ParseForceResponse(root);
             IReadOnlyDictionary<string, VvvfAcousticMapSettings> stageMaps = ParseStageMaps(root, resonances.Count);
 
             return new VvvfAudioProfile {
@@ -613,9 +625,96 @@ internal static class VvvfAudioProfileJsonParser {
                 Traction = traction,
                 ZeroSpeed = zeroSpeed,
                 Output = output,
+                AcousticModel = acousticModel,
+                ForceResponse = forceResponse,
                 StageMaps = stageMaps,
             };
         }
+    }
+
+    private static VvvfAcousticModel ParseAcousticModel(JsonElement root) {
+        if (!root.TryGetProperty("acoustic_model", out JsonElement element)) {
+            return VvvfAcousticModel.LegacySpectral;
+        }
+        if (element.ValueKind != JsonValueKind.String) {
+            throw Error("$.acoustic_model", "must be a string");
+        }
+        string value = element.GetString() ?? "";
+        return value switch {
+            "legacy_spectral" => VvvfAcousticModel.LegacySpectral,
+            "force_response_v1" => VvvfAcousticModel.ForceResponseV1,
+            _ => throw Error("$.acoustic_model",
+                "must be 'legacy_spectral' or 'force_response_v1'"),
+        };
+    }
+
+    private static MotorAcousticForceSettings ParseForceResponse(JsonElement root) {
+        MotorAcousticForceSettings defaults = new();
+        if (!TryOptionalObject(root, "force_response", "$.force_response", out JsonElement force)) {
+            return defaults;
+        }
+
+        var prefixes = new List<string>();
+        if (force.TryGetProperty("reference_map_prefixes", out JsonElement prefixArray)) {
+            if (prefixArray.ValueKind != JsonValueKind.Array) {
+                throw Error("$.force_response.reference_map_prefixes", "must be an array of strings");
+            }
+            foreach (JsonElement item in prefixArray.EnumerateArray()) {
+                if (item.ValueKind != JsonValueKind.String) {
+                    throw Error("$.force_response.reference_map_prefixes", "must contain only strings");
+                }
+                string prefix = item.GetString() ?? "";
+                if (prefix.Length == 0 || prefix.Length > 32) {
+                    throw Error("$.force_response.reference_map_prefixes", "prefix length must be 1..32");
+                }
+                prefixes.Add(prefix);
+            }
+        }
+        if (prefixes.Count == 0) {
+            prefixes.AddRange(defaults.ReferenceMapPrefixes);
+        }
+
+        var modes = new List<MotorStructuralModeSettings>();
+        if (force.TryGetProperty("structural_modes", out JsonElement modeArray)) {
+            if (modeArray.ValueKind != JsonValueKind.Array) {
+                throw Error("$.force_response.structural_modes", "must be an array");
+            }
+            if (modeArray.GetArrayLength() > 8) {
+                throw Error("$.force_response.structural_modes", "must contain at most 8 entries");
+            }
+            foreach (JsonElement item in modeArray.EnumerateArray()) {
+                if (item.ValueKind != JsonValueKind.Object) {
+                    throw Error("$.force_response.structural_modes", "entries must be objects");
+                }
+                modes.Add(new MotorStructuralModeSettings {
+                    SpatialOrder = ReadOptionalInt(item, "spatial_order", 0, "$.force_response.structural_modes", 1, 64, 4),
+                    FrequencyHz = ReadOptionalFloat(item, "frequency_hz", 0f, "$.force_response.structural_modes", 20f, 8000f, 320f),
+                    Q = ReadOptionalFloat(item, "q", 0f, "$.force_response.structural_modes", 0.25f, 80f, 4f),
+                    Gain = ReadOptionalFloat(item, "gain", 0f, "$.force_response.structural_modes", 0f, 4f, 0.5f),
+                    Radiation = ReadOptionalFloat(item, "radiation", 0f, "$.force_response.structural_modes", 0f, 2f, 0.5f),
+                });
+            }
+        }
+        if (modes.Count == 0) {
+            modes.AddRange(defaults.Modes);
+        }
+
+        return new MotorAcousticForceSettings {
+            ReferenceMapPrefixes = prefixes.AsReadOnly(),
+            StatorResistanceOhm = ReadOptionalFloat(force, "stator_resistance_ohm", 0f, "$.force_response", 1e-5f, 10f, defaults.StatorResistanceOhm),
+            RotorResistanceOhm = ReadOptionalFloat(force, "rotor_resistance_ohm", 0f, "$.force_response", 1e-5f, 10f, defaults.RotorResistanceOhm),
+            StatorLeakageH = ReadOptionalFloat(force, "stator_leakage_h", 0f, "$.force_response", 1e-6f, 1f, defaults.StatorLeakageH),
+            RotorLeakageH = ReadOptionalFloat(force, "rotor_leakage_h", 0f, "$.force_response", 1e-6f, 1f, defaults.RotorLeakageH),
+            MagnetizingH = ReadOptionalFloat(force, "magnetizing_h", 0f, "$.force_response", 1e-5f, 1f, defaults.MagnetizingH),
+            PolePairs = ReadOptionalInt(force, "pole_pairs", 0, "$.force_response", 1, 16, defaults.PolePairs),
+            FieldScale = ReadOptionalFloat(force, "field_scale", 0f, "$.force_response", 0.01f, 1000f,
+                defaults.FieldScale),
+            ForceGain = ReadOptionalFloat(force, "force_gain", 0f, "$.force_response", 0f, 64f, defaults.ForceGain),
+            DirectGain = ReadOptionalFloat(force, "direct_gain", 0f, "$.force_response", 0f, 4f, defaults.DirectGain),
+            MaxComponents = ReadOptionalInt(force, "max_components", 0, "$.force_response", 1, 48, defaults.MaxComponents),
+            MinFrequencyHz = ReadOptionalFloat(force, "min_frequency_hz", 0f, "$.force_response", 1f, 500f, defaults.MinFrequencyHz),
+            Modes = modes.AsReadOnly(),
+        };
     }
 
     private static VvvfCarrierSettings ParseCarrier(JsonElement root) {

@@ -8,6 +8,8 @@
 
 ## 1. 选择与运行
 
+2026-10-31 声学后续设计：[从电压图案到电磁力与结构响应](vvvf-acoustic-force-development-plan.md)，优先处理单脉冲、3 脉冲和折角的听感；本次为设计文档，尚未替换运行后端。
+
 下一轮调制能力扩展见 [两类典型调制程序后续开发方案（TP4–TP7，尚未实现）](vvvf-modulation-development-plan.md)：以多级同步＋折角＋方波、异步曲线＋5 脉冲＋1 脉冲为典型；方波与 1 脉冲统一为 SixStep。
 
 配置在 VFS 最低优先级层 `config/`：
@@ -116,6 +118,14 @@ dotnet run --project tools/BusDriver.Smoke -- --powertrain-tests         # 3921 
 - `vvvf-excitation-hum-standstill.wav`
 
 可用 `BUSDRIVER_VVVF_ARTIFACT_DIR=<dir>` 改变导出目录。
+
+## 4.1 VA1–VA4 电磁力—结构响应（参考程序）
+
+`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 对 `ref_a_*`/`ref_b_*` 参考阶段启用
+`MotorAcousticForceModel`：三相图案/解析源 → 复数等效电路电流/气隙场 → Maxwell 压力（和/差频、空间和/差阶次）
+→ 固定结构模态；旧 dev/legacy 阶段仍走本文件 §2–§4 的 legacy_spectral。参数为工程参考值，不是厂家声纹；
+独立验证命令 `--vvvf-acoustic-force-tests`，实施记录与旧/新匹配响度 WAV、分层频谱见
+`docs/vvvf-traction-program.md` §9.8。
 
 ## 5. 近似与未验证边界
 
