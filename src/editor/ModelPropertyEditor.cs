@@ -331,19 +331,11 @@ public sealed class ModelPropertyEditor {
             return false;
         }
 
-        try {
-            bool changed = _document.ApplyModelEdit(_originIndex, edit);
-            _controller.SyncModelView(_originIndex);
-            message = changed
-                ? $"properties: applied Model origin {_originIndex} " +
-                  $"(model {edit.ModelNum}, type {edit.MatNum}, depth {edit.Distance})"
-                : $"properties: no changes for Model origin {_originIndex}";
-            SetStatus(message);
-            _controller.SetStatus(message, true);
-        } catch (Exception e) {
-            message = $"properties: apply failed: {e.Message}";
-            SetStatus(message);
-            _controller.SetStatus(message, false);
+        // Controller-level apply: transform sync + in-place node rebuild for modelNum/matNum changes,
+        // with the document left untouched when the new model cannot be built.
+        bool applied = _controller.ApplyModelProperties(_originIndex, edit, out message);
+        SetStatus(message);
+        if (!applied) {
             return false;
         }
 

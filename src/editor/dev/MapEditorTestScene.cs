@@ -428,6 +428,57 @@ public partial class MapEditorTestScene : Node3D {
                 "E5: placeholder row present");
             Check(propertyEditor?.Cancel() == true, "E5: placeholder window closes with Cancel");
         }
+
+        // E5 patch: an origin outside the streamed range only edits the document (no node, no reload).
+        int unloadChunksBefore = _controller.LoadedChunkCount;
+        int unloadSpawnedBefore = _controller.SpawnedOriginNodeCount;
+        uint unloadedOrigin = uint.MaxValue;
+        ModelSnapshot unloadedSnapshot = default;
+        for (uint i = 0; i < document.OriginCount && i < 6000; i++) {
+            if (!document.TryReadModel(i, out ModelSnapshot candidateSnapshot)) {
+                continue;
+            }
+
+            if (_controller.TryGetSpawnedOriginNodeInfo(i, out _, out _, out _)) {
+                continue;
+            }
+
+            if (!document.TryGetOriginCenter(i, out Vec3 center)) {
+                continue;
+            }
+
+            if (_controller.IsPositionLoaded(FsVec.ToGodot(center))) {
+                continue;
+            }
+
+            unloadedOrigin = i;
+            unloadedSnapshot = candidateSnapshot;
+            break;
+        }
+
+        Check(unloadedOrigin != uint.MaxValue, "E5-patch: found a Model origin outside the streamed range");
+        if (unloadedOrigin != uint.MaxValue) {
+            byte newDepth = (byte)(unloadedSnapshot.Distance == 3 ? 0 : unloadedSnapshot.Distance + 1);
+            var documentOnlyEdit = new ModelEdit {
+                Position = unloadedSnapshot.Position,
+                RotationDegrees = unloadedSnapshot.RotationDegrees,
+                Scale = unloadedSnapshot.Scale,
+                ModelNum = unloadedSnapshot.ModelNum,
+                MatNum = unloadedSnapshot.MatNum,
+                Distance = newDepth,
+            };
+            Check(_controller.ApplyModelProperties(unloadedOrigin, documentOnlyEdit, out string unloadedMessage),
+                "E5-patch: apply to an unloaded origin succeeds");
+            GD.Print($"[map-editor] E5-patch unloaded origin {unloadedOrigin}: {unloadedMessage}");
+            Check(document.TryReadModel(unloadedOrigin, out ModelSnapshot unloadedAfter)
+                  && unloadedAfter.Distance == newDepth,
+                "E5-patch: unloaded origin document updated");
+            Check(_controller.LoadedChunkCount == unloadChunksBefore
+                  && _controller.SpawnedOriginNodeCount == unloadSpawnedBefore,
+                "E5-patch: unloaded origin edit causes no reload and spawns no node");
+            Check(!_controller.TryGetSpawnedOriginNodeInfo(unloadedOrigin, out _, out _, out _),
+                "E5-patch: unloaded origin still has no Node3D mapping");
+        }
     }
 
     /// <summary>E3/E4a phase B: switch to test-default and run the editor/edit/save assertions.</summary>
@@ -946,6 +997,207 @@ public partial class MapEditorTestScene : Node3D {
             Check(editor.IsOpen, "E5: double-clicking the Model pin opens the window");
             _controller._UnhandledInput(new InputEventKey { Keycode = Key.Escape, Pressed = true });
             Check(!editor.IsOpen, "E5: Esc closes after double-click");
+        }
+
+        RunLiveModelRebuildChecks(document);
+    }
+
+    /// <summary>
+    /// E5 patch (task-13): changing Model (modelNum) or Type (matNum) must rebuild the spawned Node3D
+    /// in place — immediately, without any chunk/map reload — and Undo/Redo must do the same.
+    /// </summary>
+    void RunLiveModelRebuildChecks(IMapEditorDocument document) {
+        GD.Print("=== E5 patch: live Model rebuild ===");
+        ModelPropertyEditor? propertyEditor = _controller.PropertyEditor;
+        Check(document.TryReadModel(0, out ModelSnapshot baseline), "live: baseline snapshot");
+        Check(_controller.TryGetSpawnedOriginNodeInfo(0, out ulong oldInstanceId, out string oldName,
+                  out string oldMesh), "live: baseline spawned node info");
+        Check(_controller.TryGetSpawnedModelTransform(0, out Vector3 baselinePosition, out Vector3 baselineRotation,
+                  out Vector3 baselineScale), "live: baseline transform");
+        int chunksBefore = _controller.LoadedChunkCount;
+        int totalBefore = _controller.TotalChunkCount;
+        int spawnedBefore = _controller.SpawnedOriginNodeCount;
+        GD.Print($"[map-editor] live baseline: node='{oldName}' chunks={chunksBefore}/{totalBefore} " +
+                 $"spawned={spawnedBefore} model={baseline.ModelNum} type={baseline.MatNum}");
+
+        // Failure path: a modelNum that model.def cannot resolve must keep the old node and leave the
+        // document untouched (no empty node, no stale _spawnedNodes mapping).
+        var invalidEdit = new ModelEdit {
+            Position = baseline.Position,
+            RotationDegrees = baseline.RotationDegrees,
+            Scale = baseline.Scale,
+            ModelNum = 999999,
+            MatNum = 0,
+            Distance = baseline.Distance,
+        };
+        Check(!_controller.ApplyModelProperties(0, invalidEdit, out string invalidMessage),
+            "live: invalid modelNum is rejected");
+        GD.Print($"[map-editor] live invalid model: {invalidMessage}");
+        Check(document.TryReadModel(0, out ModelSnapshot afterInvalid)
+              && afterInvalid.ModelNum == baseline.ModelNum,
+            "live: failed rebuild leaves the document unchanged");
+        Check(_controller.TryGetSpawnedOriginNodeInfo(0, out ulong invalidInstanceId, out _, out string invalidMesh)
+              && invalidInstanceId == oldInstanceId
+              && invalidMesh == oldMesh,
+            "live: failed rebuild keeps the old node instance/mesh");
+        Check(_controller.LoadedChunkCount == chunksBefore
+              && _controller.SpawnedOriginNodeCount == spawnedBefore,
+            "live: failed rebuild does not reload or disturb the scene");
+
+        // ---- ModelNum change → in-place rebuild ---------------------------------------------
+        ModelDefLoader.EnsureLoaded();
+        uint newModelNum = baseline.ModelNum;
+        bool targetFound = false;
+        int attempts = 0;
+        for (int i = 0; i < ModelDefLoader.Count && attempts < 16; i++) {
+            ModelDefEntry? entry = ModelDefLoader.GetEntry(i);
+            if (entry == null || string.IsNullOrEmpty(entry.PmdPath) || entry.ModelNum == baseline.ModelNum) {
+                continue;
+            }
+
+            attempts++;
+            var edit = new ModelEdit {
+                Position = baseline.Position,
+                RotationDegrees = baseline.RotationDegrees,
+                Scale = baseline.Scale,
+                ModelNum = entry.ModelNum,
+                MatNum = 0,
+                Distance = baseline.Distance,
+            };
+            if (_controller.ApplyModelProperties(0, edit, out string attemptMessage)) {
+                newModelNum = entry.ModelNum;
+                targetFound = true;
+                GD.Print($"[map-editor] live model change: {attemptMessage}");
+                break;
+            }
+
+            GD.Print($"[map-editor] live model candidate {entry.ModelNum} not buildable: {attemptMessage}");
+        }
+
+        Check(targetFound, "live: found a rebuildable alternative model.def entry");
+        if (targetFound) {
+            Check(document.TryReadModel(0, out ModelSnapshot afterModel) && afterModel.ModelNum == newModelNum,
+                $"live: document modelNum updated ({newModelNum})");
+            bool hasInfo = _controller.TryGetSpawnedOriginNodeInfo(0, out ulong newInstanceId, out string newName,
+                out string newMesh);
+            Check(hasInfo, "live: rebuilt node info");
+            Check(newInstanceId != oldInstanceId, "live: Node3D instance replaced");
+            Check(newName.Contains(newModelNum.ToString(), StringComparison.Ordinal),
+                $"live: node name contains new modelNum ({newName})");
+            Check(newMesh.Length > 0, "live: rebuilt node has meshes");
+            Check(newMesh != oldMesh, "live: mesh signature changed (geometry/material actually rebuilt)");
+            Check(_controller.TryGetSpawnedModelTransform(0, out Vector3 afterPosition, out Vector3 afterRotation,
+                      out Vector3 afterScale)
+                  && Vec3Near(afterPosition, baselinePosition, 1e-3f)
+                  && Vec3Near(afterRotation, baselineRotation, 1e-3f)
+                  && Vec3Near(afterScale, baselineScale, 1e-3f),
+                "live: transform preserved across the rebuild");
+            Check(_controller.LoadedChunkCount == chunksBefore
+                  && _controller.TotalChunkCount == totalBefore
+                  && _controller.SpawnedOriginNodeCount == spawnedBefore,
+                $"live: no map reload (chunks {_controller.LoadedChunkCount}/{totalBefore}, spawned " +
+                $"{_controller.SpawnedOriginNodeCount})");
+
+            // Undo while the property window is open: node rebuild + window field refresh.
+            Check(_controller.OpenPropertyEditor(out _) && propertyEditor.IsOpen, "live: open window before undo");
+            Check(propertyEditor.Snapshot is ModelSnapshot windowNew && windowNew.ModelNum == newModelNum,
+                "live: window shows the rebuilt modelNum");
+            Check(_controller.Undo(out _), "live: undo the model change");
+            Check(document.TryReadModel(0, out ModelSnapshot undone) && undone.ModelNum == baseline.ModelNum,
+                "live: undo restores modelNum in the document");
+            bool undoInfo = _controller.TryGetSpawnedOriginNodeInfo(0, out ulong undoInstanceId, out string undoName,
+                out string undoMesh);
+            Check(undoInfo && undoInstanceId != newInstanceId, "live: undo rebuilds a different node instance");
+            Check(undoName.Contains(baseline.ModelNum.ToString(), StringComparison.Ordinal),
+                $"live: undo node name has the old modelNum ({undoName})");
+            Check(undoMesh == oldMesh, "live: undo restores the original mesh signature");
+            Check(propertyEditor.Snapshot is ModelSnapshot windowUndone && windowUndone.ModelNum == baseline.ModelNum,
+                "live: property window refreshed after undo");
+            Check(_controller.LoadedChunkCount == chunksBefore, "live: undo did not reload chunks");
+
+            Check(_controller.Redo(out _), "live: redo the model change");
+            Check(document.TryReadModel(0, out ModelSnapshot redone) && redone.ModelNum == newModelNum,
+                "live: redo restores the new modelNum");
+            Check(_controller.TryGetSpawnedOriginNodeInfo(0, out ulong redoInstanceId, out _, out string redoMesh)
+                  && redoInstanceId != undoInstanceId
+                  && redoMesh == newMesh,
+                "live: redo rebuilds the node with the new mesh");
+            Check(_controller.LoadedChunkCount == chunksBefore, "live: redo did not reload chunks");
+            Check(_controller.Undo(out _), "live: undo back to baseline");
+            if (propertyEditor.IsOpen) {
+                propertyEditor.Cancel();
+            }
+
+            Check(document.TryReadModel(0, out ModelSnapshot backToBaseline)
+                  && backToBaseline.ModelNum == baseline.ModelNum,
+                "live: baseline restored after undo/redo round-trip");
+        }
+
+        // ---- MatNum change → in-place rebuild (best effort: needs a multi-look PMD) ----------
+        ModelDefEntry? multiLook = null;
+        int lookCount = 0;
+        int probed = 0;
+        for (int i = 0; i < ModelDefLoader.Count && probed < 24; i++) {
+            ModelDefEntry? entry = ModelDefLoader.GetEntry(i);
+            if (entry == null || string.IsNullOrEmpty(entry.PmdPath)) {
+                continue;
+            }
+
+            probed++;
+            try {
+                PmdFile pmd = Cache.LoadPmd(entry.PmdPath);
+                if (pmd.looks is { Length: > 1 }) {
+                    multiLook = entry;
+                    lookCount = pmd.looks.Length;
+                    break;
+                }
+            } catch (Exception) {
+                // not loadable: keep probing
+            }
+        }
+
+        if (multiLook == null) {
+            GD.Print("[SKIP] live: no PMD with lookCount>1 found in the first candidates; " +
+                     "MatNum mesh-change assertion skipped");
+        } else {
+            GD.Print($"[map-editor] live matNum probe: model {multiLook.ModelNum} lookCount={lookCount}");
+            var modelEdit = new ModelEdit {
+                Position = baseline.Position,
+                RotationDegrees = baseline.RotationDegrees,
+                Scale = baseline.Scale,
+                ModelNum = multiLook.ModelNum,
+                MatNum = 0,
+                Distance = baseline.Distance,
+            };
+            Check(_controller.ApplyModelProperties(0, modelEdit, out string multiMessage),
+                $"live: switch to multi-look model {multiLook.ModelNum}");
+            Check(_controller.TryGetSpawnedOriginNodeInfo(0, out ulong mat0Instance, out _, out string mat0Mesh),
+                "live: multi-look node info (type 0)");
+            var typeEdit = new ModelEdit {
+                Position = baseline.Position,
+                RotationDegrees = baseline.RotationDegrees,
+                Scale = baseline.Scale,
+                ModelNum = multiLook.ModelNum,
+                MatNum = 1,
+                Distance = baseline.Distance,
+            };
+            Check(_controller.ApplyModelProperties(0, typeEdit, out string typeMessage),
+                "live: change Type (matNum 0→1) rebuilds");
+            Check(_controller.TryGetSpawnedOriginNodeInfo(0, out ulong mat1Instance, out _, out string mat1Mesh),
+                "live: multi-look node info (type 1)");
+            Check(mat1Instance != mat0Instance, "live: MatNum change replaced the node instance");
+            Check(mat1Mesh != mat0Mesh, "live: MatNum change changed the mesh/material signature");
+            Check(_controller.LoadedChunkCount == chunksBefore, "live: MatNum change did not reload chunks");
+            Check(document.TryReadModel(0, out ModelSnapshot typeDoc) && typeDoc.MatNum == 1,
+                "live: document MatNum applied");
+            Check(_controller.Undo(out _), "live: undo MatNum change");
+            Check(_controller.Undo(out _), "live: undo multi-look model switch");
+            Check(document.TryReadModel(0, out ModelSnapshot matBack)
+                  && matBack.ModelNum == baseline.ModelNum
+                  && matBack.MatNum == baseline.MatNum,
+                "live: baseline restored after MatNum round-trip");
+            _ = multiMessage;
+            _ = typeMessage;
         }
     }
 

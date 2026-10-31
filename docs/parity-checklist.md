@@ -297,7 +297,7 @@
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
 | M6-10 | 打开 `*.mbd`（文件对话框/命令行）并渲染全部 origin 类型 | ☐ | | E3/E4a 可通过 `edit [map]`/场景打开（`ui.mbd` 全图 1547 pins 已跑通）；E4b 默认 `bus1`、默认视距流式（初始 4/485 chunks、335/24162 pins、远移不累计，mover 4700 整条加载 1→1→0→1）。文件对话框与 13 类型全覆盖尚未做 |
-| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | E3/E4a 已支持 pin/线框拾取、网格吸附拖动、改起点/改相机、Undo/Redo；**E5 初版 Model 属性窗口**（浮动窗口 + 通用 schema：Position/Rotation/Scale/Model/Type/Depth，OK/Use as Default/Cancel，应用到 core+视图同步）；新建/删除、其它类型 schema、Gizmo 未做（E4b/E5 后续） |
+| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | E3/E4a 已支持 pin/线框拾取、网格吸附拖动、改起点/改相机、Undo/Redo；**E5 初版 Model 属性窗口**（浮动窗口 + 通用 schema：Position/Rotation/Scale/Model/Type/Depth，OK/Use as Default/Cancel；**OK 即时生效：Model/Type 原地重建节点，无重载**）；新建/删除、其它类型 schema、Gizmo 未做（E4b/E5 后续） |
 | M6-12 | 保存 `.mbd` 往返保真（含 40 B 编辑器尾块；原版可再打开） | ☐ | | 2026-10-29：V7 语义反查完成（`cameraY=V7×10250−250`，反汇编 0x501FD0）；E1 尾块读写已落地，`--mbd-editor-tests` 对 13 张可解析图 + `new1.mbd` 逐字节 PASS、A/B 尾块字段断言 PASS、`nj.mbd` 明确拒绝（G-C 原版手工门禁仍待做，样本 `bus1` + `test-default`） |
 | M6-13 | 复制/粘贴（`/home/~clpbrd.mbd`）与 Undo/Redo（原版有无待取证） | ☐ | | E2/E3 已实现二进制快照 Undo/Redo（默认 32 步，自检覆盖三级撤销+重做）；剪贴板 `/home/~clpbrd.mbd` 未做 |
 | M6-14 | 编辑器私有类型（`Services point`）与 Prefab 兼容检查 | ☐ | | 真实负例：`base/map/nj.mbd`（第三方 mod 地图）引用当前 `prefab.def` 不存在的 prefab #59 → 必须明确拒绝；`Services point` 只显示不新建 |

@@ -108,6 +108,15 @@
 - core API：`MbdDocument.TryReadModel(uint/OriginHandle, out ModelSnapshot)`、`ApplyModelEdit(...)`；`src/core/editor/ModelEdit.cs`（快照/编辑 DTO）。校验：NaN/Inf 拒绝、ModelNum 越界（>= `ModelDefLoader.Count`）拒绝、distance>3 仅告警；无变化不产生 Undo。
 - 补充：`ModelDefLoader` 在 VFS 未挂 base 时现返回 0 条（不再抛 FileNotFoundException），便于无 base 的属性编辑回归。
 
+**OK 即时生效（2026-10-31 补丁，用户要求"确定后直接生效、不要额外重载"）**
+
+- `MapEditorController.ApplyModelProperties` 统一 Apply：先读 `ModelSnapshot`，再按变化分派：
+  - transform 变化 → 同步已生成 Node3D 的 position/RotationDegrees/scale + 选择框/pin；
+  - **modelNum / matNum 变化 → 原地重建该 origin 的模型节点**：用新字段 `MbdModelSpawner.Spawn` 预构建候选（失败则保留旧节点、文档不动）→ `ApplyModelEdit` → 同父节点替换子节点（`RemoveChild` + `Free`，避免同名冲突）→ 更新 `_spawnedNodes`、写回 transform、刷新选择框/pin；**全程不调用 `ReloadMap`/整图重载**；
+  - `distance` 变化无运行时表现（当前不消费），只标 dirty；未加载（流式范围外）origin 只改文档、不重载，下次加载自然生效。
+- Undo/Redo：`_spawnedModelKeys` 基线 + `RefreshAfterHistoryChange` 检测 modelNum/matNum 差异 → 同样原地重建；窗口打开时字段刷新。
+- 失败路径：modelNum 非法 / `model.def` 或 PMD 不可加载 / Apply 异常 → 保留旧节点、文档不被本次 Apply 修改、状态提示，不留空节点/悬空映射。
+
 ## 3. 新增/修改文件
 
 **引擎无关 core（`BusDriver.Core.Editor`，不引用 Godot，自动进 smoke）**
@@ -192,7 +201,7 @@ $env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 | `dotnet build "Bus Driver.csproj"` | 0 error |
 | `--mbd-editor-tests <base>` | `MbdEditorTests PASS (81 checks)` + `MbdEditorDocumentTests PASS (392 checks)`，exit 0（含 E5 core Model 属性回归：读取/应用/Undo/负例/保存重读） |
 | 同上、不挂 base | 合成套件 PASS（E2 216 checks，含 Model 只读回归），真实数据 SKIP，exit 0 |
-| Godot `BUSDRIVER_EDITOR_SELFTEST=1` | **`MapEditorTest PASS (230 checks)`**，exit 0（E4b 165 全保留 + E5 65 新项：窗口/字段/Apply/Undo/Cancel/Use as Default/P/Esc/非 Model 占位；bus1 流式段与 mover 断言仍通过） |
+| Godot `BUSDRIVER_EDITOR_SELFTEST=1` | **`MapEditorTest PASS (277 checks)`**，exit 0（E4b 165 全保留 + E5 65 新项 + live-apply 47 新项：窗口/字段/Apply/Undo/Cancel/Use as Default/P/Esc/非 Model 占位；**改 ModelNum 原地重建节点**（实例替换、节点名/mesh signature 变化、chunks/spawned 不变=无重载）、改 MatNum（lookCount=5 的 model 9）替换、失败路径保留旧节点、未加载 origin 仅改文档、Undo/Redo 节点同步；bus1 流式段与 mover 断言仍通过） |
 | 变体：`BUSDRIVER_EDITOR_LOAD_ALL=1`（全图）/ `BUSDRIVER_EDITOR_MAP=test-move-camera` | 全图仍可用（较重）；非 bus1 地图时 E4b 流式段自动跳过，仅跑 test-default 编辑段 |
 | 默认 smoke / `--mbd-tests` / `--console-tests` / `DebugConsoleTest` | PASS / exit 0 |
 | 截图 | E5 `recon/map-editor-notes/out/map-editor-prop-model.png`（内嵌 Model Properties 对话框：Position −24.50143/0/14.32170、Model `/model/plaza/corner1.pmd`、Type `default`、Depth `Default (0)` + 底部 HUD）；E4b `map-editor-e4b-stream.png`；E4a `map-editor-e4a-ui.png`；E3 `map-editor-e3.png` |
@@ -206,7 +215,7 @@ $env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 3. **pin 层未完成项**：原版 item 层紫色 `ico_node_item`（当前仅在其它 item 类型回退）、`ico_height_sel`、世界 `startpos` 信号模型、"当前物体类型==BusStop 时只画车站 pin" 未做；选中仍附加 E3 AABB 线框。
 4. **E2-lite 范围**：无新建/插入 origin/节点 API；删除被其它 origin 引用的节点会被拒绝（保护数据）。
 5. **HUD/属性窗口**：布局/文案按 `editorhud.esc`/英文原件；中文/字体/皮肤/指针（`editorhelp`、图标细节）、`editorhud` 皮肤属 E5 后续。**属性窗口仅 Model 有完整 schema**；其它类型显示占位行（同一框架，逐类型补构建器）。`Use as Default` 仅会话存储，尚未被"新建 Model/新窗口初值"消费。
-6. **属性编辑不重建派生表现**：Model 的 Model/Type 改动只同步 Node3D transform，不重建 PMD 网格/材质（`R` 重载后可见新模型）；`dataHead`/chunk 不更新。
+6. **属性 Apply 即时生效（2026-10-31 补丁）**：Model 的 modelNum/matNum 变化会**原地重建**该 origin 的 Node3D（同父节点、同 transform，无整图重载）；transform 直接同步；distance 无运行时表现；未加载 origin 只改文档、待流式加载后生效。**其它类型**尚未有 schema，也还没有对应的"即时重建"（随类型 schema 一起做）。候选节点主线程同步构建，新 PMD 首次加载可能有一帧卡顿（之后模板缓存复用）；重建后 chunk 的 `HasSpawned`/归属不重算（E4b 后续）。
 7. **快捷键**仅实现操作子集（LMB/RMB/滚轮/PgUp/PgDn/方向键/P/S/C/V/Ctrl+S/Z/Y/R/Esc），原版 31 条 `edit_*` 未全接（E5/M6-16）。
 8. **剪贴板/Import/复制粘贴**未做（E6）。
 9. Undo 通过重新解析快照恢复；大图（bus1）Undo 延迟未实测（≤300 ms 目标未验证）。
@@ -223,6 +232,7 @@ $env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 
 | 日期 | 变更 |
 |---|---|
+| 2026-10-31 | **E5 补丁（用户要求"确定后直接生效、不要额外重载"）**：`MapEditorController.ApplyModelProperties` 统一 Apply——transform 变化直接同步；modelNum/matNum 变化**原地重建**该 origin 的模型节点（候选预构建→应用文档→同父替换→更新映射/选择框/pin，无 `ReloadMap`）；Undo/Redo 同样检测并原地重建；失败保留旧节点且文档回滚该次 Apply；未加载 origin 只改文档。selftest 230→**277 checks**（ModelNum 0→1 节点实例/mesh 变化且 chunks/spawned 不变、MatNum lookCount=5 重建、非法 modelNum 拒绝、未加载 origin 只改文档）。 |
 | 2026-10-31 | 追加 E5：**Model 属性窗口**（浮动嵌入式 `Window` + 通用 schema 框架，Position/Rotation/Scale/Model/Type/Depth + OK/Use as Default/Cancel；`P`/双击打开、应用后 Node3D/pin 同步、Undo；非 Model 占位）。core 新增 `ModelEdit`/`TryReadModel`/`ApplyModelEdit` 与 `ModelDefLoader` 无 base 守卫；回归：`--mbd-editor-tests` E1 81 + E2 **392** checks，Godot selftest 165→**230 checks**；截图 `map-editor-prop-model.png`。 |
 | 2026-10-29 | 追加 E4b：默认地图改 **bus1**、默认**视距流式**（半径由俯视相机高度/FOV/aspect 计算，画面外不加载）、pin 按半径过滤（bus1 初始 335/24162）、mover 跨区块整条加载自检（4700 span 3123 m：1→1→0→1）；selftest 132→**165 checks**；截图 `map-editor-e4b-stream.png`。 |
 | 2026-10-29 | 追加 E4a：原版俯视相机（RMB 平移 / 滚轮=PgUp/PgDn=V7，不可旋转）、官方 `ico_node_*` DDS 节点 pin（颜色来自 DDS，12px 屏幕尺寸、MultiMesh 2 万+）、底部 HUD（`editorhud.esc` 布局）；selftest 64→132 checks；补充 `EditorPins.cs`/`EditorHud.cs`/重写 `EditorCamera.cs`；截图 `map-editor-e4a-ui.png`。 |

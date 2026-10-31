@@ -143,6 +143,7 @@ public partial class MapEditorController : Node3D {
     Vector3? _lastPinCenter;
     float _lastPinRadius = -1f;
     WorldChunkManager? _manager;
+    readonly Dictionary<uint, (uint ModelNum, uint MatNum)> _spawnedModelKeys = new();
     string _mapPath = "";
     string? _physicalSourcePath;
     bool _metadataReady;
@@ -380,8 +381,18 @@ public partial class MapEditorController : Node3D {
     /// <summary>Matches spawned Node3D roots to their MBD origin index from the handler naming scheme.</summary>
     public void BuildSpawnedNodeMap() {
         _spawnedNodes.Clear();
+        _spawnedModelKeys.Clear();
         if (MapRoot != null) {
             CollectOriginNodes(MapRoot);
+        }
+
+        // Baseline for the "did modelNum/matNum change under me?" check used by Undo/Redo.
+        if (Document != null) {
+            foreach ((uint originIndex, Node3D _) in _spawnedNodes) {
+                if (Document.TryReadModel(originIndex, out ModelSnapshot snapshot)) {
+                    _spawnedModelKeys[originIndex] = (snapshot.ModelNum, snapshot.MatNum);
+                }
+            }
         }
     }
 
@@ -806,8 +817,12 @@ public partial class MapEditorController : Node3D {
         }
 
         if (SelectedOrigin is uint originIndex) {
-            if (Document.TryReadModel(originIndex, out _)) {
-                UpdateSpawnedModelTransform(originIndex);
+            if (Document.TryReadModel(originIndex, out ModelSnapshot snapshot)) {
+                if (SpawnedModelMismatch(originIndex, snapshot)) {
+                    TryRebuildSpawnedModelNode(originIndex, out _);
+                } else {
+                    UpdateSpawnedModelTransform(originIndex);
+                }
             } else {
                 RefreshOriginVisual(originIndex);
             }
@@ -828,7 +843,13 @@ public partial class MapEditorController : Node3D {
             return;
         }
 
-        UpdateSpawnedModelTransform(originIndex);
+        if (Document.TryReadModel(originIndex, out ModelSnapshot snapshot)
+            && SpawnedModelMismatch(originIndex, snapshot)) {
+            TryRebuildSpawnedModelNode(originIndex, out _);
+        } else {
+            UpdateSpawnedModelTransform(originIndex);
+        }
+
         RefreshSelectionVisual();
         RefreshPins(force: true);
         UpdateHud();
@@ -845,6 +866,7 @@ public partial class MapEditorController : Node3D {
         node.GlobalPosition = FsVec.ToGodot(snapshot.Position);
         node.RotationDegrees = FsVec.ToGodot(snapshot.RotationDegrees);
         node.Scale = FsVec.ToGodot(snapshot.Scale);
+        _spawnedModelKeys[originIndex] = (snapshot.ModelNum, snapshot.MatNum);
     }
 
     /// <summary>Transform of the spawned Node3D for a Model origin (self-test sync assertion).</summary>
@@ -861,6 +883,211 @@ public partial class MapEditorController : Node3D {
         rotationDegrees = node.RotationDegrees;
         scale = node.Scale;
         return true;
+    }
+
+    // ------------------------------------------------------------------ live model rebuild (E5 patch)
+
+    /// <summary>
+    /// Applies a Model property edit and makes it visible immediately:
+    /// transform changes sync the existing node; <c>modelNum</c>/<c>matNum</c> changes rebuild the
+    /// origin's Node3D in place (same parent, same transform) from <c>MbdModelSpawner</c> — no chunk or
+    /// whole-map reload. Origins outside the streamed range only change the document.
+    /// If the new PMD/entry cannot be loaded the old node is kept and the document is left unchanged.
+    /// </summary>
+    public bool ApplyModelProperties(uint originIndex, ModelEdit edit, out string message) {
+        if (Document == null) {
+            message = "properties: no map open";
+            return false;
+        }
+
+        if (!Document.TryReadModel(originIndex, out ModelSnapshot before)) {
+            message = $"properties: origin {originIndex} is not a Model";
+            SetStatus(message, false);
+            return false;
+        }
+
+        bool needsRebuild = before.ModelNum != edit.ModelNum || before.MatNum != edit.MatNum;
+        bool nodeLoaded = _spawnedNodes.TryGetValue(originIndex, out Node3D? oldNode)
+                          && GodotObject.IsInstanceValid(oldNode);
+        Node3D? candidate = null;
+        if (needsRebuild && nodeLoaded) {
+            if (!TryBuildCandidateModelNode(originIndex, before, edit, out candidate, out string buildError)) {
+                message = $"properties: model rebuild failed ({buildError}); document unchanged";
+                SetStatus(message, false);
+                return false;
+            }
+        }
+
+        try {
+            _ = Document.ApplyModelEdit(originIndex, edit);
+        } catch (Exception e) {
+            candidate?.Free();
+            message = $"properties: apply failed: {e.Message}";
+            SetStatus(message, false);
+            return false;
+        }
+
+        if (needsRebuild && candidate != null && nodeLoaded) {
+            SwapSpawnedModelNode(originIndex, oldNode!, candidate);
+        } else {
+            candidate?.Free();
+        }
+
+        if (Document.TryReadModel(originIndex, out ModelSnapshot after)) {
+            if (_spawnedNodes.TryGetValue(originIndex, out Node3D? node) && GodotObject.IsInstanceValid(node)) {
+                ApplySnapshotTransform(node, after);
+            }
+
+            _spawnedModelKeys[originIndex] = (after.ModelNum, after.MatNum);
+        }
+
+        RefreshSelectionVisual();
+        RefreshPins(force: true);
+        UpdateHud();
+        message = $"properties: applied Model origin {originIndex} " +
+                  $"(model {edit.ModelNum}, type {edit.MatNum}, depth {edit.Distance})" +
+                  (needsRebuild && nodeLoaded ? " [node rebuilt in place]" : "");
+        SetStatus(message, true);
+        return true;
+    }
+
+    /// <summary>Builds a candidate Model Node3D for the edited record without touching the document.</summary>
+    bool TryBuildCandidateModelNode(uint originIndex, ModelSnapshot before, ModelEdit edit, out Node3D? candidate,
+        out string error) {
+        candidate = null;
+        error = "";
+        if (Document == null) {
+            error = "no document";
+            return false;
+        }
+
+        var temp = new MbdFile.Model(originIndex) {
+            modelNum = edit.ModelNum,
+            matNum = edit.MatNum,
+            nodeIndex = before.NodeIndex,
+            rotation = edit.RotationDegrees,
+            scale = edit.Scale,
+        };
+        try {
+            candidate = MbdModelSpawner.Spawn(Document.Map, temp, originIndex);
+        } catch (Exception e) {
+            error = e.Message;
+            return false;
+        }
+
+        if (candidate == null) {
+            error = $"model.def/PMD for modelNum {edit.ModelNum} (matNum {edit.MatNum}) is not loadable";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Replaces the spawned Model node with a freshly built one under the same parent.</summary>
+    void SwapSpawnedModelNode(uint originIndex, Node3D oldNode, Node3D newNode) {
+        Node? parent = oldNode.GetParent();
+        if (parent != null) {
+            int index = oldNode.GetIndex();
+            parent.RemoveChild(oldNode);
+            oldNode.Free();
+            parent.AddChild(newNode);
+            if (index >= 0 && index < parent.GetChildCount() - 1) {
+                parent.MoveChild(newNode, index);
+            }
+        } else {
+            oldNode.Free();
+            AddChild(newNode);
+        }
+
+        _spawnedNodes[originIndex] = newNode;
+        if (Document != null && Document.TryReadModel(originIndex, out ModelSnapshot snapshot)) {
+            ApplySnapshotTransform(newNode, snapshot);
+            _spawnedModelKeys[originIndex] = (snapshot.ModelNum, snapshot.MatNum);
+        }
+    }
+
+    /// <summary>Rebuilds the spawned node from the current document record (Undo/Redo path).</summary>
+    bool TryRebuildSpawnedModelNode(uint originIndex, out string error) {
+        error = "";
+        if (Document == null || !Document.TryReadModel(originIndex, out ModelSnapshot snapshot)) {
+            return false;
+        }
+
+        if (!_spawnedNodes.TryGetValue(originIndex, out Node3D? oldNode)
+            || !GodotObject.IsInstanceValid(oldNode)) {
+            return true; // not streamed in: document-only change
+        }
+
+        if (Document.Map.origins[originIndex] is not MbdFile.Model modelRecord) {
+            return false;
+        }
+
+        Node3D? fresh = MbdModelSpawner.Spawn(Document.Map, modelRecord, originIndex);
+        if (fresh == null) {
+            error = $"modelNum {snapshot.ModelNum} (matNum {snapshot.MatNum}) could not be rebuilt; kept old node";
+            SetStatus($"properties: {error}", false);
+            return false;
+        }
+
+        SwapSpawnedModelNode(originIndex, oldNode, fresh);
+        RefreshSelectionVisual();
+        RefreshPins(force: true);
+        UpdateHud();
+        return true;
+    }
+
+    bool SpawnedModelMismatch(uint originIndex, ModelSnapshot snapshot) {
+        if (!_spawnedNodes.ContainsKey(originIndex)) {
+            return false;
+        }
+
+        if (!_spawnedModelKeys.TryGetValue(originIndex, out (uint ModelNum, uint MatNum) key)) {
+            return true; // unknown baseline: do one rebuild to establish it
+        }
+
+        return key.ModelNum != snapshot.ModelNum || key.MatNum != snapshot.MatNum;
+    }
+
+    static void ApplySnapshotTransform(Node3D node, ModelSnapshot snapshot) {
+        node.GlobalPosition = FsVec.ToGodot(snapshot.Position);
+        node.RotationDegrees = FsVec.ToGodot(snapshot.RotationDegrees);
+        node.Scale = FsVec.ToGodot(snapshot.Scale);
+    }
+
+    /// <summary>
+    /// Identity/diagnostic info of the spawned Model node: instance id, node name and a mesh signature
+    /// (resource ids of the meshes/materials) used by the self-test to prove the node was replaced and
+    /// that the visible geometry/material actually changed.
+    /// </summary>
+    public bool TryGetSpawnedOriginNodeInfo(uint originIndex, out ulong instanceId, out string nodeName,
+        out string meshSignature) {
+        instanceId = 0;
+        nodeName = "";
+        meshSignature = "";
+        if (!_spawnedNodes.TryGetValue(originIndex, out Node3D? node) || !GodotObject.IsInstanceValid(node)) {
+            return false;
+        }
+
+        instanceId = node.GetInstanceId();
+        nodeName = node.Name.ToString();
+        var parts = new List<string>();
+        CollectMeshSignature(node, parts);
+        meshSignature = string.Join("|", parts);
+        return true;
+    }
+
+    static void CollectMeshSignature(Node node, List<string> parts) {
+        if (node is MeshInstance3D meshInstance && meshInstance.Mesh != null) {
+            parts.Add($"mesh:{meshInstance.Mesh.GetInstanceId()}:surfaces:{meshInstance.Mesh.GetSurfaceCount()}");
+            for (int i = 0; i < meshInstance.Mesh.GetSurfaceCount(); i++) {
+                Material? material = meshInstance.Mesh.SurfaceGetMaterial(i);
+                parts.Add($"mat:{material?.GetInstanceId() ?? 0}");
+            }
+        }
+
+        foreach (Node child in node.GetChildren()) {
+            CollectMeshSignature(child, parts);
+        }
     }
 
     // ------------------------------------------------------------------ property window (E5)
