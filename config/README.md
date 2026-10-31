@@ -34,6 +34,22 @@
   （`driveable_vehicle_data` + `engine_data` + `transmission_data`）复用 bydbus 车身，提供
   混动发动机与 6 挡 AMT。
 
+## 变速系统配置（物理 AT / AMT / DCT / CVT / 单速）
+
+- **`transmission/catalog.json`**（schema 1）：物理变速箱定义 + 车辆绑定 + 动力类型默认。
+  - `kind`：`planetary_at`（默认柴油 CR-CR 4AT）、`amt`（P2 混动）、`dct`、`cvt`、`single_speed`（BEV）；
+    `legacy_discrete` 仅迁移回退，不允许写进 catalog。
+  - `definitions`：齿数/行星连接/摩擦元件/各挡接合矩阵/变矩器、AMT 挡比与同步器/PID、DCT 奇偶轴与预选、
+    CVT 速比范围/夹紧容量/目标转速图、单速减速比；`final_drive.source=catalog|from_sii` 明确主减来源。
+  - `bindings`：`vehicle_path` > `vehicle_unit` > `vehicle_stem`；重复绑定/缺失定义/非法组合（如 BEV+AT）
+    在加载时报错，不静默接受。
+  - `defaults`：`diesel → generic_bus_at`、`parallel_hybrid → p2_bus_amt`、`battery_electric → bev_single_speed`
+    （未绑定车辆按动力类型取默认）。
+- 运行时调试覆盖：`BUSDRIVER_TRANSMISSION=at|amt|dct|cvt|single_speed`（选择该类型 catalog 定义，仍校验
+  动力类型兼容性；未知值大声报错）。
+- 由 `src/vehicle/TransmissionCatalogLoader.cs` 经 `GamePaths.Vfs` 读取；解析失败/非法定义 → 明确报错并回退
+  legacy 机械链（不静默换柴油）。实现、验收与限制见 [`../docs/transmission-impl.md`](../docs/transmission-impl.md)。
+
 ### 当前已配置的车辆
 
 | 车辆 SII | 目录 profile | 动力 | 说明 |
@@ -43,6 +59,10 @@
 | `vehicle/driveable/bydbus3.sii`（本项目增量文件） | `bydbus3-vvvf` | 纯电（VVVF） | 复用 bydbus 车身；`drive_model=im_vvvf` 平均 V/f 异步电机 + `audio_model=vvvf` 声音后端 + `drive_program=dev_im_program_a` 牵引程序，参数见 profile 的 `motor.induction` |
 | `vehicle/driveable/bydbus4.sii`（本项目增量文件） | `bydbus4-vvvf-ref-a` | 纯电（VVVF 参考 A） | 独立低频电机（基频 85 Hz、载波 150–1000 Hz）+ `reference_multisync_fold`；用于多级同步/折角/单脉冲演示 |
 | `vehicle/driveable/bydbus5.sii`（本项目增量文件） | `bydbus5-vvvf-ref-b` | 纯电（VVVF 参考 B） | 独立低频电机 + `reference_async_curve_onepulse`；按地速调度，用于 B 曲线/窄窗口/同步 5/单脉冲演示 |
+| `vehicle/driveable/xmq6127amt.sii`（本项目增量） | `transmission/catalog.json` 的 `vehicle_path` 绑定 → `xmq6127_amt` | 柴油 AMT | XMQ61271 车身/发动机/5 挡齿比（6.90/4.13/2.45/1.49/1.00、主减 5.2 来自 SII）+ 物理 AMT（C1/同步器/dog） |
+| `vehicle/driveable/xmq6127dct.sii`（本项目增量） | → `xmq6127_dct` | 柴油 DCT | XMQ61271 齿比拆到奇/偶输入轴（奇 6.90/2.45/1.00、偶 4.13/1.49、倒挡 5.89）+ 物理 DCT（预选/交接） |
+| `vehicle/driveable/xmq6127cvt.sii`（本项目增量） | → `xmq6127_cvt` | 柴油 CVT | XMQ61271 车身/发动机 + 开发标定机械 CVT（连续速比/带滑/热） |
+| `vehicle/driveable/xmq6127mt.sii`（本项目增量） | → `xmq6127_mt` | 柴油 MT | XMQ61271 齿比 + 物理手动挡：离合踏板控制 C1、必须踩离合才接受换挡、同步器/dog 啮合 |
 | 其他车辆 | 无绑定 | 原版柴油 | 读取路径、标定与原逻辑一致 |
 
 ### 选择车辆

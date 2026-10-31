@@ -1,48 +1,166 @@
+using System;
 using System.Collections.Generic;
+using BusDriver.Core.Vehicle.Powertrain;
+using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 
 namespace BusDriver.Vehicle;
 
 /// <summary>
-/// 动力总成总控：发动机 → （自动挡：液力变矩器 / 手动挡：离合器）→ 变速箱 → 各驱动桥差速器 → 车轮。
+/// Diesel powertrain: engine → transmission → final drive → driven-axle differentials → wheels.
 ///
-/// <para><b>求解顺序（每物理步）</b>：
-/// 1) 由驱动轮平均角速度 × 总传动比反推涡轮（变速箱输入）转速；
-/// 2) 换挡规律用 min(轮端转速, 路速转速) 判断，避免空转虚升挡；
-/// 3) 自动挡由 <see cref="TorqueConverterComponent"/> 给出本帧发动机目标转速、扭矩放大倍率与
-///    倒拖传递系数；手动挡由 <see cref="ClutchComponent"/> 给出离合接合度；
-/// 4) 发动机输出扭矩经变矩器/离合器、挡比、主减、机械效率变成轮端扭矩；
-/// 5) 按 PowerBias 分配到各驱动桥，再由差速器分左右轮。</para>
+/// <para><b>Physical transmission (P3, default diesel path).</b> The diesel chain no longer runs the
+/// legacy single-shot <see cref="TransmissionComponent"/> + <see cref="TorqueConverterComponent"/>
+/// forward solve. The transmission catalog (<c>config/transmission/catalog.json</c>, resolved through
+/// <see cref="TransmissionCatalogLoader"/>) supplies a <see cref="TransmissionDefinition"/>; the
+/// engine-independent <see cref="PlanetaryAtModel"/> then integrates the torque converter, the
+/// planetary topology, bounded-capacity clutches/brakes and the shift coordinator at
+/// <see cref="SubstepCount"/> substeps per physics step. The model owns the engine speed
+/// integration; this class only feeds it the wheel-speed boundary and turns its output-shaft torque
+/// into wheel torque:
+/// <c>wheelTorque = Result.OutputTorqueNm × finalDrive × efficiency</c>. The gear ratio is already
+/// inside the model and must <b>not</b> be multiplied again.</para>
 ///
-/// <para><b>稳定性</b>：整个链条是“单次前向求解”而非迭代动力学，发动机转速用一阶平滑跟随，
-/// 变矩器扭矩做容量因子封顶，因此不会出现发动机-车轮互相激励的数值发散；空中/换挡/空挡时
-/// 轮端扭矩归零由 <see cref="VehicleController"/> 与本类共同保证。</para>
+/// <para><b>Wheel-speed boundary.</b> The output shaft runs as a speed boundary
+/// (<see cref="TransmissionStepInput.OutputInertiaKgM2"/> = 0): its angular velocity is the
+/// PowerBias-weighted driven-wheel average angular velocity × final drive, sampled once per physics
+/// step. The wheel solver stays the only integrator of wheel speed (see the transmission plan §4.2),
+/// and the one-step boundary lag is the documented P1 behaviour.</para>
+///
+/// <para><b>Legacy fallback.</b> If no catalog/definition can be resolved, or the resolved physical
+/// model cannot be constructed (for example an unfinished mechanism), the constructor logs a loud
+/// <see cref="GD.PushError"/> and falls back to the pre-P3 discrete chain
+/// (<see cref="EngineComponent"/> / <see cref="ClutchComponent"/> / <see cref="TransmissionComponent"/> /
+/// <see cref="TorqueConverterComponent"/>). That fallback keeps the exact old behaviour; it is never
+/// silent.</para>
+///
+/// <para><b>Public API.</b> <see cref="Engine"/>, <see cref="Transmission"/> and <see cref="Converter"/>
+/// are lightweight read-only telemetry mirrors (filled from the physical model, or from the legacy
+/// components when the fallback is active). HUD, audio, lights and the dynamics tests read the same
+/// names as before: <see cref="EngineRpm"/>, <see cref="Gear"/>, <see cref="ClutchEngagement"/>,
+/// <see cref="ConverterLocked"/>, <see cref="ConverterTorqueMultiplier"/>, <see cref="HasDrivenAxles"/>,
+/// <see cref="EngineBrakeActive"/>, <see cref="SetEngineBrakeActive"/> and
+/// <c>Transmission.CurrentRatio</c>/<c>Transmission.IsShifting</c>.</para>
 /// </summary>
 public sealed class Powertrain {
-    public readonly EngineComponent Engine;
-    public readonly ClutchComponent Clutch;
-    public readonly TransmissionComponent Transmission;
-    public readonly TorqueConverterComponent Converter;
+    private const int SubstepCount = 8;
+    private const float AmbientTemperatureC = 25f;
+    /// <summary>Speed gate used by the driver-selector state machine before D↔N↔R changes.</summary>
+    private const float DirectionChangeMaxSpeedMs = 0.5f;
 
+    // ---- Public telemetry mirrors (API compatibility for HUD / audio / lights / tests) ----------
+    // The member names mirror the former EngineComponent / TransmissionComponent /
+    // TorqueConverterComponent surface that consumers used, but the values are owned by the physical
+    // model (or mirrored from the legacy components in fallback mode).
+
+    /// <summary>Engine telemetry (rpm and torque split). Values come from the physical model's
+    /// <see cref="TransmissionStepResult"/> (or from the legacy engine in fallback mode).</summary>
+    public sealed class EngineTelemetry {
+        public float Rpm;
+        /// <summary>Combustion/drive torque, N·m (positive).</summary>
+        public float DriveTorque;
+        /// <summary>Idle-governor torque, N·m (positive).</summary>
+        public float GovernorTorque;
+        /// <summary>Net crankshaft torque, N·m (positive drives, negative is drag).</summary>
+        public float OutputTorque;
+        /// <summary>Friction/pumping drag magnitude, N·m (positive).</summary>
+        public float DragTorque;
+        /// <summary>Exhaust-brake drag magnitude, N·m (positive).</summary>
+        public float ExhaustBrakeTorque;
+        public float IdleRpm;
+        public float MaxRpm;
+    }
+
+    /// <summary>Transmission telemetry (engaged gear, ratio, shift state).</summary>
+    public sealed class TransmissionTelemetry {
+        /// <summary>Engaged gear: -1 reverse, 0 neutral, 1..N forward.</summary>
+        public int Gear;
+        /// <summary>Current physical input/output speed ratio (signed, negative in reverse).</summary>
+        public float CurrentRatio;
+        /// <summary>Engine-to-wheel total ratio (CurrentRatio × final drive).</summary>
+        public float TotalRatio;
+        /// <summary>Forward mechanical efficiency of the transmission path.</summary>
+        public float Efficiency;
+        /// <summary>True while the mechanism is executing a shift / torque interruption.</summary>
+        public bool IsShifting;
+    }
+
+    /// <summary>Torque-converter / lock-up telemetry (AT only; disabled for converterless mechanisms).</summary>
+    public sealed class ConverterTelemetry {
+        /// <summary>Whether this transmission has a torque converter.</summary>
+        public bool Enabled;
+        /// <summary>Lock-up clutch engagement fraction [0,1] (0 = open, 1 = locked).</summary>
+        public float LockupFactor;
+        /// <summary>Speed ratio turbine/pump [0..1].</summary>
+        public float SpeedRatio;
+        /// <summary>Torque multiplication ratio (stall ratio … 1.0).</summary>
+        public float TorqueMultiplier = 1f;
+        public bool IsLocked;
+    }
+
+    public readonly EngineTelemetry Engine = new();
+    public readonly TransmissionTelemetry Transmission = new();
+    public readonly ConverterTelemetry Converter = new();
+
+    private readonly VehiclePreset _preset;
+    private readonly TransmissionPreset _transmissionPreset;
     private readonly List<DifferentialComponent> _axleDiffs = new();
     private readonly List<float> _axleBias = new();
-    private readonly bool _automatic;
-    private readonly bool _useConverter;
     private float _totalBias;
     private float _avgWheelRadius = 0.52f;
+
+    // ---- Physical transmission path -------------------------------------------------------------
+    private ITransmissionModel? _model;
+    private TransmissionDefinition? _definition;
+    private string _bindingSource = "none";
+    private float _finalDrive = 1f;
+    private float _forwardEfficiency = 1f;
+    private float _reverseEfficiency = 1f;
+    private long _stepIndex;
+    private TransmissionDirection _selectorDirection = TransmissionDirection.Drive;
+    private int _engagedGear;
+    private bool _exhaustBrakeRequested;
+    private float _lastThrottle;
+    private bool _physicalFaultReported;
+    private bool _physicalFaulted;
+    private readonly bool _debug = System.Environment.GetEnvironmentVariable(
+        "BUSDRIVER_POWERTRAIN_DEBUG") is { Length: > 0 } debugValue
+        && debugValue != "0" && !string.Equals(debugValue, "false", StringComparison.OrdinalIgnoreCase);
+
+    // ---- Legacy fallback chain (only created when no physical definition can be used) ------------
+    private EngineComponent? _legacyEngine;
+    private ClutchComponent? _legacyClutch;
+    private TransmissionComponent? _legacyTransmission;
+    private TorqueConverterComponent? _legacyConverter;
+    private bool _legacyAutomatic;
+    private bool _legacyUseConverter;
     private float _prevForwardSpeed;
     private float _smoothedAccel;
 
-    public Powertrain(VehiclePreset preset, List<VehicleAxle> axles) {
-        TransmissionPreset transmissionPreset = preset.Transmission ?? new TransmissionPreset();
-        Engine = new EngineComponent(preset.Engine ?? new EnginePreset());
-        Clutch = new ClutchComponent();
-        Transmission = new TransmissionComponent(transmissionPreset);
-        Converter = new TorqueConverterComponent(transmissionPreset, preset.Engine);
-        _automatic = transmissionPreset.Automatic;
-        // 液力变矩器只用于自动挡：手动挡保留离合器的滑磨起步手感。
-        _useConverter = transmissionPreset.Automatic && transmissionPreset.TorqueConverterEnabled;
+    /// <summary>True when the physical transmission model drives this vehicle (normal diesel path).</summary>
+    public bool UsesPhysicalTransmission => _model != null && !_physicalFaulted;
 
+    /// <summary>Resolved catalog definition id (or <c>legacy_discrete</c> in fallback mode).</summary>
+    public string TransmissionDefinitionId => _definition?.Id ?? "legacy_discrete";
+
+    /// <summary>Catalog binding source reported by <see cref="TransmissionCatalogLoader"/>.</summary>
+    public string TransmissionBindingSource => _bindingSource;
+
+    /// <summary>Resolved physical definition (null in legacy fallback mode).</summary>
+    public TransmissionDefinition? TransmissionDefinition => _definition;
+
+    /// <summary>Step-end physical model result (null in legacy fallback mode); read-only HUD mirror.</summary>
+    public TransmissionStepResult? TransmissionResult { get; private set; }
+
+    /// <summary>Final-drive ratio applied at the wheel boundary (catalog or SII, see definition).</summary>
+    public float FinalDriveRatio => _finalDrive;
+
+    public Powertrain(VehiclePreset preset, List<VehicleAxle> axles,
+        string? siiPath = null, string? unitName = null) {
+        _preset = preset ?? new VehiclePreset();
+        _transmissionPreset = _preset.Transmission ?? new TransmissionPreset();
+
+        // ---- Driven-axle differentials (unchanged PowerBias distribution) ----
         float radiusSum = 0f;
         int radiusCount = 0;
         foreach (VehicleAxle axle in axles) {
@@ -65,98 +183,391 @@ public sealed class Powertrain {
         if (radiusCount > 0) {
             _avgWheelRadius = radiusSum / radiusCount;
         }
+
+        // ---- Resolve the physical transmission definition through the VFS catalog ----
+        TransmissionDefinition? definition = null;
+        string source = "none";
+        try {
+            definition = TransmissionCatalogLoader.ResolveForVehicle(
+                PowertrainKind.Diesel, siiPath, unitName, out source);
+        } catch (Exception e) {
+            GD.PushError($"[Powertrain] transmission catalog resolution threw: {e.Message}");
+        }
+
+        if (definition == null) {
+            InitLegacy($"{TransmissionCatalogLoader.LastError} (binding source '{source}')");
+            return;
+        }
+
+        var validationErrors = new List<string>();
+        definition.Validate(validationErrors);
+        if (validationErrors.Count > 0) {
+            GD.PushError($"[Powertrain] physical transmission definition '{definition.Id}' failed " +
+                         $"validation: {string.Join(" | ", validationErrors)}");
+            InitLegacy($"invalid definition '{definition.Id}'");
+            return;
+        }
+
+        try {
+            _model = TransmissionModelFactory.Create(definition);
+        } catch (Exception e) {
+            GD.PushError($"[Powertrain] physical transmission '{definition.Id}' " +
+                         $"({TransmissionKindIds.ToId(definition.Kind)}) could not be created: {e.Message}");
+            _model = null;
+            InitLegacy($"mechanism '{TransmissionKindIds.ToId(definition.Kind)}' unavailable");
+            return;
+        }
+
+        _definition = definition;
+        _bindingSource = source;
+        _finalDrive = Mathf.Max(
+            definition.FinalDriveSource == FinalDriveSource.FromSii
+                ? _transmissionPreset.FinalDriveRatio
+                : definition.FinalDriveRatio,
+            0.05f);
+        _forwardEfficiency = Mathf.Clamp(definition.Efficiency, 0.05f, 1f);
+        _reverseEfficiency = Mathf.Clamp(definition.ReverseEfficiency, 0.05f, 1f);
+
+        float idleRpm = definition.Engine?.IdleRpm ?? _preset.Engine?.IdleRpm ?? 600f;
+        float maxRpm = definition.Engine?.MaxRpm ?? _preset.Engine?.MaxRpm ?? 2200f;
+        Engine.Rpm = idleRpm;
+        Engine.OutputTorque = 0f;
+        Engine.IdleRpm = idleRpm;
+        Engine.MaxRpm = maxRpm;
+        Transmission.Gear = 0;
+        Transmission.CurrentRatio = 0f;
+        Transmission.Efficiency = _forwardEfficiency;
+        Converter.Enabled = definition.Kind == TransmissionKind.PlanetaryAt;
+        Converter.TorqueMultiplier = 1f;
+
+        GD.Print($"[Powertrain] power={PowertrainKind.Diesel} physical transmission: mechanism=" +
+                 $"{TransmissionKindIds.ToId(definition.Kind)} definition='{definition.Id}' " +
+                 $"binding={source} final_drive={_finalDrive:0.###} " +
+                 $"({definition.FinalDriveSource}) efficiency={_forwardEfficiency:0.###}/" +
+                 $"{_reverseEfficiency:0.###} gears={definition.ForwardGearCount} " +
+                 $"validation=OK; wheel torque = output_shaft × final_drive × efficiency " +
+                 $"(gear ratios are inside the model).");
     }
 
-    public float EngineRpm => Engine.Rpm;
-    public int Gear => Transmission.Gear;
-    public float ClutchEngagement => _useConverter ? (Transmission.IsShifting ? 0f : 1f) : Clutch.Engagement;
+    /// <summary>Creates the pre-P3 discrete chain and mirrors its state into the telemetry objects.</summary>
+    private void InitLegacy(string reason) {
+        GD.PushError($"[Powertrain] no usable physical transmission definition ({reason}); " +
+                     "falling back to the legacy discrete diesel chain. This is the pre-P3 behaviour " +
+                     "and is logged loudly, never silent.");
+        _legacyEngine = new EngineComponent(_preset.Engine ?? new EnginePreset());
+        _legacyClutch = new ClutchComponent();
+        _legacyTransmission = new TransmissionComponent(_transmissionPreset);
+        _legacyConverter = new TorqueConverterComponent(_transmissionPreset, _preset.Engine);
+        _legacyAutomatic = _transmissionPreset.Automatic;
+        _legacyUseConverter = _transmissionPreset.Automatic && _transmissionPreset.TorqueConverterEnabled;
+        _finalDrive = Mathf.Max(_transmissionPreset.FinalDriveRatio, 0.05f);
+        SyncLegacyTelemetry();
+        GD.Print($"[Powertrain] power={PowertrainKind.Diesel} legacy transmission: mechanism=legacy_discrete " +
+                 $"final_drive={_finalDrive:0.###} efficiency={_transmissionPreset.Efficiency:0.###} " +
+                 $"converter={_legacyUseConverter} (fallback; physical AT not active).");
+    }
+
+    // ---- Public API (unchanged semantics for HUD / audio / lights / tests) ----------------------
+
+    public float EngineRpm => _legacyEngine != null ? _legacyEngine.Rpm : Engine.Rpm;
+
+    public int Gear => _legacyTransmission != null ? _legacyTransmission.Gear : Transmission.Gear;
+
+    public float ClutchEngagement {
+        get {
+            if (_legacyTransmission != null) {
+                return _legacyUseConverter ? (_legacyTransmission.IsShifting ? 0f : 1f)
+                                           : (_legacyClutch?.Engagement ?? 0f);
+            }
+            // Physical AT: the path is connected whenever a range is engaged; during a shift the
+            // torque path may be temporarily interrupted, which is reported as a partial engagement.
+            return !Transmission.IsShifting && Transmission.Gear != 0 ? 1f : 0f;
+        }
+    }
+
     public bool HasDrivenAxles => _axleDiffs.Count > 0;
 
-    /// <summary>本帧排气制动是否在产生倒拖扭矩（HUD/遥测用，由 DrivingSystems 设置开关）。</summary>
-    public bool EngineBrakeActive => Engine.ExhaustBrakeActive;
+    /// <summary>Whether the exhaust brake is producing drag torque this step (HUD/telemetry).</summary>
+    public bool EngineBrakeActive => _legacyEngine != null
+        ? _legacyEngine.ExhaustBrakeActive
+        : _exhaustBrakeRequested && _lastThrottle < 0.05f && Engine.Rpm > Engine.IdleRpm * 1.15f;
 
-    /// <summary>变矩器当前扭矩放大倍率（调试/遥测用）。</summary>
+    /// <summary>Current torque-converter multiplication ratio (telemetry).</summary>
     public float ConverterTorqueMultiplier => Converter.TorqueMultiplier;
 
-    /// <summary>变矩器锁止离合器是否接合（调试/遥测用）。</summary>
+    /// <summary>Whether the torque-converter lock-up clutch is engaged (telemetry).</summary>
     public bool ConverterLocked => Converter.IsLocked;
 
     /// <summary>
-    /// 设置驾驶员排气制动开关（由 <see cref="VehicleDrivingSystems"/> 根据 EngineBrakeToggle 调用）。
-    /// 开关只在收油且车速足够时才会实际产生制动力矩（逻辑在 <see cref="EngineComponent"/>）。
+    /// Sets the driver's exhaust-brake switch (called by <see cref="VehicleDrivingSystems"/>). The
+    /// physical AT forwards it as <see cref="TransmissionStepInput.ExhaustBrakeRequested"/>; the legacy
+    /// fallback writes it to <see cref="EngineComponent.ExhaustBrakeRequested"/> exactly as before.
     /// </summary>
     public void SetEngineBrakeActive(bool active) {
-        Engine.ExhaustBrakeRequested = active;
+        _exhaustBrakeRequested = active;
+        if (_legacyEngine != null) {
+            _legacyEngine.ExhaustBrakeRequested = active;
+        }
     }
 
-    /// <summary>推进一个物理步，把驱动扭矩写到驱动轮上。</summary>
-    public void Update(float throttle, float clutchInput, bool shiftUp, bool shiftDown, float forwardSpeed, float dt) {
+    /// <summary>Advances one physics step and writes the drive torque to the driven wheels.</summary>
+    public void Update(float throttle, float clutchInput, bool shiftUp, bool shiftDown,
+        float forwardSpeed, float dt) {
         if (dt < 1e-6f) {
             dt = 1e-6f;
         }
+        _lastThrottle = Mathf.Clamp(throttle, 0f, 1f);
+        if (_legacyEngine != null) {
+            UpdateLegacy(throttle, clutchInput, shiftUp, shiftDown, forwardSpeed, dt);
+            return;
+        }
+        UpdatePhysical(throttle, clutchInput, shiftUp, shiftDown, forwardSpeed, dt);
+    }
 
-        // ---- 驱动轮平均角速度（按 PowerBias 加权）----
+    // ---- Physical transmission step -------------------------------------------------------------
+
+    private void UpdatePhysical(float throttle, float clutchInput, bool shiftUp, bool shiftDown,
+        float forwardSpeed, float dt) {
+        float drivetrainOmega = 0f;
+        for (int i = 0; i < _axleDiffs.Count; i++) {
+            drivetrainOmega += _axleDiffs[i].AverageAngularVelocity * _axleBias[i];
+        }
+        drivetrainOmega /= _totalBias;
+
+        // Output-shaft boundary. Use the vehicle's road speed instead of the measured wheel spin:
+        // the wheel controllers already model tyre slip/ASR, and feeding a spinning wheel's omega back
+        // into the transmission creates a 60 Hz torque/omega feedback loop (observed as an MT clutch
+        // dump sending the wheel solver into a spin that then reverses the transmission torque).
+        float outputOmega = _avgWheelRadius > 0.01f
+            ? forwardSpeed / _avgWheelRadius * _finalDrive
+            : drivetrainOmega * _finalDrive;
+        if (!float.IsFinite(outputOmega)) {
+            outputOmega = 0f;
+        }
+
+        TransmissionDirection direction = ResolveDirection(
+            shiftDown, shiftUp, throttle, forwardSpeed, out bool manualUp, out bool manualDown);
+
+        var input = new TransmissionStepInput {
+            StepIndex = _stepIndex++,
+            Dt = dt,
+            SubstepCount = SubstepCount,
+            Throttle = _lastThrottle,
+            ForwardSpeedMs = forwardSpeed,
+            Direction = direction,
+            ManualUpshift = manualUp,
+            ManualDownshift = manualDown,
+            ClutchPedal = Mathf.Clamp(clutchInput, 0f, 1f),
+            OutputAngularVelocityRadPerSec = outputOmega,
+            // Zero inertia = speed boundary: the wheel solver owns the vehicle-side inertia.
+            OutputInertiaKgM2 = 0f,
+            OutputLoadTorqueNm = 0f,
+            EnginePresent = true,
+            EngineStartRequest = false,
+            EngineStopRequest = false,
+            ExhaustBrakeRequested = _exhaustBrakeRequested,
+            MotorTorqueNm = 0f,
+            AmbientTemperatureC = AmbientTemperatureC,
+            ParkingBrakeEngaged = false,
+            Paused = false,
+        };
+
+        TransmissionStepResult result;
+        if (_physicalFaulted) {
+            result = new TransmissionStepResult();
+        } else {
+            try {
+                result = _model!.Step(input);
+            } catch (Exception e) {
+                _physicalFaulted = true;
+                if (!_physicalFaultReported) {
+                    _physicalFaultReported = true;
+                    GD.PushError($"[Powertrain] physical transmission '{_definition?.Id}' threw while " +
+                                 $"stepping: {e.Message}. Torque output is disabled (no NaN published); " +
+                                 "the vehicle coasts on the wheel/brake model.");
+                }
+                result = new TransmissionStepResult();
+            }
+        }
+
+        TransmissionResult = result;
+        _engagedGear = result.EngagedGear;
+
+        float outputTorque = float.IsFinite(result.OutputTorqueNm) ? result.OutputTorqueNm : 0f;
+        float efficiency = result.EngagedGear < 0 ? _reverseEfficiency : _forwardEfficiency;
+        float wheelTorque = outputTorque * _finalDrive * efficiency;
+        if (!float.IsFinite(wheelTorque)) {
+            wheelTorque = 0f;
+        }
+        if (_debug) {
+            GD.Print($"[PWR] step={input.StepIndex} dir={direction} gear={result.EngagedGear} " +
+                     $"target={result.TargetGear} phase={result.Phase} fault={result.Fault} " +
+                     $"rpm={Sanitize(result.EngineRpm):0} turb={Sanitize(result.TurbineRpm):0} " +
+                     $"sr={Sanitize(result.ConverterSlipRatio):0.###} " +
+                     $"tr={Sanitize(result.ConverterTorqueRatio):0.###} lock={result.ConverterLocked} " +
+                     $"out={outputTorque:0} wheel={wheelTorque:0} ratio={Sanitize(result.Ratio):0.###} " +
+                     $"conn={result.PathConnected} thr={_lastThrottle:0.##} " +
+                     $"v={forwardSpeed:0.##} outOmega={outputOmega:0.##}");
+        }
+        for (int i = 0; i < _axleDiffs.Count; i++) {
+            _axleDiffs[i].Distribute(wheelTorque * (_axleBias[i] / _totalBias));
+        }
+
+        UpdatePhysicalTelemetry(result, efficiency);
+    }
+
+    /// <summary>
+    /// Maps the legacy D/N/R + shift-button gameplay onto the model's direction request. The old
+    /// discrete chain reached neutral/reverse by down-shifting through gear 0 (-1 → 0 → 1); that
+    /// semantics is preserved, gated by a low-speed check so a D↔R request at speed is held by the
+    /// model's direction gate instead of slamming the mechanism. Shift buttons while in Drive are
+    /// passed as one-step manual overrides of the automatic schedule (old "temporary intervention").
+    /// </summary>
+    private TransmissionDirection ResolveDirection(bool shiftDown, bool shiftUp, float throttle,
+        float forwardSpeed, out bool manualUp, out bool manualDown) {
+        manualUp = false;
+        manualDown = false;
+
+        // Legacy automatic behaviour: a throttle request while in neutral selects Drive again
+        // (TransmissionComponent did this automatically from gear 0).
+        if (_selectorDirection == TransmissionDirection.Neutral
+            && throttle > 0.05f && forwardSpeed > -0.5f) {
+            _selectorDirection = TransmissionDirection.Drive;
+        }
+
+        if (shiftUp) {
+            switch (_selectorDirection) {
+                case TransmissionDirection.Reverse:
+                    _selectorDirection = TransmissionDirection.Neutral;
+                    break;
+                case TransmissionDirection.Neutral:
+                    _selectorDirection = TransmissionDirection.Drive;
+                    break;
+                default:
+                    manualUp = true;
+                    break;
+            }
+        }
+
+        if (shiftDown) {
+            switch (_selectorDirection) {
+                case TransmissionDirection.Drive:
+                    if (_engagedGear > 1) {
+                        manualDown = true;
+                    } else if (Mathf.Abs(forwardSpeed) <= DirectionChangeMaxSpeedMs) {
+                        _selectorDirection = TransmissionDirection.Neutral;
+                    }
+                    break;
+                case TransmissionDirection.Neutral:
+                    if (Mathf.Abs(forwardSpeed) <= DirectionChangeMaxSpeedMs) {
+                        _selectorDirection = TransmissionDirection.Reverse;
+                    }
+                    break;
+            }
+        }
+
+        return _selectorDirection;
+    }
+
+    private void UpdatePhysicalTelemetry(TransmissionStepResult result, float efficiency) {
+        float rpm = Sanitize(result.EngineRpm);
+        float netTorque = Sanitize(result.EngineTorqueNm);
+        Engine.Rpm = rpm;
+        Engine.OutputTorque = netTorque;
+        Engine.DriveTorque = Mathf.Max(netTorque, 0f);
+        Engine.DragTorque = Mathf.Max(-netTorque, 0f);
+        Engine.GovernorTorque = 0f;
+        Engine.ExhaustBrakeTorque = _exhaustBrakeRequested && _lastThrottle < 0.06f
+            ? Mathf.Max(-netTorque, 0f)
+            : 0f;
+        Engine.IdleRpm = _definition?.Engine?.IdleRpm ?? _preset.Engine?.IdleRpm ?? 600f;
+        Engine.MaxRpm = _definition?.Engine?.MaxRpm ?? _preset.Engine?.MaxRpm ?? 2200f;
+
+        Transmission.Gear = result.EngagedGear;
+        Transmission.CurrentRatio = result.PathConnected ? Sanitize(result.Ratio) : 0f;
+        Transmission.TotalRatio = Transmission.CurrentRatio * _finalDrive;
+        Transmission.Efficiency = efficiency;
+        Transmission.IsShifting = result.Phase is TransmissionPhase.Fill
+            or TransmissionPhase.TorqueTransfer or TransmissionPhase.InertiaPhase
+            or TransmissionPhase.LockVerify or TransmissionPhase.DirectionChange;
+
+        bool hasConverter = _definition?.Kind == TransmissionKind.PlanetaryAt;
+        Converter.Enabled = hasConverter;
+        if (hasConverter) {
+            Converter.IsLocked = result.ConverterLocked;
+            Converter.LockupFactor = result.ConverterLocked ? 1f : 0f;
+            Converter.SpeedRatio = Sanitize(result.ConverterSlipRatio);
+            Converter.TorqueMultiplier = Sanitize(result.ConverterTorqueRatio);
+        } else {
+            Converter.IsLocked = false;
+            Converter.LockupFactor = 0f;
+            Converter.SpeedRatio = 0f;
+            Converter.TorqueMultiplier = 1f;
+        }
+    }
+
+    // ---- Legacy discrete chain (pre-P3 behaviour, fallback only) --------------------------------
+
+    private void UpdateLegacy(float throttle, float clutchInput, bool shiftUp, bool shiftDown,
+        float forwardSpeed, float dt) {
+        // ---- Driven-wheel average angular velocity (PowerBias weighted) ----
         float drivetrainW = 0f;
         for (int i = 0; i < _axleDiffs.Count; i++) {
             drivetrainW += _axleDiffs[i].AverageAngularVelocity * _axleBias[i];
         }
         drivetrainW /= _totalBias;
 
-        // ---- 纵向加速度估计（平滑，供换挡规律做上下坡迟滞）----
+        // ---- Longitudinal acceleration estimate (smoothed, for the shift schedule) ----
         float rawAccel = (forwardSpeed - _prevForwardSpeed) / dt;
         _prevForwardSpeed = forwardSpeed;
         _smoothedAccel = Mathf.Lerp(_smoothedAccel, Mathf.Clamp(rawAccel, -4f, 4f),
             1f - Mathf.Exp(-dt / 0.3f));
 
-        // ---- 换挡规律：轮端/路速反推的涡轮转速先用较小值，避免驱动轮空转造成虚升挡； ----
-        // 但液力变矩器解锁时发动机转速领先涡轮（滑差），全油门下若只用涡轮转速换挡，会出现
-        // “发动机已到限速器、涡轮还没到升挡点”从而掉扭矩的死锁。因此换挡判断取上与发动机转速
-        // 的较大值：升挡点回到发动机转速口径（真实自动变速箱也主要按发动机/输出轴转速换挡）。
-        float totalRatio = Transmission.TotalRatio;
+        // ---- Shift schedule: min(wheel-derived, road-derived) turbine rpm, raised to engine rpm ----
+        float totalRatio = _legacyTransmission!.TotalRatio;
         float wheelSpinRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
         float roadOmega = _avgWheelRadius > 1e-4f ? Mathf.Abs(forwardSpeed) / _avgWheelRadius : 0f;
         float roadSpeedRpm = Mathf.Abs(roadOmega * totalRatio) * 60f / Mathf.Tau;
         float turbineShiftRpm = Mathf.Min(wheelSpinRpm, roadSpeedRpm);
-        float shiftRpm = Mathf.Max(turbineShiftRpm, Engine.Rpm);
-        Transmission.Update(shiftRpm, forwardSpeed, throttle, _smoothedAccel,
+        float shiftRpm = Mathf.Max(turbineShiftRpm, _legacyEngine!.Rpm);
+        _legacyTransmission.Update(shiftRpm, forwardSpeed, throttle, _smoothedAccel,
             shiftUp, shiftDown, dt);
 
-        totalRatio = Transmission.TotalRatio;
+        totalRatio = _legacyTransmission.TotalRatio;
         float turbineRpm = Mathf.Abs(drivetrainW * totalRatio) * 60f / Mathf.Tau;
-        bool gearEngaged = Transmission.Gear != 0 && Mathf.Abs(totalRatio) > 1e-4f;
+        bool gearEngaged = _legacyTransmission.Gear != 0 && Mathf.Abs(totalRatio) > 1e-4f;
 
-        // ---- 发动机转速目标 & 扭矩传递 ----
+        // ---- Engine speed target & transmitted torque ----
         float transmittedTorque;
-        if (_useConverter) {
-            // 自动挡：变矩器承担起步滑差，换挡时短时断开（发动机自由降转）。
-            float targetRpm = Converter.ComputeEngineRpmTarget(
-                turbineRpm, throttle, gearEngaged, Transmission.IsShifting,
-                forwardSpeed, Engine.IdleRpm, Engine.MaxRpm, dt);
-            Engine.Update(throttle, targetRpm, dt);
+        if (_legacyUseConverter) {
+            float targetRpm = _legacyConverter!.ComputeEngineRpmTarget(
+                turbineRpm, throttle, gearEngaged, _legacyTransmission.IsShifting,
+                forwardSpeed, _legacyEngine.IdleRpm, _legacyEngine.MaxRpm, dt);
+            _legacyEngine.Update(throttle, targetRpm, dt);
 
-            if (!gearEngaged || Transmission.IsShifting) {
+            if (!gearEngaged || _legacyTransmission.IsShifting) {
                 transmittedTorque = 0f;
             } else {
-                // 容量因子限制泵轮吸功扭矩，再做变矩（放大/倒拖）。
-                float pumpTorque = Converter.ApplyCapacityLimit(Engine.OutputTorque, Engine.Rpm);
-                transmittedTorque = Converter.TransformTorque(pumpTorque);
+                float pumpTorque = _legacyConverter.ApplyCapacityLimit(
+                    _legacyEngine.OutputTorque, _legacyEngine.Rpm);
+                transmittedTorque = _legacyConverter.TransformTorque(pumpTorque);
             }
         } else {
-            // 手动挡：离合器滑磨起步，发动机转速在自由转速与轮端转速之间按接合度混合。
-            Clutch.Update(clutchInput, Transmission.IsShifting, turbineRpm, forwardSpeed,
-                Engine.Rpm, Engine.IdleRpm, throttle);
-            float freeRevRpm = Mathf.Lerp(Engine.IdleRpm, Engine.MaxRpm, Mathf.Clamp(throttle, 0f, 1f));
-            float coupledRpm = Mathf.Max(Engine.IdleRpm, turbineRpm);
-            float targetRpm = Mathf.Lerp(freeRevRpm, coupledRpm, Clutch.Engagement);
-            Engine.Update(throttle, targetRpm, dt);
+            _legacyClutch!.Update(clutchInput, _legacyTransmission.IsShifting, turbineRpm,
+                forwardSpeed, _legacyEngine.Rpm, _legacyEngine.IdleRpm, throttle);
+            float freeRevRpm = Mathf.Lerp(_legacyEngine.IdleRpm, _legacyEngine.MaxRpm,
+                Mathf.Clamp(throttle, 0f, 1f));
+            float coupledRpm = Mathf.Max(_legacyEngine.IdleRpm, turbineRpm);
+            float targetRpm = Mathf.Lerp(freeRevRpm, coupledRpm, _legacyClutch.Engagement);
+            _legacyEngine.Update(throttle, targetRpm, dt);
 
-            transmittedTorque = gearEngaged && !Transmission.IsShifting
-                ? Engine.OutputTorque * Clutch.Engagement
+            transmittedTorque = gearEngaged && !_legacyTransmission.IsShifting
+                ? _legacyEngine.OutputTorque * _legacyClutch.Engagement
                 : 0f;
         }
 
-        // ---- 轮端扭矩 = 涡轮/离合输出 × 挡比 × 主减 × 机械效率 ----
-        float wheelTorque = transmittedTorque * totalRatio * Transmission.Efficiency;
+        // ---- Wheel torque = turbine/clutch output × gear ratio × final drive × efficiency ----
+        float wheelTorque = transmittedTorque * totalRatio * _legacyTransmission.Efficiency;
 
         bool neutral = !gearEngaged;
         for (int i = 0; i < _axleDiffs.Count; i++) {
@@ -168,5 +579,35 @@ public sealed class Powertrain {
                 _axleDiffs[i].Distribute(axleTorque);
             }
         }
+
+        SyncLegacyTelemetry();
     }
+
+    private void SyncLegacyTelemetry() {
+        if (_legacyEngine == null || _legacyTransmission == null || _legacyConverter == null) {
+            return;
+        }
+        Engine.Rpm = _legacyEngine.Rpm;
+        Engine.DriveTorque = _legacyEngine.DriveTorque;
+        Engine.GovernorTorque = _legacyEngine.GovernorTorque;
+        Engine.OutputTorque = _legacyEngine.OutputTorque;
+        Engine.DragTorque = _legacyEngine.DragTorque;
+        Engine.ExhaustBrakeTorque = _legacyEngine.ExhaustBrakeTorque;
+        Engine.IdleRpm = _legacyEngine.IdleRpm;
+        Engine.MaxRpm = _legacyEngine.MaxRpm;
+
+        Transmission.Gear = _legacyTransmission.Gear;
+        Transmission.CurrentRatio = _legacyTransmission.CurrentRatio;
+        Transmission.TotalRatio = _legacyTransmission.TotalRatio;
+        Transmission.Efficiency = _legacyTransmission.Efficiency;
+        Transmission.IsShifting = _legacyTransmission.IsShifting;
+
+        Converter.Enabled = _legacyConverter.Enabled;
+        Converter.LockupFactor = _legacyConverter.LockupFactor;
+        Converter.SpeedRatio = _legacyConverter.SpeedRatio;
+        Converter.TorqueMultiplier = _legacyConverter.TorqueMultiplier;
+        Converter.IsLocked = _legacyConverter.IsLocked;
+    }
+
+    private static float Sanitize(float value) => float.IsFinite(value) ? value : 0f;
 }

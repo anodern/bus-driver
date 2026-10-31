@@ -42,6 +42,8 @@ public static class VehicleLoader {
 
         VehicleLoadLog.Section("VehiclePreset");
         VehiclePreset preset = VehiclePresetBuilder.BuildFromSii(data, geometry.Axles);
+        preset.SourceSiiPath = siiPath;
+        preset.SourceUnitName = data.UnitName;
 
         // Powertrain binding after the legacy diesel merge, in precedence order:
         //   1) explicit profile passed by the caller (dev scene / BUSDRIVER_POWERTRAIN env override),

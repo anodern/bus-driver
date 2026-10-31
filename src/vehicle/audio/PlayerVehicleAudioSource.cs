@@ -254,7 +254,7 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
             return BuildHybridEngineFrame(vehicle, hybrid);
         }
 
-        EngineComponent? engine = powertrain?.Engine;
+        Powertrain.EngineTelemetry? engine = powertrain?.Engine;
         if (engine == null || vehicle.Preset?.Engine == null) {
             return default; // State = Unknown, all AudioValue = Unavailable.
         }

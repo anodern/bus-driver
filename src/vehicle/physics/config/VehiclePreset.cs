@@ -9,6 +9,15 @@ namespace BusDriver.Vehicle;
 [GlobalClass]
 public partial class VehiclePreset : Resource {
     [Export] public string DisplayName = "Heavy Vehicle";
+    /// <summary>
+    /// SII source path this preset was built from (e.g. <c>vehicle/driveable/bydbus2.sii</c>), set by
+    /// the loader. Used by the transmission catalog for per-vehicle bindings; empty for synthetic presets.
+    /// </summary>
+    public string SourceSiiPath = "";
+
+    /// <summary>SII unit name of the source vehicle (e.g. <c>vehicle.bydbus2</c>); empty when unknown.</summary>
+    public string SourceUnitName = "";
+
 
     [ExportGroup("Chassis")]
     /// <summary>Sprung mass (chassis + body), kg. Tractor ~8000, loaded trailer ~15000+.</summary>

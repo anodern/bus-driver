@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using BusDriver.ConsoleHosts;
 using BusDriver.Core.Vehicle.Powertrain;
+using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 using BusDriver.World;
 
@@ -389,7 +390,7 @@ public partial class VehicleController : RigidBody3D {
         }
 
         if (Preset.Engine != null) {
-            _powertrain = new Powertrain(Preset, _axles);
+            _powertrain = new Powertrain(Preset, _axles, Preset.SourceSiiPath, Preset.SourceUnitName);
         }
     }
 
@@ -403,13 +404,35 @@ public partial class VehicleController : RigidBody3D {
             Preset.Transmission = null;
         }
 
-        Electric = new ElectricPowertrain(Preset, _axles);
+        Electric = new ElectricPowertrain(Preset, _axles,
+            ResolveTransmissionDefinition(PowertrainKind.BatteryElectric));
         Electric.SetPowerRequested(PowertrainPowerRequested);
         Electric.SetChargePlugInserted(ChargingPlugInserted);
         GD.Print($"{Name}: battery-electric powertrain '{electrified.ProfileId}' " +
                  $"(motor {Electric.Definition.Motor.PeakPowerKw:0} kW, " +
                  $"battery {Electric.Definition.Battery.UsableCapacityKwh:0} kWh, " +
-                 $"reduction {Electric.Definition.Drivetrain.ReductionRatio:0.###}).");
+                 $"reduction {Electric.Definition.Drivetrain.ReductionRatio:0.###}, " +
+                 $"transmission {Electric.TransmissionDescription}).");
+    }
+
+    /// <summary>
+    /// Resolves the physical transmission definition for an electrified vehicle through the VFS
+    /// catalog (<c>config/transmission/catalog.json</c>). Catalog defaults map battery-electric
+    /// vehicles to the fixed single-speed drive and parallel-hybrid vehicles to the P2 AMT; an
+    /// explicit per-vehicle binding can override that. A missing/unavailable definition is a loud
+    /// error and the caller keeps the legacy mechanical path — never a silent diesel swap.
+    /// </summary>
+    private TransmissionDefinition? ResolveTransmissionDefinition(PowertrainKind kind) {
+        TransmissionDefinition? definition = TransmissionCatalogLoader.ResolveForVehicle(kind,
+            Preset.SourceSiiPath, Preset.SourceUnitName, out string source);
+        if (definition == null) {
+            GD.PushError($"{Name}: no physical transmission definition resolved for {kind} " +
+                         $"({TransmissionCatalogLoader.LastError}); keeping the legacy mechanical path.");
+            return null;
+        }
+        GD.Print($"{Name}: transmission catalog {kind} -> '{definition.Id}' " +
+                 $"({TransmissionKindIds.ToId(definition.Kind)}, source={source})");
+        return definition;
     }
 
     private void CreateHybridPowertrain(ElectrifiedPowertrainPreset electrified) {
@@ -425,7 +448,8 @@ public partial class VehicleController : RigidBody3D {
             return;
         }
 
-        Hybrid = new HybridPowertrain(Preset, _axles);
+        Hybrid = new HybridPowertrain(Preset, _axles,
+            ResolveTransmissionDefinition(PowertrainKind.ParallelHybrid));
         Hybrid.SetPowerRequested(PowertrainPowerRequested);
         Hybrid.SetChargePlugInserted(ChargingPlugInserted);
         GD.Print($"{Name}: parallel-hybrid powertrain '{hybridPreset.ProfileId}' " +
@@ -636,6 +660,8 @@ public partial class VehicleController : RigidBody3D {
         Electric?.CommitStep(this, dt);
         Hybrid?.CommitStep(this, dt);
 
+        PublishTransmissionDisplay();
+
         foreach (VehicleAxle axle in _axles) {
             axle.ApplyAntiRollBar(this);
         }
@@ -702,6 +728,49 @@ public partial class VehicleController : RigidBody3D {
         if (InputSource is WheelInputSource wheelSource) {
             wheelSource.ForceFeedbackTorque = _steering?.SelfAligningTorque ?? 0f;
         }
+    }
+
+    /// <summary>
+    /// Publishes the step-end physical transmission mirror for the dashboard/debug HUD. Read-only:
+    /// the adapters own the model and its result; the HUD only consumes the snapshot. Legacy paths
+    /// clear the entry so the HUD falls back to its previous behaviour.
+    /// </summary>
+    private void PublishTransmissionDisplay() {
+        if (_powertrain?.TransmissionResult is { } planetary
+            && _powertrain.TransmissionDefinition is { } planetaryDefinition) {
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(
+                planetary, planetaryDefinition, (int)planetary.Direction);
+            TransmissionDisplay.Set(this, state);
+            LogTransmissionDisplayOnce(state);
+            return;
+        }
+        if (Electric?.TransmissionResult is { } bev && Electric.TransmissionDefinition is { } bevDefinition) {
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(
+                bev, bevDefinition, (int)bev.Direction);
+            TransmissionDisplay.Set(this, state);
+            LogTransmissionDisplayOnce(state);
+            return;
+        }
+        if (Hybrid?.TransmissionResult is { } amt && Hybrid.TransmissionDefinition is { } amtDefinition) {
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(
+                amt, amtDefinition, (int)amt.Direction);
+            TransmissionDisplay.Set(this, state);
+            LogTransmissionDisplayOnce(state);
+            return;
+        }
+        TransmissionDisplay.Set(this, null);
+    }
+
+    private bool _transmissionDisplayLogged;
+
+    private void LogTransmissionDisplayOnce(TransmissionDisplayState state) {
+        if (_transmissionDisplayLogged) {
+            return;
+        }
+        _transmissionDisplayLogged = true;
+        GD.Print($"[TransmissionDisplay] {Name}: {state.KindId}/{state.DefinitionId} " +
+                 $"gear={state.EngagedGear} driver={state.DriverDirection} " +
+                 $"phase={state.Phase} label='{state.GearLabel()}'");
     }
 
     /// <summary>

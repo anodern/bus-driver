@@ -498,3 +498,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 
 *文档版本与代码同步至 2026-10-20（Phase 2 驾驶模拟系统）；若 API 变更请优先以源码 XML 注释为准。
 驾驶系统设计/调参/验收细节见 [driving-simulation.md](driving-simulation.md)。*
+
+> 2026-10-31：动力链变速箱部分已迁移到物理核心 `src/core/vehicle/transmission/`（AT/AMT/DCT/CVT/单速、
+> 约束求解与能量账本），柴油默认 CR-CR 4AT；本文档中旧的 `TransmissionComponent`/`TorqueConverterComponent`
+> 描述仅适用于 legacy 回退路径。实现与验收见 [transmission-impl.md](transmission-impl.md)。

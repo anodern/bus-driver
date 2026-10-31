@@ -2729,7 +2729,7 @@ public partial class VehicleAudioTestScene : Node3D {
             Steps++;
             Comparisons++;
 
-            EngineComponent? engine = vehicle.Powertrain?.Engine;
+            Powertrain.EngineTelemetry? engine = vehicle.Powertrain?.Engine;
             if (engine != null) {
                 EngineStateMatches &= frame.Engine.State == EngineOperatingState.Running;
                 MaxRpmDelta = MathF.Max(MaxRpmDelta, MathF.Abs(frame.Engine.Rpm.OrZero - engine.Rpm));

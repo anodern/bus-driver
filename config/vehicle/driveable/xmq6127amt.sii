@@ -1,0 +1,26 @@
+SiiNunit
+{
+driveable_vehicle_data: vehicle.xmq6127amt
+{
+	model: "/vehicle/driveable/XMQ6127/XMQ6127.pmd"
+	animated_model:  "/vehicle/driveable/XML6125/anim.pmd"
+	collision: "/vehicle/driveable/XMQ6127/XMQ6127.pmc"
+	fwheel_model: "/vehicle/wheel/10/wheel.pmd"
+	rwheel_model: "/vehicle/wheel/10r/wheel.pmd"
+	wheel_mass: 50.0
+	chasis_data: chasis.byd
+	wheel_data: wheel.0.0
+	engine_data: engine.xmq
+	transmission_data: trans.xmq
+	brakes_data: brakes.byd
+	sdata_ext: sound.xmq.ext
+	sdata_int: sound.0.int
+	camera_behind: camera.behind10
+	camera_front: camera.front10
+	camera_door: camera.door10
+	camera_start: camera.start10
+	camera_driver: camera.driver10
+	capacity_sitting: 31
+	capacity_standing: 45	
+}
+}

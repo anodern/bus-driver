@@ -79,6 +79,8 @@ public partial class VehiclePhysicsBridge : Node {
             System.Array.Empty<AxleGeometry>(),
             IsTrailer,
             BasePreset);
+        preset.SourceSiiPath = VehicleSiiPath ?? "";
+        preset.SourceUnitName = VehicleData?.UnitName ?? "";
 
         // Same precedence as VehicleLoader: explicit inspector profile first, then the data-driven
         // catalog binding, then the legacy diesel chain (a no-binding vehicle keeps it untouched).

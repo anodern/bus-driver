@@ -209,7 +209,63 @@ public partial class VehicleDashboardHud : CanvasLayer {
         // values above and only gets the neutral defaults here.
         FillElectrified(vehicle, powertrain, gear);
 
+        // ---- Physical transmission (AT/AMT/DCT/CVT/single-speed) ----
+        // Published only by an adapter that owns a model result; absent on the legacy diesel path.
+        FillTransmission(vehicle);
+
         return Data;
+    }
+
+    /// <summary>
+    /// Read-only physical-transmission block. Data exists only after the vehicle publishes a step-end
+    /// snapshot through <see cref="TransmissionDisplay"/>; the legacy diesel path publishes nothing, so
+    /// its dashboard keeps the exact original behaviour. The normal HUD only consumes D/N/R + actual
+    /// gear (CVT shows "D CVT"); target gear/phases/slip stay in the development HUD.
+    /// </summary>
+    private void FillTransmission(VehicleController vehicle) {
+        ClearTransmissionFields();
+        if (!TransmissionDisplay.TryGet(vehicle, out TransmissionDisplayState state)) {
+            return;
+        }
+
+        Data.TransmissionAvailable = true;
+        Data.TransmissionKindId = state.KindId;
+        Data.TransmissionDefinitionId = state.DefinitionId;
+        Data.TransmissionEngagedGear = state.EngagedGear;
+        Data.TransmissionTargetGear = state.TargetGear;
+        Data.TransmissionPreselectedGear = state.PreselectedGear;
+        Data.TransmissionPhase = state.Phase.ToString();
+        Data.TransmissionInputRpm = Safe(state.InputShaftRpm);
+        Data.TransmissionSlipRpm = Safe(state.SlipRpm);
+        Data.TransmissionTemperatureC = Safe(state.TemperatureC);
+        Data.TransmissionInterruption = state.TorqueInterruptionActive;
+        Data.TransmissionEnergyResidualJ = Safe((float)state.EnergyResidualJ);
+        Data.TransmissionIsCvt = state.IsCvt;
+        Data.TransmissionCvtRatio = Safe(state.CvtRatio);
+
+        // The physical mechanism is authoritative for the gear slot: D/N/R + actual gear.
+        Data.GearLabel = state.GearLabel();
+        Data.Gear = state.DriverDirection == 0 || state.EngagedGear == 0
+            ? 0
+            : state.DriverDirection * Math.Abs(state.EngagedGear);
+    }
+
+    /// <summary>Resets the physical-transmission block to its unavailable (legacy) representation.</summary>
+    private void ClearTransmissionFields() {
+        Data.TransmissionAvailable = false;
+        Data.TransmissionKindId = "";
+        Data.TransmissionDefinitionId = "";
+        Data.TransmissionEngagedGear = 0;
+        Data.TransmissionTargetGear = 0;
+        Data.TransmissionPreselectedGear = 0;
+        Data.TransmissionPhase = "";
+        Data.TransmissionInputRpm = 0f;
+        Data.TransmissionSlipRpm = 0f;
+        Data.TransmissionTemperatureC = 0f;
+        Data.TransmissionInterruption = false;
+        Data.TransmissionEnergyResidualJ = 0f;
+        Data.TransmissionIsCvt = false;
+        Data.TransmissionCvtRatio = 0f;
     }
 
     /// <summary>
@@ -449,6 +505,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
         Data.IndicatorBlinkOn = false;
         Data.ReverseLightsOn = false;
         ClearElectrifiedFields();
+        ClearTransmissionFields();
     }
 
     // ---- target resolution --------------------------------------------------------------------
@@ -703,15 +760,24 @@ public partial class VehicleDashboardHud : CanvasLayer {
         if (indicatorState.Length > 0) {
             env += $"   {indicatorState}";
         }
+        if (Data.TransmissionAvailable) {
+            // Development detail stays compact here: mechanism + phase (target gear goes to the
+            // debug HUD / telemetry). The big gear slot already shows D/N/R + actual gear.
+            string phase = Data.TransmissionPhase is "" or "Steady" ? "" : $" {Data.TransmissionPhase}";
+            env += $"   {Data.TransmissionKindId.ToUpperInvariant()}{phase}";
+        }
         SetText(_statusEnv, env);
 
         // Gear.
         SetText(_gearValue, Data.GearLabel);
-        _gearValue.AddThemeColorOverride("font_color", Data.Gear switch {
-            < 0 => new Color(1f, 0.4f, 0.35f),
-            0 => new Color(0.72f, 0.78f, 0.86f),
-            _ => new Color(0.95f, 0.97f, 1f),
-        });
+        _gearValue.AddThemeColorOverride("font_color",
+            Data.TransmissionAvailable && Data.TransmissionInterruption
+                ? new Color(1f, 0.72f, 0.28f) // torque interrupt: amber, like a shift indicator
+                : Data.Gear switch {
+                    < 0 => new Color(1f, 0.4f, 0.35f),
+                    0 => new Color(0.72f, 0.78f, 0.86f),
+                    _ => new Color(0.95f, 0.97f, 1f),
+                });
 
         // Digital readouts. On a BEV the right-hand gauge is a motor-speed gauge: the value and the
         // scale caption come from the motor, never from a (nonexistent) diesel engine. A hybrid keeps

@@ -129,6 +129,10 @@ internal static class Program {
             return PowertrainCoreTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--transmission-tests") {
+            return TransmissionCoreTests.Run(args);
+        }
+
         if (args.Length > 0 && args[0] == "--electric-audio-tests") {
             return ElectricAudioTests.Run();
         }

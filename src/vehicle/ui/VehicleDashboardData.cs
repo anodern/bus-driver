@@ -236,6 +236,54 @@ public sealed class VehicleDashboardData {
     /// <summary>Starter-cranking electrical power consumed by the motor, kW (0 when not cranking).</summary>
     public float CrankPowerKw;
 
+    // ==========================================================================================
+    // Physical transmission (AT / AMT / DCT / CVT / single-speed), published only when a model is
+    // actually wired to this vehicle (TransmissionDisplay.Set). Neutral (unavailable) on the legacy
+    // diesel path, so the original dashboard keeps its exact behaviour.
+    // ==========================================================================================
+
+    /// <summary>True when a step-end physical-transmission snapshot is available for this vehicle.</summary>
+    public bool TransmissionAvailable;
+
+    /// <summary>Mechanism id: planetary_at / amt / dct / cvt / single_speed.</summary>
+    public string TransmissionKindId = "";
+
+    /// <summary>Catalog definition id (e.g. generic_bus_at, dev_dct_bus).</summary>
+    public string TransmissionDefinitionId = "";
+
+    /// <summary>Engaged gear: -1 reverse, 0 neutral, 1..N forward (CVT: direction only).</summary>
+    public int TransmissionEngagedGear;
+
+    /// <summary>Shift target gear (0 = no shift scheduled).</summary>
+    public int TransmissionTargetGear;
+
+    /// <summary>DCT/CVT preselected gear/ratio index (0 when not applicable).</summary>
+    public int TransmissionPreselectedGear;
+
+    /// <summary>Execution phase name (Steady / InertiaPhase / Synchronize / ...).</summary>
+    public string TransmissionPhase = "";
+
+    /// <summary>Transmission input-shaft speed, rpm.</summary>
+    public float TransmissionInputRpm;
+
+    /// <summary>Largest friction-element slip, rpm.</summary>
+    public float TransmissionSlipRpm;
+
+    /// <summary>Hottest friction-element/oil temperature, °C.</summary>
+    public float TransmissionTemperatureC;
+
+    /// <summary>True while the mechanical path cannot carry drive torque (shift interrupt).</summary>
+    public bool TransmissionInterruption;
+
+    /// <summary>Model energy-ledger residual over the current window, J (audit/diagnostic).</summary>
+    public float TransmissionEnergyResidualJ;
+
+    /// <summary>True for a continuously variable transmission (ratio gauge instead of a gear number).</summary>
+    public bool TransmissionIsCvt;
+
+    /// <summary>CVT variator ratio (primary/secondary); 0 on other mechanisms.</summary>
+    public float TransmissionCvtRatio;
+
     // ---- Convenience computed states (not serialized separately) ----
     /// <summary>True when the active powertrain is a pure battery-electric drive (no diesel engine).</summary>
     public bool IsBatteryElectric => PowertrainKind == PowertrainKind.BatteryElectric;

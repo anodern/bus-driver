@@ -376,11 +376,28 @@ public partial class VehicleDynamicsTestScene : Node3D {
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>T1 — the bus must sit still when no driving input is applied (neutral, so the
-    /// intentional idle creep of the automatic gearbox does not pollute the stability measurement).</summary>
+    /// intentional idle creep of the automatic gearbox does not pollute the stability measurement).
+    ///
+    /// <para><b>P3 physical-AT note.</b> The diesel chain now runs a real torque-converter planetary
+    /// AT: idle creep is physical (≈0.3–1 m/s², T7 measures ~1.15 m/s terminal creep instead of the
+    /// legacy kinematic model's 0.25 m/s). Neutral releases the drive path, but the bus can still
+    /// carry residual creep speed into the measurement, which is momentum, not drive torque. T1 is a
+    /// static-rest test, so bring the vehicle to a genuine standstill first (service brake, then
+    /// release and settle) before recording the 5 s displacement. Reason recorded here because this
+    /// changed with the P3 transmission integration, not because the tolerance was relaxed.</para>
+    /// </summary>
     private async Task RunT1Async() {
         VehicleTelemetry.TestResult result = _telemetry.BeginTest(1, "T1", "static-rest");
         await ResetAsync();
         bool neutral = await ShiftToNeutralAsync();
+
+        // Stop the residual idle-creep momentum before measuring static rest.
+        _input.Brake = 1f;
+        for (int i = 0; i < MaxFrames(5f) && Mathf.Abs(_vehicle.ForwardSpeed) > 0.02f; i++) {
+            await StepFrames(1);
+        }
+        _input.Brake = 0f;
+        await StepSeconds(0.5f);
 
         Vector3 start = _vehicle.GlobalPosition;
         float maxDisplacement = 0f;

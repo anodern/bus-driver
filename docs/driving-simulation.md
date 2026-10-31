@@ -395,3 +395,11 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 | [roadmap.md](roadmap.md) | Phase 2 车辆里程碑与验收状态 |
 | [parity-checklist.md](parity-checklist.md) | 对等验收清单（M2 车辆项） |
 | [vehicle-route-driving-design.md](vehicle-route-driving-design.md) | 下一阶段线路驾驶/站点玩法设计 |
+
+## 物理变速系统（2026-10-31）
+
+§5.2/§5.3 描述的旧“变矩器 + 离散挡位/计时断扭”已被**物理变速系统**取代：`src/core/vehicle/transmission/`
+（直接约束求解、有界容量摩擦元件、行星排/同步器/PID/能量账本）与 `config/transmission/catalog.json`；
+柴油默认 `generic_bus_at`（CR-CR 4AT + 变矩器/TCC）、bydbus2 为 P2 AMT、bydbus1/3 为单速、DCT/CVT 为显式开发预设。
+实现、台架/整车验收数字与已知限制见 [transmission-impl.md](transmission-impl.md)；旧 `TransmissionComponent` 仅作为
+装配失败时的明确 legacy 回退保留。

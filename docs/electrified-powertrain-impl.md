@@ -741,3 +741,9 @@ P0 不包含混动执行模型：`HybridSupervisor` 与混动用例在 P2 加入
   - 可选 VVVF 电驱 + 声音（P4，见 §5.9 与 `docs/vvvf-drive-audio.md`）：`bydbus3-vvvf` 走真实 Loader 绑定；`ElectrifiedPowertrainTest` **20/20 PASS**（E14：DisplayName "BYD Bus 3 (VVVF Induction)"、Electric/Powertrain==null、DriveModel=ImVvvf、AudioModel=Vvvf、行驶 234 kW / 0→17 km/h、快照 f_e/carrier/slip/current provenance、音频帧选中 VVVF）；`--vvvf-drive-tests` 134、`--vvvf-audio-tests` 137、`--vvvf-integration-tests` 137、`--electric-audio-tests` 20、`--powertrain-tests` 3921 checks 全 PASS；`VehicleAudioTest` 81/81（headless+WASAPI）、`VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40。
   - 柴油液力变矩器模型改进（2026-10-28，见 `docs/driving-simulation.md` §5.2）：解锁目标不再硬夹固定 1800 rpm 平台；失速转速由发动机外特性 × 油门与容量因子 C·ω² 解平衡（`ConverterStallRpm` 仅回退），目标随涡轮转速按 `ConverterSlipRisePerTurbineRpm=0.12` 连续上升并过渡到耦合点 0.90；锁止默认降为 SR≥0.80、车速≥6 m/s（≈21.6 km/h，旧值 43 km/h），带释放迟滞；换挡判断纳入发动机转速并放宽升挡后 rpm 校验（修复“发动机到限速器但涡轮未到升挡点”的切扭死锁）。验收：`VehicleDynamicsTest` **9/9 PASS**（新增 T9 变矩器锁止：0.5 油门 23.7 km/h 锁止/SR 0.901、刹停释放、WOT 不锁止；T2 12.55 s / 114.7 m / 2 次升挡 / 最长平段 0.00 s；T3 16.45 m；T6 0.707 vs 0.429 m/s²），`VehicleSystemsTest` 40 checks PASS。
 - 回归基线：每次阶段收尾运行 §6 对应命令并记录 PASS 输出；柴油 T1–T9 基线 9/9（2026-10-28 复跑）。
+
+> 2026-10-31：纯电/混动的机械变速路径已换成物理核心 `src/core/vehicle/transmission/`：
+> BEV → `SingleSpeedModel`（`bev_single_speed`，固定 6.2 减速比，模型输出扭矩/功直接结算）、
+> P2 混动 → `AmtModel`（Engine—C0—共同轴—C1—AMT，C0/C1/Kgear 独立容量与遥测，断扭窗口由实测能力给出）。
+> `ElectrifiedPowertrainTest` 现为 **20/20 PASS**（E1–E14 + H1–H6），柴油 `VehicleDynamicsTest` **14/14**。
+> 实现、能量边界与限制见 [transmission-impl.md](transmission-impl.md)；上文 `TransmissionComponent` 近似仅保留为 legacy 回退。

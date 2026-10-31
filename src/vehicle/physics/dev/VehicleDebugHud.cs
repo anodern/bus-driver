@@ -106,6 +106,7 @@ public partial class VehicleDebugHud : CanvasLayer {
             sb.AppendLine($"RPM:   {Target.Powertrain.EngineRpm,6:0} | Gear: {gear} | Clutch: {Target.Powertrain.ClutchEngagement:0.00}");
         }
         sb.AppendLine($"Throttle {Target.Input.Throttle:0.00}  Brake {Target.Input.Brake:0.00}  Steer {Target.Input.Steer:+0.00;-0.00}");
+        AppendTransmissionLine(sb);
         if (Camera != null) {
             sb.AppendLine($"Camera: {Camera.GetModeLabel()} [1-7,0=Free]");
             sb.AppendLine(Camera.GetProfileStatusLine());
@@ -132,6 +133,19 @@ public partial class VehicleDebugHud : CanvasLayer {
         }
         _label.Text = sb.ToString();
         _label.Position = new Vector2(16, _warning.Visible ? _warning.Size.Y + 20f : 16f);
+    }
+
+    /// <summary>
+    /// Physical-transmission line (docs/transmission-development-plan.md §6/§8): mechanism, definition,
+    /// gear/target/preselected, phase, input rpm, slip, temperature, torque interrupt and energy
+    /// residual. Read-only from <see cref="TransmissionDisplay"/>; absent on the legacy diesel path or
+    /// before the adapter publishes its first step-end snapshot (the line is simply not printed).
+    /// </summary>
+    private void AppendTransmissionLine(StringBuilder sb) {
+        if (!TransmissionDisplay.TryGet(Target, out TransmissionDisplayState transmission)) {
+            return;
+        }
+        sb.AppendLine(transmission.DebugLine());
     }
 
     /// <summary>

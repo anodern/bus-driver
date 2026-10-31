@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BusDriver.Core.Vehicle.Powertrain;
+using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -41,6 +42,16 @@ public sealed class ElectricPowertrain {
     private readonly IReadOnlyList<VehicleAxle> _axles;
     private readonly ElectricPowertrainDefinition _definition;
 
+    // ---- physical transmission (core SingleSpeedModel; null = legacy adapter math) --------------
+    private readonly ITransmissionModel? _transmissionModel;
+    private readonly TransmissionDefinition? _transmissionDefinition;
+    private readonly string _transmissionSource = "";
+    private float _modelMotorWorkJ;
+    private float _modelMotorOmegaRadPerSec;
+    private float _modelOutputTorqueNm;
+    private bool _modelFaultLogged;
+    private TransmissionStepResult? _modelResult;
+
     private readonly List<DifferentialComponent> _drivenAxles = new();
     private readonly List<float> _axleBias = new();
     private readonly List<int> _drivenAxleIndices = new();
@@ -75,8 +86,12 @@ public sealed class ElectricPowertrain {
     /// <summary>
     /// Creates the adapter for a preset that carries a battery-electric profile and the already-built
     /// axle list. Throws when the preset has no electrified profile (assembly bug) or a non-BEV kind.
+    /// <paramref name="transmission"/> is the physical single-speed definition resolved by
+    /// <see cref="TransmissionCatalogLoader"/>; when null/unavailable the adapter keeps its legacy
+    /// reduction/efficiency math (and the caller reports the configuration error).
     /// </summary>
-    public ElectricPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles) {
+    public ElectricPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles,
+        TransmissionDefinition? transmission = null) {
         _preset = preset ?? throw new ArgumentNullException(nameof(preset));
         _axles = axles ?? Array.Empty<VehicleAxle>();
         ElectrifiedPowertrainPreset profile = preset.Electrified
@@ -92,6 +107,28 @@ public sealed class ElectricPowertrain {
         _definition = profile.ToDefinition();
         _controller = new ElectrifiedPowertrainController(_definition);
         _ambientTempC = _definition.Motor.AmbientTempC;
+
+        if (transmission != null) {
+            try {
+                if (transmission.Kind != TransmissionKind.SingleSpeed) {
+                    throw new TransmissionConfigurationException(
+                        $"{transmission.Id}: expected single_speed, got {TransmissionKindIds.ToId(transmission.Kind)}");
+                }
+                _transmissionModel = TransmissionModelFactory.Create(transmission);
+                _transmissionDefinition = transmission;
+                _transmissionSource = transmission.BindingSource;
+                float ratio = transmission.SingleSpeed?.Ratio ?? 1f;
+                GD.Print($"{preset.DisplayName}: BEV mechanical path = '{transmission.Id}' " +
+                         $"(single_speed ratio={ratio:0.###}, eff={transmission.Efficiency:0.###}, " +
+                         $"source={_transmissionSource})");
+            } catch (Exception e) {
+                GD.PushError($"{preset.DisplayName}: BEV physical transmission '{transmission.Id}' " +
+                             $"unavailable ({e.Message}); keeping the legacy reduction/efficiency path.");
+                _transmissionModel = null;
+                _transmissionDefinition = null;
+            }
+        }
+
         BuildDrivetrain();
     }
 
@@ -104,6 +141,29 @@ public sealed class ElectricPowertrain {
 
     /// <summary>Last accepted end-of-step snapshot, or null before the first commit.</summary>
     public PowertrainStepResult? Snapshot => _snapshot;
+
+    /// <summary>Physical single-speed model, or null when the legacy adapter math is in use.</summary>
+    public ITransmissionModel? TransmissionModel => _transmissionModel;
+
+    /// <summary>Resolved physical transmission definition (null in the legacy path).</summary>
+    public TransmissionDefinition? TransmissionDefinition => _transmissionDefinition;
+
+    /// <summary>Last physical single-speed result (null in the legacy path); read-only HUD mirror.</summary>
+    public TransmissionStepResult? TransmissionResult => _modelResult;
+
+    /// <summary>Human-readable transmission configuration (binding source included).</summary>
+    public string TransmissionDescription => _transmissionModel?.Describe()
+        ?? $"legacy reduction ({_definition.Drivetrain.ReductionRatio:0.###} / " +
+           $"{_definition.Drivetrain.DriveEfficiency:0.###})";
+
+    /// <summary>Delivered torque at the single-speed output shaft (axle side), N·m (last step).</summary>
+    public float TransmissionOutputTorqueNm => _modelOutputTorqueNm;
+
+    /// <summary>Motor shaft speed reported by the physical model, rad/s (last step).</summary>
+    public float TransmissionMotorOmegaRadPerSec => _modelMotorOmegaRadPerSec;
+
+    /// <summary>Motor mechanical work executed by the physical model in the last step, J.</summary>
+    public float TransmissionMotorWorkJ => _modelMotorWorkJ;
 
     // ---------------------------------------------------------------------------------------------
     // Traction program (TP1/TP2): read-only physical state + lifecycle hook
@@ -380,6 +440,7 @@ public sealed class ElectricPowertrain {
     /// </summary>
     public void RestoreSession(ElectrifiedSessionState state) {
         _controller.RestoreSession(state);
+        _transmissionModel?.Reset();
         _proposal = null;
         _snapshot = null;
         _hasBegun = false;
@@ -395,6 +456,11 @@ public sealed class ElectricPowertrain {
     /// </summary>
     public void Reset() {
         _controller = new ElectrifiedPowertrainController(_definition);
+        _transmissionModel?.Reset();
+        _modelMotorWorkJ = 0f;
+        _modelMotorOmegaRadPerSec = 0f;
+        _modelOutputTorqueNm = 0f;
+        _modelFaultLogged = false;
         _ambientTempC = _definition.Motor.AmbientTempC;
         _externalChargingSuppressed = false;
         _proposal = null;
@@ -477,6 +543,7 @@ public sealed class ElectricPowertrain {
         _hasBegun = true;
         _nextStepIndex = request.StepIndex + 1;
         DrainDriveProgramTransitions();
+        StepTransmissionModel(vehicle, dt, drivenAxleOmega);
         ApplyDriveTorque();
     }
 
@@ -631,6 +698,7 @@ public sealed class ElectricPowertrain {
             Airborne = airborne,
         };
 
+        bool useModel = _transmissionModel != null;
         float driveEfficiency = DrivelineDriveEfficiency();
         float regenEfficiency = DrivelineRegenEfficiency();
         float totalDriveWorkJ = 0f;
@@ -646,11 +714,16 @@ public sealed class ElectricPowertrain {
 
             float motorDriveWorkJ = 0f;
             float motorRegenWorkJ = 0f;
-            if (driven && !airborne) {
-                // Wheel work is already at the wheel (no gear ratio to re-apply). The driveline
-                // efficiency converts to the motor shaft in the actual energy-flow direction:
+            if (driven && !airborne && !useModel) {
+                // Legacy path: wheel work is already at the wheel (no gear ratio to re-apply). The
+                // driveline efficiency converts to the motor shaft in the energy-flow direction:
                 // drive: motor work = wheel work / eta, regen: motor work = wheel work * eta.
                 motorDriveWorkJ = Mathf.Max(wheel.DriveWorkJ, 0f) / driveEfficiency;
+                motorRegenWorkJ = Mathf.Max(wheel.RegenWorkJ, 0f) * regenEfficiency;
+            } else if (driven && !airborne) {
+                // Physical model: drive work comes from the model's own motor-shaft ledger (below), so
+                // the wheel ledger must not be converted a second time. Regen still uses the executed
+                // wheel ledger because the adapter owns the regen torque path.
                 motorRegenWorkJ = Mathf.Max(wheel.RegenWorkJ, 0f) * regenEfficiency;
             }
 
@@ -676,6 +749,13 @@ public sealed class ElectricPowertrain {
         if (airborne) {
             totalDriveWorkJ = 0f;
             totalRegenWorkJ = 0f;
+        } else if (useModel) {
+            // The model books the real motor-shaft work (its own efficiency/parasitic losses included),
+            // which is exactly what the battery ledger must settle — no second driveline conversion.
+            // ASR may have scaled the wheel torque after the model step: the battery must only pay for
+            // the torque that actually reached the wheels, never the pre-ASR request.
+            float asrScale = AsrDriveScale(wheels, Mathf.Abs(_modelOutputTorqueNm));
+            totalDriveWorkJ = Mathf.Max(0f, _modelMotorWorkJ) * asrScale;
         }
 
         execution.MotorDriveWorkJ = totalDriveWorkJ;
@@ -684,7 +764,9 @@ public sealed class ElectricPowertrain {
         float reduction = ReductionRatio();
         float axleOmegaNow = DrivenAxleAngularVelocity();
         float meanAxleOmega = 0.5f * (_prevDrivenAxleOmega + axleOmegaNow);
-        execution.MotorSpeedRadPerSec = meanAxleOmega * reduction;
+        execution.MotorSpeedRadPerSec = useModel
+            ? _modelMotorOmegaRadPerSec
+            : meanAxleOmega * reduction;
 
         float angularDisplacement = Mathf.Abs(execution.MotorSpeedRadPerSec) * Mathf.Max(dt, 0f);
         float averageDriveTorque;
@@ -815,11 +897,104 @@ public sealed class ElectricPowertrain {
         }
 
         _appliedDriveMotorTorqueNm = motorTorque;
-        float axleTorqueTotal = motorTorque * ReductionRatio() * DrivelineDriveEfficiency();
+
+        if (_transmissionModel != null) {
+            // The physical single-speed model already applied the reduction and its own efficiency;
+            // its output-shaft torque is the axle torque, so it must not be scaled again here.
+            float axleTorqueTotal = _modelOutputTorqueNm;
+            if (Mathf.Abs(axleTorqueTotal) <= 1e-3f) {
+                return;
+            }
+            for (int i = 0; i < _drivenAxles.Count; i++) {
+                float share = _axleBias[i] / _totalBias;
+                _drivenAxles[i].Distribute(axleTorqueTotal * share);
+            }
+            return;
+        }
+
+        // Legacy path: adapter owns the fixed reduction/efficiency conversion.
+        float legacyAxleTorqueTotal = motorTorque * ReductionRatio() * DrivelineDriveEfficiency();
         for (int i = 0; i < _drivenAxles.Count; i++) {
             float share = _axleBias[i] / _totalBias;
-            _drivenAxles[i].Distribute(axleTorqueTotal * share);
+            _drivenAxles[i].Distribute(legacyAxleTorqueTotal * share);
         }
+    }
+
+    /// <summary>
+    /// Steps the physical single-speed model with the core motor-torque proposal. The output shaft is a
+    /// speed boundary driven by the measured driven-wheel angular velocity (the BEV reduction includes
+    /// the final drive), so the model returns the axle torque to write back to the wheels.
+    /// </summary>
+    private void StepTransmissionModel(VehicleController vehicle, float dt, float drivenAxleOmega) {
+        if (_transmissionModel == null || _proposal == null) {
+            return;
+        }
+
+        float motorTorque = 0f;
+        bool driveAllowed = _proposal.DrivePermitted
+                            && _lastGrounded
+                            && !_chargePlugInserted
+                            && !_proposal.DriveLimit.HasFlag(TorqueLimitReason.DirectionGate)
+                            && !_proposal.DriveLimit.HasFlag(TorqueLimitReason.Airborne)
+                            && !_proposal.DriveLimit.HasFlag(TorqueLimitReason.Interlock);
+        if (driveAllowed) {
+            motorTorque = _proposal.MotorTorqueNm;
+        }
+
+        var input = new TransmissionStepInput {
+            StepIndex = _begunStepIndex,
+            Dt = dt,
+            SubstepCount = 8,
+            Throttle = _lastThrottle,
+            ForwardSpeedMs = vehicle.ForwardSpeed,
+            Direction = ToTransmissionDirection(_selector),
+            ManualUpshift = false,
+            ManualDownshift = false,
+            OutputAngularVelocityRadPerSec = drivenAxleOmega,
+            OutputInertiaKgM2 = 0f,
+            OutputLoadTorqueNm = 0f,
+            EnginePresent = false,
+            EngineStartRequest = false,
+            EngineStopRequest = false,
+            MotorTorqueNm = motorTorque,
+            AmbientTemperatureC = _ambientTempC,
+            ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
+            Paused = false,
+        };
+
+        TransmissionStepResult result = _transmissionModel.Step(in input);
+        _modelResult = result;
+        _modelMotorWorkJ = result.MotorWorkJ;
+        _modelMotorOmegaRadPerSec = result.MotorRpm * Mathf.Tau / 60f;
+        _modelOutputTorqueNm = result.OutputTorqueNm;
+        if (result.Fault != TransmissionFault.None && !_modelFaultLogged) {
+            _modelFaultLogged = true;
+            GD.PushWarning($"{_preset.DisplayName}: single-speed transmission fault " +
+                           $"{result.Fault} ({result.FaultDetail}); drive torque is limited by the model.");
+        }
+    }
+
+    private static TransmissionDirection ToTransmissionDirection(DriveSelector selector) => selector switch {
+        DriveSelector.Drive => TransmissionDirection.Drive,
+        DriveSelector.Reverse => TransmissionDirection.Reverse,
+        _ => TransmissionDirection.Neutral,
+    };
+
+    /// <summary>
+    /// Ratio between the axle torque that actually reached the driven wheels after the driving aids
+    /// (ASR/ABS) and the torque the adapter/model delivered. 1 when nothing cut it.
+    /// </summary>
+    private float AsrDriveScale(IReadOnlyList<WheelController> wheels, float deliveredAxleTorque) {
+        if (deliveredAxleTorque <= 1e-3f) {
+            return 1f;
+        }
+        float actual = 0f;
+        for (int i = 0; i < wheels.Count; i++) {
+            if (i < _drivenWheelMask.Count && _drivenWheelMask[i]) {
+                actual += Mathf.Abs(wheels[i].MotorTorque);
+            }
+        }
+        return Mathf.Clamp(actual / deliveredAxleTorque, 0f, 1f);
     }
 
     private void UpdateBrakeLamp(VehicleController vehicle, bool airborne, float realizedRegenTorque) {

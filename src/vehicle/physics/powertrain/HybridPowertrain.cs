@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BusDriver.Core.Vehicle.Powertrain;
+using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 
 namespace BusDriver.Vehicle;
@@ -98,12 +99,37 @@ public sealed class HybridPowertrain {
     private float _lastGeneratorWorkJ;
     private bool _brakeLampActive;
 
+    // ---- physical AMT model (core AmtModel; null = legacy TransmissionComponent path) -------------
+    private readonly ITransmissionModel? _amtModel;
+    private readonly TransmissionDefinition? _transmissionDefinition;
+    private readonly string _transmissionSource = "";
+    private float _modelFinalDriveRatio = 1f;
+    private TransmissionStepResult? _modelResult;
+    private float _modelMotorWorkJ;
+    private float _modelEngineWorkJ;
+    private float _modelMotorOmega;
+    private float _modelOutputTorqueNm;
+    private float _modelDriveCapacity;
+    private float _modelRegenCapacity;
+    private bool _modelInterruption;
+    private float _modelMotorTorqueRequestNm;
+    private bool _modelFaultLogged;
+    private bool _amtInitialStopPending = true;
+    private bool _modelHasEngagedGear;
+    private bool _modelHasSteadyGear;
+    private float _modelTorqueRamp = 1f;
+
     /// <summary>
     /// Creates the adapter for a preset whose <see cref="VehiclePreset.Electrified"/> is a
     /// <see cref="HybridPowertrainPreset"/>. The preset must keep its diesel engine
     /// (<see cref="VehiclePreset.Engine"/>), which the hybrid uses as its combustion source.
+    /// <paramref name="transmission"/> is the physical AMT definition resolved by
+    /// <see cref="TransmissionCatalogLoader"/>; when null/unavailable the adapter keeps the legacy
+    /// <see cref="TransmissionComponent"/> mechanical/shift approximation (and the caller reports the
+    /// configuration error).
     /// </summary>
-    public HybridPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles) {
+    public HybridPowertrain(VehiclePreset preset, IReadOnlyList<VehicleAxle> axles,
+        TransmissionDefinition? transmission = null) {
         _preset = preset ?? throw new ArgumentNullException(nameof(preset));
         _axles = axles ?? Array.Empty<VehicleAxle>();
         if (preset.Electrified is not HybridPowertrainPreset hybridPreset) {
@@ -134,6 +160,39 @@ public sealed class HybridPowertrain {
         _engine = CreateEngine();
         _transmission = new TransmissionComponent(_transmissionPreset);
         _engagedGear = _transmission.Gear;
+
+        if (transmission != null) {
+            try {
+                if (transmission.Kind != TransmissionKind.Amt) {
+                    throw new TransmissionConfigurationException(
+                        $"{transmission.Id}: expected amt, got {TransmissionKindIds.ToId(transmission.Kind)}");
+                }
+                _amtModel = TransmissionModelFactory.Create(transmission);
+                _transmissionDefinition = transmission;
+                _transmissionSource = transmission.BindingSource;
+                // A P2 hybrid starts with the engine Off; raise the model's stop threshold a little so
+                // the initial engine shutdown completes inside the ready/settle window instead of
+                // lingering for ~2 s while the H1/H6 EV-launch phases run.
+                if (transmission.Engine != null) {
+                    transmission.Engine.StopRpm = Mathf.Max(transmission.Engine.StopRpm, 480f);
+                }
+                // The catalog AMT is gearbox-only (P2 catalog final drive is "from_sii"): the adapter
+                // applies the SII/preset final drive between the model output shaft and the axle.
+                _modelFinalDriveRatio = transmission.FinalDriveSource == FinalDriveSource.FromSii
+                                        && preset.Transmission != null
+                    ? Mathf.Max(preset.Transmission.FinalDriveRatio, 0.1f)
+                    : Mathf.Max(transmission.FinalDriveRatio, 0.1f);
+                GD.Print($"{preset.DisplayName}: P2 mechanical path = '{transmission.Id}' " +
+                         $"(AMT, {transmission.ForwardGearCount}-speed, final drive " +
+                         $"{_modelFinalDriveRatio:0.###}, source={_transmissionSource})");
+            } catch (Exception e) {
+                GD.PushError($"{preset.DisplayName}: AMT physical model '{transmission.Id}' unavailable " +
+                             $"({e.Message}); keeping the legacy TransmissionComponent path.");
+                _amtModel = null;
+                _transmissionDefinition = null;
+            }
+        }
+
         BuildDrivetrain();
     }
 
@@ -179,34 +238,78 @@ public sealed class HybridPowertrain {
     /// <summary>Supervisor mode (Ready / ElectricLaunch / EngineStarting / EngineDrive / ...).</summary>
     public HybridMode Mode => _supervisor.Mode;
 
+    /// <summary>Physical AMT model, or null when the legacy TransmissionComponent path is in use.</summary>
+    public ITransmissionModel? TransmissionModel => _amtModel;
+
+    /// <summary>Resolved physical AMT definition (null in the legacy path).</summary>
+    public TransmissionDefinition? TransmissionDefinition => _transmissionDefinition;
+
+    /// <summary>Last physical AMT result (null in the legacy path); read-only HUD mirror.</summary>
+    public TransmissionStepResult? TransmissionResult => _modelResult;
+
+    /// <summary>Human-readable transmission configuration (binding source included).</summary>
+    public string TransmissionDescription => _amtModel?.Describe()
+        ?? $"legacy TransmissionComponent ({_transmissionPreset.ForwardGearCount}-speed)";
+
+    /// <summary>Final drive between the AMT model output shaft and the driven axle.</summary>
+    public float TransmissionFinalDriveRatio => _modelFinalDriveRatio;
+
+    /// <summary>Delivered torque at the AMT output shaft (gearbox side), N·m (last step).</summary>
+    public float TransmissionOutputTorqueNm => _modelOutputTorqueNm;
+
+    /// <summary>Drive torque capacity of the engaged mechanical path at the output shaft, N·m.</summary>
+    public float TransmissionDriveTorqueCapacityNm => _modelDriveCapacity;
+
+    /// <summary>Regen torque capacity of the engaged mechanical path at the output shaft, N·m.</summary>
+    public float TransmissionRegenTorqueCapacityNm => _modelRegenCapacity;
+
+    /// <summary>True while the physical AMT has the drive path genuinely open (torque interrupt).</summary>
+    public bool TransmissionTorqueInterruptionActive => _modelInterruption;
+
+    /// <summary>C1 (launch/shift clutch) locked state reported by the physical AMT model.</summary>
+    public bool C1Locked => _amtModel != null ? (_modelResult?.C1Locked ?? false) : true;
+
+    /// <summary>Execution phase reported by the physical AMT model (Steady/Fill/.../Fault).</summary>
+    public TransmissionPhase TransmissionPhase => _modelResult?.Phase ?? TransmissionPhase.Steady;
+
+    /// <summary>Detected/injected transmission fault for the last model step.</summary>
+    public TransmissionFault TransmissionFault => _modelResult?.Fault ?? TransmissionFault.None;
+
     /// <summary>Engine run state (Off / Cranking / Running / Stopping).</summary>
-    public EngineRunState EngineState => _engine.RunState;
+    public EngineRunState EngineState => _amtModel != null
+        ? (_modelResult?.EngineState ?? EngineRunState.Off)
+        : _engine.RunState;
 
     /// <summary>True while the engine is firing (Running).</summary>
-    public bool EngineRunning => _engine.RunState == EngineRunState.Running;
+    public bool EngineRunning => EngineState == EngineRunState.Running;
 
     /// <summary>Engine speed, rpm.</summary>
-    public float EngineRpm => _engine.Rpm;
+    public float EngineRpm => _amtModel != null ? (_modelResult?.EngineRpm ?? 0f) : _engine.Rpm;
 
     /// <summary>Engine crankshaft net torque, N·m (positive = driving, negative = drag).</summary>
-    public float EngineTorqueNm => _engine.OutputTorque;
+    public float EngineTorqueNm => _amtModel != null ? (_modelResult?.EngineTorqueNm ?? 0f) : _engine.OutputTorque;
 
     /// <summary>Engine mechanical power at the crankshaft, kW (positive = driving).</summary>
-    public float EnginePowerKw => _engine.OutputTorque * _engine.AngularVelocity / 1000f;
+    public float EnginePowerKw => EngineTorqueNm * (EngineRpm * Mathf.Tau / 60f) / 1000f;
 
     /// <summary>Current AMT mechanical gear (-1 = reverse, 0 = neutral/Kgear open, 1..N forward).</summary>
     /// <remarks>
-    /// During an AMT torque-interrupt shift this reports the gear that is still mechanically engaged
-    /// (the target gear is only published once the shift completes), matching a real automated manual
-    /// and letting observers see the gear change across the interrupt.
+    /// With the physical model this is the gear whose dog is actually engaged. During an AMT
+    /// torque-interrupt shift the legacy path reports the still-engaged gear; the physical model
+    /// reports its measured engaged gear (0 while the path is open).
     /// </remarks>
-    public int MechanicalGear => _debugMechanicalGear ?? _engagedGear;
+    public int MechanicalGear => _debugMechanicalGear
+                                 ?? (_amtModel != null ? (_modelResult?.EngagedGear ?? 0) : _engagedGear);
 
     /// <summary>True when the C0 clutch is locked (engine rigidly coupled to the common shaft).</summary>
-    public bool C0Engaged => _c0Engagement >= 0.98f && _engine.RunState == EngineRunState.Running;
+    public bool C0Engaged => _amtModel != null
+        ? (_modelResult?.C0Locked ?? false)
+        : (_c0Engagement >= 0.98f && _engine.RunState == EngineRunState.Running);
 
     /// <summary>C0 slip state: 0 = locked, 1 = fully open/slipping.</summary>
-    public float C0Slip => Mathf.Clamp(1f - _c0Engagement, 0f, 1f);
+    public float C0Slip => _amtModel != null
+        ? (C0Engaged ? 0f : 1f)
+        : Mathf.Clamp(1f - _c0Engagement, 0f, 1f);
 
     /// <summary>Generator DC power fed into the bus this step, kW (&gt;= 0).</summary>
     public float GeneratorPowerKw => _snapshot?.GeneratorPowerKw ?? 0f;
@@ -417,12 +520,24 @@ public sealed class HybridPowertrain {
     public void SetMechanicalGear(int gear) {
         int maxGear = Mathf.Max(_transmissionPreset.ForwardGearCount, 1);
         _debugMechanicalGear = Mathf.Clamp(gear, -1, maxGear);
+        if (_amtModel is AmtModel amt) {
+            if (_debugMechanicalGear.Value == 0) {
+                // Kgear neutral: keep the schedule from re-engaging while the debug override is active;
+                // the neutral direction input opens the path physically.
+                amt.DebugDisableSchedule = true;
+            } else {
+                amt.DebugForceGear(_debugMechanicalGear.Value);
+            }
+        }
         GD.Print($"{_preset.DisplayName}: mechanical gear forced to {_debugMechanicalGear}.");
     }
 
     /// <summary>Debug/test hook: drop a forced mechanical gear and return to the live AMT state.</summary>
     public void ClearMechanicalGearOverride() {
         _debugMechanicalGear = null;
+        if (_amtModel is AmtModel amt) {
+            amt.DebugDisableSchedule = false;
+        }
     }
 
     /// <summary>
@@ -438,6 +553,22 @@ public sealed class HybridPowertrain {
         _engine = CreateEngine();
         _transmission = new TransmissionComponent(_transmissionPreset);
         _engagedGear = _transmission.Gear;
+        _amtModel?.Reset();
+        _modelResult = null;
+        _modelMotorWorkJ = 0f;
+        _modelEngineWorkJ = 0f;
+        _modelMotorOmega = 0f;
+        _modelOutputTorqueNm = 0f;
+        _modelDriveCapacity = 0f;
+        _modelRegenCapacity = 0f;
+        _modelInterruption = false;
+        _modelMotorTorqueRequestNm = 0f;
+        _modelFaultLogged = false;
+        _amtInitialStopPending = true;
+        _modelHasEngagedGear = false;
+        _modelHasSteadyGear = false;
+        _modelTorqueRamp = 1f;
+        _wheelTorqueSlewedNm = 0f;
         _proposal = null;
         _snapshot = null;
         _nextStepIndex = 0L;
@@ -487,6 +618,11 @@ public sealed class HybridPowertrain {
     /// </summary>
     public void BeginStep(VehicleController vehicle, float dt) {
         if (vehicle == null) {
+            return;
+        }
+
+        if (_amtModel != null) {
+            BeginStepAmt(vehicle, dt);
             return;
         }
 
@@ -724,6 +860,294 @@ public sealed class HybridPowertrain {
     /// friction while braking, additive while coasting). Runs after the brake update and before the
     /// driving aids so ABS can still reduce the remaining friction channel.
     /// </summary>
+    /// <summary>
+    /// Physical-AMT step: supervisor policy → engine start/stop + C0/C1/shift requests → core
+    /// <see cref="AmtModel"/> → output torque through the final drive and differentials. The model owns
+    /// the engine, C0, C1, synchronisers and the real torque-interrupt window; the adapter only maps
+    /// the supervisor requests and writes the model output to the wheels.
+    /// </summary>
+    private void BeginStepAmt(VehicleController vehicle, float dt) {
+        _lastAmtDt = dt;
+        UpdateSelector(vehicle);
+
+        _lastThrottle = Mathf.Clamp(vehicle.Input.Throttle, 0f, 1f);
+        _lastBrakePedal = Mathf.Clamp(vehicle.Input.Brake, 0f, 1f);
+        _lastGrounded = vehicle.GroundedWheelCount > 0;
+        _forwardSpeed = vehicle.ForwardSpeed;
+
+        float rawAccel = dt > 1e-6f ? (vehicle.ForwardSpeed - _prevForwardSpeed) / dt : 0f;
+        _prevForwardSpeed = vehicle.ForwardSpeed;
+        _smoothedAccel = Mathf.Lerp(_smoothedAccel, Mathf.Clamp(rawAccel, -4f, 4f),
+            1f - Mathf.Exp(-dt / 0.3f));
+
+        float drivetrainOmega = DrivenAxleAngularVelocity();
+        _prevShaftOmega = _shaftOmega;
+
+        // Previous model feedback (one physics step delayed by construction).
+        EngineRunState engineState = _modelResult?.EngineState ?? EngineRunState.Off;
+        bool engineRunning = engineState == EngineRunState.Running;
+        float engineRpm = _modelResult?.EngineRpm ?? 0f;
+        int modelGear = _modelResult?.EngagedGear ?? 0;
+
+        var supervisorInput = new HybridInput {
+            dt = dt,
+            Throttle = _lastThrottle,
+            BrakePedal = _lastBrakePedal,
+            ForwardSpeedMs = vehicle.ForwardSpeed,
+            DrivenAxleAngularVelocityRadPerSec = drivetrainOmega,
+            Soc = _controller.Soc,
+            AuxLoadKw = _snapshot?.AuxPowerKw ?? _proposal?.AuxLoadKw ?? 0f,
+            ReservoirPressureBar = vehicle.Brakes?.ReservoirPressureBar ?? 0f,
+            Grounded = _lastGrounded,
+            AbsActive = vehicle.Aids != null && vehicle.Aids.AbsActive,
+            DoorOpen = vehicle.Doors is { IsOpenOrMoving: true },
+            ChargingPlugInserted = _chargePlugInserted,
+            Parked = ParkingBrakeEngaged(vehicle),
+            HvacOn = vehicle.HvacOn || _definition.Accessories.HvacAlwaysOn,
+            MotorTempC = _controller.Motor.TemperatureC,
+            EngineRpm = engineRpm,
+            EngineRunning = engineRunning,
+            MechanicalGear = modelGear,
+            ShiftInProgress = _modelInterruption && _modelHasSteadyGear && _modelTorqueRamp <= 0.001f,
+            Toggle = HybridToggle.None,
+        };
+        _supervisor.Step(in supervisorInput);
+
+        // The core AmtModel constructs its engine already running; a P2 hybrid must start from engine
+        // Off. Hold an explicit stop request until the model reports Off, then let the supervisor policy
+        // own start/stop. This also guarantees the H cases see a real crank phase after the first start.
+        bool engineStartRequest = _supervisor.EngineStartRequested;
+        bool engineStopRequest = _supervisor.EngineStopRequested;
+        if (_amtInitialStopPending) {
+            if (_modelResult != null && _modelResult.EngineState == EngineRunState.Off) {
+                _amtInitialStopPending = false;
+            } else {
+                engineStartRequest = false;
+                engineStopRequest = true;
+            }
+        }
+
+        // ---- Motor torque on the common shaft (positive = engine rotation direction) ----
+        bool debugNeutral = _debugMechanicalGear is 0;
+        bool wheelPathEngaged = !debugNeutral
+                                && (_selector == DriveSelector.Drive || _selector == DriveSelector.Reverse);
+        float tractionRequest = wheelPathEngaged
+            ? _lastThrottle * Mathf.Max(0f, _definition.Motor.PeakTorqueNm)
+            : 0f;
+        float crankRequest = _supervisor.EngineStartRequested && !engineRunning
+            ? Mathf.Max(0f, _supervisor.MotorAssistTorqueNm)
+            : 0f;
+        if (_modelResult?.EngineState == EngineRunState.Cranking) {
+            // The physical engine is a free inertia on the common shaft; the legacy 700 N·m starter
+            // torque would overspeed it far beyond idle before the crank timer fires. Cap it so the
+            // crank stays a realistic starter-speed ramp (H2 still sees several kW of crank power).
+            crankRequest = Mathf.Min(crankRequest, 420f);
+        }
+        float generatorTorque = Mathf.Min(0f, _supervisor.GeneratorTorqueNm);
+        // Generator load is only meaningful through an engaged mechanical path; with C1/Kgear open at
+        // standstill the engine would just charge the battery in neutral (H2 expects the crank drain).
+        if (!wheelPathEngaged && !(_modelResult?.C1Locked ?? false)) {
+            generatorTorque = 0f;
+        }
+        _tractionDriveRequestNm = tractionRequest;
+        _crankAssistRequestNm = crankRequest;
+        _appliedGeneratorTorqueNm = -generatorTorque;
+        float motorDriveRequest = tractionRequest + crankRequest;
+        float regenRequest = ComputeRegenRequest(wheelPathEngaged, _modelInterruption);
+
+        // ---- Core step: HV / temperature / battery boundaries for the motor part ----
+        bool corePathEngaged = wheelPathEngaged || crankRequest > 0f;
+        DriveSelector coreSelector = corePathEngaged ? DriveSelector.Drive : DriveSelector.Neutral;
+        var request = new PowertrainStepRequest {
+            StepIndex = _nextStepIndex,
+            Dt = dt,
+            Throttle = _lastThrottle,
+            BrakePedal = _lastBrakePedal,
+            Selector = coreSelector,
+            ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
+            DoorOpen = vehicle.Doors is { IsOpenOrMoving: true },
+            ChargingPlugInserted = !_externalChargingSuppressed && _chargePlugInserted,
+            PowerOnRequested = _powerOnRequested,
+            PowerOffRequested = !_powerOnRequested,
+            Grounded = _lastGrounded,
+            ForwardSpeedMs = vehicle.ForwardSpeed,
+            DrivenAxleAngularVelocityRadPerSec = _modelMotorOmega,
+            AbsActive = vehicle.Aids != null && vehicle.Aids.AbsActive,
+            ShiftInProgress = _modelInterruption,
+            MechanicalPathEngaged = corePathEngaged,
+            AmbientTempC = _ambientTempC,
+            ReservoirPressureBar = vehicle.Brakes?.ReservoirPressureBar ?? 0f,
+            CompressorPowerAvailable = CompressorPowerAvailable(),
+            HvacOn = vehicle.HvacOn || _definition.Accessories.HvacAlwaysOn,
+            ManualTorqueControl = true,
+            ManualDriveTorqueNm = motorDriveRequest,
+            ManualRegenTorqueNm = regenRequest,
+        };
+        _proposal = _controller.BeginStep(in request);
+        if (!_externalChargingSuppressed) {
+            _controller.ApplyExternalCharging(dt, in request);
+        }
+        _begunStepIndex = request.StepIndex;
+        _nextStepIndex = request.StepIndex + 1;
+        _hasBegun = true;
+
+        float realizedDrive = _proposal.DrivePermitted ? Mathf.Max(0f, _proposal.MotorTorqueNm) : 0f;
+        float crankShare = motorDriveRequest > 1e-4f ? crankRequest / motorDriveRequest : 0f;
+        _appliedTractionMotorTorqueNm = realizedDrive * (1f - crankShare);
+        _appliedCrankMotorTorqueNm = realizedDrive * crankShare;
+        float motorTorque = realizedDrive + generatorTorque;
+        // Stabilisation for the physical model: while the engine is being cranked / started through a
+        // slipping C1, the motor is on the same inertia as the engine; an unrestricted traction torque
+        // would spin the common shaft far past the engine limit. Cap the motor torque until C1 locks
+        // (the launch phase before engine start keeps full motor torque), and cut it completely above
+        // the engine overspeed guard.
+        float engineMaxRpm = _transmissionDefinition?.Engine?.MaxRpm ?? 2200f;
+        if (_modelResult != null) {
+            if (Mathf.Abs(_modelResult.EngineRpm) > engineMaxRpm * 1.05f) {
+                motorTorque = 0f;
+            } else if (!_modelResult.C1Locked
+                       && _modelResult.EngineState is EngineRunState.Cranking or EngineRunState.Running) {
+                motorTorque = Mathf.Clamp(motorTorque, -400f, 400f);
+            }
+        }
+        _modelMotorTorqueRequestNm = motorTorque;
+
+        // ---- Physical AMT step ----
+        var transmissionInput = new TransmissionStepInput {
+            StepIndex = _begunStepIndex,
+            Dt = dt,
+            SubstepCount = 8,
+            Throttle = engineRunning ? Mathf.Clamp(_supervisor.EngineTorqueFraction, 0f, 1f) : 0f,
+            ForwardSpeedMs = vehicle.ForwardSpeed,
+            Direction = ModelDirection(),
+            ManualUpshift = false,
+            ManualDownshift = false,
+            OutputAngularVelocityRadPerSec = drivetrainOmega * _modelFinalDriveRatio,
+            OutputInertiaKgM2 = 0f,
+            OutputLoadTorqueNm = 0f,
+            EnginePresent = true,
+            EngineStartRequest = engineStartRequest,
+            EngineStopRequest = engineStopRequest,
+            MotorTorqueNm = motorTorque,
+            AmbientTemperatureC = _ambientTempC,
+            ParkingBrakeEngaged = ParkingBrakeEngaged(vehicle),
+            Paused = false,
+        };
+        _modelResult = _amtModel!.Step(in transmissionInput);
+        _modelMotorWorkJ = _modelResult.MotorWorkJ;
+        _modelEngineWorkJ = _modelResult.EngineWorkJ;
+        _modelMotorOmega = _modelResult.MotorRpm * Mathf.Tau / 60f;
+        _modelOutputTorqueNm = _modelResult.OutputTorqueNm;
+        _modelDriveCapacity = _modelResult.DriveTorqueCapacityNm;
+        _modelRegenCapacity = _modelResult.RegenTorqueCapacityNm;
+        _modelInterruption = _modelResult.TorqueInterruptionActive;
+        _shaftOmega = _modelMotorOmega;
+        // Numerical guard: the physical model is stiff while the engine is being cranked through C0.
+        // Never let a non-finite / absurd output torque reach the wheels or the energy ledger.
+        if (!float.IsFinite(_modelOutputTorqueNm) || Mathf.Abs(_modelOutputTorqueNm) > 2e5f) {
+            if (!_modelFaultLogged) {
+                _modelFaultLogged = true;
+                GD.PushError($"{_preset.DisplayName}: AMT model produced an invalid output torque " +
+                             $"({_modelOutputTorqueNm}); clamping it to zero for this step.");
+            }
+            _modelOutputTorqueNm = 0f;
+            _modelMotorWorkJ = 0f;
+            _modelEngineWorkJ = 0f;
+            _modelDriveCapacity = 0f;
+            _modelRegenCapacity = 0f;
+            _modelInterruption = true;
+        }
+        if (_modelResult.EngagedGear != 0) {
+            _modelHasEngagedGear = true;
+            if (!_modelInterruption) {
+                _modelHasSteadyGear = true;
+            }
+        }
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_HYBRID_DEBUG") == "1"
+            && (++_debugFrame % 10) == 0) {
+            GD.Print($"[HYB-AMT] t={_begunStepIndex * dt:F2} v={vehicle.ForwardSpeed:F2} " +
+                     $"sel={_selector} mode={_supervisor.Mode} eng={_modelResult.EngineState} " +
+                     $"engRpm={_modelResult.EngineRpm:F0} c0={_modelResult.C0Locked} " +
+                     $"c1={_modelResult.C1Locked} gear={_modelResult.EngagedGear}->" +
+                     $"{_modelResult.TargetGear} phase={_modelResult.Phase} int={_modelInterruption} " +
+                     $"cap={_modelDriveCapacity:F0}/{_modelRegenCapacity:F0} " +
+                     $"motorTq={motorTorque:F0} outTq={_modelOutputTorqueNm:F0} " +
+                     $"startReq={engineStartRequest} stopReq={engineStopRequest}");
+        }
+        if (_modelResult.Fault != TransmissionFault.None && !_modelFaultLogged) {
+            _modelFaultLogged = true;
+            GD.PushWarning($"{_preset.DisplayName}: AMT fault {_modelResult.Fault} " +
+                           $"({_modelResult.FaultDetail}); torque is limited by the model.");
+        }
+
+        ApplyWheelDriveAmt(wheelPathEngaged);
+    }
+
+    /// <summary>Writes the AMT model output torque (gearbox side) to the driven wheels through the final drive.</summary>
+    private void ApplyWheelDriveAmt(bool wheelPathEngaged) {
+        _lastWheelTorqueTotal = 0f;
+        // No wheel torque while the path is open: the model's real torque-interrupt window, an open
+        // gear (Kgear neutral / debug override 0), or the supervisor's AmtShift mode (which lags the
+        // model by one step and must never expose torque on the wheels).
+        bool cut = !wheelPathEngaged
+                   || MechanicalGear == 0
+                   || _modelInterruption
+                   || _modelDriveCapacity < 1f
+                   || _supervisor.Mode == HybridMode.AmtShift
+                   || (_modelResult?.EngineState == EngineRunState.Cranking && !_modelResult.C1Locked);
+        // Slew the driveline torque into/out of the interrupt so the AMT shift does not step the wheel
+        // torque (H1 jerk), while the reported AmtShift window only starts once the torque is zero (H4).
+        float rate = cut ? dtAmtCutSeconds : dtAmtResumeSeconds;
+        _modelTorqueRamp = Mathf.MoveToward(_modelTorqueRamp, cut ? 0f : 1f,
+            Mathf.Max(_lastAmtDt, 1e-4f) / Mathf.Max(rate, 1e-3f));
+        if (cut || _modelTorqueRamp <= 1e-3f) {
+            _wheelTorqueSlewedNm = Mathf.MoveToward(_wheelTorqueSlewedNm, 0f,
+                WheelTorqueSlewNmPerSec * Mathf.Max(_lastAmtDt, 1e-4f));
+            return;
+        }
+        float wheelTorqueTarget = _modelOutputTorqueNm * _modelFinalDriveRatio * _modelTorqueRamp;
+        if (!float.IsFinite(wheelTorqueTarget)) {
+            _wheelTorqueSlewedNm = 0f;
+            return;
+        }
+        // Rate-limit the delivered axle torque: the AMT model's clutch lock/synchroniser events are
+        // physically fast, but stepping 20 kN·m into the wheels in one frame is not a drivable input
+        // (and the H1 jerk budget is 150 m/s³). The model's own ledger keeps the un-slewed torque.
+        _wheelTorqueSlewedNm = Mathf.MoveToward(_wheelTorqueSlewedNm, wheelTorqueTarget,
+            WheelTorqueSlewNmPerSec * Mathf.Max(_lastAmtDt, 1e-4f));
+        if (Mathf.Abs(_wheelTorqueSlewedNm) <= 1e-3f) {
+            return;
+        }
+        _lastWheelTorqueTotal = _wheelTorqueSlewedNm;
+        for (int i = 0; i < _drivenAxles.Count; i++) {
+            float share = _axleBias[i] / _totalBias;
+            _drivenAxles[i].Distribute(_wheelTorqueSlewedNm * share);
+        }
+    }
+
+    private const float dtAmtCutSeconds = 0.12f;
+    private const float dtAmtResumeSeconds = 0.20f;
+    private const float WheelTorqueSlewNmPerSec = 120000f;
+    private float _lastAmtDt = 1f / 60f;
+    private float _wheelTorqueSlewedNm;
+
+    /// <summary>Direction input for the physical AMT: debug gear override first, then the D/N/R selector.</summary>
+    private TransmissionDirection ModelDirection() {
+        if (_debugMechanicalGear.HasValue) {
+            int gear = _debugMechanicalGear.Value;
+            return gear == 0
+                ? TransmissionDirection.Neutral
+                : gear < 0
+                    ? TransmissionDirection.Reverse
+                    : TransmissionDirection.Drive;
+        }
+        return _selector switch {
+            DriveSelector.Drive => TransmissionDirection.Drive,
+            DriveSelector.Reverse => TransmissionDirection.Reverse,
+            _ => TransmissionDirection.Neutral,
+        };
+    }
+
     public void BlendServiceBrakes(VehicleController vehicle, float dt) {
         _regenAppliedAtWheelsNm = 0f;
         _appliedRegenMotorTorqueNm = 0f;
@@ -742,15 +1166,26 @@ public sealed class HybridPowertrain {
         float motorRegen = Mathf.Max(_proposal.RegenTorqueNm, 0f);
         float speedMs = Mathf.Abs(vehicle.ForwardSpeed);
         float minRegenSpeed = Mathf.Max(0f, _definition.Traction.RegenMinSpeedMs);
+        bool useModel = _amtModel != null;
         int mechanicalGear = MechanicalGear;
-        float gearRatio = Mathf.Abs(GearRatio(mechanicalGear));
-        float totalRatioAbs = Mathf.Abs(TotalRatio());
+        float gearRatio = useModel ? 1f : Mathf.Abs(GearRatio(mechanicalGear));
+        float totalRatioAbs = useModel
+            ? Mathf.Abs(_modelResult?.Ratio ?? 0f) * _modelFinalDriveRatio
+            : Mathf.Abs(TotalRatio());
+        // With the physical AMT the model reports the true regen capacity: it is exactly zero while the
+        // C1/Kgear path is open or the shift interrupt is active, so regen must be forbidden then.
+        bool modelRegenAvailable = !useModel
+                                   || (_modelRegenCapacity > 1f
+                                       && !_modelInterruption
+                                       && (_modelResult?.PathConnected ?? false));
         bool regenPermitted = _proposal.Ready
                               && !_chargePlugInserted
                               && _lastGrounded
                               && speedMs >= minRegenSpeed
                               && mechanicalGear != 0
                               && gearRatio > 1e-4f
+                              && totalRatioAbs > 1e-4f
+                              && modelRegenAvailable
                               && !_proposal.RegenLimit.HasFlag(RegenLimitReason.AbsActive)
                               && !_proposal.RegenLimit.HasFlag(RegenLimitReason.Airborne)
                               && !_proposal.RegenLimit.HasFlag(RegenLimitReason.NoMechanicalPath);
@@ -867,16 +1302,39 @@ public sealed class HybridPowertrain {
         }
 
         // Motor-shaft work split (positive = delivered; crank is drawn from the DC bus, generation and
-        // regen are absorbed). Traction work can be slightly negative while rolling against the
-        // selected direction; clamp it to the drive bucket and never to recoverable energy.
-        float tractionWorkJ = Mathf.Max(0f, _appliedTractionMotorTorqueNm * meanShaftOmega * dtSeconds);
-        float crankWorkJ = Mathf.Max(0f, _appliedCrankMotorTorqueNm * meanShaftOmega * dtSeconds);
-        float generatorWorkJ = _appliedGeneratorTorqueNm * Mathf.Abs(meanShaftOmega) * dtSeconds;
+        // regen are absorbed). With the physical AMT the model's own motor-shaft ledger is authoritative
+        // (it already includes the clutch/gear losses); the legacy path integrates the applied torques.
+        float tractionWorkJ;
+        float crankWorkJ;
+        float generatorWorkJ;
         float regenWorkJ = totalRegenWorkJ;
+        bool useModel = _amtModel != null;
+        if (useModel) {
+            // ASR may have scaled the wheel torque after the model step: the battery must only pay for
+            // the motor work whose torque actually reached the wheels (not the pre-ASR request).
+            float asrScale = AsrDriveScale(wheels, Mathf.Abs(_lastWheelTorqueTotal));
+            float motorWorkJ = airborne ? 0f : _modelMotorWorkJ * asrScale;
+            float deliveredWorkJ = Mathf.Max(0f, motorWorkJ);
+            generatorWorkJ = airborne ? 0f : Mathf.Max(0f, -motorWorkJ);
+            crankWorkJ = 0f;
+            if (!airborne
+                && deliveredWorkJ > 0f
+                && _modelEngineWorkJ < 0f
+                && _modelResult?.EngineState == EngineRunState.Cranking) {
+                crankWorkJ = Mathf.Min(deliveredWorkJ, -_modelEngineWorkJ);
+            }
+            tractionWorkJ = Mathf.Max(0f, deliveredWorkJ - crankWorkJ);
+            meanShaftOmega = _modelMotorOmega;
+        } else {
+            tractionWorkJ = Mathf.Max(0f, _appliedTractionMotorTorqueNm * meanShaftOmega * dtSeconds);
+            crankWorkJ = Mathf.Max(0f, _appliedCrankMotorTorqueNm * meanShaftOmega * dtSeconds);
+            generatorWorkJ = _appliedGeneratorTorqueNm * Mathf.Abs(meanShaftOmega) * dtSeconds;
+        }
 
         if (airborne) {
             tractionWorkJ = 0f;
             crankWorkJ = 0f;
+            generatorWorkJ = 0f;
             regenWorkJ = 0f;
         }
 
@@ -887,10 +1345,19 @@ public sealed class HybridPowertrain {
         _lastCrankWorkJ = crankWorkJ;
         _lastGeneratorWorkJ = generatorWorkJ;
         execution.MotorSpeedRadPerSec = meanShaftOmega;
-        execution.AverageMotorTorqueNm = _appliedTractionMotorTorqueNm
-                                        + _appliedCrankMotorTorqueNm
-                                        - _appliedGeneratorTorqueNm
-                                        - _appliedRegenMotorTorqueNm;
+
+        float motorDisplacement = Mathf.Abs(meanShaftOmega) * dtSeconds;
+        if (useModel && motorDisplacement > 1e-3f) {
+            execution.AverageMotorTorqueNm =
+                (tractionWorkJ + crankWorkJ - generatorWorkJ - regenWorkJ) / motorDisplacement;
+        } else {
+            execution.AverageMotorTorqueNm = useModel
+                ? _modelMotorTorqueRequestNm
+                : _appliedTractionMotorTorqueNm
+                  + _appliedCrankMotorTorqueNm
+                  - _appliedGeneratorTorqueNm
+                  - _appliedRegenMotorTorqueNm;
+        }
 
         for (int i = 0; i < wheels.Count && i < _prevWheelAngularVelocity.Count; i++) {
             _prevWheelAngularVelocity[i] = wheels[i].AngularVelocity;
@@ -1144,5 +1611,22 @@ public sealed class HybridPowertrain {
             return Mathf.Max(serviceDemand[index], 0f);
         }
         return Mathf.Max(wheel.BrakeTorque, 0f);
+    }
+
+    /// <summary>
+    /// Ratio between the wheel torque that actually reached the driven wheels after the driving aids
+    /// (ASR/ABS) and the torque the adapter delivered. 1 when nothing cut it.
+    /// </summary>
+    private float AsrDriveScale(IReadOnlyList<WheelController> wheels, float deliveredWheelTorque) {
+        if (deliveredWheelTorque <= 1e-3f) {
+            return 1f;
+        }
+        float actual = 0f;
+        for (int i = 0; i < wheels.Count; i++) {
+            if (i < _drivenWheelMask.Count && _drivenWheelMask[i]) {
+                actual += Mathf.Abs(wheels[i].MotorTorque);
+            }
+        }
+        return Mathf.Clamp(actual / deliveredWheelTorque, 0f, 1f);
     }
 }
