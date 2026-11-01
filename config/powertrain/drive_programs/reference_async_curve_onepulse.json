@@ -151,7 +151,14 @@
       "transitions": []
     },
     "regenerating": {
-      "entry_regions": [{ "schedule": [0, null], "stage": "ref_b_regen_async" }],
+      "entry_regions": [
+        { "schedule": [0, 3.3], "stage": "ref_b_coast_async" },
+        { "schedule": [3.3, 27.5], "stage": "ref_b_async500" },
+        { "schedule": [27.5, 27.8], "stage": "ref_b_jump" },
+        { "schedule": [27.8, 33], "stage": "ref_b_taper" },
+        { "schedule": [33, 44], "stage": "ref_b_sync5" },
+        { "schedule": [44, null], "stage": "ref_b_sixstep" }
+      ],
       "transitions": []
     },
     "coasting": {

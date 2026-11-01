@@ -131,6 +131,36 @@ public sealed record VvvfZeroSpeedSettings {
     public float ExcitationHumGain { get; init; } = 0.04f;
 }
 
+/// <summary>
+/// 视频参照 PWM 后端参数：带限 PWM 线电压经抗混叠/低通后输出；Actuator 是独立的旋转/驱动声层。
+/// 这些是参照拟合参数，不是厂商或实车标定。
+/// </summary>
+public sealed record VvvfPwmLineSettings {
+    /// <summary>逆变器层最终增益（线性）。</summary>
+    public float InverterGain { get; init; } = 0.18f;
+
+    /// <summary>Actuator 层最终增益（线性；0 = 关闭）。</summary>
+    public float ActuatorGain { get; init; } = 0.10f;
+
+    /// <summary>输出低通（Hz；抗混叠后的听觉带限）。</summary>
+    public float FilterHz { get; init; } = 3500f;
+
+    /// <summary>Actuator 层低通（Hz）。</summary>
+    public float ActuatorFilterHz { get; init; } = 1200f;
+
+    /// <summary>Actuator 参照基频（Hz per km/h；视频坐标拟合，不是物理 fe）。</summary>
+    public float ToneHzPerKph { get; init; } = 1.24f;
+
+    /// <summary>低调制时用于保持逆变器可闻性的最小调制指数（工程假设，不是实车标定）。</summary>
+    public float MinModulation { get; init; } = 0.012f;
+
+    /// <summary>载波相位偏移（rad）。</summary>
+    public float CarrierPhaseOffsetRad { get; init; } = 0f;
+
+    /// <summary>载波过采样倍数（1..8；用于带限边沿）。</summary>
+    public int Oversample { get; init; } = 4;
+}
+
 /// <summary>输出级：软限幅拐点与硬限幅（峰值预算）。</summary>
 public sealed record VvvfOutputSettings {
     /// <summary>软限幅 knee（以下线性）。</summary>
@@ -192,6 +222,18 @@ public sealed record VvvfAcousticMapSettings {
     /// </summary>
     public float OrderFamilyGain { get; init; } = -1f;
 
+    /// <summary>
+    /// 该 map 的声学后端（null = 继承 Profile 的 <c>acoustic_model</c> 及参考前缀规则）。
+    /// 显式后端让 A 视频 PWM、B PWM+Actuator 与折角实验力模型互不覆盖。
+    /// </summary>
+    public VvvfAcousticModel? Backend { get; init; }
+
+    /// <summary>PWM map 的逆变器层增益（-1 = 继承 Profile 的 <c>pwm_line.inverter_gain</c>；[0,2]）。</summary>
+    public float PwmInverterGain { get; init; } = -1f;
+
+    /// <summary>PWM map 的 Actuator 层增益（-1 = 继承 Profile；0 = 仅逆变器；[0,2]）。</summary>
+    public float PwmActuatorGain { get; init; } = -1f;
+
     /// <summary>是否显式配置了交叉时长。</summary>
     public bool HasTransitionSeconds => TransitionSeconds >= 0f;
 
@@ -245,7 +287,7 @@ public sealed record VvvfAcousticMapSettings {
 ///   },
 ///   "zero_speed": {"excitation_hum_hz": 90, "excitation_hum_gain": 0.04}, // (0,20000]; [0,1]
 ///   "output": {"soft_knee": 0.55, "hard_limit": 0.6},  // 0 &lt; knee &lt; hard ≤ 1
-///   "stage_maps": {                                   // optional; ≤ 32 entries; key = AcousticMapId
+///   "stage_maps": {                                   // optional; ≤ 40 entries; key = AcousticMapId
 ///     "traction_sync15": {                            // id: [A-Za-z0-9_][A-Za-z0-9_.-]{0,63}
 ///       "transition_seconds": 0.06,                   // optional; [0,1]; default = transition declared by
 ///                                                     //   the program or 0.08 s
@@ -298,6 +340,9 @@ public sealed record VvvfAudioProfile {
 
     /// <summary>参考电机/结构参数（相对声级；不是实车标定）。</summary>
     public MotorAcousticForceSettings ForceResponse { get; init; } = new();
+
+    /// <summary>视频参照 PWM 线电压/Actuator 参数（工程拟合，不是厂商参数）。</summary>
+    public VvvfPwmLineSettings PwmLine { get; init; } = new();
 
     /// <summary>
     /// 按 <c>AcousticMapId</c> 索引的阶段音色 bank（<c>stage_maps</c>；ordinal 只读字典，加载时编译，
@@ -446,6 +491,35 @@ public sealed record VvvfAudioProfile {
         Add("ref_b_regen", 0.09f, new[] { 6, 12, 18, 24 }, new[] { 0.48f, 0.26f, 0.15f, 0.11f },
             0.12f, 0.84f, 0.035f, 0.30f, new[] { 0.12f, 0.13f }, 0.85f, 0.50f, 0.96f, 0.32f);
 
+        // Program B is the video-reference PWM + independent Actuator audition path.
+        foreach (string id in new[] {
+                     "ref_b_async400", "ref_b_ramp", "ref_b_async500", "ref_b_jump", "ref_b_taper",
+                     "ref_b_sync5", "ref_b_sixstep", "ref_b_coast", "ref_b_regen",
+                 }) {
+            maps[id] = maps[id] with { Backend = VvvfAcousticModel.ReferencePwmActuator };
+        }
+        maps["ref_b_coast"] = maps["ref_b_coast"] with { PwmInverterGain = 0f };
+
+        void AddPwm(string id, VvvfAcousticModel backend, float inverterGain = -1f, float actuatorGain = -1f) {
+            maps.Add(id, new VvvfAcousticMapSettings {
+                Id = id,
+                Backend = backend,
+                PwmInverterGain = inverterGain,
+                PwmActuatorGain = actuatorGain,
+            });
+        }
+
+        // Video-reference audition maps: these are deliberately separate from the unvalidated
+        // ref_a_* corner-fold experiment (which remains on force_response_v1).
+        AddPwm("ref_va_async300", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_sync15", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_sync9", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_sync5", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_sync3", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_sixstep", VvvfAcousticModel.ReferencePwmLine);
+        AddPwm("ref_va_coast", VvvfAcousticModel.ReferencePwmLine, inverterGain: 0f);
+        AddPwm("ref_va_regen", VvvfAcousticModel.ReferencePwmLine);
+
         return new ReadOnlyDictionary<string, VvvfAcousticMapSettings>(maps);
     }
 
@@ -572,7 +646,7 @@ internal static class VvvfAudioProfileJsonParser {
     private const int MaxResonances = 8;
     private const int MaxOrders = 16;
     private const int MaxSlipOrders = 8;
-    private const int MaxStageMaps = 32;
+    private const int MaxStageMaps = 40;
 
     public static VvvfAudioProfile Parse(string jsonText) {
         if (string.IsNullOrWhiteSpace(jsonText)) {
@@ -627,9 +701,56 @@ internal static class VvvfAudioProfileJsonParser {
                 Output = output,
                 AcousticModel = acousticModel,
                 ForceResponse = forceResponse,
+                PwmLine = ParsePwmLine(root),
                 StageMaps = stageMaps,
             };
         }
+    }
+
+    private static VvvfPwmLineSettings ParsePwmLine(JsonElement root) {
+        VvvfPwmLineSettings defaults = new();
+        if (!TryOptionalObject(root, "pwm_line", "$.pwm_line", out JsonElement pwm)) {
+            return defaults;
+        }
+        return new VvvfPwmLineSettings {
+            InverterGain = ReadOptionalFloat(
+                pwm, "inverter_gain", defaults.InverterGain, "$.pwm_line", 0f, 2f, defaults.InverterGain),
+            ActuatorGain = ReadOptionalFloat(
+                pwm, "actuator_gain", defaults.ActuatorGain, "$.pwm_line", 0f, 2f, defaults.ActuatorGain),
+            FilterHz = ReadOptionalFloat(
+                pwm, "filter_hz", defaults.FilterHz, "$.pwm_line", 200f, 12000f, defaults.FilterHz),
+            ActuatorFilterHz = ReadOptionalFloat(
+                pwm, "actuator_filter_hz", defaults.ActuatorFilterHz, "$.pwm_line", 100f, 8000f,
+                defaults.ActuatorFilterHz),
+            ToneHzPerKph = ReadOptionalFloat(
+                pwm, "tone_hz_per_kph", defaults.ToneHzPerKph, "$.pwm_line", 0.1f, 20f,
+                defaults.ToneHzPerKph),
+            MinModulation = ReadOptionalFloat(
+                pwm, "min_modulation", defaults.MinModulation, "$.pwm_line", 0f, 0.5f,
+                defaults.MinModulation),
+            CarrierPhaseOffsetRad = ReadOptionalFloat(
+                pwm, "carrier_phase_offset_rad", defaults.CarrierPhaseOffsetRad, "$.pwm_line", -6.2832f,
+                6.2832f, defaults.CarrierPhaseOffsetRad),
+            Oversample = ReadOptionalInt(
+                pwm, "oversample", defaults.Oversample, "$.pwm_line", 1, 8, defaults.Oversample),
+        };
+    }
+
+    private static VvvfAcousticModel? ParseMapBackend(JsonElement map, string path) {
+        if (!map.TryGetProperty("backend", out JsonElement element)) {
+            return null;
+        }
+        if (element.ValueKind != JsonValueKind.String) {
+            throw Error(path + ".backend", "must be a string");
+        }
+        return (element.GetString() ?? "") switch {
+            "legacy_spectral" => VvvfAcousticModel.LegacySpectral,
+            "force_response_v1" => VvvfAcousticModel.ForceResponseV1,
+            "reference_pwm_line" => VvvfAcousticModel.ReferencePwmLine,
+            "reference_pwm_actuator" => VvvfAcousticModel.ReferencePwmActuator,
+            _ => throw Error(path + ".backend",
+                "must be 'legacy_spectral', 'force_response_v1', 'reference_pwm_line' or 'reference_pwm_actuator'"),
+        };
     }
 
     private static VvvfAcousticModel ParseAcousticModel(JsonElement root) {
@@ -687,7 +808,7 @@ internal static class VvvfAudioProfileJsonParser {
                     throw Error("$.force_response.structural_modes", "entries must be objects");
                 }
                 modes.Add(new MotorStructuralModeSettings {
-                    SpatialOrder = ReadOptionalInt(item, "spatial_order", 0, "$.force_response.structural_modes", 1, 64, 4),
+                    SpatialOrder = ReadOptionalInt(item, "spatial_order", 0, "$.force_response.structural_modes", 0, 64, 0),
                     FrequencyHz = ReadOptionalFloat(item, "frequency_hz", 0f, "$.force_response.structural_modes", 20f, 8000f, 320f),
                     Q = ReadOptionalFloat(item, "q", 0f, "$.force_response.structural_modes", 0.25f, 80f, 4f),
                     Gain = ReadOptionalFloat(item, "gain", 0f, "$.force_response.structural_modes", 0f, 4f, 0.5f),
@@ -709,6 +830,8 @@ internal static class VvvfAudioProfileJsonParser {
             PolePairs = ReadOptionalInt(force, "pole_pairs", 0, "$.force_response", 1, 16, defaults.PolePairs),
             FieldScale = ReadOptionalFloat(force, "field_scale", 0f, "$.force_response", 0.01f, 1000f,
                 defaults.FieldScale),
+            ReferenceLineVoltageV = ReadOptionalFloat(force, "reference_line_voltage_v", 0f,
+                "$.force_response", 50f, 2000f, defaults.ReferenceLineVoltageV),
             ForceGain = ReadOptionalFloat(force, "force_gain", 0f, "$.force_response", 0f, 64f, defaults.ForceGain),
             DirectGain = ReadOptionalFloat(force, "direct_gain", 0f, "$.force_response", 0f, 4f, defaults.DirectGain),
             MaxComponents = ReadOptionalInt(force, "max_components", 0, "$.force_response", 1, 48, defaults.MaxComponents),
@@ -1037,10 +1160,16 @@ internal static class VvvfAudioProfileJsonParser {
         float regenGain = ReadOptionalFloat(map, "regen_gain", -1f, path, 0f, 4f, -1f);
         float orderFamilyGain = ReadOptionalFloat(map, "order_family_gain", -1f, path, 0f, 1f, -1f);
         IReadOnlyList<float> resonanceGains = ParseAcousticMapResonanceGains(map, path, resonanceCount);
+        VvvfAcousticModel? backend = ParseMapBackend(map, path);
+        float pwmInverterGain = ReadOptionalFloat(map, "pwm_inverter_gain", -1f, path, 0f, 2f, -1f);
+        float pwmActuatorGain = ReadOptionalFloat(map, "pwm_actuator_gain", -1f, path, 0f, 2f, -1f);
 
         return new VvvfAcousticMapSettings {
             Id = id,
             TransitionSeconds = transitionSeconds,
+            Backend = backend,
+            PwmInverterGain = pwmInverterGain,
+            PwmActuatorGain = pwmActuatorGain,
             ElectromagneticOrders = orders,
             Weights = weights,
             SlipSidebandWeight = slipSidebandWeight,

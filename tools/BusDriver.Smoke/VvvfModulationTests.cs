@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BusDriver.Core.Audio;
 using BusDriver.Core.Vehicle.Powertrain;
 
 namespace BusDriver.Smoke;
@@ -323,8 +324,8 @@ internal static class VvvfModulationTests {
         Check(programB.FallbackStageIndex >= 0 && !programB.Stages[programB.FallbackStageIndex].IsSixStep,
             "program B fallback is a carrier-PWM safe stage");
         Check(programA.GetBranch(TractionBranchKind.Regenerating).EntryRegions.Length == 1 &&
-              programB.GetBranch(TractionBranchKind.Regenerating).EntryRegions.Length == 1,
-            "reference programs keep independent regenerating branches");
+              programB.GetBranch(TractionBranchKind.Regenerating).EntryRegions.Length >= 6,
+            "reference programs keep independent regenerating branches (B follows the 7-region brake table)");
         Check(programA.GetBranch(TractionBranchKind.Coasting).EntryRegions.Length == 1 &&
               programB.GetBranch(TractionBranchKind.Coasting).EntryRegions.Length == 1,
             "reference programs keep independent coasting branches");
@@ -663,6 +664,39 @@ internal static class VvvfModulationTests {
               program.FindStageIndex("ref_b_sixstep"),
             "the program schedule covers beyond 160 km/h (screenshot end is not a limiter)");
         CheckContains(program.AssumptionParameters, "160", "the 160 km/h range is recorded as an assumption");
+
+        // The B remanence branch has its own brake table. The 0-3.3 km/h window must dispatch the
+        // inverter-Off map; the 27.5 km/h one-step and the downstream taper must stay independent
+        // of the motoring curve. This is asserted on the real controller branch, not a table copy.
+        var brakeController = new TractionProgramController(program);
+        (float Speed, string Stage)[] brakeTable = {
+            (0.5f, "ref_b_coast_async"),
+            (3.2999f, "ref_b_coast_async"),
+            (3.3f, "ref_b_async500"),
+            (10f, "ref_b_async500"),
+            (27.49f, "ref_b_async500"),
+            (27.5f, "ref_b_jump"),
+            (27.8f, "ref_b_taper"),
+            (33f, "ref_b_sync5"),
+            (44f, "ref_b_sixstep"),
+        };
+        long brakeStep = 0;
+        foreach ((float speed, string expectedStage) in brakeTable) {
+            DriveProgramInput brakeInput = ModulationTestSupport.Input(brakeStep++, fe, speed,
+                TractionScheduleAxis.VehicleSpeedKphAbs, driveNm: 0f, regenNm: 800f, brakePedal: 0.8f);
+            brakeController.BeginStep(brakeInput);
+            DriveProgramState brakeState = brakeController.State;
+            Check(brakeState.BranchId == "regenerating",
+                $"B brake {speed:F1} km/h selects the regenerating branch (actual='{brakeState.BranchId}')");
+            Check(brakeState.StageId == expectedStage,
+                $"B brake {speed:F1} km/h uses the brake-table stage '{expectedStage}' " +
+                $"(actual='{brakeState.StageId}')");
+        }
+
+        Check(VvvfAudioProfile.Default.TryGetStageMap("ref_b_coast", out VvvfAcousticMapSettings coastMap)
+              && coastMap.PwmInverterGain == 0f
+              && coastMap.Backend == VvvfAcousticModel.ReferencePwmActuator,
+            "the B brake Off stage maps to the actuator-only PWM backend");
     }
 
     static void ProgramBCarrierStep() {
@@ -1852,8 +1886,9 @@ internal static class VvvfModulationTests {
             Check(regenProposal.Drive.Program.BranchId == "regenerating",
                 $"brake demand selects the independent regenerating branch " +
                 $"(actual='{regenProposal.Drive.Program.BranchId}')");
-            Check(regenProposal.Drive.Program.StageId == "ref_b_regen_async",
-                "the regenerating branch uses the safe asynchronous reference stage");
+            Check(regenProposal.Drive.Program.StageId is "ref_b_async500" or "ref_b_taper" or "ref_b_sync5",
+                $"the regenerating branch uses the brake table stage (27.5 km/h step preserved; " +
+                $"actual='{regenProposal.Drive.Program.StageId}', speed={(12f - i * 0.1f) * 3.6f:F1} km/h)");
             PowertrainStepResult regenResult = controller.CommitStep(
                 ExecutionFromProposal(step, regenProposal));
             regenResidualOk &= regenResult.Accepted &&

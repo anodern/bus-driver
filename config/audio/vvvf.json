@@ -1,8 +1,23 @@
 {
   "schema_version": 1,
-  // VA1-VA4: reference programs (ref_a_*/ref_b_*) use the force-response chain; old dev/legacy maps
-  // remain on legacy_spectral. Parameters are engineering reference values, not measured calibration.
-  "acoustic_model": "force_response_v1",
+  // Global fallback stays legacy so the untouched dev/legacy maps keep their original sound.
+  // Reference banks select their own backend explicitly (A experiment: force_response_v1; A video:
+  // reference_pwm_line; B video: reference_pwm_actuator). Parameters are engineering reference
+  // values, not measured calibration.
+  "acoustic_model": "legacy_spectral",
+  // Video-reference audition parameters (engineering fit; not vendor calibration). A uses
+  // reference_pwm_line maps, B uses reference_pwm_actuator maps; explicit map backends below keep the
+  // unvalidated corner-fold experiment on force_response_v1.
+  "pwm_line": {
+    "inverter_gain": 0.18,
+    "actuator_gain": 0.10,
+    "filter_hz": 3500,
+    "actuator_filter_hz": 1200,
+    "tone_hz_per_kph": 1.24,
+    "min_modulation": 0.012,
+    "carrier_phase_offset_rad": 0.0,
+    "oversample": 4
+  },
   "force_response": {
     "reference_map_prefixes": ["ref_a_", "ref_b_"],
     "stator_resistance_ohm": 0.012,
@@ -12,15 +27,16 @@
     "magnetizing_h": 0.008,
     "pole_pairs": 4,
     "field_scale": 120,
-    "force_gain": 8.0,
+    "reference_line_voltage_v": 400,
+    "force_gain": 3.0,
     "direct_gain": 0.10,
     "max_components": 32,
     "min_frequency_hz": 20,
     "structural_modes": [
-      { "spatial_order": 2, "frequency_hz": 320, "q": 4, "gain": 0.75, "radiation": 0.65 },
-      { "spatial_order": 6, "frequency_hz": 780, "q": 6, "gain": 0.50, "radiation": 0.55 },
-      { "spatial_order": 12, "frequency_hz": 1600, "q": 5, "gain": 0.22, "radiation": 0.40 },
-      { "spatial_order": 4, "frequency_hz": 160, "q": 3, "gain": 0.30, "radiation": 0.45 }
+      { "spatial_order": 0, "frequency_hz": 160, "q": 3, "gain": 0.55, "radiation": 0.45 },
+      { "spatial_order": 8, "frequency_hz": 320, "q": 4, "gain": 0.75, "radiation": 0.65 },
+      { "spatial_order": 16, "frequency_hz": 780, "q": 6, "gain": 0.50, "radiation": 0.55 },
+      { "spatial_order": 24, "frequency_hz": 1600, "q": 5, "gain": 0.22, "radiation": 0.40 }
     ]
   },
   "carrier": {
@@ -322,6 +338,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_async400": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.08,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.5, 0.22, 0.12, 0.08, 0.05, 0.03],
@@ -336,6 +353,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_ramp": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.05,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.5, 0.22, 0.12, 0.08, 0.05, 0.03],
@@ -350,6 +368,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_async500": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.08,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.5, 0.22, 0.12, 0.08, 0.05, 0.03],
@@ -364,6 +383,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_jump": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.04,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.48, 0.23, 0.13, 0.08, 0.05, 0.03],
@@ -378,6 +398,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_taper": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.06,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.5, 0.22, 0.12, 0.08, 0.05, 0.03],
@@ -392,6 +413,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_sync5": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.05,
       "orders": [6, 12, 18, 24, 30, 36],
       "weights": [0.44, 0.26, 0.14, 0.09, 0.04, 0.03],
@@ -406,6 +428,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_sixstep": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.06,
       "orders": [6, 12, 18, 24],
       "weights": [0.5, 0.28, 0.14, 0.08],
@@ -420,6 +443,8 @@
       "order_family_gain": 0.32
     },
     "ref_b_coast": {
+      "backend": "reference_pwm_actuator",
+      "pwm_inverter_gain": 0.0,
       "transition_seconds": 0.1,
       "orders": [6, 12, 18],
       "weights": [0.58, 0.28, 0.14],
@@ -434,6 +459,7 @@
       "order_family_gain": 0.32
     },
     "ref_b_regen": {
+      "backend": "reference_pwm_actuator",
       "transition_seconds": 0.09,
       "orders": [6, 12, 18, 24],
       "weights": [0.48, 0.26, 0.15, 0.11],
@@ -446,6 +472,16 @@
       "coast_gain": 0.5,
       "regen_gain": 0.96,
       "order_family_gain": 0.32
-    }
+    },
+    // Video A: waveform audition backend only. These maps are separate from ref_a_* so the
+    // unvalidated corner-fold experiment stays on the force model.
+    "ref_va_async300": { "backend": "reference_pwm_line" },
+    "ref_va_sync15": { "backend": "reference_pwm_line" },
+    "ref_va_sync9": { "backend": "reference_pwm_line" },
+    "ref_va_sync5": { "backend": "reference_pwm_line" },
+    "ref_va_sync3": { "backend": "reference_pwm_line" },
+    "ref_va_sixstep": { "backend": "reference_pwm_line" },
+    "ref_va_coast": { "backend": "reference_pwm_line", "pwm_inverter_gain": 0.0 },
+    "ref_va_regen": { "backend": "reference_pwm_line" }
   }
 }

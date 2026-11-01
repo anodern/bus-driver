@@ -81,6 +81,14 @@ internal static class VvvfProgramPreview {
         InductionMotorDefinition induction = definition.Motor.Induction ?? new InductionMotorDefinition();
         PowertrainProfileBinding? binding = ModulationTestSupport.BindingByProgram(programId);
         VvvfAudioProfile audioProfile = VvvfAudioProfileLoader.Load(vfs, out string audioStatus);
+        string? modelOverride = Environment.GetEnvironmentVariable("BUSDRIVER_ACOUSTIC_MODEL_OVERRIDE");
+        if (string.Equals(modelOverride, "legacy", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(modelOverride, "legacy_spectral", StringComparison.OrdinalIgnoreCase)) {
+            audioProfile = audioProfile with { AcousticModel = VvvfAcousticModel.LegacySpectral };
+        } else if (string.Equals(modelOverride, "force", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(modelOverride, "force_response_v1", StringComparison.OrdinalIgnoreCase)) {
+            audioProfile = audioProfile with { AcousticModel = VvvfAcousticModel.ForceResponseV1 };
+        }
 
         Console.WriteLine($"profile: {(binding?.Id ?? "<fallback>")} " +
                           $"({binding?.VehicleStem ?? "n/a"}), program: {program.Id} " +

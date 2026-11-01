@@ -1,0 +1,124 @@
+{
+  // Video-reference audition program A: asynchronous 300 Hz -> synchronous 15/9/5/3 ->
+  // single-pulse terminal. This is a SEPARATE program from reference_multisync_fold: the latter
+  // keeps the unvalidated corner-fold experiment, while this one drives the band-limited PWM line
+  // backend for listening against the user-provided video.
+  //
+  // SOURCE: user-provided video reference; the stage thresholds below are a DEVELOPMENT MAPPING,
+  // not measured video parameters. No corner-fold stage and no vendor claim.
+  "schema_version": 2,
+  "id": "reference_video_a",
+  "control_strategy": "legacy_average_vf",
+  "idle_policy": "legacy_excitation",
+  "schedule": {
+    "axis": "electrical_hz_abs",
+    "unit": "Hz",
+    "entry_hysteresis": 0.0,
+    "redispatch": "window"
+  },
+  "source": {
+    "source_type": "user_video_reference",
+    "known_parameters": "async 300 Hz; sync pulse order 15/9/5/3; single-pulse terminal",
+    "assumption_parameters": "entry thresholds 14.5/20/30/50/105 Hz; no corner fold; independent regen/coast development stages",
+    "algorithm_version": "sine_triangle_sync_v1, sixstep_120deg_v1",
+    "vendor_calibrated": false
+  },
+  "stages": [
+    {
+      "id": "ref_va_async300",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_async300",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    },
+    {
+      "id": "ref_va_sync15",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_sync15",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 15 }
+    },
+    {
+      "id": "ref_va_sync9",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_sync9",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 9 }
+    },
+    {
+      "id": "ref_va_sync5",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_sync5",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 5 }
+    },
+    {
+      "id": "ref_va_sync3",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_sync3",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "synchronous_pwm", "algorithm": "sine_triangle_sync_v1", "pulse_number": 3 }
+    },
+    {
+      "id": "ref_va_sixstep",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_sixstep",
+      "carrier_transition": "phase_boundary",
+      "modulation": { "kind": "single_pulse", "algorithm": "six_step_reference_v1" }
+    },
+    {
+      "id": "ref_va_coast",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_coast",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    },
+    {
+      "id": "ref_va_regen",
+      "min_hold_seconds": 0.0,
+      "acoustic_map": "ref_va_regen",
+      "carrier_transition": "step",
+      "modulation": {
+        "kind": "asynchronous_pwm",
+        "algorithm": "sine_triangle_async_v1",
+        "carrier": { "law": "fixed", "frequency_hz": 300 }
+      }
+    }
+  ],
+  "branches": {
+    "motoring": {
+      "entry_regions": [
+        { "schedule": [0, 14.5], "stage": "ref_va_async300" },
+        { "schedule": [14.5, 20], "stage": "ref_va_sync15" },
+        { "schedule": [20, 30], "stage": "ref_va_sync9" },
+        { "schedule": [30, 50], "stage": "ref_va_sync5" },
+        { "schedule": [50, 105], "stage": "ref_va_sync3" },
+        { "schedule": [105, null], "stage": "ref_va_sixstep" }
+      ],
+      "transitions": []
+    },
+    "regenerating": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_va_regen" }],
+      "transitions": []
+    },
+    "coasting": {
+      "entry_regions": [{ "schedule": [0, null], "stage": "ref_va_coast" }],
+      "transitions": []
+    }
+  },
+  "fallback_stage": "ref_va_async300",
+  "synchronization": {
+    "capture_timeout_seconds": 0.30,
+    "frequency_ratio_tolerance": 0.002,
+    "lost_lock_policy": "fallback_stage"
+  },
+  "audio_transition_seconds": 0.10
+}

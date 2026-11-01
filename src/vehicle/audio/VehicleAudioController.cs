@@ -1657,6 +1657,12 @@ public partial class VehicleAudioController : Node3D {
         MotorCarrierTransition = available ? motor.CarrierTransition : CarrierTransitionKind.Slew;
 
         MotorSynthControl control = BuildMotorControl(motor);
+        control.ControlTimeSeconds = float.IsFinite((float)_frame.SimulationTimeSeconds)
+            ? (float)_frame.SimulationTimeSeconds
+            : -1f;
+        control.SpeedKph = _frame.SpeedKmh.IsAvailable
+            ? MathF.Max(0f, AudioSmoothing.Finite(MathF.Abs(_frame.SpeedKmh.OrZero), 0f))
+            : 0f;
         ApplyMotorControlDebug(control);
 
         float fade = _profile != null ? MathF.Max(_profile.Mix.LayerFadeSeconds, 0.02f) : 0.12f;
@@ -1825,7 +1831,11 @@ public partial class VehicleAudioController : Node3D {
             EdgesPerLegHz = available ? NonNegative(motor.EdgesPerLegHz) : 0f,
             CarrierStep = available && motor.CarrierStep,
             ActualFundamentalV = available ? NonNegative(motor.ActualFundamentalV) : 0f,
+            AvailableFundamentalV = available ? NonNegative(motor.AvailableFundamentalV) : 0f,
             VoltageDemandV = available ? NonNegative(motor.VoltageDemandV) : 0f,
+            ModulationIndex = available && motor.AvailableFundamentalV > 1e-3f
+                ? Math.Clamp(motor.ActualFundamentalV / motor.AvailableFundamentalV, 0f, 2f)
+                : 0f,
             PatternLock = available ? motor.PatternLock : PatternLockState.NotApplicable,
         };
     }

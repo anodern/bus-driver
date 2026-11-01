@@ -103,8 +103,8 @@ public static class VvvfProgramAudioTests {
     private static void TestStageMapDefaultsMatchConfig() {
         VvvfAudioProfile profile = VvvfAudioProfile.Default;
 
-        Check(profile.StageMaps.Count == 28,
-            $"default stage_maps has 28 entries (actual={profile.StageMaps.Count})");
+        Check(profile.StageMaps.Count == 36,
+            $"default stage_maps has 36 entries (actual={profile.StageMaps.Count})");
         foreach (string id in ProgramAMapIds) {
             Check(profile.StageMaps.ContainsKey(id), $"default stage_maps contains program A map '{id}'");
         }
@@ -280,9 +280,9 @@ public static class VvvfProgramAudioTests {
                 $"invalid stage_maps ({label}) falls back to the default map bank");
         }
 
-        // More than 32 maps is rejected (bounded configuration).
+        // More than 40 maps is rejected (bounded configuration).
         var builder = new StringBuilder("{\"schema_version\":1,\"stage_maps\":{");
-        for (int i = 0; i <= 32; i++) {
+        for (int i = 0; i <= 40; i++) {
             if (i > 0) {
                 builder.Append(',');
             }
@@ -292,9 +292,9 @@ public static class VvvfProgramAudioTests {
         var manyVfs = new MapVfs { ["audio/vvvf.json"] = builder.ToString() };
         VvvfAudioProfile many = VvvfAudioProfileLoader.Load(manyVfs, out string manyStatus);
         Check(manyStatus.StartsWith("InvalidFallback", StringComparison.Ordinal),
-            $"stage_maps with >32 entries -> InvalidFallback (actual='{manyStatus}')");
+            $"stage_maps with >40 entries -> InvalidFallback (actual='{manyStatus}')");
         CheckStageMapsEqual(many.StageMaps, VvvfAudioProfile.Default.StageMaps,
-            "stage_maps with >32 entries falls back to the default map bank");
+            "stage_maps with >40 entries falls back to the default map bank");
 
         // An empty stage_maps object is legal: no maps, common timbre everywhere.
         var emptyVfs = new MapVfs { ["audio/vvvf.json"] = """{"schema_version":1,"stage_maps":{}}""" };
@@ -1145,17 +1145,17 @@ public static class VvvfProgramAudioTests {
     }
 
     // =============================================================================================
-    // 14b. Reference async maps: the switching carrier is the dominant tone; no low-order hum.
+    // 14b. Reference async maps: force maps keep the old carrier-dominance contract; the B video
+    // maps are a real PWM line voltage now, so their fundamental and 2fc±fe switching family are
+    // the expected lines (the fc carrier cancels in a three-phase line-to-line voltage).
     // =============================================================================================
     private static void TestReferenceAsyncCarrierDominance() {
         VvvfAudioProfile profile = VvvfAudioProfile.Default;
 
-        (string Map, string Label, float Fe, float Carrier, float Rpm)[] cases = {
+        (string Map, string Label, float Fe, float Carrier, float Rpm)[] forceCases = {
             ("ref_a_async300", "A async300", 20f, 300f, 600f),
-            ("ref_b_async500", "B async500", 40f, 500f, 1200f),
-            ("ref_b_async500", "B async500 crawl (f_e≈7.6 Hz)", 7.6f, 500f, 220f),
         };
-        foreach ((string map, string label, float fe, float carrier, float rpm) in cases) {
+        foreach ((string map, string label, float fe, float carrier, float rpm) in forceCases) {
             MotorSynthControl control = Control(
                 rpm: rpm, load: 0.8f, electricalHz: fe, driving: true, slip: 0.05f,
                 carrier: carrier, modulation: MotorModulationMode.AsynchronousCurve,
@@ -1173,11 +1173,10 @@ public static class VvvfProgramAudioTests {
             double h6 = GoertzelMagnitude(audio, 6f * fe);
             double h12 = GoertzelMagnitude(audio, 12f * fe);
             double low = h1 + h2 + h3;
-            double ratioDb = 20.0 * Math.Log10(Math.Max(hCarrier, 1e-9) / Math.Max(low, 1e-9));
 
-            Check(ratioDb >= 6.0,
-                $"{label}: carrier energy exceeds 1x+2x+3x by >= 6 dB (ratio={ratioDb:G1} dB, "
-                + $"carrier={hCarrier:G4}, low={low:G4})");
+            Check(hCarrier >= 10.0 * Math.Max(low, 1e-9),
+                $"{label}: carrier energy exceeds 1x+2x+3x by >= 20 dB "
+                + $"(carrier={hCarrier:G4}, low={low:G4})");
             Check(h1 < 0.25 * hCarrier,
                 $"{label}: the 1st-order line is not a main tone (1x={h1:G4} vs carrier={hCarrier:G4})");
             Check(hCarrier > 1.2 * Math.Max(h6, 1e-9),
@@ -1191,8 +1190,44 @@ public static class VvvfProgramAudioTests {
                 $"{label}: spectral peak is the switching carrier, not a low-order hum "
                 + $"(peak={peakFrequency:G1} Hz, carrier={carrier} Hz)");
             Console.WriteLine($"[program-audio] {label}: carrier={hCarrier:G4} 1x={h1:G5} 2x={h2:G5} "
-                              + $"3x={h3:G5} 6fe={h6:G4} 12fe={h12:G4} carrier/low={ratioDb:G1}dB "
-                              + $"peak={peakFrequency:G1}Hz");
+                              + $"3x={h3:G5} 6fe={h6:G4} 12fe={h12:G4} peak={peakFrequency:G1}Hz");
+        }
+
+        (string Label, float Fe, float Carrier, float Rpm)[] pwmCases = {
+            ("B async500", 40f, 500f, 1200f),
+            ("B async500 crawl (f_e≈7.6 Hz)", 7.6f, 500f, 220f),
+        };
+        foreach ((string label, float fe, float carrier, float rpm) in pwmCases) {
+            MotorSynthControl control = Control(
+                rpm: rpm, load: 0.8f, electricalHz: fe, driving: true, slip: 0.05f,
+                carrier: carrier, modulation: MotorModulationMode.AsynchronousCurve,
+                stateAuthority: true, programActive: true, carrierAvailable: true,
+                programStatus: DriveProgramStatus.Loaded, acousticMapId: "ref_b_async500",
+                modulationKind: ModulationKind.AsynchronousPwm,
+                pattern: ModulationReference.BuildAsynchronousPwm());
+            var synth = new VvvfMotorSynth(SampleRate, profile);
+            float[] audio = RenderMono(synth, control, 3.0f, 0.8f);
+
+            double h1 = GoertzelMagnitude(audio, fe);
+            double hFc = GoertzelMagnitude(audio, carrier);
+            double hLower = GoertzelMagnitude(audio, 2f * carrier - fe);
+            double hUpper = GoertzelMagnitude(audio, 2f * carrier + fe);
+            double hSwitch = Math.Max(hLower, hUpper);
+
+            Check(h1 > 8.0 * Math.Max(hFc, 1e-9),
+                $"{label}: the line-voltage fundamental dominates the cancelled fc carrier "
+                + $"(1x={h1:G4}, fc={hFc:G4})");
+            Check(hSwitch > 0.0 && hFc < 0.25 * hSwitch,
+                $"{label}: the audible switching family sits at 2fc±fe, not fc "
+                + $"(2fc-fe={hLower:G4}, 2fc+fe={hUpper:G4}, fc={hFc:G4})");
+            Check(hSwitch > 1e-4,
+                $"{label}: the 2fc±fe switching family is above the noise floor (h={hSwitch:G4})");
+            double peakFrequency = DominantFrequencyHz(audio);
+            Check(MathF.Abs((float)(peakFrequency - fe)) <= 4f,
+                $"{label}: spectral peak follows the electrical fundamental, not the control rate "
+                + $"(peak={peakFrequency:G1} Hz, fe={fe} Hz)");
+            Console.WriteLine($"[program-audio] {label}: 1x={h1:G4} fc={hFc:G5} "
+                              + $"2fc-fe={hLower:G5} 2fc+fe={hUpper:G5} peak={peakFrequency:G1}Hz");
         }
     }
 
@@ -2007,7 +2042,10 @@ public static class VvvfProgramAudioTests {
         && NearlyEqual(a.DriveGain, b.DriveGain)
         && NearlyEqual(a.CoastGain, b.CoastGain)
         && NearlyEqual(a.RegenGain, b.RegenGain)
-        && NearlyEqual(a.OrderFamilyGain, b.OrderFamilyGain);
+        && NearlyEqual(a.OrderFamilyGain, b.OrderFamilyGain)
+        && a.Backend == b.Backend
+        && NearlyEqual(a.PwmInverterGain, b.PwmInverterGain)
+        && NearlyEqual(a.PwmActuatorGain, b.PwmActuatorGain);
 
     /// <summary>
     /// Audible-tuning contract of a reference-program map: induction-motor force-wave order family

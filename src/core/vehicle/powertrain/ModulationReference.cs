@@ -640,6 +640,54 @@ public static class ModulationReference {
         return reference;
     }
 
+    /// <summary>Maximum switching segments of a corner-fold pattern at beta &gt; 0.</summary>
+    public const int MaxCornerFoldSegments = 13;
+
+    /// <summary>
+    /// Fill the actual three-phase switching segments at one fold angle into caller storage without
+    /// allocating. Used by the acoustic source analysis; beta = 0 yields the six-step sequence.
+    /// Returns the segment count (0 if <paramref name="destination"/> is too small).
+    /// </summary>
+    public static int FillCornerFoldSegments(float betaRad, Span<ModulationStateSegment> destination) {
+        betaRad = Math.Clamp(betaRad, 0f, MaxCornerFoldAngleRad);
+        float sector = MathF.PI / 3f;
+        (bool a, bool b, bool c)[] states = {
+            (true, false, true),
+            (true, false, false),
+            (true, true, false),
+            (false, true, false),
+            (false, true, true),
+            (false, false, true),
+        };
+        int required = betaRad > 1e-6f ? 12 : 6;
+        if (destination.Length < required) {
+            return 0;
+        }
+
+        int count = 0;
+        for (int i = 0; i < 6; i++) {
+            float start = i * sector;
+            float activeEnd = start + (sector - betaRad);
+            destination[count++] = new ModulationStateSegment {
+                StartRad = start,
+                EndRad = activeEnd,
+                PhaseA = states[i].a,
+                PhaseB = states[i].b,
+                PhaseC = states[i].c,
+            };
+            if (betaRad > 1e-6f) {
+                destination[count++] = new ModulationStateSegment {
+                    StartRad = activeEnd,
+                    EndRad = start + sector,
+                    PhaseA = false,
+                    PhaseB = false,
+                    PhaseC = false,
+                };
+            }
+        }
+        return count;
+    }
+
     /// <summary>
     /// Build the exact reference pattern at one fold angle (used by the table builder, exports and
     /// tests). beta = 0 returns the six-step state sequence and fundamental.

@@ -728,7 +728,11 @@ public partial class VvvfProgramTestScene : Node3D {
                           && program.CarrierTransition is CarrierTransitionKind.Step
                               or CarrierTransitionKind.PhaseBoundary,
             ActualFundamentalV = program.ActualFundamentalV,
+            AvailableFundamentalV = program.AvailableFundamentalV,
             VoltageDemandV = program.VoltageDemandV,
+            ModulationIndex = program.AvailableFundamentalV > 1e-3f
+                ? Math.Clamp(program.ActualFundamentalV / program.AvailableFundamentalV, 0f, 2f)
+                : 0f,
         };
     }
 

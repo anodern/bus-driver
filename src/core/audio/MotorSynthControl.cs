@@ -176,11 +176,27 @@ public struct MotorSynthControl {
     /// <summary>Actual fundamental line-to-line RMS voltage used for flux/torque, V (0 = unavailable).</summary>
     public float ActualFundamentalV;
 
-    /// <summary>Unclamped fundamental line-to-line RMS voltage demand, V (0 = unavailable).</summary>
+    /// <summary>Fundamental line-line RMS capability of the executed modulation, V (0 = unavailable).</summary>
+    public float AvailableFundamentalV;
+
+    /// <summary>Unclamped fundamental line-line RMS voltage demand, V (0 = unavailable).</summary>
     public float VoltageDemandV;
+
+    /// <summary>Actual modulation index (ActualFundamentalV / AvailableFundamentalV; 0 = unavailable).</summary>
+    public float ModulationIndex;
 
     /// <summary>Phase-lock evidence level of the active pattern (distinct from average carrier locking).</summary>
     public PatternLockState PatternLock;
+
+    /// <summary>
+    /// Simulation timestamp of this snapshot, seconds. The audio clock uses it to correct the
+    /// predicted oscillator phase at the exact same point instead of adding the physical phase on
+    /// top of an already-integrated phase. Negative/NaN = unavailable (free-running audio clock).
+    /// </summary>
+    public float ControlTimeSeconds;
+
+    /// <summary>Vehicle ground speed, km/h (abs; 0 = unavailable). Used only by the actuator layer.</summary>
+    public float SpeedKph;
 }
 
 /// <summary>
