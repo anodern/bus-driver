@@ -64,8 +64,18 @@ public partial class MapEditorController : Node3D {
     /// <summary>Floating Model/type property editor (E5).</summary>
     public ModelPropertyEditor? PropertyEditor => _propertyEditor;
 
+    /// <summary>Wireframe selection overlay (no centre marker; the official selected pin marks the point).</summary>
+    public SelectionOverlay? Overlay => _overlay;
+
+    /// <summary>
+    /// True while "detail mode" is armed (toggled with P): the next left click on a node opens its
+    /// detail/property page instead of starting a drag. Opening the page disarms the mode again.
+    /// </summary>
+    public bool DetailMode { get; private set; }
+
     /// <summary>HUD "Current Edit Mode" value.</summary>
-    public string EditMode => _dragActive ? "Move" : SelectedPin != null ? "Select" : "None";
+    public string EditMode =>
+        DetailMode ? "Detail" : _dragActive ? "Move" : SelectedPin != null ? "Select" : "None";
 
     /// <summary>HUD "Current Item Type" value.</summary>
     public string CurrentItemType =>
@@ -1092,7 +1102,7 @@ public partial class MapEditorController : Node3D {
 
     // ------------------------------------------------------------------ property window (E5)
 
-    /// <summary>Opens the floating property window for the current selection (P / double-click).</summary>
+    /// <summary>Opens the floating property window for the current selection (P detail click / double-click).</summary>
     public bool OpenPropertyEditor(out string message) {
         message = "properties: select an origin first";
         if (Document == null || SelectedOrigin is not uint originIndex) {
@@ -1101,12 +1111,67 @@ public partial class MapEditorController : Node3D {
         }
 
         bool opened = _propertyEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        if (opened) {
+            // The detail page is open; the next plain click must go back to normal select/drag.
+            DetailMode = false;
+        }
+
         SetStatus(message, opened);
         return opened;
     }
 
     /// <summary>Closes the property window without modifying the document (Esc/Cancel).</summary>
     public bool CancelPropertyEditor() => _propertyEditor?.Cancel() == true;
+
+    /// <summary>
+    /// P toggles "detail mode": while armed, clicking a node selects it and opens its detail page.
+    /// P again (or Esc, or opening the page) returns to normal select/drag editing.
+    /// </summary>
+    public bool ToggleDetailMode(out string message) {
+        if (_propertyEditor?.IsOpen == true) {
+            CancelPropertyEditor();
+            DetailMode = false;
+            message = "editor: detail page closed, detail mode off";
+            SetStatus(message, true);
+            return false;
+        }
+
+        DetailMode = !DetailMode;
+        message = DetailMode
+            ? "editor: detail mode ON — click a node to open its details (P/Esc to exit)"
+            : "editor: detail mode off";
+        SetStatus(message, true);
+        return DetailMode;
+    }
+
+    /// <summary>
+    /// Detail-mode click: picks the node under the cursor, selects it and opens its detail page.
+    /// Keeps detail mode armed when nothing was hit, so the user can simply click again.
+    /// </summary>
+    public bool OpenDetailAtScreen(Vector2 screenPosition, out string message) {
+        if (!DetailMode) {
+            message = "editor: detail mode is off (press P)";
+            SetStatus(message, false);
+            return false;
+        }
+
+        if (!TrySelectScreen(screenPosition, out string selectMessage)) {
+            message = selectMessage;
+            return false;
+        }
+
+        return OpenPropertyEditor(out message);
+    }
+
+    /// <summary>Disarms detail mode without touching the selection (Esc / after opening a page).</summary>
+    public void ExitDetailMode() {
+        if (!DetailMode) {
+            return;
+        }
+
+        DetailMode = false;
+        SetStatus("editor: detail mode off", true);
+    }
 
     /// <summary>Moves the already-spawned node of an edited origin (no full chunk reload in E3).</summary>
     public void RefreshOriginVisual(uint originIndex) {
@@ -1409,7 +1474,7 @@ public partial class MapEditorController : Node3D {
             builder.Append("SelectedPin  ").Append(pin).Append('\n');
         }
 
-        builder.Append("keys: LMB select pin/drag · RMB pan · wheel/PgUp/PgDn zoom (V7) · arrows nudge (Shift fine) · ")
+        builder.Append("keys: LMB select pin/drag · P detail mode · RMB pan · wheel/PgUp/PgDn zoom (V7) · arrows nudge (Shift fine) · ")
             .Append("S tail-start · C tail-camera · V goto-camera · Ctrl+S save · Ctrl+Z/Y undo/redo · R reload · Esc clear\n");
 
         if (LastMessage.Length > 0) {
@@ -1458,6 +1523,12 @@ public partial class MapEditorController : Node3D {
 
     void HandleMouseButton(InputEventMouseButton button) {
         if (button.ButtonIndex != MouseButton.Left) {
+            return;
+        }
+
+        // Detail mode (P): a single click on a node opens its detail page instead of dragging.
+        if (button.Pressed && DetailMode) {
+            OpenDetailAtScreen(button.Position, out _);
             return;
         }
 
@@ -1562,13 +1633,17 @@ public partial class MapEditorController : Node3D {
             case Key.Escape:
                 if (_propertyEditor?.IsOpen == true) {
                     CancelPropertyEditor();
+                    DetailMode = false;
+                    UpdateHud();
+                } else if (DetailMode) {
+                    ExitDetailMode();
                 } else {
                     ClearSelection();
                 }
 
                 break;
             case Key.P when !ctrl:
-                OpenPropertyEditor(out _);
+                ToggleDetailMode(out _);
                 break;
             case Key.Left:
                 NudgeSelected(Vector3.Left, shift, out _);

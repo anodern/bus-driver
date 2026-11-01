@@ -6,7 +6,8 @@ namespace BusDriver.Editor;
 
 /// <summary>
 /// Selection visuals for the map editor (E3, no original editor skin yet): a bright wireframe AABB
-/// around the picked origin plus a marker at its center. The wireframe uses
+/// around the picked origin (the official <c>ico_node_sel</c> pin already marks the point itself, so
+/// no extra centre marker is drawn). The wireframe uses
 /// <see cref="Mesh.PrimitiveType.Lines"/> with <c>NoDepthTest</c>, so the selection stays visible even
 /// when the object is large enough to put the camera inside its bounds (test-default's plaza piece is
 /// ~80 m wide) and when geometry occludes it.
@@ -20,7 +21,6 @@ public partial class SelectionOverlay : Node3D {
 
     ImmediateMesh? _wireMesh;
     MeshInstance3D? _wire;
-    MeshInstance3D? _marker;
     static readonly (int A, int B)[] BoxEdges = [
         (0, 1), (1, 3), (3, 2), (2, 0),
         (4, 5), (5, 7), (7, 6), (6, 4),
@@ -42,24 +42,12 @@ public partial class SelectionOverlay : Node3D {
         };
         AddChild(_wire);
 
-        _marker = new MeshInstance3D {
-            Name = "selection_marker",
-            Mesh = new SphereMesh { Radius = 0.7f, Height = 1.4f },
-            MaterialOverride = new StandardMaterial3D {
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                AlbedoColor = new Color(1f, 0.85f, 0.1f),
-                NoDepthTest = true,
-            },
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        AddChild(_marker);
-
         Visible = false;
     }
 
     /// <summary>Shows the wireframe box around the origin's authored bounds (min size at its center).</summary>
     public void Show(uint originIndex, Origin origin, Vec3 center, bool hasBounds, Vec3 boundsMin, Vec3 boundsMax) {
-        if (_wire == null || _marker == null || _wireMesh == null) {
+        if (_wire == null || _wireMesh == null) {
             return;
         }
 
@@ -85,10 +73,6 @@ public partial class SelectionOverlay : Node3D {
         if (_wire.MaterialOverride is StandardMaterial3D material) {
             material.AlbedoColor = isRoad ? new Color(0.2f, 0.7f, 1f) : new Color(0.25f, 1f, 0.45f);
         }
-
-        // Marker stays readable at any zoom (world-sized sphere scaled with the box diagonal).
-        _marker.Position = Vector3.Zero;
-        _marker.Scale = Vector3.One * Mathf.Clamp(0.6f + size.Length() * 0.02f, 0.7f, 6f);
     }
 
     void BuildWireBox(Vector3 half) {

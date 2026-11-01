@@ -26,7 +26,11 @@ public partial class PropertyWindow : Window {
     public const string CancelLabel = "Cancel";
 
     readonly Dictionary<string, Button> _buttons = new(StringComparer.Ordinal);
+    readonly HashSet<string> _primaryButtons = new(StringComparer.Ordinal);
     readonly List<string> _rowLabels = [];
+
+    /// <summary>Accent colour of the primary (OK) button, visibly distinct from the flat secondary buttons.</summary>
+    public static readonly Color PrimaryAccentColor = new(0.14f, 0.45f, 0.85f);
 
     VBoxContainer? _rows;
     Label? _status;
@@ -48,6 +52,12 @@ public partial class PropertyWindow : Window {
     public IReadOnlyList<string> RowLabels => _rowLabels;
 
     public IReadOnlyList<string> ButtonLabels => _buttons.Keys.ToArray();
+
+    /// <summary>True when the button is rendered as the primary action (filled accent background).</summary>
+    public bool IsPrimaryButton(string label) => _primaryButtons.Contains(label);
+
+    /// <summary>The button node for a label (diagnostics/self-test); null when not built yet.</summary>
+    public Button? GetButton(string label) => _buttons.TryGetValue(label, out Button? button) ? button : null;
 
     public string StatusText => _status?.Text ?? "";
 
@@ -129,12 +139,46 @@ public partial class PropertyWindow : Window {
         var button = new Button {
             Name = $"btn_{label.Replace(' ', '_').ToLowerInvariant()}",
             Text = label,
-            CustomMinimumSize = new Vector2(primary ? 92f : 128f, 30f),
+            CustomMinimumSize = new Vector2(primary ? 104f : 128f, primary ? 32f : 30f),
         };
+        if (primary) {
+            _primaryButtons.Add(label);
+            ApplyPrimaryStyle(button);
+        }
+
         button.Pressed += action;
         _buttonBar.AddChild(button);
         _buttons[label] = button;
     }
+
+    /// <summary>
+    /// Gives the primary action (OK) a filled accent background and white/larger text, so it reads as
+    /// the confirm action instead of looking identical to "Use as Default" / "Cancel".
+    /// </summary>
+    static void ApplyPrimaryStyle(Button button) {
+        button.AddThemeStyleboxOverride("normal", PrimaryStyleBox(PrimaryAccentColor));
+        button.AddThemeStyleboxOverride("hover", PrimaryStyleBox(PrimaryAccentColor.Lightened(0.12f)));
+        button.AddThemeStyleboxOverride("pressed", PrimaryStyleBox(PrimaryAccentColor.Darkened(0.18f)));
+        button.AddThemeStyleboxOverride("disabled", PrimaryStyleBox(PrimaryAccentColor.Darkened(0.4f)));
+        button.AddThemeStyleboxOverride("focus", PrimaryStyleBox(PrimaryAccentColor.Lightened(0.22f)));
+        foreach (string state in new[] { "font_color", "font_hover_color", "font_pressed_color", "font_focus_color" }) {
+            button.AddThemeColorOverride(state, Colors.White);
+        }
+
+        button.AddThemeFontSizeOverride("font_size", 15);
+    }
+
+    static StyleBoxFlat PrimaryStyleBox(Color color) => new() {
+        BgColor = color,
+        CornerRadiusTopLeft = 5,
+        CornerRadiusTopRight = 5,
+        CornerRadiusBottomLeft = 5,
+        CornerRadiusBottomRight = 5,
+        ContentMarginLeft = 18f,
+        ContentMarginRight = 18f,
+        ContentMarginTop = 5f,
+        ContentMarginBottom = 5f,
+    };
 
     // ------------------------------------------------------------------ open/close
 

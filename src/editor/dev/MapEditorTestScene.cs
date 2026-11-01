@@ -853,6 +853,13 @@ public partial class MapEditorTestScene : Node3D {
         Check(document.TryReadModel(0, out ModelSnapshot original), "E5: TryReadModel origin 0");
         Check(_controller.SelectOrigin(0, out _), "E5: select Model origin 0");
 
+        SelectionOverlay? overlay = _controller.Overlay;
+        Check(overlay != null, "E5: selection overlay exists");
+        Check(overlay?.GetNodeOrNull("selection_marker") == null,
+            "E5: selection no longer adds a sphere marker");
+        Check(overlay?.Visible == true, "E5: wireframe still highlights the selection");
+        Check(overlay?.GetChildCount() == 1, $"E5: overlay only has the wireframe ({overlay?.GetChildCount()} child)");
+
         ModelPropertyEditor? editor = _controller.PropertyEditor;
         Check(editor != null, "E5: property editor exists");
         if (editor == null) {
@@ -880,6 +887,22 @@ public partial class MapEditorTestScene : Node3D {
         foreach (string label in new[] { "Position", "Rotation", "Scale", "Model", "Type", "Depth" }) {
             Check(window.RowLabels.Contains(label), $"E5: row '{label}'");
         }
+
+        // OK is the primary action: filled accent background + white/larger label; the other two stay flat.
+        Button? okButton = window.GetButton(PropertyWindow.OkLabel);
+        Button? cancelButton = window.GetButton(PropertyWindow.CancelLabel);
+        Check(okButton != null && cancelButton != null, "E5: OK/Cancel button nodes exist");
+        Check(window.IsPrimaryButton(PropertyWindow.OkLabel)
+              && !window.IsPrimaryButton(PropertyWindow.CancelLabel)
+              && !window.IsPrimaryButton(PropertyWindow.UseAsDefaultLabel),
+            "E5: only OK is the primary button");
+        Check(okButton?.GetThemeStylebox("normal") is StyleBoxFlat okStyle
+              && okStyle.BgColor == PropertyWindow.PrimaryAccentColor,
+            "E5: OK button uses the accent background");
+        Check(cancelButton?.HasThemeStyleboxOverride("normal") == false,
+            "E5: Cancel keeps the default flat style");
+        Check(okButton?.GetThemeColor("font_color") == Colors.White,
+            "E5: OK button label is white");
 
         Check(editor.Snapshot is ModelSnapshot windowSnapshot && SnapshotsEqual(windowSnapshot, original),
             "E5: window fields equal TryReadModel");
@@ -959,13 +982,19 @@ public partial class MapEditorTestScene : Node3D {
             "E5: Use as Default does not modify the document");
         Check(editor.Cancel(), "E5: close after Use as Default");
 
-        // P / Esc through the real input path.
+        // P toggles detail mode (it no longer opens the window directly); Esc leaves the mode.
+        Check(!_controller.DetailMode, "E5: detail mode off initially");
         _controller._UnhandledInput(new InputEventKey { Keycode = Key.P, Pressed = true });
-        Check(editor.IsOpen, "E5: P key opens the property window");
+        Check(_controller.DetailMode, "E5: P enters detail mode");
+        Check(_controller.EditMode == "Detail", $"E5: HUD edit mode shows Detail ({_controller.EditMode})");
+        Check(!editor.IsOpen, "E5: P alone does not open the detail page");
         _controller._UnhandledInput(new InputEventKey { Keycode = Key.Escape, Pressed = true });
-        Check(!editor.IsOpen, "E5: Esc closes the property window");
+        Check(!_controller.DetailMode && !editor.IsOpen, "E5: Esc exits detail mode");
+        _controller._UnhandledInput(new InputEventKey { Keycode = Key.P, Pressed = true });
+        _controller._UnhandledInput(new InputEventKey { Keycode = Key.P, Pressed = true });
+        Check(!_controller.DetailMode, "E5: P toggles detail mode off again");
         Check(document.TryReadModel(0, out ModelSnapshot afterEsc) && SnapshotsEqual(afterEsc, original),
-            "E5: Esc does not modify the document");
+            "E5: Esc/detail mode does not modify the document");
 
         // Double-click a Model pin opens the dialog.
         Check(_controller.TryGetOriginCenter(0, out Vector3 originCenter), "E5: origin 0 centre available");
@@ -988,6 +1017,21 @@ public partial class MapEditorTestScene : Node3D {
         Check(pinFound, "E5: origin 0 pin available for double-click");
         if (pinFound) {
             Vector2 pinScreen = _camera.UnprojectPosition(originPin.Position);
+
+            // Detail mode: a plain single click on the pin selects it and opens the detail page.
+            _controller._UnhandledInput(new InputEventKey { Keycode = Key.P, Pressed = true });
+            Check(_controller.DetailMode, "E5: detail mode armed before clicking the pin");
+            _controller._UnhandledInput(new InputEventMouseButton {
+                ButtonIndex = MouseButton.Left,
+                Pressed = true,
+                Position = pinScreen,
+            });
+            Check(editor.IsOpen, "E5: detail click opens the detail page");
+            Check(_controller.SelectedOrigin == 0, "E5: detail click selects origin 0");
+            Check(!_controller.DetailMode, "E5: opening the detail page disarms detail mode");
+            _controller._UnhandledInput(new InputEventKey { Keycode = Key.Escape, Pressed = true });
+            Check(!editor.IsOpen, "E5: Esc closes the detail page");
+
             _controller._UnhandledInput(new InputEventMouseButton {
                 ButtonIndex = MouseButton.Left,
                 Pressed = true,
