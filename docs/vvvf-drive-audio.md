@@ -74,7 +74,8 @@ $env:BUSDRIVER_AUDIO_MODEL = 'vvvf'      # 或 'generic'
 - 倒车：generic 合成器已修复既有“负 rpm 被钳到 0 → 静音”的 bug；VVVF 使用 `|rpm|` 生成阶次，
   −2000 rpm 与 +2000 rpm 逐样本一致（可闻）。
 - 质量：相位连续（跨 block 拆分逐样本一致）、增益/频率平滑、0.45·Fs 抗混叠、软/硬限幅、
-  Render 零分配、确定性；无 PWM 开关电压直接入声。
+  Render 零分配、确定性。旧 `legacy_spectral` 与电磁力模型不把 PWM 开关电压直接入声；视频参照
+  后端显式渲染带限 PWM 线电压，见 §4.2。
 
 ## 4. 验收与证据
 
@@ -121,11 +122,46 @@ dotnet run --project tools/BusDriver.Smoke -- --powertrain-tests         # 3921 
 
 ## 4.1 VA1–VA4 电磁力—结构响应（参考程序）
 
-`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 对 `ref_a_*`/`ref_b_*` 参考阶段启用
+`ref_a_*` 实验阶段（`reference_multisync_fold`）显式使用 `backend=force_response_v1`，启用
 `MotorAcousticForceModel`：三相图案/解析源 → 复数等效电路电流/气隙场 → Maxwell 压力（和/差频、空间和/差阶次）
-→ 固定结构模态；旧 dev/legacy 阶段仍走本文件 §2–§4 的 legacy_spectral。参数为工程参考值，不是厂家声纹；
-独立验证命令 `--vvvf-acoustic-force-tests`，实施记录与旧/新匹配响度 WAV、分层频谱见
-`docs/vvvf-traction-program.md` §9.8。
+→ 固定结构模态；实际三相段提取正/反序、winding bank（p·{1,5,7}）空间阶次、共同磁链基值、撤励磁门控、共享相位和复数合并/裁剪；
+异步源为实际 `fc/fe` 的采样三相比较器 + 有界双频网格。旧 dev/legacy 阶段仍走本文件 §2–§4 的 legacy_spectral。
+R9 后谱线身份改用时间谐波组合/异步 `(k,n)`，低速保留亚 1 Hz 源场以生成 `fc±fe`，源窗自适应到 0.5 s；
+B 起步 fe≈0.2 Hz 的前 1 s 仍明显比 legacy 轻，SixStep 高频成分偏低，均有待实测标定。该模型是实验/诊断用途，
+不再自动接管 `ref_a_`/`ref_b_`；A 视频与 B 视频走 §4.2 的 PWM 后端。
+参数为工程参考值，不是厂家声纹；独立验证 `--vvvf-acoustic-force-tests`（80/0，含 PWM 与连续相位），
+完整程序旧/新对照 `--vvvf-acoustic-compare`，实施记录与匹配响度 WAV、逐阶段数据见
+`docs/vvvf-traction-program.md` §9.9–§9.10。
+
+## 4.2 视频参照 PWM 后端（A/B）
+
+`config/audio/vvvf.json` 保留全局 `acoustic_model=legacy_spectral`，由每个 stage map 的 `backend` 显式选择：
+
+| 参照 | 程序 / 阶段 map | 后端 | 听感层 |
+|---|---|---|---|
+| A 实验折角 | `reference_multisync_fold` / `ref_a_*` | `force_response_v1` | 电磁力模型（§4.1） |
+| A 视频 | `reference_video_a` / `ref_va_*` | `reference_pwm_line` | 带限 PWM 线电压 + DC 阻断 + 3.5 kHz 低通 |
+| B 视频 | `reference_async_curve_onepulse` / `ref_b_*` | `reference_pwm_actuator` | 同上 + 独立 Actuator 层（1.24·km/h 参照音高，1/2/3/5/7 谐波，1.2 kHz 低通） |
+
+- **相位时钟**：不再把控制块原始电气相位叠加到已积分谐波相位。每个 `Update` 用带时间戳的快照
+  `ControlTimeSeconds` 在音频时钟上预测相位，只施加 ±0.6 rad 有界修正；振荡器按**有符号**频率自由推进，
+  负序反向。载波/电气相位独立，阶段切换和载波跳频不清电机相位。`Reset` 清零音频时钟。
+- **PWM 线电压**：同步/折角/SixStep 优先从 `ModulationPattern` 段查 `PhaseA/B/C` 取线电压 U−V；
+  异步用三相正弦 vs 自由运行三角载波比较器，4× 子采样、过采样平均、DC 阻断、3.5 kHz 低通。
+- **A 视频**：`reference_video_a` 单独配置（14.5/20/30/50/105 Hz 为开发映射，非视频实测）；不含折角；
+  `ref_va_coast` 的逆变器增益为 0，断流阶段稳态静音。
+- **B 制动表**：0–3.3 km/h 仅 Actuator（`ref_b_coast`，inverter gain 0）、3.3–3.5 / 3.5–27.5 为
+  `ref_b_async500`、27.5–27.8 `ref_b_jump`（保留牵引 500→175 Hz 单步）、27.8–33 `ref_b_taper`、
+  33–44 `ref_b_sync5`、44+ `ref_b_sixstep`；coast 用仅 Actuator 的 `ref_b_coast_async`。
+- **验证**：`--vvvf-acoustic-force-tests` 80/0（含 PWM 线/执行器、no-DC、Off 静音、零分配、连续相位
+  60/120 Hz）；`--vvvf-program-audio-tests` 235/0；`--vvvf-modulation-tests` 845/0（含 B 制动表真实
+  controller 断言）；`--vvvf-audio-tests` 137/0；`--vvvf-program-preview` A 视频 32/0、B 44/0。
+  A 视频预览 8 次阶段切换、rms 0.1155、peak 0.2365；B 13 次、rms 0.1148、peak 0.2465。
+- **产物**（本地 gitignored）：`artifacts/vvvf-program/vvvf_program_reference_video_a_*`、
+  `..._reference_async_curve_onepulse_*` 的 WAV、timeline、spectrum、waveform/flux CSV/SVG；
+  逐阶段 RMS/频带另存 `artifacts/vvvf-video-reference-fix/{A_video,B_video}_per_stage.csv`。
+- **未验证**：A 的阶段阈值与 B 的 27.5 km/h 跳变仅由表格/数值测试确认，未做真人听感；Actuator 频谱是
+  按视频谐波包络的工程拟合，不是 OTOTETSU 或厂商采样；27.5 跳变与断流是否有可闻爆音未盲听。
 
 ## 5. 近似与未验证边界
 
@@ -133,7 +169,8 @@ dotnet run --project tools/BusDriver.Smoke -- --powertrain-tests         # 3921 
   估计）、无 PWM 死区/谐波/开关纹波、无逐相电流环；滑差/转矩关系是归一化近似，不是电机
   datasheet 曲线。`StatorCurrentArms` 仅 `Estimated`（无电流传感器模型）。
 - **声音**：generic 占位声纹，不是任何实车电机/逆变器录音；结构共振/阶次权重是听感标定，未做
-  人工盲听或 SPL 标定。
+  人工盲听或 SPL 标定。视频参照 PWM 层只复现模拟器线电压/执行器声的工程近似，不是第三方生成器或
+  OTOTETSU 的逐样本复制。
 - **未验证**：真实 `bydbus3` 车辆在 MapDrive/RouteDrive 中的人工听感与长时间驾驶（仅无头/窗口
   自动测试）；极端温度/低 SOC 下 VVVF 边界与声音的长期行为；多车/AI 交通使用 VVVF 声音（当前
   仍只有玩家车辆走音频控制器）。

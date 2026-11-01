@@ -187,7 +187,7 @@ dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview --program r
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview --program reference_async_curve_onepulse
 ```
 
-实际新增 Smoke 入口：`--vvvf-acoustic-force-tests`（48 checks，含独立分段 DFT、等效电路、力谱、模态、零分配与 block 独立）；实施记录见 `docs/vvvf-traction-program.md` §9.8。再运行 Smoke 总回归、Godot 4.8 .NET 的 `VvvfProgramTest`、`VehicleAudioTest` 等实际存在且受影响场景；变更动力快照映射时补跑 `ElectrifiedPowertrainTest`。若有既存失败，分别记录基线与本轮失败，不擅自修复无关变速箱／车辆改动。本次文档交付未执行以上测试。
+实际新增 Smoke 入口：`--vvvf-acoustic-force-tests`（**80 checks**，含独立三相 DFT、二维 B² 投影、共同基电路、模态频响、撤励磁、共享相位、连续时间戳相位、复数合并、异步网格、低 fe 可闻/载波线、扫频包络、SixStep 中高频、PWM 线/Actuator、Off 静音、零分配与动态 block）及 `--vvvf-acoustic-compare`（两套完整程序旧/新 WAV、匹配响度、频谱和时间线）；实施记录见 `docs/vvvf-traction-program.md` §9.8–§9.10。Smoke 与 Godot 4.8 集成回归已执行；未做真人听感验收。force 模型仍保留 B 起步偏轻、SixStep 高频偏低等未标定项，未宣称听感完成；视频参照 A/B 已改用独立 PWM 后端。
 
 ## 7. 文件级落地与完成标准
 

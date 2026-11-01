@@ -26,7 +26,11 @@
   - 参考程序 B：`reference_async_curve_onepulse`（按纵向地速调度；0–3.3 km/h 400 Hz、3.3–3.5
     400→500 Hz、3.5–27.5 固定 500 Hz、27.5–27.8 175→388 Hz、27.8–33 388→350 Hz、33–44 同步 5
     脉冲、44+ 单脉冲；段内线性插值来自**开发假设**，27.5 km/h 是有意跳变；160 km/h 只是截图范围，
-    不解除车辆限速）。
+    不解除车辆限速）。制动分支使用独立 0–3.3 Off（仅 Actuator）/ 500 / 175→388 / 388→350 / sync5 /
+    single 表；`ref_b_coast` 的逆变器声增益为 0。
+  - 视频参照 A：`reference_video_a`（与折角实验分离；14.5/20/30/50/105 Hz 为开发映射，不含折角；
+    `ref_va_*` 走 `reference_pwm_line`，`ref_va_coast` 断流）。视频参照 B 的 `ref_b_*` 走
+    `reference_pwm_actuator`（PWM 线电压 + 独立 Actuator 层）。两者是模拟器声的工程拟合，不是厂商采样。
   - 运行时用 `BUSDRIVER_DRIVE_PROGRAM=<id>` 切换、`=legacy` 关闭；各自绑定独立低频 profile
     （`bydbus4-vvvf-ref-a` / `bydbus5-vvvf-ref-b`）。设计与验证见 `docs/vvvf-modulation-development-plan.md`、
     `docs/vvvf-traction-program.md`。
@@ -92,7 +96,12 @@ unit 之间或两个 unit 之间。`powertrain/profiles.json` 不受此限制（
 
 ## VVVF 声学模型（VA1–VA4）
 
-`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 只对 `force_response.reference_map_prefixes`
-（默认 `ref_a_`/`ref_b_`）命中的参考程序阶段启用“三相图案→复数电流/磁场→电磁力→结构响应”链；
-旧 dev/legacy/bybus3 阶段仍走 `legacy_spectral`。参考 R/L、结构模态、`field_scale`/`force_gain` 是工程参考参数，
-不是厂家标定；验证命令 `--vvvf-acoustic-force-tests`，产物见 `artifacts/vvvf-acoustic/`。
+`config/audio/vvvf.json` 全局 `acoustic_model=legacy_spectral`，由每个 stage map 的 `backend` 选择：
+`ref_a_*` 显式 `force_response_v1`（实验折角）、`ref_va_*` `reference_pwm_line`（视频 A）、`ref_b_*`
+`reference_pwm_actuator`（视频 B）。force 链是“三相图案→复数电流/磁场→电磁力→结构响应”，旧
+dev/legacy/bydbus3 仍走 `legacy_spectral`。参考 R/L、结构模态、`field_scale`/`force_gain` 是工程参考参数，
+不是厂家标定。当前实现按实际三相段提取正/反序，使用 winding bank（p·{1,5,7}）空间阶次、共同磁链基值、
+撤励磁门控、时间戳相位时钟与复数合并/结构裁剪；异步用实际 `fc/fe` 的采样三相比较器网格。视频参照
+PWM 层另有 `pwm_line` 参数（增益、滤波、过采样、Actuator 音高）。验证命令
+`--vvvf-acoustic-force-tests`（80 checks，含 PWM/连续相位），完整程序旧/新对照
+`--vvvf-acoustic-compare`，产物见 `artifacts/vvvf-acoustic/` 与 `artifacts/vvvf-video-reference-fix/`。

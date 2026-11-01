@@ -189,6 +189,7 @@ dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-tests              
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-integration-tests   # TP2 真实控制器+能量
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-audio-tests         # legacy TP3-TP6 音频 stage_maps/图案
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-force-tests        # VA1-VA4 电磁力/结构响应（独立验证）
+dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-compare            # 两套完整程序旧/新 WAV/频谱/时间线
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview             # WAV/频谱/波形/磁链
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview --program reference_async_curve_onepulse
 dotnet run --project tools/BusDriver.Smoke -- --vvvf-drive-tests                 # 既有 134
@@ -300,27 +301,41 @@ TP2 覆盖：真实 `ElectrifiedPowertrainController` 执行程序 A：`traction
 - 未提交/未推送：本轮全部为 working tree 修改。
 
 
-### 9.8 VA1–VA4 电磁力—结构响应模型（2026-10-31，已实施工程参考模型）
+### 9.8 VA1–VA4 电磁力—结构响应模型（2026-10-31，R1–R8 修订）
 
-**状态**：代码与验证已实施，但**未做真人听感验收、未用厂家录音/锤击试验标定**；不能称为厂商声纹或声压级标定。
+**状态**：代码与数值验证已完成；**未做真人听感验收、未用厂家录音/锤击试验标定**，不能称为厂商声纹或声压级标定。旧 `legacy_spectral` 保留为对照，声学估计不回写动力/能量。
 
 **链路**（`src/core/audio/MotorAcousticForceModel.cs`）：
 
 ```text
-Pattern 三相开关谱 / 异步解析源
-→ 相序（h mod 6；零序剔除）+ 参考等效电路的复数电流/气隙磁链
-→ Maxwell 压力（磁场分量的和/差频、空间和/差阶次）
-→ 固定空间阶次/固有频率的结构模态（二阶带通，状态跨阶段保持）
+实际三相开关段（含折角实际 beta）/ 异步三相比较器网格
+→ 三相复电压的 Clarke/对称分量：正序、反序、零序剔除
+→ 共同 V/I/磁链基值的复数等效电路响应
+→ 有符号时空 Maxwell 压力（时间/空间和差、复数共轭）
+→ 按空间阶次/固定固有频率的结构模态
 → 直达项 + 模态辐射 → 音频
 ```
 
-- 配置：`config/audio/vvvf.json` 的 `acoustic_model=force_response_v1` 与 `force_response`；仅 `ref_a_*`/`ref_b_*` 参考阶段启用，旧 dev/legacy/bybus3 maps 保持 `legacy_spectral`，旧测试与音色不变。
-- 参考参数（**工程假设，不是实测**）：Rs=0.012 Ω、Rr=0.010 Ω、Ls=Lr=0.12 mH、Lm=8 mH、p=4；等效电路按正/反序取转子相对转差并有界钳制；`field_scale=120`、`force_gain=8`、`direct_gain=0.10`、最大 32 个力分量；模态空间阶次/频率 2@320 Hz、6@780 Hz、12@1600 Hz、4@160 Hz（固定，不随 StageId 追踪）。
-- 源谱由图案谐波/折角表的三相平衡序列恢复；异步用基波 + `fc±k·fe` 有界解析边带进入同一链，不是完整异步 PWM 数值谱。
-- 旧主峰断言（`--vvvf-program-audio-tests` 的 f_e/6f_e 规则）只作为 legacy_spectral 回归保留；新路径由 `--vvvf-acoustic-force-tests` 的独立分段 DFT/双场乘积/模态/分配/块独立检查验证，不沿用“某单一主峰必须压倒一切”或“2/3fe 必须为零”的规则。
-- 验证：`--vvvf-acoustic-force-tests` **48 checks / 0 failures**；独立 8192 点分段 DFT 与图案表比对、零序剔除、`B1·B5/B7→6fe、B5·B7/B11·B13→12fe`、`beta→0` 与 SixStep 场/力数量收敛、固定模态、力输出有限/限幅、SetControl+Render **0 B** 分配、128/512 block 逐样本一致；`--vvvf-program-preview` A/B 均 PASS（force 模型下 raw RMS≈0.12/0.12、peak≈0.42/0.43；旧/新 fixture 匹配响度 WAV 见下）。
-- 导出（本地 gitignored，`artifacts/vvvf-acoustic/`）：`async|sync3|fold|sixstep` 各 `*_legacy.wav`、`*_force_raw.wav`、`*_force_matched.wav`（匹配 legacy RMS）及 `*_layers.csv`（电压/电流/磁场/力分层 + 旧/新 final 频谱）。生成：`BUSDRIVER_VVVF_FORCE_EXPORT=1 dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-force-tests`。
-- 已知限制：没有完整 FOC、电流环、开关暂态、有限元或实测声压；空间阶次/参考 R/L/模态为简化工程值；异步边带为解析近似；未验证真人听感是否能接受；听感结论不因测试 PASS 自动成立。
+**R1–R8 修复**
+
+| 项 | 实现与回归 |
+|---|---|
+| R1 相序/空间阶次 | 从实际 `Segments`（折角用 `FillCornerFoldSegments` 无分配构造实际 beta）做复数三相 DFT；正/反序由对称分量提取，不再用 `h mod 6` 猜；场空间阶次为带符号 `p·h`。单测独立 16k 点 DFT 验证 q=5 h7 为正≈0.00752/负≈0.32277，且 h3 非零旋转分量。 |
+| R2 有符号时空力 | `B=cos(4θ−t)+0.2cos(4θ+5t)` 注入回归：模型给出 `(m0,f6)=0.2`、`(m8,f4)=0.2`，错误 `(m0,f4)/(m8,f6)` ≈1e-16；允许并测试空间阶次 0 呼吸模态。 |
+| R3 共同基准 | 极/电流/磁链使用同一参考基值，删除逐谐波 `1/(ωLm)` 归一化；B5/B7 模型 1.95978 对独立同基电路 1.95978；降低定子电压会降低场幅。 |
+| R4 撤励磁 | 区分缺失输入与有效 0：`ExcitationEnabled=false` / `FluxPerUnit=0` / 定子电压 0 时不再生成新谱，仅保留结构模态尾音；缺失（NaN）磁通不当作有效零。 |
+| R5 共享相位/连续谱线 | 消费 `ElectricalPhaseRad/PhaseAnchored`，用 10 ms 有界相位锚点平滑；力谱以带符号 `(f,m)` 为稳定键，相位按 key 继承；动态 128/512 block 逐样本一致。 |
+| R6 复数合并/裁剪 | 同一 `(f,m)` 先复数相加，再按空间/频率结构权重裁到 32 分量；相反场在 `MaxComponents=1` 下合并为零，输出 RMS=0。 |
+| R7 异步源 | 用实际 `fc/fe` 的采样三相比较器 + 有界双频网格替代固定五条边带；验证载波区、`fc±fe`、fc/fe 变化与分量数。仍是参考比较器/网格近似，不是完整异步 PWM 数值谱。 |
+| R8 验证/交付 | `--vvvf-acoustic-force-tests` **50 checks / 0 failures**；新增独立三相 DFT、二维 B² 投影、共同基电路、模态频响、撤励磁、共享相位、相消、异步网格、零分配/动态 block 回归；`--vvvf-acoustic-compare` 生成 A/B 完整程序的 legacy/force WAV、匹配响度 WAV、频谱/时间线。 |
+
+**参考参数（工程假设，不是实测标定）**：Rs=0.012 Ω、Rr=0.010 Ω、Ls=Lr=0.12 mH、Lm=8 mH、p=4；`field_scale=120`、`reference_line_voltage_v=400`、`force_gain=3.0`、`direct_gain=0.10`、最多 32 个力分量；结构模态空间阶次/频率 0@160、8@320、16@780、24@1600 Hz，固定不随 StageId 追踪。空间阶次采用 winding bank（p·{1,5,7} 槽，高次只保留主槽）与差和阶次（见 §9.9），未建偏心、饱和或完整绕组模型。
+
+**验证**：`--vvvf-acoustic-force-tests` **50/0 PASS**；`--vvvf-program-audio-tests` 237/0（legacy 主峰规则明确标为 legacy-only）；`--vvvf-program-preview` A **32/0**、B **44/0**；Godot `VvvfProgramTest` 313/0；`--vvvf-audio-tests` 137/0、`--electric-audio-tests` 20/0、`--powertrain-tests` 3921/0；SetControl+Render 0 B 分配、128/512 block 一致。主峰不再强制为 fe 或 6fe；2/3fe 的旧规则只保留在 legacy 回归。
+
+**产物（本地 gitignored）**：`artifacts/vvvf-acoustic/` 的 `async|sync3|fold|sixstep_{legacy,force_raw,force_matched}.wav` 与 `*_layers.csv`（电压/电流/磁场/力 + 旧/新 final 频谱）；`artifacts/vvvf-acoustic/compare/<program>/` 为两套完整程序的 legacy/force WAV、`comparison.csv`、匹配响度 WAV、逐阶段频谱和时间线。生成：`BUSDRIVER_VVVF_FORCE_EXPORT=1 dotnet run --project tools/BusDriver.Smoke -- --vvvf-acoustic-force-tests`、`dotnet run ... -- --vvvf-acoustic-compare`。实测 A（fold）legacy RMS 0.10412 / force 0.12412 / gain 0.839 / 匹配峰值 0.356；B legacy 0.09677 / force 0.08644 / gain 1.120 / 匹配峰值 0.672。匹配为标量 RMS 匹配，B 的匹配峰值超过 16-bit 满幅并会在 WAV 写入时截断；`comparison.csv` 保留原始/匹配 RMS 与峰值，不逐帧压缩。
+
+**已知限制**：无完整 FOC/电流环/开关暂态/有限元/实测声压；异步是采样比较器 + 有界双频网格；结构模态/空间耦合/R/L 参数为工程参考；未验证真人听感；测试 PASS 不等于听感改善。
 
 ### 9.7 TP4–TP7 验证记录（2026-10-28，同一最终工作树）
 
@@ -363,6 +378,63 @@ Pattern 三相开关谱 / 异步解析源
 
 - `ElectrifiedPowertrainTest` 的 **H3**（hybrid regen brake lamp）在同一工作树持续失败：`brake_lamp_from_hybrid_regen=false`，`charge_seen` 等其余 H3 遥测/HUD/音频子项通过。该失败不涉及 VVVF 程序路径（hybrid 为 generic 电机、无 `drive_program`），工作树同时存在另一批未提交的 `TorqueConverterComponent`/`TransmissionPreset`/`Powertrain` 改动，时间上与本轮并行；本轮未修改这些文件或 hybrid 制动灯逻辑。交付记录如实保留该 19/20，不把它算作 VVVF 通过。若需要，应在外部队列单独定位/修复该 hybrid 变矩器/制动灯改动。
 - 一次 `ElectrifiedPowertrainTest` 运行在并发构建替换程序集时触发 Godot interop 崩溃（`0xC000001D`）；重建后仅 H3 复现，判断为构建竞态，最终门禁应串行化“构建→长场景”。
+
+### 9.9 低速失声/高速低频化修复（2026-11-02，R9）
+
+**复现**：`artifacts/vvvf-acoustic-regression-20261101/RegressionProbe.csproj` 显示 2fe 包络在 3 Hz/s 扫频时 target fraction 0.565398、块末 -4.95 dB；SixStep 只有 h1 主导低频力；低 fe 异步载波区能量近零。用户试听报告“低速几乎无声、高速只剩低沉振动”。
+
+**R9 修复（`src/core/audio/MotorAcousticForceModel.cs`）**
+
+| 项 | 实现 |
+|---|---|
+| 稳定谱线身份 | `PackKey(temporalOrder, sourceA, sourceB, spatial)`；图案源以时间谐波组合为身份（h1 自力 t=-2，h5+h7 t=-12），异步源以 `(k,n)` 网格和差为身份；频率不再参与 key。 |
+| 身份分流 | 仅实际走 `AnalyzeSegments` 的图案/折角用时间谐波身份；`AnalyzeAsync` 保留 `(k,n)`。此前用 `Pattern != null` 会把异步也比较器图案误当同步图案。 |
+| 低速源窗 | `samples=8192`，`windowSeconds=max(8/fc,min(0.5,4/max(0.25,fe)))`，使低 fe 的 `fc±2fe` 边带可分；上限 0.5 s 防停转拖死更新。 |
+| 亚 1 Hz 源场 | `AddField` 阈值从 1 Hz 降到 0.05 Hz：亚 1 Hz 场本身不可听，但与载波的交叉项（`fc±fe`）是低速 PWM 声；输出力仍由 `MinFrequencyHz=20` 过滤。 |
+| 低调制载波 | `carrierModulation=max(modulation,0.06)` 仅用于比较器边带，保留窄脉冲载波激励；基波仍用实际 V/f 电压。该 floor 为工程假设，未实测标定。 |
+| 结构耦合 | 每个力按 `1/(1+0.6·|modeSpatial−forceSpatial|)` 分到所有模态并保留直达项，避免只剩单一低频模态。 |
+
+**逐阶段（A，legacy→force RMS / ΔdB；完整表见 `artifacts/vvvf-acoustic-fix-20261102/per_stage_analysis.txt`）**：async300 0.03731→0.05052 +2.63；sync21 0.04232→0.21304 +14.04；sync15 0.04594→0.24954 +14.70；sync9 0.06570→0.21157 +10.16；sync5 0.11229→0.21910 +5.81；sync3 0.13218→0.24766 +5.45；fold 0.09143→0.25242 +8.82；SixStep 0.10100→0.24029 +7.53；coast 0.04971→0.08816 +4.98；regen 0.14588→0.15507 +0.53。B：起步 async400 0.03016→0.00284（-20.5 dB，1 s 仍偏轻）、ramp_up -15.9 dB；async500 起 +6.4/+5.3/+4.5/+4.9/+8.4/+6.9/0.0 dB。A SixStep 99.8% 能量 <300 Hz、主峰 240 Hz，1.2–1.6 kHz 啸叫消失但整体偏低沉。原始 RMS A/B 0.1996/0.1718 对 legacy 0.1044/0.0971（+5.6/+5.0 dB）；匹配增益 A 0.522952、B 0.565077，匹配峰值 0.254/0.336，无截断。
+
+**测试**：`--vvvf-acoustic-force-tests` **57/0 PASS**（新增低 fe async 可闻、400 Hz 起步载波线、3 Hz/s 扫频包络、SixStep 中高频、Render 零分配）；`--vvvf-program-preview` A 32/0、B 44/0；`--vvvf-audio-tests` 137/0、`--electric-audio-tests` 20/0、`--vvvf-modulation-tests` 826/0；Godot `VvvfProgramTest` 313/0、`VehicleAudioTest` 87/0、`ElectrifiedPowertrainTest` PASS。
+
+**产物（本地 gitignored）**：`artifacts/vvvf-acoustic-fix-20261102/` 的 `{A,B}_{legacy,force_raw,force_matched,force_initial}.wav`、`per_stage_analysis.txt`、`initial_vs_r9.txt`、`timeline.csv`、`summary.csv`；整段 RMS 匹配，不逐帧压缩。`force_initial` 是 R9 前模型同一轨迹的 WAV，可直接 A/B 对比。
+
+**未解决**：B 起步 fe≈0.2 Hz 前 1 s 仍比 legacy 轻约 20 dB（力谱只有 2fc 与弱 `fc±fe`，结构/载波声压未标定）；sync21/15 偏响 +14 dB；SixStep 高频偏低；所有参数/模态为工程假设，缺真人听感与实测标定。
+
+### 9.10 视频参照相位/后端与 B 制动表（2026-11-01）
+
+按 `docs/vvvf-video-reference-analysis.md` 拆分“视频参照声”和“实验电磁力模型”，不再让 force 后端自动接管所有参考阶段。
+
+**相位时钟（P1）**：删除 `Render` 每样本 `_phaseAnchorOffset*TemporalOrder` 叠加。`Update` 用带时间戳的
+`ControlTimeSeconds` 在音频时钟（`_audioTimeSeconds`）上预测每根谱线相位，只施加 ±0.6 rad 有界修正；
+`_oscPhase` 按**有符号**频率自由推进（负序反向），`Reset` 清零音频时钟与修正。修复了独立探针中的
+DC 占比 99.85%、AC RMS 掉 20–25 dB、主峰锁 240 Hz/控制率的问题。`TestContinuousPhaseClocking` 在
+48 kHz、120/60 Hz 控制下覆盖 SixStep fe=10/100、sync5 fe=16：AC>5e-3、|DC|/RMS≈1e-9、无控制率线；
+60/120 Hz 的 AC 一致。
+
+**显式后端**：`config/audio/vvvf.json` 全局回到 `legacy_spectral`，stage map 的 `backend` 显式选择：
+`ref_a_*`→`force_response_v1`（折角实验）；`ref_va_*`→`reference_pwm_line`（A 视频）；`ref_b_*`→
+`reference_pwm_actuator`（B 视频）。新增 `VvvfPwmLineSynth`：同步/折角/SixStep 从图案段取线电压 U−V，
+异步为三相正弦 vs 自由运行三角载波，4× 子采样、DC 阻断、3.5 kHz 低通；B 另有 1.24·km/h 的独立
+Actuator 层（1/2/3/5/7 谐波、1.2 kHz 低通），Off 只关逆变器。A 视频使用独立 `reference_video_a`
+（14.5/20/30/50/105 Hz 为开发映射，非视频实测，不含折角）；`ref_va_coast` inverter gain 0。
+
+**B 制动表**：0–3.3 km/h 仅 Actuator（`ref_b_coast`，inverter gain 0）；3.3–3.5、3.5–27.5 为
+`ref_b_async500`；27.5–27.8 `ref_b_jump`（牵引的 500→175 Hz 单步不变）；27.8–33 `ref_b_taper`；
+33–44 `ref_b_sync5`；44+ `ref_b_sixstep`；coast 用仅 Actuator 的 `ref_b_coast_async`。真实 controller
+断言覆盖 0.5/3.2999/3.3/10/27.49/27.5/27.8/33/44 km/h 与 `ref_b_coast` 的 backend/gain。
+
+**测试与预览（当前工作树）**：`--vvvf-acoustic-force-tests` **80/0**；`--vvvf-program-audio-tests`
+**235/0**；`--vvvf-modulation-tests` **845/0**；`--vvvf-audio-tests` **137/0**；
+`--electric-audio-tests` **20/0**；`--vvvf-program-preview` A 视频 **32/0**、B **44/0**、
+A 折角实验 **32/0**。A 视频 rms 0.1155/peak 0.2365、8 次切换；B rms 0.1148/peak 0.2465、13 次切换。
+B preview 时间线保留 27.5 km/h `taper→jump→async500` 单步；`ref_b_coast_async` 为制动低速 Off 段。
+
+**产物（本地 gitignored）**：`artifacts/vvvf-program/vvvf_program_reference_video_a_{preview.wav,timeline.csv,spectrum.csv}`
+与 `..._reference_async_curve_onepulse_*`；逐阶段 RMS/频带
+`artifacts/vvvf-video-reference-fix/{A_video,B_video}_per_stage.csv`。B 制动/Off 的完整驾驶闭环与
+A/B 真人听感仍未验证；27.5 km/h 跳变只做了表格/数值测试，未盲听爆音。
 
 ## 10. 已知限制 / 后续能力
 
