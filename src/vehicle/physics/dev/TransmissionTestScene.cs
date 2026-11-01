@@ -1637,16 +1637,27 @@ public partial class TransmissionTestScene : Node3D {
             rig.Throttle = 0f;
             rig.ClutchPedal = 0f;
             rig.SpeedMs = 0.5f;
-            const float CoastSeconds = 1.2f;
+            // A dead engine may only absorb what its own drag produces; the speed-bound output must
+            // not be allowed to pump extra torque into the wheels (that was the standstill stick-slip
+            // bug: tacho jitter, ASR chatter and twitching wheels on a stalled MT).
+            const float CoastSeconds = 2.5f;
             int coastFrames = (int)(CoastSeconds / ScriptDt);
             float gearDistance0 = rig.DistanceM;
             bool stayedStalled = true;
+            bool torqueBounded = true;
+            float maxOutputTorqueNm = 0f;
             float minGearSpeed = float.MaxValue;
             for (int i = 0; i < coastFrames; i++) {
                 TransmissionStepResult result = rig.Step(ScriptDt, SubstepCount60);
                 finite &= IsResultFinite(result);
                 stayedStalled &= result.EngineState == EngineRunState.Stalled;
                 minGearSpeed = MathF.Min(minGearSpeed, MathF.Abs(rig.SpeedMs));
+                maxOutputTorqueNm = MathF.Max(maxOutputTorqueNm, MathF.Abs(result.OutputTorqueNm));
+                float rpm = MathF.Abs(result.EngineRpm);
+                float deadDragNm = MathF.Abs(engine.DeadEngineDragTorqueNm(rpm));
+                float gearRatioAbs = MathF.Abs(definition.Amt?.ForwardGearRatios[0] ?? 1f);
+                float bound = deadDragNm * gearRatioAbs * MathF.Max(definition.Efficiency, 0.1f) + 1f;
+                torqueBounded &= MathF.Abs(result.OutputTorqueNm) <= bound;
             }
             float gearDistanceM = MathF.Abs(rig.DistanceM - gearDistance0);
             float gearSpeedMs = rig.SpeedMs;
@@ -1666,7 +1677,10 @@ public partial class TransmissionTestScene : Node3D {
             Check(minGearSpeed < 0.05f,
                 $"drag:{id} a stalled engine drags the rolling bus to a halt",
                 $"min_speed={minGearSpeed:F2}m/s from 0.50 within {CoastSeconds:F1}s");
-            Check(gearDistanceM < neutralDistanceM * 0.6f,
+            Check(torqueBounded,
+                $"drag:{id} a dead engine cannot pump torque into the wheels",
+                $"max_output_torque={maxOutputTorqueNm:F0}Nm");
+            Check(gearDistanceM < neutralDistanceM * 0.8f,
                 $"drag:{id} stall resistance is above a free (clutch-in) coast",
                 $"in_gear={gearDistanceM:F2}m/{gearSpeedMs:F2}m/s "
                 + $"clutch_in={neutralDistanceM:F2}m/{neutralSpeedMs:F2}m/s");

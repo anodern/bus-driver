@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 
@@ -13,6 +14,11 @@ namespace BusDriver.Vehicle;
 /// clutch for the manual variants, apply throttle, release the clutch), assert that a physical
 /// transmission model was assembled, the vehicle actually moves and the HUD snapshot is published,
 /// then exit with 0/1.</para>
+///
+/// <para>Stall-at-rest regression: <c>BUSDRIVER_LOAD_TEST_SELFTEST=stall</c> (with an MT SII such as
+/// <c>vehicle/driveable/xmq6127mt.sii</c>) holds the brake, selects first and releases the clutch so the
+/// engine stalls, then releases everything and checks for 4 s that the dead engine stays put: no tacho
+/// jitter, no ASR chattering, no wheel twitch, no torque pump from the speed-bound driveline.</para>
 ///
 /// <para>Visual checks (no <c>--headless</c>): set <c>BUSDRIVER_LOAD_TEST_CAPTURE=&lt;png&gt;</c> (plus
 /// optional <c>BUSDRIVER_LOAD_TEST_CAPTURE_FRAMES</c>, default 150) to save a screenshot of the scene
@@ -29,17 +35,33 @@ public partial class VehicleLoadTestScene : Node3D {
     private VehicleController _vehicle = null!;
     private ScriptedInputSource? _scripted;
     private bool _selftest;
+    private bool _stallSelftest;
     private bool _pedalHold;
     private string? _capturePath;
     private int _captureFrames = 150;
     private int _frames;
+
+    // Stall-at-rest regression state (BUSDRIVER_LOAD_TEST_SELFTEST=stall).
+    private int _stallPhase;
+    private int _stallSettleFrames;
+    private float _stallRpmMin = float.MaxValue;
+    private float _stallRpmMax = float.MinValue;
+    private float _stallSpeedMax;
+    private float _stallWheelOmegaMax;
+    private float _stallOutputTorqueMax;
+    private int _stallAsrTransitions;
+    private int _stallAsrActiveFrames;
+    private bool _stallLastAsr;
 
     public override void _Ready() {
         string? overridePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_VEHICLE_SII");
         if (!string.IsNullOrWhiteSpace(overridePath)) {
             SiiPath = overridePath.Trim();
         }
-        _selftest = System.Environment.GetEnvironmentVariable("BUSDRIVER_LOAD_TEST_SELFTEST") == "1";
+        string selftestMode = System.Environment.GetEnvironmentVariable("BUSDRIVER_LOAD_TEST_SELFTEST") ?? "";
+        _selftest = selftestMode == "1";
+        _stallSelftest = selftestMode == "stall";
+        bool scriptedRun = _selftest || _stallSelftest;
 
         string? capturePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_LOAD_TEST_CAPTURE");
         if (!string.IsNullOrWhiteSpace(capturePath)) {
@@ -53,9 +75,9 @@ public partial class VehicleLoadTestScene : Node3D {
             SiiPath,
             this,
             groundY: SpawnPosition.Y,
-            readPlayerInput: !_selftest);
+            readPlayerInput: !scriptedRun);
         _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
-        if (_selftest) {
+        if (scriptedRun) {
             _scripted = new ScriptedInputSource { AnalogSteering = true };
             _vehicle.InputSource = _scripted;
             _vehicle.ReadPlayerInput = true;
@@ -100,7 +122,7 @@ public partial class VehicleLoadTestScene : Node3D {
                 GD.Print("[VehicleLoadTest] capture skipped: headless rendering is unavailable "
                          + "(run without --headless to capture)");
                 // Without this the headless scene would idle forever: capture is the only quit path.
-                if (!_selftest) {
+                if (!_selftest && !_stallSelftest) {
                     GetTree().Quit(0);
                 }
             } else {
@@ -110,6 +132,10 @@ public partial class VehicleLoadTestScene : Node3D {
     }
 
     public override void _PhysicsProcess(double delta) {
+        if (_stallSelftest) {
+            RunStallSelftest();
+            return;
+        }
         if (_pedalHold && _scripted != null) {
             _frames++;
             _scripted.Clutch = 0.65f;
@@ -176,6 +202,107 @@ public partial class VehicleLoadTestScene : Node3D {
                  $"speed={speed:0.000}m/s moved={moved} hud='{label}' finite={finite} " +
                  $"result={result != null} hudPublished={hudPublished}");
         GD.Print(pass ? "VehicleLoadTest PASS" : "VehicleLoadTest FAIL");
+        GetTree().Quit(pass ? 0 : 1);
+    }
+
+    /// <summary>
+    /// Reproduces the reported stall-at-rest bug: brake held, first gear selected, clutch released so
+    /// the engine stalls, then every input released and the vehicle sampled at a standstill. A
+    /// speed-bound driveline that pumps torque (or an ASR without a standstill guard) shows up as tacho
+    /// jitter, ASR chatter and twitching wheels here.
+    /// </summary>
+    private void RunStallSelftest() {
+        if (_scripted == null) {
+            return;
+        }
+        _frames++;
+        switch (_stallPhase) {
+            case 0:
+                _scripted.Clutch = 1f;
+                _scripted.Brake = 1f;
+                _scripted.Throttle = 0f;
+                if (_frames == 3) {
+                    _scripted.QueueShift(1);
+                }
+                if (_frames > 90) {
+                    _stallPhase = 1;
+                }
+                return;
+            case 1:
+                _scripted.Brake = 1f;
+                _scripted.Throttle = 0f;
+                _scripted.Clutch = Mathf.MoveToward(_scripted.Clutch, 0f, 0.02f);
+                if (_vehicle.Powertrain?.EngineState == EngineRunState.Stalled) {
+                    _stallPhase = 2;
+                    _stallSettleFrames = 0;
+                    return;
+                }
+                if (_frames > 900) {
+                    FinishStallSelftest("engine never stalled against the held brake");
+                }
+                return;
+            case 2:
+                _scripted.Brake = 0f;
+                _scripted.Throttle = 0f;
+                _scripted.Clutch = 0f;
+                SampleStallAtRest();
+                _stallSettleFrames++;
+                if (_stallSettleFrames >= 240) {
+                    FinishStallSelftest(null);
+                }
+                return;
+        }
+    }
+
+    private void SampleStallAtRest() {
+        TransmissionStepResult? result = _vehicle.Powertrain?.TransmissionResult;
+        float rpm = result?.EngineRpm ?? 0f;
+        _stallRpmMin = Mathf.Min(_stallRpmMin, rpm);
+        _stallRpmMax = Mathf.Max(_stallRpmMax, rpm);
+        _stallSpeedMax = Mathf.Max(_stallSpeedMax, Mathf.Abs(_vehicle.ForwardSpeed));
+        _stallOutputTorqueMax = Mathf.Max(_stallOutputTorqueMax, Mathf.Abs(result?.OutputTorqueNm ?? 0f));
+        foreach (VehicleAxle axle in _vehicle.Axles) {
+            _stallWheelOmegaMax = Mathf.Max(_stallWheelOmegaMax, Mathf.Abs(axle.Left.AngularVelocity));
+            _stallWheelOmegaMax = Mathf.Max(_stallWheelOmegaMax, Mathf.Abs(axle.Right.AngularVelocity));
+        }
+
+        bool asrActive = _vehicle.Aids.TractionControlActive;
+        if (asrActive) {
+            _stallAsrActiveFrames++;
+        }
+        if (asrActive != _stallLastAsr) {
+            _stallAsrTransitions++;
+            _stallLastAsr = asrActive;
+        }
+    }
+
+    private void FinishStallSelftest(string? blockedReason) {
+        TransmissionStepResult? result = _vehicle.Powertrain?.TransmissionResult;
+        EngineRunState state = _vehicle.Powertrain?.EngineState ?? EngineRunState.Off;
+        float speed = _vehicle.ForwardSpeed;
+        float endRpm = result?.EngineRpm ?? 0f;
+        bool finite = result != null
+                      && float.IsFinite(endRpm)
+                      && float.IsFinite(result.OutputTorqueNm);
+        // Real diesel behaviour: the engine stays dead at rest, so the tacho sits at zero, the ASR
+        // never fires (no drive request, no spin) and the wheels do not twitch.
+        bool pass = blockedReason == null
+                    && finite
+                    && state == EngineRunState.Stalled
+                    && Mathf.Abs(speed) <= 0.05f
+                    && _stallSpeedMax <= 0.10f
+                    && _stallRpmMax <= 40f
+                    && Mathf.Abs(endRpm) <= 5f
+                    && _stallWheelOmegaMax <= 1.5f
+                    && _stallAsrActiveFrames == 0
+                    && _stallAsrTransitions == 0;
+        GD.Print($"[VehicleLoadTest] stall path={SiiPath} blocked={blockedReason ?? "none"} state={state} "
+                 + $"samples={_stallSettleFrames} rpm_end={endRpm:0.0} rpm_min={_stallRpmMin:0.0} "
+                 + $"rpm_max={_stallRpmMax:0.0} speed_end={speed:0.000} speed_max={_stallSpeedMax:0.000} "
+                 + $"wheel_omega_max={_stallWheelOmegaMax:0.000} "
+                 + $"output_torque_max={_stallOutputTorqueMax:0}Nm "
+                 + $"asr_frames={_stallAsrActiveFrames} asr_transitions={_stallAsrTransitions} finite={finite}");
+        GD.Print(pass ? "VehicleLoadTest stall PASS" : "VehicleLoadTest stall FAIL");
         GetTree().Quit(pass ? 0 : 1);
     }
 }

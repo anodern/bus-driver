@@ -1023,6 +1023,7 @@ public sealed class AmtModel : TransmissionModelBase {
     protected override float TurbineOmega() => _input.Omega;
 
     protected override void PublishResult() {
+        LimitDeadEngineOutputTorque();
         Result.EngagedGear = _engagedGear;
         Result.TargetGear = _targetGear;
         Result.Ratio = MathF.Abs(OutputBody.Omega) > 1e-3f
@@ -1065,6 +1066,33 @@ public sealed class AmtModel : TransmissionModelBase {
         }
         PublishShaft(_input);
         PublishShaft(OutputBody, Result.OutputTorqueNm);
+    }
+
+    /// <summary>
+    /// A dead engine cannot deliver torque to the wheels: all it can do is absorb its own drag.
+    /// The output shaft is a prescribed-motion boundary, so on a manual box with the clutch left
+    /// engaged on a stalled engine the boundary can force the engine to track a commanded speed
+    /// change and dump the resulting reaction into the wheels. That free torque source drives a
+    /// stick-slip limit cycle at a standstill: the bus creeps, the driveline drags the dead engine
+    /// up and down (tacho jitter), the driven wheels spin backwards and forwards (wheel twitch) and
+    /// ASR reacts to the fake spin every frame (lamp chatter). Capping the reported output torque to
+    /// drag × gear ratio keeps the model energy-honest where it matters — the wheel torque — and is
+    /// a no-op while the dead engine is simply being turned over by the vehicle, because then the
+    /// driveline torque already equals the drag.
+    /// </summary>
+    private void LimitDeadEngineOutputTorque() {
+        if (!_manualClutch || Engine == null) {
+            return;
+        }
+        if (Engine.State is EngineRunState.Running or EngineRunState.Cranking) {
+            return;
+        }
+        if (_engagedGear == 0 || !_ratio.TryGetValue(_engagedGear, out float ratio)) {
+            return;
+        }
+        float drag = MathF.Abs(Engine.Definition.DeadEngineDragTorqueNm(Engine.Rpm));
+        float limit = drag * MathF.Abs(ratio) * MathF.Max(Definition.Efficiency, 0.1f);
+        Result.OutputTorqueNm = Math.Clamp(Result.OutputTorqueNm, -limit, limit);
     }
 
     private static TransmissionPhase PhaseFor(ShiftPhase phase) => phase switch {

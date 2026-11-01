@@ -207,6 +207,14 @@ public interface IVehicleInputSource {
   `DeadEngineTorque` 不再只算 60 N·m 摩擦，而是 `FrictionTorqueNm + MotoringTorqueNm × clamp(rpm/reference, 0, 1.8)`，
   按被传动系拖动的转速施加泵气/压缩阻力——336 rpm 约 141 N·m、1200 rpm 约 348 N·m、静止为 0
   （`Off/Stopping/Stalled` 三态共用），因此熄火带挡滑行比空挡滑行明显更快减速，静止后不再有残余扭矩。
+- **熄火后不能向车轮注入扭矩（静止防抖）**：物理变速的输出轴是“给定转速边界”（`OutputInertiaKgM2 = 0`
+  时 `OutputBody.SpeedBoundary = true`），边界本身不消耗能量。熄火后驾驶员仍挂着挡、松离合停车时，
+  边界会把发动机强行拖到指令转速，并把反作用扭矩灌进车轮（实测变速箱输出 ±8k–18k N·m、后轮转速瞬态
+  60 rad/s），形成“车蠕动→拖着熄火的发动机来回转→ASR 误判打滑并每帧制动/削扭”的粘滑极限环：
+  转速表抖动、ASR 灯闪烁、车轮原地抽搐。`AmtModel` 现在只在**手动挡且发动机非 `Running/Cranking`** 时
+  把发布给车轮的输出扭矩夹到 `DeadEngineDragTorqueNm(rpm) × 齿比 × 效率`——死机最多只能吸收自身拖曳扭矩，
+  不可能推动车轮；发动机仍会被车轮正常拖动（推车/溜车拖转），稳态滑行时夹紧值正好等于真实拖曳，
+  所以不影响熄火带挡滑行的减速。`VehicleLoadTest` 的 `SELFTEST=stall` 回归（见下）覆盖该场景。
 - **音频**：柴油音效帧的 `State` 改为发布真实 `EngineRunState`（熄火是 `Off`），熄火后油门/调速/排气制动
   的音频输入一并归零；`EngineAudioModel` 在 `Off` 时把**所有**声部目标增益强制为 0（包括原版“底噪”
   这类 Constant 增益层），只保留各层自身响应时间做淡出，所以熄火后声音自然消失、不再继续播怠速轰鸣；
@@ -218,11 +226,14 @@ public interface IVehicleInputSource {
 - **HUD**：柴油路径不再恒定发布 `Running`，而是发布真实 `EngineRunState`；熄火时状态栏显示
   `ENGINE STALLED`（琥珀/红色）。`TransmissionDisplay` 与音效映射同步（`Stalled` 视为 `Off`）。
 - 验收：`TransmissionTest` T10（`xmq6127_mt`，12 checks）——带挡刹停熄火（熄火转速 167 rpm < 350）、
-  熄火后松刹车 3 s 转速不回升（`max 155 rpm` < 0.6×怠速）、踩油门 1.5 s 不复燃、踩离合按起动键
-  起机到怠速以上（2318 rpm）、咬合点起步 3.34 m/s 且不再熄火；T11（`xmq6127_mt`，8 checks）——
+  熄火后松刹车 3 s 转速不回升（`max 9 rpm` < 0.6×怠速）、踩油门 1.5 s 不复燃、踩离合按起动键
+  起机到怠速以上（2318 rpm）、咬合点起步 3.34 m/s 且不再熄火；T11（`xmq6127_mt`，9 checks）——
   死机拖曳 336 rpm 141 N·m（= `DeadEngineDragTorqueNm`，> 1.5×摩擦）、1200 rpm 348 N·m、
-  静止 0 N·m，带挡滑行 0.22 m/1.2 s 就停住且全程保持 `Stalled`，明显短于空挡（离合踩下）滑行的
-  0.40 m/1.2 s。音频侧 `VehicleAudioTest` A3 `dead-engine-silent`（88 checks）验证熄火后所有声部增益
+  静止 0 N·m，带挡滑行 2.5 s 内从 0.50 m/s 拖停（0.33 m，最小速度 0.00 m/s）且全程保持 `Stalled`，
+  明显短于空挡（离合踩下）滑行的 0.97 m/0.29 m/s，滑行全程输出扭矩均不超过死机拖曳上限（无边界灌扭）。
+  整车层 `VehicleLoadTest`（`BUSDRIVER_LOAD_TEST_SELFTEST=stall` + MT SII，240 帧采样）复现用户报告的
+  “熄火带挡原地停车”：发动机保持 `Stalled`、`rpm_max 14.2`、车轮角速度 ≤ 0.014 rad/s、ASR 0 帧/0 次翻转、
+  车速 ≤ 0.02 m/s。音频侧 `VehicleAudioTest` A3 `dead-engine-silent`（88 checks）验证熄火后所有声部增益
   归零、重新起机后恢复。
 
 ### 5.5 SII 标定（`VehiclePresetBuilder`）
