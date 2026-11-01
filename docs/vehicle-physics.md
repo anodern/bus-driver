@@ -120,7 +120,7 @@ scenes/dev/
 ├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
 ├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
 ├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T9）
-└── VehicleSystemsTest.tscn          # 无头车辆功能回归（40 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 14 项门动画）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（61 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 14 项门动画）
 ```
 
 ---
@@ -241,7 +241,7 @@ VehicleSpawnHelper.PlaceAtRest(tractor);  // 强烈建议：贴地静止生成
 5. 牵引车添加 `TrailerHitchModule`（`AttachmentOffset`、`AttachOnReady = true`）
 6. `hitch.CoupleTo(trailerModule)` — 若 `AttachOnReady`，由 hitch 在 `_Ready` 延迟挂接
 
-**挂接键**：`rapid_action`（默认 Shift）切换挂/脱。
+**挂接键**：`rapid_action`（默认 J；原 Shift 改为键盘踏板加速 `pedal_boost`）切换挂/脱。
 
 ### 6.3 使用 .tres 预设
 
@@ -306,11 +306,12 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 |--------|--------|------|
 | `throttle` | W（或手柄 RT 轴） | 油门 [0..1] |
 | `brake` | S（或手柄 LT 轴） | 脚刹 [0..1] |
-| `clutch` | Ctrl | 离合 [0..1]，1=分离（自动挡变矩器接管） |
+| `clutch` | Tab | 离合 [0..1]，1=分离（自动挡变矩器接管） |
 | `steer_left` / `steer_right` | A / D（或左摇杆 X 轴 ±1） | 转向 = right − left；摇杆为模拟量 |
 | `gear_up` / `gear_down` | PageUp / PageDown | 手动换挡边沿 |
 | `handbrake` | Space | 手刹/驻车 |
-| `rapid_action` | Shift | 挂车挂接/分离 |
+| `rapid_action` | J | 挂车挂接/分离（原 Shift，让位给 `pedal_boost`） |
+| `pedal_boost` | Shift | 键盘踏板加速：变化更快且允许踩到 100%（详见 [driving-simulation.md §3.1](driving-simulation.md)） |
 | `door_toggle` | T（手柄 Y） | 车门开关（联锁：停稳+手刹才能开，开门不能起步；调试模式 `BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1` 可关闭） |
 | `lights_cycle` | L | 大灯 Off → Low → High → Off |
 | `indicator_left` / `indicator_right` | [ / ] | 左/右转向灯 |
@@ -321,6 +322,12 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `engine_brake_toggle` | E | 排气/发动机制动开关 |
 | `parking_brake_toggle` | M | 驻车制动开关 |
 | `camera_first`…`camera_start` | 1–7、0 | 多视角相机切换 |
+
+> 键盘踏板不是开关：`throttle`/`brake`/`clutch` 的 action 强度先经过
+> `KeyboardPedalRamp`（`src/core/vehicle/input/KeyboardPedalRamp.cs`），按住逐渐加深、松开逐渐
+> 回位，普通按键封顶（油门 0.80 / 刹车 0.65 / 离合 0.90），按住 `pedal_boost`（Shift）更快且
+> 可到 100%；手柄扳机轴仍直通模拟量。标定与验收（S8 17 项）见
+> [driving-simulation.md §3.1](driving-simulation.md)。
 
 ---
 
@@ -333,7 +340,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
 | `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
 | `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 加速 / T3 制动 / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹；exit 0/1 |
-| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性 / 调试无联锁 S7，默认 40 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 54）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块）/ 调试无联锁 S7 / 键盘踏板渐变 S8，默认 61 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 75）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
 
 无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
 `BUSDRIVER_DEBUG_HUD=1` 可切回旧的逐轮调试 HUD。

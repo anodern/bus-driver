@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using BusDriver.Core.Vehicle.Input;
 using BusDriver.World;
 using Godot;
 
@@ -39,6 +40,9 @@ namespace BusDriver.Vehicle;
 ///   built bone-aware (PmaRig), the door clip drives it and the visible geometry actually moves.</item>
 /// <item><b>S7</b> debug door-interlock-off mode: opening while moving, no throttle cut, driving away
 ///   with open doors, the <c>BUSDRIVER_DEBUG_NO_DOOR_INTERLOCK=1</c> wiring, and restoring the interlock.</item>
+/// <item><b>S8</b> keyboard pedal ramps: a key press builds pedal travel gradually and stops short of
+///   full travel, the boost modifier (Shift) ramps faster and allows 100%, releasing returns
+///   gradually, gamepad analog travel bypasses the ramp, and the InputMap bindings stay as documented.</item>
 /// </list>
 /// </summary>
 public partial class VehicleSystemsTestScene : Node3D {
@@ -104,6 +108,7 @@ public partial class VehicleSystemsTestScene : Node3D {
         await RunS5DashboardAsync();
         await RunS6DoorAnimationAsync();
         await RunS7DebugInterlockAsync();
+        await RunS8PedalRampAsync();
     }
 
     // ---- world / vehicle ---------------------------------------------------------------------
@@ -947,6 +952,189 @@ public partial class VehicleSystemsTestScene : Node3D {
         doors.TryClose();
         await WaitUntil(() => doors.State == DoorState.Closed, MaxFrames(3f));
         _input.Handbrake = 0f;
+    }
+
+    // ---- S8: keyboard pedal ramp ------------------------------------------------------------
+
+    /// <summary>
+    /// S8: keyboard driving must feel like pedals. The keys are digital, so a press builds travel
+    /// gradually and stops short of full — otherwise every press is a full-throttle launch or an
+    /// emergency brake. The boost modifier (Shift) ramps faster and allows 100%, releasing the key
+    /// returns the pedal gradually, and real gamepad trigger travel bypasses the ramp.
+    /// </summary>
+    private async Task RunS8PedalRampAsync() {
+        KeyboardPedalRamp ramp = KeyboardPedalRamp.CreateDefault();
+        KeyboardPedalTuning throttle = ramp.Tuning(PedalAxis.Throttle);
+        KeyboardPedalTuning brake = ramp.Tuning(PedalAxis.Brake);
+        KeyboardPedalTuning clutch = ramp.Tuning(PedalAxis.Clutch);
+
+        // A fresh key press never jumps straight to full travel.
+        float firstFrame = ramp.Step(PedalAxis.Throttle, pressed: true, boost: false, _dt);
+        Check("S8", "keyboard throttle starts gradually", firstFrame > 0f && firstFrame < 0.1f,
+            $"after 1 frame={firstFrame:F3}");
+
+        float afterSixFrames = firstFrame;
+        for (int i = 0; i < 5; i++) {
+            afterSixFrames = ramp.Step(PedalAxis.Throttle, pressed: true, boost: false, _dt);
+        }
+        Check("S8", "keyboard throttle keeps building", afterSixFrames > 0.05f && afterSixFrames < 0.2f,
+            $"after 6 frames={afterSixFrames:F3} limit={throttle.RegularTravelLimit:F2}");
+
+        // Holding the key settles at the regular limit, never at 1.
+        float held = afterSixFrames;
+        for (int i = 0; i < MaxFrames(2f); i++) {
+            held = ramp.Step(PedalAxis.Throttle, pressed: true, boost: false, _dt);
+        }
+        Check("S8", "regular keyboard throttle stops short of full travel",
+            Mathf.IsEqualApprox(held, throttle.RegularTravelLimit) && held < 0.999f,
+            $"held={held:F3} limit={throttle.RegularTravelLimit:F2}");
+
+        // Shift boost fills the pedal (and ramps faster).
+        float boosted = held;
+        for (int i = 0; i < MaxFrames(1f); i++) {
+            boosted = ramp.Step(PedalAxis.Throttle, pressed: true, boost: true, _dt);
+        }
+        Check("S8", "boost lets the keyboard pedal reach 100%", Mathf.IsEqualApprox(boosted, 1f),
+            $"boosted={boosted:F3} pressRate={throttle.PressRate * throttle.BoostRateMultiplier:F2}/s");
+
+        // Letting go of Shift while still holding the key relaxes back to the regular limit.
+        float relaxed = boosted;
+        for (int i = 0; i < MaxFrames(0.5f); i++) {
+            relaxed = ramp.Step(PedalAxis.Throttle, pressed: true, boost: false, _dt);
+        }
+        Check("S8", "releasing boost relaxes to the regular limit",
+            Mathf.IsEqualApprox(relaxed, throttle.RegularTravelLimit), $"relaxed={relaxed:F3}");
+
+        // Releasing the key is gradual, then settles at zero.
+        float releaseFirstFrame = ramp.Step(PedalAxis.Throttle, pressed: false, boost: false, _dt);
+        Check("S8", "released keyboard pedal falls gradually", releaseFirstFrame > 0.5f,
+            $"after 1 frame={releaseFirstFrame:F3}");
+        float released = releaseFirstFrame;
+        for (int i = 0; i < MaxFrames(1f); i++) {
+            released = ramp.Step(PedalAxis.Throttle, pressed: false, boost: false, _dt);
+        }
+        Check("S8", "released keyboard pedal returns to zero", released <= 0.0001f, $"released={released:F3}");
+
+        // The service brake key alone must not become a full-pressure panic stop.
+        float brakeHeld = 0f;
+        for (int i = 0; i < MaxFrames(2f); i++) {
+            brakeHeld = ramp.Step(PedalAxis.Brake, pressed: true, boost: false, _dt);
+        }
+        Check("S8", "regular keyboard braking stops short of full pressure",
+            Mathf.IsEqualApprox(brakeHeld, brake.RegularTravelLimit) && brakeHeld < 0.8f,
+            $"held={brakeHeld:F3} limit={brake.RegularTravelLimit:F2}");
+
+        // The clutch key alone must still disengage past the physical bite point (0.35 in AmtModel).
+        float clutchHeld = 0f;
+        for (int i = 0; i < MaxFrames(2f); i++) {
+            clutchHeld = ramp.Step(PedalAxis.Clutch, pressed: true, boost: false, _dt);
+        }
+        Check("S8", "regular clutch travel still disengages the clutch",
+            Mathf.IsEqualApprox(clutchHeld, clutch.RegularTravelLimit) && clutchHeld > 0.5f,
+            $"held={clutchHeld:F3} limit={clutch.RegularTravelLimit:F2}");
+
+        // Gamepad trigger travel is analog: it bypasses the ramp completely.
+        ramp.TrackAnalog(PedalAxis.Throttle, 0.42f);
+        Check("S8", "analog gamepad travel bypasses the ramp",
+            Mathf.IsEqualApprox(ramp.Value(PedalAxis.Throttle), 0.42f),
+            $"analog={ramp.Value(PedalAxis.Throttle):F3}");
+
+        ramp.Reset();
+        bool resetClean = ramp.Value(PedalAxis.Throttle) <= 0.0001f
+                          && ramp.Value(PedalAxis.Brake) <= 0.0001f
+                          && ramp.Value(PedalAxis.Clutch) <= 0.0001f;
+        Check("S8", "ramp reset releases every pedal", resetClean,
+            $"values={ramp.Value(PedalAxis.Throttle):F3}/{ramp.Value(PedalAxis.Brake):F3}/{ramp.Value(PedalAxis.Clutch):F3}");
+
+        // Real InputMap wiring: Shift boosts pedals, trailer attach moved off Shift to J.
+        bool boostBound = ActionHasPhysicalKey(GodotVehicleInputSource.PedalBoostAction, Key.Shift);
+        Check("S8", "pedal boost action is bound to Shift", boostBound,
+            $"action={GodotVehicleInputSource.PedalBoostAction} exists={InputMap.HasAction(GodotVehicleInputSource.PedalBoostAction)} bound={boostBound}");
+
+        bool rapidMoved = ActionHasPhysicalKey("rapid_action", Key.J)
+                          && !ActionHasPhysicalKey("rapid_action", Key.Shift);
+        Check("S8", "trailer attach no longer shares the Shift key", rapidMoved,
+            $"rapid_action J={ActionHasPhysicalKey("rapid_action", Key.J)} shift={ActionHasPhysicalKey("rapid_action", Key.Shift)}");
+
+        // Integration: the real input source ramps a held pedal action through Godot's input state.
+        // (Headless builds do not dispatch synthetic InputEventKey events into the action state, so
+        // the test drives the action state directly — the source still reads it through
+        // Input.GetActionStrength / IsActionPressed exactly like a real key press.)
+        var source = new GodotVehicleInputSource();
+        var probeInput = new VehicleInputState();
+        var probeCommands = new VehicleCommandState();
+        try {
+            source.Poll(probeInput, probeCommands, _dt);
+            float idle = probeInput.Throttle;
+            PressAction("throttle", true);
+            float ramped = 0f;
+            for (int i = 0; i < 3; i++) {
+                source.Poll(probeInput, probeCommands, _dt);
+                ramped = probeInput.Throttle;
+            }
+            Check("S8", "input source ramps a held throttle key",
+                idle <= 0.0001f && ramped > 0f && ramped < 0.2f,
+                $"idle={idle:F3} after3frames={ramped:F3}");
+
+            float capped = ramped;
+            for (int i = 0; i < MaxFrames(2f); i++) {
+                source.Poll(probeInput, probeCommands, _dt);
+                capped = probeInput.Throttle;
+            }
+            Check("S8", "input source caps plain keyboard throttle",
+                Mathf.IsEqualApprox(capped, throttle.RegularTravelLimit), $"capped={capped:F3}");
+
+            PressAction(GodotVehicleInputSource.PedalBoostAction, true);
+            float boostedInput = capped;
+            for (int i = 0; i < MaxFrames(1f); i++) {
+                source.Poll(probeInput, probeCommands, _dt);
+                boostedInput = probeInput.Throttle;
+            }
+            Check("S8", "input source boost reaches full throttle", Mathf.IsEqualApprox(boostedInput, 1f),
+                $"boosted={boostedInput:F3}");
+
+            PressAction("throttle", false);
+            PressAction(GodotVehicleInputSource.PedalBoostAction, false);
+            source.Poll(probeInput, probeCommands, _dt);
+            float releasing = probeInput.Throttle;
+            float settled = releasing;
+            for (int i = 0; i < MaxFrames(1f); i++) {
+                source.Poll(probeInput, probeCommands, _dt);
+                settled = probeInput.Throttle;
+            }
+            Check("S8", "input source releases the throttle gradually",
+                releasing > 0.5f && settled <= 0.0001f,
+                $"after1frame={releasing:F3} settled={settled:F3}");
+        } finally {
+            PressAction("throttle", false);
+            PressAction(GodotVehicleInputSource.PedalBoostAction, false);
+        }
+
+        await Frames(1);
+    }
+
+    /// <summary>True when the InputMap action has an event bound to this physical key.</summary>
+    private static bool ActionHasPhysicalKey(string action, Key key) {
+        if (!InputMap.HasAction(action)) {
+            return false;
+        }
+
+        foreach (InputEvent @event in InputMap.ActionGetEvents(action)) {
+            if (@event is InputEventKey keyEvent && keyEvent.PhysicalKeycode == key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Presses/releases an InputMap action in the input state (headless-safe).</summary>
+    private static void PressAction(string action, bool pressed) {
+        if (pressed) {
+            Input.ActionPress(action, 1f);
+        } else {
+            Input.ActionRelease(action);
+        }
     }
 
     // ---- frame helpers --------------------------------------------------------------------

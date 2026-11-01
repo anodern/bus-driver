@@ -83,6 +83,24 @@ public interface IVehicleInputSource {
 `VehicleController` 在 `ReadPlayerInput == true` 时每物理步 `Poll` 输入源；为兼容旧场景，若
 `InputSource == null` 则回退到旧的直接读 `Input` 单例（`ReadInput()`），但新代码应显式指定输入源。
 
+**键盘踏板渐变**（2026-11-01）：键盘只有数字按键，若直接把 action 强度写进
+`Throttle/Brake/Clutch`，按下瞬间就是 0→1 的满油/急刹。`GodotVehicleInputSource` 现在通过
+`KeyboardPedalRamp`（`src/core/vehicle/input/KeyboardPedalRamp.cs`，纯 C#、无 Godot 依赖）把数字
+按键变成踏板行程：按住逐渐加深、松开逐渐回位，普通按键**不拉满**，按住 `pedal_boost`
+（默认 Shift；原 `rapid_action` 挂车键改为 J）变化更快且可到 100%。默认标定（单位：行程/秒）：
+
+| 踏板 | 踩下速率 | 松开速率 | 普通上限 | 加速上限 | 加速倍率 |
+|------|----------|----------|----------|----------|----------|
+| 油门 `throttle` | 0.85 | 2.6 | 0.80 | 1.00 | ×2.5 |
+| 刹车 `brake` | 1.10 | 2.8 | 0.65 | 1.00 | ×2.5 |
+| 离合 `clutch` | 2.40 | 1.30 | 0.90 | 1.00 | ×2.5 |
+
+离合"快踩慢放"：踩下 0.38 s 到 90%（换挡够快），松开 0.69 s 才回位（手动起步可以滑磨），
+90% 已超过物理变速器的分离阈值（`PedalEngageThreshold` 0.35）。手柄扳机轴
+（`JoyAxis.TriggerRight/Left`）超过 `AnalogPedalDeadzone`（0.06）时直接跟随真实模拟量、不经过
+斜坡；调试控制台打开时斜坡 `Reset()`。`VehicleSystemsTest` S8 断言（渐变/封顶/加速满行程/松开
+渐变/模拟直通/InputMap 绑定）共 17 项。
+
 ### 3.2 模拟量 `VehicleInputState` 与离散命令 `VehicleCommandState`
 
 模拟量：`Throttle/Brake/Clutch/Steer/Handbrake`、键盘转向原始按键 `SteerLeft/SteerRight`、
@@ -321,9 +339,13 @@ public interface IVehicleInputSource {
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-默认 **40 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
-雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致；
-调试无联锁模式 S7（`CanOpen`/`CanDriveAway`/油门直通/车实际起步/恢复联锁后油门再次清零）。
+默认 **61 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致（S5 含 `PEDALS` 踏板模块
+4 项：节点存在、行程随脚本输入、百分比文本、回到怠速）；
+调试无联锁模式 S7（`CanOpen`/`CanDriveAway`/油门直通/车实际起步/恢复联锁后油门再次清零）；
+键盘踏板渐变 S8 17 项（见 §3.1：渐变/普通封顶/加速满行程/松开加速后回落到普通上限/松开渐变回零/
+刹车不拉满/离合仍分离/模拟直通/重置/`pedal_boost` 与 `rapid_action` 绑定 + 真实输入源的渐进/封顶/
+加速/松开）。
 
 **S6 车门动画回归**（需要 base 数据，默认跳过）：
 
@@ -332,7 +354,7 @@ $env:BUSDRIVER_DOOR_ANIM_SII='/vehicle/driveable/remark1.sii'
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-S6 额外 14 项断言（含 S6 时总计 **54 项**）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
+S6 额外 14 项断言（含 S6 时总计 **75 项**）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
 构出 `PmaRig` 骨骼层级并被动画复用（17 bones）；绑定后动画保持 idle（不再自播放）；停稳+驻车开门被接受；
 ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open` 后姿态保持（铰链骨 ~90° 不弹回）；
 关门后恢复约 0°。可选：`BUSDRIVER_DOOR_ANIM_DEBUG=1` 打印轨道/骨骼/蒙皮诊断；
@@ -359,7 +381,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（8 项）+ `VehicleSystemsTest`（40 项，S6 门动画需 base 时再加 14 项）
+7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（61 项，S6 门动画需 base 时再加 14 项）
    防止回归。
 
 ### 10.1 已修正的历史坑（重要）
