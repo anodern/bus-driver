@@ -35,15 +35,29 @@ public partial class VehicleMultiViewCamera : Camera3D {
     [Export] public float FreeScrollSpeed = 2f;
     [Export] public float FreePanSensitivity = 0.002f;
 
-    const float PitchMin = -1.553343f;
-    const float PitchMax = 0.349066f;
+    /// <summary>First-person look limits (cockpit/bumper): negative = look down, positive = look up.</summary>
+    const float FirstPersonPitchMin = -1.553343f; // -89°
+    const float FirstPersonPitchMax = 0.349066f;  // +20°
+
+    /// <summary>
+    /// Orbit elevation limits, measured from the pivot as camera height: 0 = level with the pivot,
+    /// +90° = straight above it (top-down view). The old port reused the first-person looking limits
+    /// here, which capped the top-down angle at 20° (camera barely above the bus) and let the camera
+    /// dive 89° below the pivot, i.e. under the map. <see cref="OrbitPitchMax"/> stops just short of
+    /// 90° because <c>LookAt(pivot, Vector3.Up)</c> degenerates when the view direction is vertical.
+    /// </summary>
+    const float OrbitPitchMin = -0.785398f; // -45°: lowest elevation while zoomed in
+    const float OrbitPitchMax = 1.553343f;  // +89°: near top-down
+
+    /// <summary>Height above the vehicle origin the orbit camera keeps when it swings low.</summary>
+    const float OrbitGroundClearance = 0.5f;
 
     float _cockpitYaw;
     float _cockpitPitch;
     float _bumperYaw;
     float _bumperPitch;
     float _orbitYaw;
-    float _orbitPitch = -0.35f;
+    float _orbitPitch = 0.35f; // spawn view ~20° above the pivot (the old default sat 20° *below* it)
     float _orbitDistance = 10f;
     float _orbitDistanceTarget = 10f;
     float _followDistance = 12f;
@@ -278,6 +292,7 @@ public partial class VehicleMultiViewCamera : Camera3D {
         Vector3 pivotWorld = Target.GlobalTransform * VehicleCameraBounds.GetOrbitPivotLocal(Target);
         float blend = 1f - Mathf.Exp(-Damping * delta);
         _orbitDistance = Mathf.Lerp(_orbitDistance, _orbitDistanceTarget, blend);
+        _orbitPitch = Mathf.Clamp(_orbitPitch, GroundedOrbitPitchMin(pivotWorld), OrbitPitchMax);
 
         Vector3 direction = new(
             Mathf.Sin(_orbitYaw) * Mathf.Cos(_orbitPitch),
@@ -285,6 +300,23 @@ public partial class VehicleMultiViewCamera : Camera3D {
             Mathf.Cos(_orbitYaw) * Mathf.Cos(_orbitPitch));
         GlobalPosition = pivotWorld + direction * _orbitDistance;
         LookAt(pivotWorld, Vector3.Up);
+    }
+
+    /// <summary>
+    /// Lowest orbit pitch that keeps the camera above the ground under the vehicle. The static
+    /// <see cref="OrbitPitchMin"/> lets the camera dip below the pivot when zoomed in; at large orbit
+    /// distances the same angle would put it under the map, so this floor rises with the distance.
+    /// The vehicle origin sits at its wheel-rest height on the ground
+    /// (<see cref="VehicleSpawnHelper.ComputeRestBodyY(VehicleController, float)"/>), so it is a good
+    /// ground reference.
+    /// </summary>
+    float GroundedOrbitPitchMin(Vector3 pivotWorld) {
+        float groundY = Target.GlobalPosition.Y + OrbitGroundClearance;
+        float sinMin = Mathf.Clamp(
+            (groundY - pivotWorld.Y) / Mathf.Max(_orbitDistance, 0.01f),
+            -1f,
+            1f);
+        return Mathf.Clamp(Mathf.Asin(sinMin), OrbitPitchMin, OrbitPitchMax);
     }
 
     void UpdateRearFollowCamera(float delta) {
@@ -448,10 +480,10 @@ public partial class VehicleMultiViewCamera : Camera3D {
         if (@event is InputEventMouseMotion motion) {
             if (Mode == VehicleCameraMode.Cockpit) {
                 _cockpitYaw -= motion.Relative.X * MouseSensitivity;
-                _cockpitPitch = Mathf.Clamp(_cockpitPitch - motion.Relative.Y * MouseSensitivity, PitchMin, PitchMax);
+                _cockpitPitch = Mathf.Clamp(_cockpitPitch - motion.Relative.Y * MouseSensitivity, FirstPersonPitchMin, FirstPersonPitchMax);
             } else {
                 _bumperYaw -= motion.Relative.X * MouseSensitivity;
-                _bumperPitch = Mathf.Clamp(_bumperPitch - motion.Relative.Y * MouseSensitivity, PitchMin, PitchMax);
+                _bumperPitch = Mathf.Clamp(_bumperPitch - motion.Relative.Y * MouseSensitivity, FirstPersonPitchMin, FirstPersonPitchMax);
             }
         } else if (@event is InputEventMouseButton { Pressed: true } button) {
             float scrollSign = button.ButtonIndex switch {
@@ -483,8 +515,8 @@ public partial class VehicleMultiViewCamera : Camera3D {
             _orbitYaw += motion.Relative.X * OrbitMouseSensitivity * yawSign;
             _orbitPitch = Mathf.Clamp(
                 _orbitPitch + motion.Relative.Y * OrbitMouseSensitivity * pitchSign,
-                PitchMin,
-                PitchMax);
+                OrbitPitchMin,
+                OrbitPitchMax);
         }
     }
 
