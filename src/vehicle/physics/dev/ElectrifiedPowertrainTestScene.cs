@@ -2217,6 +2217,21 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
     private async Task RunE8Async() {
         CaseResult result = Begin(8, "hud-lamps-audio-single-snapshot");
 
+        // Reverse gear slot: the dashboard contract stores -1 for R while the physics enum stores
+        // Reverse = 2. Before the 2026-11-01 fix the raw enum value reached the HUD and every
+        // physical mechanism (including this BEV single-speed) displayed "D" while reversing.
+        await ResetAsync();
+        _vehicle.Selector = DriveSelector.Reverse;
+        await StepSeconds(0.5f);
+        VehicleDashboardData reverseData = _hud!.Refresh();
+        bool reverseGearSlot = reverseData.GearLabel == "R" && reverseData.Gear == -1;
+        result.Actual("hud_reverse_gear_label", reverseData.GearLabel);
+        result.Actual("hud_reverse_gear", reverseData.Gear);
+        if (!reverseGearSlot) {
+            result.Fail($"reverse gear slot shows '{reverseData.GearLabel}' (gear {reverseData.Gear}), "
+                        + "expected 'R' (-1)");
+        }
+
         await ResetAsync();
         _vehicle.Selector = DriveSelector.Drive;
         bool accelerated = await AccelerateToAsync(25f, 20f);

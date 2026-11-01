@@ -373,6 +373,31 @@ public partial class VehicleSystemsTestScene : Node3D {
             && Mathf.Abs(data.Brake - savedBrake) <= 0.05f
             && Mathf.Abs(data.ClutchPedal - savedClutch) <= 0.05f,
             $"throttle={data.Throttle:F2} brake={data.Brake:F2} clutchPedal={data.ClutchPedal:F2}");
+
+        // Reverse gear slot. Regression 2026-11-01: the display contract stores -1 for R while the
+        // physics enum stores Reverse = 2, and the raw cast made every physical mechanism show "D".
+        // Stop the bus, then step the lever D -> N -> R (one down-shift per press, gated by speed) and
+        // wait for the reverse dog to engage.
+        _input.Brake = 1f;
+        await Frames(MaxFrames(2f));
+        _input.Brake = 0f;
+        for (int attempt = 0; attempt < 4 && !data.GearLabel.StartsWith("R", StringComparison.Ordinal);
+             attempt++) {
+            _input.QueueShift(-1);
+            await ProcessFrames(MaxFrames(0.8f));
+        }
+        await ProcessFrames(MaxFrames(1.2f));
+        bool reverseLabel = data.GearLabel.StartsWith("R", StringComparison.Ordinal)
+                            && data.Gear < 0;
+        Check("S5", "HUD reverse gear slot shows R", reverseLabel,
+            $"gearLabel={data.GearLabel} gear={data.Gear} engaged={data.TransmissionEngagedGear} "
+            + $"available={data.TransmissionAvailable} speed={data.SpeedKmh:F2}km/h");
+
+        // Restore a drive range so later groups start from the same state as before.
+        _input.QueueShift(1);
+        await ProcessFrames(MaxFrames(0.5f));
+        _input.QueueShift(1);
+        await ProcessFrames(MaxFrames(1.5f));
     }
 
     // ---- S6: door animation rigging on an SII vehicle (needs base/ game data) -------------

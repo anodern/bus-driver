@@ -371,6 +371,17 @@ public partial class TransmissionTestScene : Node3D {
             return;
         }
 
+        // Display convention: the physics enum is not the display convention. Reverse is 2 in
+        // TransmissionDirection but -1 in the dashboard contract; a raw cast made every reversing
+        // physical transmission render "D" (2026-11-01 regression).
+        Check(TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Drive) == 1
+              && TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Neutral) == 0
+              && TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Reverse) == -1,
+            "display:driver direction maps D/N/R to +1/0/-1",
+            $"D={TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Drive)} " +
+            $"N={TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Neutral)} " +
+            $"R={TransmissionDisplayState.ToDriverDirection(TransmissionDirection.Reverse)}");
+
         // Planetary AT: gear text must be D + actual gear, never a fabricated one.
         if (TryCreateModel("generic_bus_at", out string atError) is { } atModel) {
             TransmissionDefinition at = _definitions["generic_bus_at"];
@@ -381,7 +392,7 @@ public partial class TransmissionTestScene : Node3D {
             for (int i = 0; i < 120; i++) {
                 rig.Step(ScriptDt, SubstepCount60);
             }
-            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, at, 1);
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, at);
             Check(state.KindId == "planetary_at", "display:AT mechanism id",
                 $"kind={state.KindId}");
             Check(state.DefinitionId == "generic_bus_at", "display:AT definition id",
@@ -403,6 +414,31 @@ public partial class TransmissionTestScene : Node3D {
                   && state.DebugLine().Contains("planetary_at", StringComparison.Ordinal),
                 "display:AT debug line has mechanism/definition", state.DebugLine());
             Actual("display:at_label", state.GearLabel());
+            Check(state.DriverDirection == 1, "display:AT forward driver direction is D",
+                $"driver={state.DriverDirection}");
+
+            // Reverse must survive the whole chain (model -> snapshot -> label). The 2026-11-01 bug was
+            // exactly here: the raw enum value (Reverse = 2) was passed as the display direction, so
+            // every physical mechanism displayed "D".
+            var reverseRig = new Rig(at, atModel, 0f) { TestId = "HUD", Sink = null };
+            reverseRig.Reset();
+            reverseRig.Direction = TransmissionDirection.Reverse;
+            for (int i = 0; i < 240; i++) {
+                reverseRig.Step(ScriptDt, SubstepCount60);
+                if (reverseRig.LastResult.EngagedGear < 0) {
+                    break;
+                }
+            }
+            TransmissionDisplayState reverseState =
+                TransmissionDisplayState.FromResult(reverseRig.LastResult, at);
+            Check(reverseState.DriverDirection == -1 && reverseState.EngagedGear == -1,
+                "display:AT reverse reports R and gear -1",
+                $"driver={reverseState.DriverDirection} engaged={reverseState.EngagedGear}");
+            Check(reverseState.GearLabel() == "R", "display:AT reverse label is R",
+                $"label={reverseState.GearLabel()} engaged={reverseState.EngagedGear}");
+            Check(reverseState.StatusLine().Contains(" R", StringComparison.Ordinal),
+                "display:AT reverse status line shows R", reverseState.StatusLine());
+            Actual("display:at_reverse_label", reverseState.GearLabel());
 
             state.DriverDirection = 0;
             Check(state.GearLabel() == "N", "display:neutral label is N", $"label={state.GearLabel()}");
@@ -423,13 +459,32 @@ public partial class TransmissionTestScene : Node3D {
             for (int i = 0; i < 120; i++) {
                 rig.Step(ScriptDt, SubstepCount60);
             }
-            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, cvt, 1);
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, cvt);
             Check(state.IsCvt, "display:CVT flag");
             Check(state.GearLabel() == "D CVT", "display:CVT label is 'D CVT'",
                 $"label={state.GearLabel()} cvt_ratio={state.CvtRatio:0.000}");
             Check(state.CvtRatio > 0f && float.IsFinite(state.CvtRatio),
                 "display:CVT ratio published", $"cvt_ratio={state.CvtRatio:0.000}");
             Actual("display:cvt_label", state.GearLabel());
+            Check(state.DriverDirection == 1, "display:CVT forward driver direction is D",
+                $"driver={state.DriverDirection}");
+
+            var cvtReverseRig = new Rig(cvt, cvtModel, 0f) { TestId = "HUD", Sink = null };
+            cvtReverseRig.Reset();
+            cvtReverseRig.Direction = TransmissionDirection.Reverse;
+            for (int i = 0; i < 240; i++) {
+                cvtReverseRig.Step(ScriptDt, SubstepCount60);
+                if (cvtReverseRig.LastResult.EngagedGear < 0) {
+                    break;
+                }
+            }
+            TransmissionDisplayState cvtReverse =
+                TransmissionDisplayState.FromResult(cvtReverseRig.LastResult, cvt);
+            Check(cvtReverse.DriverDirection == -1 && cvtReverse.GearLabel() == "R CVT",
+                "display:CVT reverse label is 'R CVT'",
+                $"label={cvtReverse.GearLabel()} driver={cvtReverse.DriverDirection} " +
+                $"engaged={cvtReverse.EngagedGear}");
+            Actual("display:cvt_reverse_label", cvtReverse.GearLabel());
         } else {
             Skip("display:CVT", $"dev_cvt_bus unavailable ({cvtError})");
         }
@@ -443,11 +498,30 @@ public partial class TransmissionTestScene : Node3D {
             for (int i = 0; i < 60; i++) {
                 rig.Step(ScriptDt, SubstepCount60);
             }
-            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, bev, 1);
+            TransmissionDisplayState state = TransmissionDisplayState.FromResult(rig.LastResult, bev);
             Check(state.IsSingleSpeed, "display:single-speed flag");
             Check(state.GearLabel() == "D", "display:single-speed label is D",
                 $"label={state.GearLabel()}");
             Actual("display:single_label", state.GearLabel());
+            Check(state.DriverDirection == 1, "display:single-speed forward driver direction is D",
+                $"driver={state.DriverDirection}");
+
+            var bevReverseRig = new Rig(bev, bevModel, 0f) { TestId = "HUD", Sink = null };
+            bevReverseRig.Reset();
+            bevReverseRig.Direction = TransmissionDirection.Reverse;
+            for (int i = 0; i < 120; i++) {
+                bevReverseRig.Step(ScriptDt, SubstepCount60);
+                if (bevReverseRig.LastResult.EngagedGear < 0) {
+                    break;
+                }
+            }
+            TransmissionDisplayState bevReverse =
+                TransmissionDisplayState.FromResult(bevReverseRig.LastResult, bev);
+            Check(bevReverse.DriverDirection == -1 && bevReverse.GearLabel() == "R",
+                "display:single-speed reverse label is R",
+                $"label={bevReverse.GearLabel()} driver={bevReverse.DriverDirection} " +
+                $"engaged={bevReverse.EngagedGear}");
+            Actual("display:single_reverse_label", bevReverse.GearLabel());
         } else {
             Skip("display:single-speed", $"bev_single_speed unavailable ({bevError})");
         }

@@ -320,13 +320,16 @@ public interface IVehicleInputSource {
 ## 8. 仪表与调试 HUD
 
 - `VehicleDashboardHud`（`CanvasLayer`，MapDriveTest / VehicleLoadTest / WheelPhysicsTest 已挂载）：
-  速度表 0–120 km/h、转速表（红区）、挡位 N/R/1..、AIR/BRK 压力条、RET 缓速器挡、ABS/ASR/ESP/PARK/
+  速度表 0–120 km/h、转速表（红区）、挡位 N/R/D1..（倒挡标签为 `R`，CVT 为 `R CVT`）、AIR/BRK 压力条、RET 缓速器挡、ABS/ASR/ESP/PARK/
   LOW AIR/DOORS/RETARDER/ENG BRK 警示灯、左右转向箭头+双闪、DOORS/WIPERS/LIGHTS 状态行。
   纯 `Control`/`_Draw`，无字体/贴图依赖，headless 安全；`Data` 每帧刷新可供测试读取。
   面板左侧另有 `PEDALS` 输入模块（`VehiclePedalPanel`，面板子节点、随面板一起缩放）：CLT/BRK/THR 三条
   竖条自下而上填充**踏板原始输入量**并显示实时百分比（`Data.ClutchPedal`/`Brake`/`Throttle`）；
   注意 `Data.Clutch` 仍是离合**接合度**，与踏板行程 `Data.ClutchPedal` 语义不同。`ShowPedals=false`
   可隐藏该模块。踏板模块存在性/数值与百分比文本由 `VehicleSystemsTest` S5 断言。
+  挡位标签只经 `TransmissionDisplayState.ToDriverDirection` 换算（物理枚举 `Neutral=0/Drive=1/Reverse=2`
+  → 显示契约 `0/+1/-1`），因此 AT/AMT/DCT/CVT/单速 BEV/MT/混动全部一致：倒挡显示 `R`（CVT 为 `R CVT`），
+  `Data.Gear` 为负值；`FromResult` 不再接受裸枚举，避免再次把 `Reverse=2` 当成 D。
 - `VehicleDebugHud`（`BUSDRIVER_DEBUG_HUD=1` 打开）：逐轮 load/slip/grounded、相机模式等开发者数据。
 - `VehicleTelemetry`（`src/vehicle/physics/dev/VehicleTelemetry.cs`）：每物理帧采样（速度/加速度/yaw/
   roll/pitch/steer/rpm/gear/各轮 load+slip+grounded/ABS/TC/缓速器/驻车），可导出 JSON 摘要 + 全量样本 + CSV。
@@ -382,9 +385,9 @@ public interface IVehicleInputSource {
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-默认 **61 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+默认 **62 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
 雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致（S5 含 `PEDALS` 踏板模块
-4 项：节点存在、行程随脚本输入、百分比文本、回到怠速）；
+4 项：节点存在、行程随脚本输入、百分比文本、回到怠速；以及挂倒挡后 `GearLabel=R`、`Gear=-1` 的挡位槽断言）；
 调试无联锁模式 S7（`CanOpen`/`CanDriveAway`/油门直通/车实际起步/恢复联锁后油门再次清零）；
 键盘踏板渐变 S8 17 项（见 §3.1：渐变/普通封顶/加速满行程/松开加速后回落到普通上限/松开渐变回零/
 刹车不拉满/离合仍分离/模拟直通/重置/`pedal_boost` 与 `rapid_action` 绑定 + 真实输入源的渐进/封顶/
@@ -424,7 +427,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（61 项，S6 门动画需 base 时再加 14 项）
+7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（62 项，S6 门动画需 base 时再加 14 项）
    防止回归。
 
 ### 10.1 已修正的历史坑（重要）

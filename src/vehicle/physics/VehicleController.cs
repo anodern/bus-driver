@@ -745,21 +745,21 @@ public partial class VehicleController : RigidBody3D {
         if (_powertrain?.TransmissionResult is { } planetary
             && _powertrain.TransmissionDefinition is { } planetaryDefinition) {
             TransmissionDisplayState state = TransmissionDisplayState.FromResult(
-                planetary, planetaryDefinition, (int)planetary.Direction);
+                planetary, planetaryDefinition);
             TransmissionDisplay.Set(this, state);
             LogTransmissionDisplayOnce(state);
             return;
         }
         if (Electric?.TransmissionResult is { } bev && Electric.TransmissionDefinition is { } bevDefinition) {
             TransmissionDisplayState state = TransmissionDisplayState.FromResult(
-                bev, bevDefinition, (int)bev.Direction);
+                bev, bevDefinition);
             TransmissionDisplay.Set(this, state);
             LogTransmissionDisplayOnce(state);
             return;
         }
         if (Hybrid?.TransmissionResult is { } amt && Hybrid.TransmissionDefinition is { } amtDefinition) {
             TransmissionDisplayState state = TransmissionDisplayState.FromResult(
-                amt, amtDefinition, (int)amt.Direction);
+                amt, amtDefinition);
             TransmissionDisplay.Set(this, state);
             LogTransmissionDisplayOnce(state);
             return;

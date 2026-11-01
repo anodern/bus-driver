@@ -21,7 +21,12 @@ public sealed class TransmissionDisplayState {
     public string DefinitionId = "";
     public string DisplayName = "";
 
-    /// <summary>Driver direction for display: +1 = D, 0 = N, -1 = R.</summary>
+    /// <summary>
+    /// Driver direction for display: +1 = D, 0 = N, -1 = R.
+    /// <para>This is the display convention, not the raw <see cref="TransmissionDirection"/> enum
+    /// (whose <c>Reverse</c> member is 2). Use <see cref="ToDriverDirection"/> to convert; passing the
+    /// raw enum value made every reversing vehicle render as "D" (2026-11-01 fix).</para>
+    /// </summary>
     public int DriverDirection;
 
     /// <summary>Engaged gear: -1 reverse, 0 neutral, 1..N forward (CVT: direction only).</summary>
@@ -59,8 +64,14 @@ public sealed class TransmissionDisplayState {
         if (DriverDirection == 0 || EngagedGear == 0) {
             return "N";
         }
+        if (DriverDirection < 0) {
+            // Reverse has a single ratio on every supported mechanism; a real dashboard shows "R",
+            // never "R1" (the engaged gear is -1 for the physical reverse path). A variator still
+            // advertises its mechanism, mirroring the forward "D CVT" text.
+            return IsCvt ? "R CVT" : "R";
+        }
 
-        string direction = DriverDirection < 0 ? "R" : "D";
+        string direction = "D";
         if (IsCvt) {
             return $"{direction} CVT";
         }
@@ -98,11 +109,13 @@ public sealed class TransmissionDisplayState {
     /// <summary>
     /// Builds a display state from one committed model result (values are copied; the model reuses its
     /// result object every step). The definition supplies the mechanism/definition identity.
+    /// <para>The driver direction is taken from <see cref="TransmissionStepResult.Direction"/> and
+    /// converted to the display convention (-1 = R) here, so callers cannot accidentally pass the raw
+    /// enum value (whose Reverse member is 2) and render reverse as "D".</para>
     /// </summary>
     public static TransmissionDisplayState FromResult(
         TransmissionStepResult result,
-        TransmissionDefinition definition,
-        int driverDirection) {
+        TransmissionDefinition definition) {
         if (result == null) {
             throw new ArgumentNullException(nameof(result));
         }
@@ -126,7 +139,7 @@ public sealed class TransmissionDisplayState {
             KindId = TransmissionKindIds.ToId(result.Kind),
             DefinitionId = definition.Id,
             DisplayName = definition.DisplayName,
-            DriverDirection = driverDirection,
+            DriverDirection = ToDriverDirection(result.Direction),
             EngagedGear = result.EngagedGear,
             TargetGear = result.TargetGear,
             PreselectedGear = result.PreselectedGear,
@@ -145,6 +158,17 @@ public sealed class TransmissionDisplayState {
             EnergyResidualJ = result.Energy.ResidualJ,
         };
     }
+
+    /// <summary>
+    /// Converts the physics enum to the display convention (+1 = D, 0 = N, -1 = R). Keep this the only
+    /// place that converts: <see cref="TransmissionDirection.Reverse"/> is 2, so a raw cast renders as
+    /// "D" in every direction-aware display.
+    /// </summary>
+    public static int ToDriverDirection(TransmissionDirection direction) => direction switch {
+        TransmissionDirection.Drive => 1,
+        TransmissionDirection.Reverse => -1,
+        _ => 0,
+    };
 }
 
 /// <summary>
