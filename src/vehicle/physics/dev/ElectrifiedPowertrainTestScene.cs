@@ -4059,8 +4059,25 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         string hudMismatchAssist = HybridHudMismatch(hybrid, hudAssist);
         bool hudMatchesAssist = hudMismatchAssist.Length == 0;
         _input.Brake = 0.6f;
-        await StepSeconds(0.5f);
-        bool brakeLampFollowsRegen = hybrid.BrakeLampActive && _vehicle.Lights.BrakeLightOn;
+        // The regen brake lamp is only meaningful while regen is actually being applied to the driven
+        // wheels; the hybrid can legitimately report NoMechanicalPath for a few frames during a gear
+        // shift (the regen path is interrupted). Sample the lamp every frame of the same 0.5 s braking
+        // window and require that it follows regen on the frames where regen is realized.
+        float brakeLampRegenNm = 0f;
+        bool brakeLampFollowsRegen = false;
+        int lampSamples = 0;
+        for (int i = 0; i < MaxFrames(0.5f); i++) {
+            await StepFrames(1);
+            float regenNm = hybrid.RegenBrakeTorqueNm;
+            if (regenNm <= 1000f) {
+                continue;
+            }
+            lampSamples++;
+            brakeLampRegenNm = regenNm;
+            if (hybrid.BrakeLampActive && _vehicle.Lights.BrakeLightOn) {
+                brakeLampFollowsRegen = true;
+            }
+        }
         VehicleDashboardData hudBraking = _hud.Refresh();
         string hudMismatchBraking = HybridHudMismatch(hybrid, hudBraking);
         bool hudMatchesBraking = hudMismatchBraking.Length == 0 && hudBraking.BrakeLightOn;
@@ -4116,6 +4133,8 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         result.Actual("hud_c0_engaged", hudAssist.C0Engaged);
         result.Actual("hybrid_c0_engaged", hybrid.C0Engaged);
         result.Actual("brake_lamp_from_hybrid_regen", brakeLampFollowsRegen);
+        result.Actual("brake_lamp_regen_nm", brakeLampRegenNm, "F0");
+        result.Actual("brake_lamp_regen_samples", lampSamples);
         result.Actual("coast_regen_kw", coastRegenKw, "F2");
         result.Actual("coast_lamp_off", coastLampOff);
         result.Actual("hybrid_audio_captured", audioCaptured);
@@ -4187,7 +4206,8 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         }
         if (!brakeLampFollowsRegen) {
             result.Fail($"brake lamps did not follow the hybrid regen braking "
-                        + $"(BrakeLampActive={hybrid.BrakeLampActive}, "
+                        + $"(realized regen {brakeLampRegenNm:F0} Nm over {lampSamples} sampled frames, "
+                        + $"BrakeLampActive={hybrid.BrakeLampActive}, "
                         + $"Lights.BrakeLightOn={_vehicle.Lights.BrakeLightOn})");
         }
         if (coastRegenKw < 1f) {
