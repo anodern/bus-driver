@@ -124,13 +124,21 @@ public interface IVehicleInputSource {
 
 ### 3.3 转向手感
 
+- **输入路由**（2026-10-29 修正）：非模拟输入在 `SteeringMode = KeyboardSimulation` 下按
+  “**数字按键优先** → 无按键时的脚本/AI 轴 → 自动回正” 顺序处理。真实键盘按住 A/D 时同时给出
+  `Steer=±1` 和 `SteerLeft/SteerRight`，旧实现先看 `|Steer|>0.12` 而把所有按键都送进直连路径，
+  使整个键盘模型成为死代码；现在数字按住状态优先。
+- **键盘模拟**（`KeyboardSimulation`）：按住 A/D 把方向盘**指数卷绕**到随车速降低的目标
+  （`SteerKeyboardRate` 2.2/s 卷绕；目标 `lerp(SteerKeyboardMaxPosition 1.0 → HighSpeedCap 0.45,
+  |v|/SteerKeyboardLowSpeedReference 20 m/s)`，即低速可到满舵、高速限到 45%）；松手只在
+  `SteerAutoCenterMinSpeed`（0.4 m/s）以上回正（`SteerAutoCenter*`），停车时方向盘保持角度；
+  反打方向更快（`SteerCountersteerRate` 4.5/s）。
+  实测：静止按住 A 约 1.0 s 到 90% 舵量；45 km/h 时保持约 0.66（旧死代码路径恒为 1.0）。
 - **模拟输入**（手柄/方向盘/脚本）：直接跟随，但按车速限制**转向速率**（`SteerRate` 低速 →
   `SteerHighSpeedRate` 高速），并在输入端做 `SteerDeadzone` 死区。
-- **键盘模拟**（`SteeringMode = KeyboardSimulation`）：按住 A/D 把方向盘转向一个随车速降低的目标
-  （`SteerKeyboardMaxPosition` → `SteerKeyboardHighSpeedCap`），松手只在行驶中回正
-  （`SteerAutoCenter*`），反打方向更快（`SteerCountersteerRate`）。
 - **速度敏感前轮角**：`maxAngle = MaxSteerAngle × lerp(1, HighSpeedSteerFactor, (v/SteerSpeedReference)^SteerSpeedCurveExponent)`。
-- **Ackermann 几何**：内外轮按轴距/轮距分配，`AxlePreset.SteerCoefficient` 支持后轮反相/辅助转向。
+- **Ackermann 几何**：内轮取更大转角，按**轮座 X**（+X=物理左）判定，而不是节点名
+  （代码预设 `_L` 在 −X、PMG 装载车在 +X）；`AxlePreset.SteerCoefficient` 支持后轮反相/辅助转向。
 - **自回正力矩**：`SteeringController.SelfAligningTorque` 由前轮侧向力 × 气胎拖距估算，写入
   `WheelInputSource.ForceFeedbackTorque`（方向盘 FFB 预留给设备后端）。
 
@@ -146,10 +154,91 @@ public interface IVehicleInputSource {
 | 滚动阻力 | `F = Crr·(1+0.5·v/v_ref)·Fz`，力矩 = F·R | 原来为常数力矩；现在随载荷与车速变化 |
 | Pacejka | 简化 Magic Formula `D·sin(C·atan(Bs − E(Bs − atan(Bs))))`；`FrictionPreset.Tarmac` 默认 D=0.95 | 干沥青重载轮胎 μ≈0.9–1.0，峰值滑移 ~12% |
 | SII Pacejka 映射 | `a[1]≈1.37` 峰值 × 0.68 并夹取 0.55–1.05；B/C/E 使用标定形状 | 原版系数按 Prism3D 公式与滑移单位定义，不能逐字套用 |
-| 摩擦圆 | 组合滑移耦合，但驱动工况下不削减纵向力（防"大油门推头"数值病态） | — |
+| 摩擦圆 | 组合滑移耦合：合力=min(\|(F_fwd,F_side)\|, 摩擦极限)，方向取接触斑滑移速度 `-(v_fwd−ωR, v_side)`；低速同样生效（滑移速度 >0.01 m/s）；驱动工况下仍不削减纵向力（防"大油门推头"数值病态） | 滑动轮胎的摩擦力方向应沿滑移速度反向，而不是轮平面（大舵角锁死轮若沿轮平面会产生弯外分量） |
+| 低速抓地 | 侧偏角 `atan2(v_side, max(|v_fwd|, 0.25))` + `sideForceClamp = m·loadFrac·|v_side|/dt` 黏着钳制 | 低速轮不再"没有侧向力"：起步即按转向几何转向，详见 §4.1 |
+| 静摩擦（停车保持） | 接触斑锚点 + 弹性力：车身速度 <0.03 m/s 持续 4 帧后捕获；保持力上限 = 每轮摩擦极限（μFz），超出则锚点随接触斑滑动（动摩擦）；车身速度 >0.10 m/s 释放。四个车轮都参与（含转向前轴），仅被制动抱死的轮子才有纵向分量 | 真实轮胎静止时可无滑动传递切向力（stiction）：停住的巴士不再被残余力/侧推缓慢推走，且不会出现"只有后轴被拉住 → 绕后轴横摆"的假象 |
+| ABS 低速退出 | 车速低于 `AbsMinSpeedMs`（2 m/s）后不再做滑移率调节，但**不瞬间恢复全压**：按 `AbsLowSpeedHandoffSeconds`（0.8 s）线性回压，避免制动力阶跃 | 旧实现到 2 m/s 一步恢复全压，实测减速度从 ~2 m/s² 跳到 ~7.5 m/s²，车身"像急刹一样"猛地下沉——这就是"S 键刹车快停下时点头、空格手刹却没有"的直接原因（手刹走独立驻车通道，不经过 ABS） |
 | 遥测 | `SlipRatio`、`SlipAngleDegrees`、`LongitudinalForce`、`LateralForce`、`Load`、`RollingResistanceTorque` | HUD/无头断言使用 |
 
 > 参考 `docs/vehicle-physics.md` 了解悬架弹簧/阻尼、接触检测与坐标约定。
+
+### 4.1 低速轮胎行为（2026-10-29 修复）
+
+用户报告的两个低速缺陷及其根因：
+
+1. **向左打方向停车后向右侧滑**：`WheelController` 的纵向力沿舵角方向施加，而摩擦圆在 `absForwardSpeed < 2` 时关闭；
+   大舵角制动时纵向力 `F·sin δ` 直接变成弯外分量（左转 50° 锁死时实测前轴合力 ≈ −26 kN / 1.9 m/s² 向物理右）。
+   另外停车位置保持的参考点会在车辆仍转动时被捕获，随后把（未转向的）后轴拽回旧位置，造成停住瞬间的反向横摆。
+   修复：摩擦圆方向改用接触斑滑移速度且在低速保持有效；停车保持改为**静摩擦锚点**（见下）；
+   近静止时滑移松弛状态快速泄放（10×）。
+2. **起步推着前轮直走而不是左转**：侧偏角分母错误复用了纵向滑移率下限（60 Hz 下为 **5 m/s**），
+   45° 舵角在 0.2 m/s 时算出的侧偏角只有 ~1.6°，前轮横向力 ~1 kN（峰值的 4%）。
+   修复：侧偏角独立使用 `max(|v_forward|, 0.25 m/s)`；低速由 `sideForceClamp` 提供黏着约束。另修正 Ackermann
+   内外轮按节点名分配（代码预设 `_L` 在 -X = 物理右，内轮角曾落在弯外轮上）与纵向重量转移俯仰符号。
+
+**静摩擦（stiction，2026-10-29 追加）**：旧实现只有 anti-creep 位置保持——只作用于未转向的后轴、捕获延迟 18 帧、
+保持力上限仅 4 m/s²·loadFrac，因此停住的巴士仍会被残余轮胎力/侧推缓慢推走，且只有后轴被拉住时会绕后轴横摆。
+现改为每轮**接触斑锚点静摩擦**：
+
+- 车身速度 < `0.03 m/s` 连续 4 帧（窗口内接触斑位移 <1 cm）→ 捕获锚点；
+- 保持力 = 锚点误差 × `m_share/dt`，上限 = **每轮摩擦极限 μFz**；超过上限则锚点随接触斑滑动（动摩擦，不会弹回）；
+- 车身速度 > `0.10 m/s` 释放，交回 Pacejka / 摩擦圆模型；
+- **四个车轮都参与**（含转向前轴）；纵向分量只施加给被制动抱死的轮子（否则自由滚动的轮子会被"钉住"）。
+
+实测（探针 P10，服务制动保持、四轮抱死）：4 kN 前轴侧推下停住的巴士位移 8.6 mm、横摆 2 mrad；
+自动回归 T13 用 **12 kN**（约整车侧向抓地的 12%）侧推：新模型位移 19 mm / 横摆 5 mrad，
+旧模型（只锚定后轴、上限 4 m/s²·loadFrac）41 mm / 13 mrad。注意：自由滚动的转向轮本来就能沿滚动方向
+"让开"，因此静摩擦测试必须在制动/驻车（四轮抱死）状态下做，否则前轴侧推不是静摩擦失效而是正常的滚动。
+
+回归与验收：
+
+- `scenes/dev/VehicleDynamicsTest.tscn` 新增 **T10**（低速起步转向：0.5–2 m/s 内 kinematic ratio
+  `|yaw|·轮距/(v·tan(平均前轮角))` ≥ 0.45，实测 0.88；Ackermann 内轮 > 外轮 ≥2°，实测 9.84°）、
+  **T11**（左转 25 km/h 打满方向刹停：最小横摆率 > −0.02 rad/s，实测 −0.0079；停后车身横向漂移 <0.15 m，实测 −0.038 m）、
+  **T12**（键盘转向模型：静止卷绕到 90% ≥0.5 s，实测 1.05 s；高速保持量需与随速目标
+  `lerp(0.45,1.0,|v|/20)` 相差 ≤0.15，实测 0.78 vs 0.81 @25 km/h；旧直连路径卷绕 0.35 s、恒 1.0）与
+  **T13**（停车静摩擦：驻车制动保持下 12 kN 前轴侧推，位移 <0.03 m、|yaw| <0.009 rad/s，实测 19 mm / 5 mrad）与
+  **T14**（服务制动从 40 km/h 刹停：最大俯仰 <1.8°、俯仰角速度 <0.09 rad/s、停稳瞬间俯仰 <1.4°，实测 1.40° / 0.048 / 1.02°）。
+  当前基线 **14/14 PASS**。
+- 人工复现/逐轮遥测：`scenes/dev/VehicleLowSpeedProbe.tscn`（无头，约 60 s 仿真）跑 P1–P10 低速场景，另有
+  **P11/P12** 从 40 km/h 分别用服务制动（S）与手刹（Space）刹停、逐帧记录俯仰/轴荷/悬架/ABS/静摩擦状态
+  （`BSTOP,` 行 + `BSTOP_SUMMARY,`）。输出 `PROBE,` 逐轮 `slip/lat/lon/load/hold` 与
+  `SUMMARY,` 每阶段位移/横摆/最大侧向力；`PROBE_VEHICLE=vehicle/driveable/remark1.sii` 可换真实 SII 车辆
+  （加载 PMG 轴几何，验证 `_L` 在 +X 的装载路径）；`PROBE_ONLY_BRAKESTOP=1` 只跑 P11/P12。
+
+### 4.2 制动停车时的"急刹式点头"（2026-10-30 修复）
+
+**现象**：用 S（脚刹/服务制动）刹车、快停下的一瞬间车头会像急刹一样突然大幅下沉；用空格（手刹/弹簧驻车）没有。
+
+**根因**（`docs/vehicle-physics.md` §11 有逐项行号）：
+
+1. **S 与 Space 走的是两套制动**：S = 服务制动（全轮、气压、**受 ABS 调节**）；Space = 弹簧驻车（只有后轴、
+   独立 `ParkingBrakeTorque` 通道、**不经 ABS**）。
+2. **ABS 在 2 m/s 处"松手"太生硬**：ABS 在低速段一直把压力压在滑移目标附近（实测减速度只有 ~2 m/s²），
+   车速降到 `AbsMinSpeedMs = 2 m/s`（7.2 km/h）时旧代码**一步恢复全压**，制动力/减速度阶跃到 ~7.5 m/s²。
+   俯仰力矩（m·a·h）随之阶跃，车头在"快要停"时猛地下沉。手刹不经过 ABS，减速度恒定 ~4 m/s²，所以没有这个台阶。
+3. **重量转移补充力矩把幅度翻倍**：接触力本身已产生真实轴荷转移，而 `PitchTransferGain = 1.0` 又额外叠加了
+   一份完整 m·a·h 力矩（合计 ≈2× 物理转移）。实测在 40 km/h 全踩即将停住时前轴载荷从静态 ~62 kN 冲到 ~108 kN
+   （后轴掉到 ~24 kN）、前悬架压缩近 10 cm——这就是"大幅下沉"的视觉来源，同时也会改变制动抓地/制动距离。
+
+**修复**：
+
+- `VehicleDrivingSystems.ApplyAbs` 新增低速**回压斜坡**：低于 `AbsMinSpeedMs` 后按
+  `DrivingAidsPreset.AbsLowSpeedHandoffSeconds`（默认 0.8 s）线性恢复驾驶员全压，不再阶跃；
+- `VehiclePreset.PitchTransferGain` 默认改为 **0（仅物理转移）**：接触力/悬架已经给出正确的点头量；需要夸张的
+  视觉俯仰时由预设显式选 0.5（≈1.5×）或 1.0（≈2×），并接受额外的轴荷转移；
+- `ApplyWeightTransferPitch` 的平滑纵向加速度无论增益是否为 0 都会更新（遥测/诊断可用）。
+
+**实测**（40 km/h 全踩服务制动到停稳，探针 P11）：
+
+| 车型 | 最大俯仰 | 最大俯仰角速度 | 停稳瞬间俯仰 |
+|------|----------|----------------|--------------|
+| CityBus2Axle | 2.46° → **1.40°** | 0.103 → **0.048 rad/s** | 1.92° → **1.02°** |
+| XMQ61271 | 1.32° → **0.64°** | 0.107 → **0.048 rad/s** | — |
+| remark1 | 0.45° → **0.12°** | 0.056 → **0.021 rad/s** | — |
+
+手刹（Space）对照：CityBus 1.62°→1.10°（只是同比例去掉夸张量，没有台阶）。回归 T14；T3 制动距离
+17.21 m→**16.49 m**（去掉双倍轴荷转移后回到物理量级）。
 
 ---
 
@@ -475,6 +564,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 柴油默认 `generic_bus_at`（CR-CR 4AT + 变矩器/TCC）、bydbus2 为 P2 AMT、bydbus1/3 为单速、DCT/CVT 为显式开发预设。
 实现、台架/整车验收数字与已知限制见 [transmission-impl.md](transmission-impl.md)；旧 `TransmissionComponent` 仅作为
 装配失败时的明确 legacy 回退保留。
+
 手动挡另有真实熄火/起动机生命周期：带挡不踩离合停车会被传动系**拖熄火**（`EngineRunState.Stalled`），
 怠速调速器只在 `Running` 下工作、不会把 0 rpm 的发动机拉回怠速；熄火后按 `engine_start`（默认 I）
 在踩离合或空挡时由起动机重新起动。详见 §5.4。

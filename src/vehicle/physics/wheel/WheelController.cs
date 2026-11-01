@@ -8,7 +8,9 @@ namespace BusDriver.Vehicle;
 /// solver. The wheel does NOT participate in the rigid-body simulation as its own body; instead it
 /// applies suspension and friction forces to the chassis <see cref="RigidBody3D"/>.
 ///
-/// Local frame convention: +Z forward, +X right (axle), +Y up (suspension).
+/// Local frame convention: +Z forward, +Y up, +X = the wheel's left axle direction (the vehicle's
+/// physical LEFT; physical right is -X). "Right"/left node names are historical and inverted for
+/// code-built presets — use mount X positions, not names, when a physical side is needed.
 ///
 /// Ported in spirit from NWH WheelController3D (Step / UpdateSpringAndDamper / UpdateFriction). The
 /// longitudinal solver keeps friction force and angular velocity independent so it converges in a
@@ -80,13 +82,17 @@ public partial class WheelController : Node3D {
     /// <summary>Longitudinal tyre force at the contact patch, N (positive = forward).</summary>
     public float LongitudinalForce => _forward.Force;
 
-    /// <summary>Lateral tyre force at the contact patch, N (positive = +X / right).</summary>
+    /// <summary>
+    /// Lateral tyre force at the contact patch, N. Positive points along the steered wheel's +X
+    /// direction, which in this right-handed frame (+Z forward, +Y up) is the vehicle's physical
+    /// LEFT (physical right is -X).
+    /// </summary>
     public float LateralForce => _side.Force;
 
     /// <summary>Raw longitudinal slip ratio (ωR − vx)/max(|vx|, ε) before Pacejka scaling.</summary>
     public float SlipRatio { get; private set; }
 
-    /// <summary>Relaxed tyre slip angle in degrees (positive = sliding right).</summary>
+    /// <summary>Relaxed tyre slip angle in degrees (positive = sliding toward the wheel's +X / left).</summary>
     public float SlipAngleDegrees { get; private set; }
 
     /// <summary>Rolling resistance torque currently applied at this wheel, Nm.</summary>
@@ -183,6 +189,15 @@ public partial class WheelController : Node3D {
     /// <summary>Last friction force applied to the chassis, world space (telemetry/diagnostics).</summary>
     public Vector3 LastAppliedFriction { get; private set; }
 
+    /// <summary>
+    /// True while this wheel's contact patch is anchored by the static-friction hold (near standstill).
+    /// Diagnostics / HUD only.
+    /// </summary>
+    public bool IsStaticFrictionHolding => _lowSpeedRefSet;
+
+    /// <summary>Static-friction hold force applied this step, N (0 when not anchored). Diagnostics only.</summary>
+    public float StaticFrictionForce { get; private set; }
+
     /// <summary>Last vertical (spring + damper) force applied to the chassis, world space (diagnostics).</summary>
     public Vector3 LastAppliedNormal { get; private set; }
 
@@ -223,6 +238,17 @@ public partial class WheelController : Node3D {
 
     private bool _lowSpeedRefSet;
     private Vector3 _lowSpeedRefPos;
+    private int _lowSpeedSettleFrames;
+    private Vector3 _lowSpeedSettleStartPosition;
+
+    /// <summary>Body speed (m/s) below which the contact patches are anchored (static-friction capture).</summary>
+    private const float StaticFrictionCaptureSpeed = 0.03f;
+    /// <summary>Body speed (m/s) above which the anchored contact patches release (static friction ends).</summary>
+    private const float StaticFrictionReleaseSpeed = 0.10f;
+    /// <summary>Frames of near-rest required before the contact-patch anchor is captured.</summary>
+    private const int StaticFrictionSettleFrames = 4;
+    /// <summary>Largest contact-patch movement (m) allowed during the capture window.</summary>
+    private const float StaticFrictionSettleMovement = 0.01f;
 
     private Node3D _visual;
     private uint _collisionMask = WorldPhysicsLayers.VehicleGroundMask;
@@ -314,9 +340,15 @@ public partial class WheelController : Node3D {
     /// </summary>
     private void UpdateSlipRelaxation(float absoluteForwardSpeed, float rawForwardSlip, float rawSideSlipAngle, float dt) {
         TireModelPreset tire = _tireModel;
+        // A tyre that is not rolling cannot build a slip force: at a near-standstill the relaxed slip
+        // state is drained quickly instead of lingering for seconds (a residual slip state after a
+        // stop used to keep pushing the parked bus sideways).
+        bool essentiallyStanding = absoluteForwardSpeed < 0.1f && Mathf.Abs(_side.Speed) < 0.1f;
+        float standstillBoost = essentiallyStanding ? 10f : 1f;
+
         float lateralLength = tire?.LateralRelaxationLength ?? 0f;
         if (lateralLength > 0.01f) {
-            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / lateralLength;
+            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / lateralLength * standstillBoost;
             float alpha = 1f - Mathf.Exp(-rate * dt);
             _sideSlipAngle += (rawSideSlipAngle - _sideSlipAngle) * alpha;
         } else {
@@ -325,7 +357,7 @@ public partial class WheelController : Node3D {
 
         float longitudinalLength = tire?.LongitudinalRelaxationLength ?? 0f;
         if (longitudinalLength > 0.01f) {
-            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / longitudinalLength;
+            float rate = Mathf.Max(absoluteForwardSpeed, 0.5f) / longitudinalLength * standstillBoost;
             float alpha = 1f - Mathf.Exp(-rate * dt);
             _forwardSlipFiltered += (rawForwardSlip - _forwardSlipFiltered) * alpha;
         } else {
@@ -497,6 +529,7 @@ public partial class WheelController : Node3D {
         CounterTorque = 0f;
         _forward.Force = 0f;
         _side.Force = 0f;
+        StaticFrictionForce = 0f;
         ResetExecutionLedger();
 
         float invDt = 1f / dt;
@@ -522,6 +555,9 @@ public partial class WheelController : Node3D {
         float forwardForceClamp = bodyMass * loadContribution * absForwardSpeed * invDt;
         float sideForceClamp = bodyMass * loadContribution * absSideSpeed * invDt;
 
+        // The longitudinal slip-ratio denominator keeps a speed floor for numerical stability: at a
+        // standstill the ratio is undefined and a plain 0/0 produces noise that ABS/ASR would latch
+        // onto. It is only used for the slip-ratio telemetry and the ABS/ASR channels.
         float forwardSpeedClamp = Mathf.Clamp(1.5f * (dt / 0.005f), 1.5f, 10f);
         float clampedAbsForwardSpeed = absForwardSpeed < forwardSpeedClamp ? forwardSpeedClamp : absForwardSpeed;
 
@@ -613,7 +649,17 @@ public partial class WheelController : Node3D {
 
         // ---- Tyre slip states (relaxed: force follows the geometric slip with a lag) ----
         float rawForwardSlip = (_forward.Speed - AngularVelocity * _radius) / clampedAbsForwardSpeed;
-        float rawSideSlipAngle = Mathf.Atan2(_side.Speed, clampedAbsForwardSpeed);
+        // The lateral slip angle is the true velocity angle in the wheel frame and must NOT inherit
+        // the longitudinal 1.5 m/s floor: a steered tyre creeping at 0.2 m/s can still carry a large
+        // slip angle and (through the force clamp below) a near-peak lateral force. Sharing the floor
+        // made the front axle generate almost no side force below ~5 km/h, so the bus pushed the
+        // steered front wheels straight ahead instead of turning when pulling away. A small reference
+        // speed (not a tiny epsilon) keeps the angle away from body-motion noise at a standstill: the
+        // force clamp below is what turns the low-speed tyre model into a grip/stick constraint, so
+        // angles below ~0.25 m/s are intentionally compressed toward zero.
+        const float lowSpeedSlipReference = 0.25f;
+        float rawSideSlipAngle = Mathf.Atan2(_side.Speed,
+            Mathf.Max(absForwardSpeed, lowSpeedSlipReference));
         UpdateSlipRelaxation(absForwardSpeed, rawForwardSlip, rawSideSlipAngle, dt);
         SlipRatio = rawForwardSlip;
         SlipAngleDegrees = Mathf.RadToDeg(_sideSlipAngle);
@@ -628,35 +674,85 @@ public partial class WheelController : Node3D {
         float sideForce = -sideSlipSign * _friction.Evaluate(absSideSlip) * sideLoadFactor * _side.Grip;
         _side.Force = Mathf.Clamp(sideForce, -sideForceClamp, sideForceClamp);
 
-        // ---- Anti-creep (low speed position hold) ----
+        // ---- Static friction (contact-patch hold) ----
+        // A wheel that is (nearly) at rest can transmit tangential force up to the friction limit
+        // without sliding: the contact patch is anchored to the road (stiction). While anchored, an
+        // external lateral push or a residual tyre force is resisted by a stiff elastic force capped at
+        // the per-wheel friction limit; if the cap is exceeded the anchor slides with the patch
+        // (kinetic friction, so the bus cannot spring back elastically once a push ends). When the
+        // vehicle starts moving the anchor releases and hands over to the normal Pacejka /
+        // friction-circle model. Every wheel takes part, including the steered front axle: a hold that
+        // covered only the unsteered rear axle used to yaw the parked bus around the rear, which is
+        // exactly the "parked bus slides sideways after stopping" symptom. The forward component only
+        // applies to a blocked (braked/locked) wheel - a free-rolling wheel must be able to roll.
         float verticalSpeed = Mathf.Abs(bodyLinearVel.Dot(up));
-        if (IsGrounded && verticalSpeed < 0.25f && absForwardSpeed < 0.12f && absSideSpeed < 0.12f && Mathf.Abs(SteerAngle) < 1f) {
+        float bodySpeed = bodyLinearVel.Length();
+        bool holdable = IsGrounded && verticalSpeed < 0.25f && bodySpeed < StaticFrictionReleaseSpeed;
+        if (holdable) {
             float verticalOffset = _spring.Length + _radius;
             Vector3 currentPosition = pos - up * verticalOffset;
             if (!_lowSpeedRefSet) {
-                _lowSpeedRefSet = true;
-                _lowSpeedRefPos = currentPosition;
+                if (bodySpeed < StaticFrictionCaptureSpeed) {
+                    _lowSpeedSettleFrames++;
+                    if (_lowSpeedSettleFrames == 1) {
+                        _lowSpeedSettleStartPosition = currentPosition;
+                    } else if ((currentPosition - _lowSpeedSettleStartPosition).Length()
+                               > StaticFrictionSettleMovement) {
+                        // Not actually settled (rocking / creeping): restart the capture window.
+                        _lowSpeedSettleFrames = 1;
+                        _lowSpeedSettleStartPosition = currentPosition;
+                    }
+                    if (_lowSpeedSettleFrames >= StaticFrictionSettleFrames) {
+                        _lowSpeedRefSet = true;
+                        _lowSpeedRefPos = currentPosition;
+                    }
+                } else {
+                    _lowSpeedSettleFrames = 0;
+                }
             } else {
                 Vector3 referenceError = _lowSpeedRefPos - currentPosition;
-                Vector3 correctiveForce = referenceError * (invDt * loadContribution * bodyMass);
-                float maxCreepForce = bodyMass * loadContribution * 4f;
-                if (correctiveForce.Length() > maxCreepForce) {
-                    correctiveForce = correctiveForce.Normalized() * maxCreepForce;
+                float holdGain = invDt * loadContribution * bodyMass;
+                Vector3 holdForce = referenceError * holdGain;
+                // Cap at the friction limit: beyond it the patch slides (kinetic regime).
+                float maxHoldForce = Mathf.Max(peakForwardForce, peakSideForce);
+                float holdForceMagnitude = holdForce.Length();
+                if (holdForceMagnitude > maxHoldForce) {
+                    Vector3 direction = holdForce / holdForceMagnitude;
+                    holdForce = direction * maxHoldForce;
+                    // Drag the anchor along so the saturated hold does not spring the bus back.
+                    _lowSpeedRefPos = currentPosition + direction * (maxHoldForce / holdGain);
                 }
                 if (wheelIsBlocked && absAngularVelocity < 0.5f) {
-                    _forward.Force += correctiveForce.Dot(_hitForwardDir);
+                    _forward.Force += holdForce.Dot(_hitForwardDir);
                 }
-                _side.Force += correctiveForce.Dot(_hitSideDir);
+                _side.Force += holdForce.Dot(_hitSideDir);
+                StaticFrictionForce = holdForce.Length();
             }
         } else {
             _lowSpeedRefSet = false;
+            _lowSpeedSettleFrames = 0;
         }
 
         _forward.Force = Mathf.Clamp(_forward.Force, -peakForwardForce, peakForwardForce);
         _side.Force = Mathf.Clamp(_side.Force, -peakSideForce, peakSideForce);
 
         // ---- Friction circle (combined slip coupling) ----
-        if (_frictionCircleStrength > 0f && (absForwardSpeed > 2f || absAngularVelocity > 4f)) {
+        // A tyre sliding past its peak generates friction opposite its *slip velocity*, not along the
+        // wheel plane: a locked wheel steered 45° must drag the bus roughly straight backwards, not
+        // 45° sideways. Deriving the direction from the normalised slip magnitudes (as this did before)
+        // is only valid when both slips are far below peak; at a hard lock the mismatch between the
+        // longitudinal slip-ratio units and the lateral slip-angle units pointed the combined force
+        // the wrong way and pushed the bus outward. The direction therefore comes from the real
+        // contact-patch slip velocity, and the coupling stays active at low speed: dropping it below
+        // ~2 m/s was what turned "brake to a stop while turning" into a sideways kick toward the
+        // outside of the turn.
+        float slipVelocityForward = _forward.Speed - AngularVelocity * _radius;
+        float slipVelocitySide = _side.Speed;
+        float slipVelocityMagnitude = Mathf.Sqrt(slipVelocityForward * slipVelocityForward
+                                                 + slipVelocitySide * slipVelocitySide);
+        if (_frictionCircleStrength > 0f
+            && slipVelocityMagnitude > 0.01f
+            && (absForwardSpeed > 0.02f || Mathf.Abs(AngularVelocity) > 0.1f)) {
             float peakSlip = _friction.GetPeakSlip();
             if (peakSlip < 1e-4f) {
                 peakSlip = 0.12f;
@@ -666,12 +762,17 @@ public partial class WheelController : Node3D {
             float slipCircleLimit = Mathf.Sqrt(forwardSlipPercent * forwardSlipPercent + sideSlipPercent * sideSlipPercent);
             if (slipCircleLimit > 1f) {
                 float forwardBeforeCircle = _forward.Force;
-                float beta = Mathf.Atan2(sideSlipPercent, forwardSlipPercent * _frictionCircleShape);
+                float beta = Mathf.Atan2(slipVelocitySide, slipVelocityForward * _frictionCircleShape);
                 float sinBeta = Mathf.Sin(beta);
                 float cosBeta = Mathf.Cos(beta);
                 float absForwardForce = Mathf.Abs(_forward.Force);
                 float absSideForce = Mathf.Abs(_side.Force);
-                float f = absForwardForce * cosBeta * cosBeta + absSideForce * sinBeta * sinBeta;
+                // Sliding friction has (nearly) the full combined friction magnitude regardless of how
+                // the demand was split between the two channels, capped by the friction limit.
+                float frictionLimit = Mathf.Max(peakForwardForce, peakSideForce);
+                float f = Mathf.Min(
+                    Mathf.Sqrt(absForwardForce * absForwardForce + absSideForce * absSideForce),
+                    frictionLimit);
                 float invCoeff = 1f - _frictionCircleStrength;
                 _forward.Force = invCoeff * _forward.Force - _frictionCircleStrength * f * cosBeta;
                 _side.Force = invCoeff * _side.Force - _frictionCircleStrength * f * sinBeta;
@@ -679,6 +780,11 @@ public partial class WheelController : Node3D {
                 if (absMotorTorque > absBrakeTorque) {
                     _forward.Force = forwardBeforeCircle;
                 }
+                // The per-axis peaks are the contract of the two channels (both are μFz today, but a
+                // preset may set different forward/sideways grip): keep the circle from leaving either
+                // channel above its own limit.
+                _forward.Force = Mathf.Clamp(_forward.Force, -peakForwardForce, peakForwardForce);
+                _side.Force = Mathf.Clamp(_side.Force, -peakSideForce, peakSideForce);
             }
         }
 

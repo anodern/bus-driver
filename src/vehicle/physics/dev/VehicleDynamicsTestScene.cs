@@ -25,6 +25,26 @@ namespace BusDriver.Vehicle;
 /// <item><b>T8</b> handbrake: from 20 km/h, handbrake for 5 s — speed drop, lateral deviation.</item>
 /// <item><b>T9</b> converter lock-up: partial throttle locks at a low road speed, WOT stays unlocked,
 ///   and the lock releases again after braking to a stop.</item>
+/// <item><b>T10</b> low-speed launch turn: from rest with full left lock and half throttle the yaw
+///   rate must follow the steering geometry (kinematic yaw ratio ≥ 0.45 while rolling at 0.5–2 m/s,
+///   the pre-fix model washed the front out to ~0.15–0.2), the bus must actually turn left and keep
+///   the Ackermann relationship on the front axle (inner +X wheel steers more than the -X wheel).</item>
+/// <item><b>T11</b> brake-to-stop in a left turn: from 25 km/h with full left lock, full brake until
+///   standstill and 2 s held afterwards — the yaw must not flip rightwards (min yaw rate &gt; −0.02
+///   rad/s; pre-fix it flipped to ~−0.033) and the body-frame lateral drift after the stop must stay
+///   below 0.15 m.</item>
+/// <item><b>T12</b> keyboard steering model: a digital key hold must use the ETS-style keyboard
+///   simulation — gradual standstill wind-up (reaching |steer| ≥ 0.9 no faster than 0.5 s) and a
+///   speed-capped high-speed hold that tracks the preset target
+///   <c>lerp(maxPosition, highSpeedCap, |v|/lowSpeedReference)</c> (±0.15) instead of the direct path (1.0).</item>
+/// <item><b>T13</b> static friction hold: a parked bus with the front wheels at full left lock and
+///   the brakes applied must resist a 12 kN lateral push applied at the front axle (&lt; 0.03 m
+///   displacement, |yaw rate| &lt; 0.009 rad/s); the contact-patch anchor must cover the steered
+///   front wheels too.</item>
+/// <item><b>T14</b> service-brake stop dive: full service brake from 40 km/h to a standstill must
+///   not pitch the nose like an emergency stop — max |pitch| &lt; 1.8 deg, max |pitch rate| &lt;
+///   0.09 rad/s and &lt; 1.4 deg at the moment of standing still (the ABS low-speed hand-off and the
+///   pitch-transfer supplement used to double the stop-time dive).</item>
 /// </list>
 ///
 /// <para>Every test starts from a hard reset: the bus is teleported back to the origin between
@@ -128,6 +148,74 @@ public partial class VehicleDynamicsTestScene : Node3D {
     private const float T9MinLockSpeedRatio = 0.78f;    // close to the converter coupling point
     private const float T9WotTargetKmh = 50f;
 
+    // Low-speed steering regressions: the kinematic yaw ratio is
+    // |yawRate| * wheelbase / (speed * tan(mean front steer)); the pre-fix low-speed tyre model
+    // washed the front out and scored only ~0.15–0.2.
+    private const float T10Throttle = 0.5f;
+    private const float T10Seconds = 5f;
+    private const float T10MinSpeedMs = 0.5f;
+    private const float T10MaxSpeedMs = 2.0f;
+    private const float T10MinMeanFrontSteerRad = 0.1f;
+    private const float T10MinYawRatio = 0.45f;         // fixed model ~0.65–0.9; pre-fix ~0.15–0.2
+    private const float T10MinLeftDisplacement = 1.5f;  // m on world +X (the vehicle's physical left)
+    private const float T10MinEndYawRate = 0.02f;       // rad/s, positive = still turning left
+    private const float T10MinAckermannMarginDegrees = 2f;
+
+    private const float T11TargetKmh = 25f;
+    private const float T11TimeoutSeconds = 45f;
+    private const float T11SteerSeconds = 1.5f;
+    private const float T11MinPreBrakeYawAvg = 0.05f;   // rad/s, left turn before the brake pedal
+    private const float T11StopSpeedKmh = 0.3f;
+    private const float T11StopTimeoutSeconds = 10f;
+    private const float T11HoldSeconds = 2f;
+    private const float T11MinYawRate = -0.02f;         // pre-fix flipped to ~-0.033 rad/s
+    private const float T11MaxLateralDrift = 0.15f;     // m, body-frame +X (left) projection
+
+    // Keyboard steering model: a digital key hold must route through the ETS-style keyboard
+    // simulation (wind-up + speed-dependent hold cap), not the direct/analog path, which snapped
+    // to full lock in ~0.375 s.
+    private const float T12StandstillSeconds = 2.5f;    // final standstill steer is measured here
+    private const float T12WindupTimeoutSeconds = 3f;   // wind-up detection timeout
+    private const float T12WindupSteer = 0.9f;          // |CurrentSteer| considered "wound up"
+    private const float T12MinWindupSeconds = 0.5f;     // keyboard model ~1.0–1.1 s; direct ~0.375 s
+    private const float T12MinStandstillSteer = 0.95f;
+    private const float T12HighSpeedKmh = 45f;
+    private const float T12AccelTimeoutSeconds = 45f;
+    private const float T12HighSpeedSeconds = 4f;
+    private const float T12ConvergeSeconds = 2f;        // expected-vs-actual window at the end of the hold
+    private const float T12MaxSteerError = 0.15f;       // |CurrentSteer| vs the speed-dependent hold target
+    private const float T12MinHighSpeedSteer = 0.40f;   // fixed ~0.66–0.81 depending on the loss of speed
+    private const float T12MaxOldDirectSteer = 0.90f;   // old dead-code direct path would sit at 1.0
+
+    // Static friction hold: parked at full left lock with the brakes still applied, 4 kN lateral
+    // push at the front axle (all four wheels blocked, so every contact-patch anchor can hold).
+    private const float T13TargetKmh = 10f;
+    private const float T13AccelTimeoutSeconds = 30f;
+    private const float T13SteerSeconds = 1f;
+    private const float T13StopSpeedKmh = 0.3f;
+    private const float T13StopTimeoutSeconds = 8f;
+    private const float T13AnchorHoldSeconds = 1.5f;    // lets the contact-patch anchor capture
+    private const float T13MaxRestSpeedKmh = 0.2f;      // the bus must be at rest before the push
+    private const float T13PushForceNewtons = 12000f;   // toward the physical left (+X), 12% of the bus's grip
+    private const float T13PushSeconds = 1.2f;
+    // All four contact-patch anchors hold the 12 kN shove (measured 19 mm / 5 mrad). Only the rear axle
+    // anchored (the old anti-creep) leaves the steered front axle free: 41 mm / 13 mrad.
+    private const float T13MaxDisplacement = 0.030f;
+    private const float T13MaxAbsYawRate = 0.009f;
+
+    // Service-brake stop dive (T14): full service brake from 40 km/h to a standstill. The old model
+    // (doubled pitch-transfer supplement + the ABS hand-off step at its 2 m/s minimum) peaked at
+    // 2.46 deg / 0.103 rad/s, with 1.92 deg at the moment of stopping; the fixed model is
+    // 1.40 / 0.048 / 1.04.
+    private const float T14TargetKmh = 40f;
+    private const float T14AccelTimeoutSeconds = 45f;
+    private const float T14StopTimeoutSeconds = 10f;
+    private const float T14HoldSeconds = 1.5f;
+    private const float T14StopSpeedKmh = 0.3f;
+    private const float T14MaxPitchDeg = 1.8f;
+    private const float T14MaxPitchRate = 0.09f;
+    private const float T14MaxPitchAtStopDeg = 1.4f;
+
     // ---------------------------------------------------------------------------------------------
     // State
     // ---------------------------------------------------------------------------------------------
@@ -160,7 +248,7 @@ public partial class VehicleDynamicsTestScene : Node3D {
                  + $"wheels={_vehicle.GetWheels().Count} physics=1/{Engine.PhysicsTicksPerSecond}s "
                  + $"start=(0, 0) ground={GroundSize:F0}m");
         GD.Print(_onlyTests == null
-            ? "VehicleDynamicsTest: running T1..T9"
+            ? "VehicleDynamicsTest: running T1..T14"
             : $"VehicleDynamicsTest: running selected tests T{string.Join(",T", _onlyTests.OrderBy(i => i))}");
 
         if (Wanted(1)) {
@@ -189,6 +277,21 @@ public partial class VehicleDynamicsTestScene : Node3D {
         }
         if (Wanted(9)) {
             await RunT9Async();
+        }
+        if (Wanted(10)) {
+            await RunT10Async();
+        }
+        if (Wanted(11)) {
+            await RunT11Async();
+        }
+        if (Wanted(12)) {
+            await RunT12Async();
+        }
+        if (Wanted(13)) {
+            await RunT13Async();
+        }
+        if (Wanted(14)) {
+            await RunT14Async();
         }
 
         FinishRun();
@@ -1027,10 +1130,585 @@ public partial class VehicleDynamicsTestScene : Node3D {
         Finish(result, totalFrames);
     }
 
+    /// <summary>
+    /// T10 — low-speed launch turn: from rest, full left lock and half throttle. The yaw rate must
+    /// follow the steering geometry instead of the front tyres washing out, measured by the kinematic
+    /// ratio <c>|yawRate| * wheelbase / (speed * tan(meanFrontSteer))</c> while the bus rolls at
+    /// 0.5–2 m/s (the fixed model scores ~0.65–0.9; the pre-fix model collapsed to ~0.15–0.2). The
+    /// bus must also actually turn left (world +X displacement, positive yaw rate) and keep the
+    /// Ackermann relationship on the front axle.
+    /// </summary>
+    private async Task RunT10Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(10, "T10", "low-speed-launch-turn");
+        if (_vehicle.Axles.Count < 2) {
+            result.Fail("T10 needs a front steering axle and a rear axle");
+            Finish(result, 0);
+            return;
+        }
+
+        await ResetAsync();
+
+        VehicleAxle frontAxle = _vehicle.Axles[0];
+        // Physical left is +X (right-handed vehicle frame: +Z forward, -X right), so in a left turn
+        // the +X front wheel is the inner wheel and must take the larger Ackermann angle.
+        WheelController innerFront = frontAxle.Left.Position.X > 0f ? frontAxle.Left : frontAxle.Right;
+        WheelController outerFront = ReferenceEquals(innerFront, frontAxle.Left)
+            ? frontAxle.Right
+            : frontAxle.Left;
+        bool sidesIdentified = innerFront.Position.X > 0f && outerFront.Position.X < 0f;
+        float wheelbase = Mathf.Abs(frontAxle.Preset.PositionZ - _vehicle.Axles[1].Preset.PositionZ);
+        Vector3 start = _vehicle.GlobalPosition;
+
+        _input.Throttle = T10Throttle;
+        _input.Brake = 0f;
+        _input.Steer = -1f; // full left lock (analog input: -1 is the vehicle's left)
+        _input.Handbrake = 0f;
+
+        float maxRatio = 0f;
+        float maxSpeedMs = 0f;
+        float maxAckermannMarginDeg = 0f;
+        float innerSteerAtMaxDeg = 0f;
+        float outerSteerAtMaxDeg = 0f;
+        int ratioFrames = 0;
+        bool finite = true;
+        int frames = 0;
+        int limit = MaxFrames(T10Seconds);
+        while (frames < limit) {
+            await StepFrames(1);
+            frames++;
+            float speedMs = _vehicle.SpeedKmh / 3.6f;
+            maxSpeedMs = Mathf.Max(maxSpeedMs, speedMs);
+            finite &= AllFinite(_vehicle);
+
+            // Mean of the two front-wheel steer angles in radians. Ackermann makes the inner wheel
+            // larger, so this mean sits below the kinematic single-track angle (slightly generous).
+            float meanFrontSteerRad = 0.5f
+                * (Mathf.Abs(Mathf.DegToRad(frontAxle.Left.SteerAngle))
+                   + Mathf.Abs(Mathf.DegToRad(frontAxle.Right.SteerAngle)));
+            if (meanFrontSteerRad <= T10MinMeanFrontSteerRad) {
+                continue;
+            }
+
+            float innerDeg = Mathf.Abs(innerFront.SteerAngle);
+            float outerDeg = Mathf.Abs(outerFront.SteerAngle);
+            if (innerDeg - outerDeg > maxAckermannMarginDeg) {
+                maxAckermannMarginDeg = innerDeg - outerDeg;
+                innerSteerAtMaxDeg = innerDeg;
+                outerSteerAtMaxDeg = outerDeg;
+            }
+
+            if (speedMs >= T10MinSpeedMs && speedMs <= T10MaxSpeedMs && wheelbase > 0.1f) {
+                float ratio = Mathf.Abs(_vehicle.YawRate) * wheelbase
+                              / (speedMs * Mathf.Tan(meanFrontSteerRad));
+                maxRatio = Mathf.Max(maxRatio, ratio);
+                ratioFrames++;
+            }
+        }
+
+        float endYawRate = _vehicle.YawRate;
+        float leftDx = _vehicle.GlobalPosition.X - start.X;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        _input.Steer = 0f;
+
+        result.Actual("yaw_ratio_max", maxRatio, "F3");
+        result.Actual("ratio_frames", ratioFrames);
+        result.Actual("left_dx_m", leftDx, "F2");
+        result.Actual("end_yaw_rate", endYawRate, "F3");
+        result.Actual("max_speed_kmh", maxSpeedMs * 3.6f, "F1");
+        result.Actual("ackermann_margin_deg", maxAckermannMarginDeg, "F2");
+        result.Actual("inner_front_steer_deg", innerSteerAtMaxDeg, "F2");
+        result.Actual("outer_front_steer_deg", outerSteerAtMaxDeg, "F2");
+        result.Actual("finite", finite);
+
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the low-speed launch turn");
+        }
+        if (ratioFrames == 0) {
+            result.Fail("never entered the 0.5–2.0 m/s window with the front wheels turned "
+                        + $"(> {T10MinMeanFrontSteerRad:F2} rad)");
+        } else if (maxRatio < T10MinYawRatio) {
+            result.Fail($"kinematic yaw ratio {maxRatio:F3} < {T10MinYawRatio:F2} at low speed: the bus "
+                        + "does not follow its steering geometry (front tyres wash out)");
+        }
+        if (leftDx <= T10MinLeftDisplacement) {
+            result.Fail($"left displacement {leftDx:F2} m <= {T10MinLeftDisplacement:F1} m: the bus did "
+                        + "not turn left (world +X is the vehicle's physical left)");
+        }
+        if (endYawRate <= T10MinEndYawRate) {
+            result.Fail($"end yaw rate {endYawRate:F3} rad/s <= {T10MinEndYawRate:F2} rad/s: no longer "
+                        + "turning left at the end of the launch");
+        }
+        if (!sidesIdentified) {
+            result.Fail("could not identify the +X (inner) and -X (outer) front wheels");
+        } else if (maxAckermannMarginDeg < T10MinAckermannMarginDegrees) {
+            result.Fail($"Ackermann margin {maxAckermannMarginDeg:F2} deg < "
+                        + $"{T10MinAckermannMarginDegrees:F1} deg: the inner (+X) front wheel must "
+                        + "steer more than the outer (-X) wheel in a left turn");
+        }
+        Finish(result, frames);
+    }
+
+    /// <summary>
+    /// T11 — brake to a stop in a left turn: 25 km/h with full left lock, then full brake until the bus
+    /// stands still, holding brake and lock for another 2 s. The yaw must not flip rightwards (the
+    /// pre-fix left-lock brake-to-stop rotated the bus the wrong way, min yaw ~−0.033 rad/s) and the
+    /// body must not slide sideways once stopped (body-frame +X drift &lt; 0.15 m).
+    /// </summary>
+    private async Task RunT11Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(11, "T11", "left-turn-brake-stop");
+        await ResetAsync();
+
+        bool accelerated = await AccelerateToAsync(T11TargetKmh, T11TimeoutSeconds);
+        float entrySpeedKmh = _vehicle.SpeedKmh;
+        float targetMs = T11TargetKmh / 3.6f;
+
+        // ---- full left lock, hold ~25 km/h for 1.5 s (the bus must be turning left) ---------------
+        _input.Steer = -1f;
+        bool finite = true;
+        int frames = 0;
+        float yawSum = 0f;
+        int yawFrames = 0;
+        int steerFrames = MaxFrames(T11SteerSeconds);
+        for (int i = 0; i < steerFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            float speedMs = _vehicle.SpeedKmh / 3.6f;
+            _input.Throttle = Mathf.Clamp((targetMs - speedMs) * 1.5f, 0f, 1f);
+            _input.Brake = Mathf.Clamp((speedMs - targetMs) * 0.8f, 0f, 1f);
+            yawSum += _vehicle.YawRate;
+            yawFrames++;
+            finite &= AllFinite(_vehicle);
+        }
+        _input.Throttle = 0f;
+        float preBrakeYawAvg = yawFrames > 0 ? yawSum / yawFrames : 0f;
+
+        // ---- full brake with the lock held: no rightward yaw flip ---------------------------------
+        _input.Brake = 1f;
+        float minYawRate = float.MaxValue;
+        bool stopped = false;
+        int stopFrames = 0;
+        int stopLimit = MaxFrames(T11StopTimeoutSeconds);
+        while (stopFrames < stopLimit) {
+            await StepFrames(1);
+            frames++;
+            stopFrames++;
+            minYawRate = Mathf.Min(minYawRate, _vehicle.YawRate);
+            finite &= AllFinite(_vehicle);
+            if (_vehicle.SpeedKmh < T11StopSpeedKmh) {
+                stopped = true;
+                break;
+            }
+        }
+        Vector3 stopPosition = _vehicle.GlobalPosition;
+
+        // ---- keep holding brake + full left lock for another 2 s: the body must not slide ---------
+        int holdFrames = MaxFrames(T11HoldSeconds);
+        for (int i = 0; i < holdFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            minYawRate = Mathf.Min(minYawRate, _vehicle.YawRate);
+            finite &= AllFinite(_vehicle);
+        }
+
+        Vector3 drift = _vehicle.GlobalPosition - stopPosition;
+        Vector3 bodyLeftAtEnd = _vehicle.GlobalTransform.Basis.X.Normalized();
+        float lateralDrift = drift.Dot(bodyLeftAtEnd);
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        _input.Steer = 0f;
+
+        result.Actual("entry_speed_kmh", entrySpeedKmh, "F1");
+        result.Actual("pre_brake_yaw_avg", preBrakeYawAvg, "F3");
+        result.Actual("min_yaw_rate", minYawRate == float.MaxValue ? 0f : minYawRate, "F4");
+        result.Actual("stop_time_s", stopFrames * _dt, "F2");
+        result.Actual("stopped", stopped);
+        result.Actual("lateral_drift_m", lateralDrift, "F3");
+        result.Actual("finite", finite);
+
+        if (!accelerated) {
+            result.Fail($"could not accelerate to {T11TargetKmh:F0} km/h before the brake test");
+        }
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the left-turn brake test");
+        }
+        if (preBrakeYawAvg <= T11MinPreBrakeYawAvg) {
+            result.Fail($"average yaw rate before braking {preBrakeYawAvg:F3} rad/s <= "
+                        + $"{T11MinPreBrakeYawAvg:F2} rad/s: the bus was not turning left");
+        }
+        if (!stopped) {
+            result.Fail($"did not stop below {T11StopSpeedKmh:F1} km/h within "
+                        + $"{T11StopTimeoutSeconds:F0} s");
+        }
+        if (minYawRate == float.MaxValue || minYawRate <= T11MinYawRate) {
+            result.Fail($"minimum yaw rate {minYawRate:F4} rad/s <= {T11MinYawRate:F3} rad/s: the bus "
+                        + "flipped to a rightward yaw while braking in the left turn");
+        }
+        if (Mathf.Abs(lateralDrift) > T11MaxLateralDrift) {
+            result.Fail($"body-frame lateral drift after the stop {lateralDrift:F3} m exceeds "
+                        + $"{T11MaxLateralDrift:F2} m");
+        }
+        Finish(result, frames);
+    }
+
+    /// <summary>
+    /// T12 — keyboard steering model routing. A digital key hold must drive the ETS-style keyboard
+    /// simulation (wind-up toward a speed-dependent hold target, auto-centre only while moving)
+    /// instead of the direct/analog path.
+    ///
+    /// <para>Part A: at a standstill the wheel must wind up gradually — the direct path snapped to
+    /// full lock in ~0.375 s, the keyboard model needs ~1.0–1.1 s to reach |steer| 0.9. Part B: the
+    /// high-speed hold target is speed-dependent (<c>lerp(1.0, 0.45, |v|/20)</c>: ~0.66 at 45 km/h,
+    /// ~0.81 at 25 km/h since the bus loses speed in the turn), so after 2 s of holding the wheel
+    /// must sit within ±0.15 of that target; the old direct path would sit at 1.0.</para>
+    /// </summary>
+    private async Task RunT12Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(12, "T12", "keyboard-steering-model");
+        bool finite = true;
+        int frames = 0;
+
+        // ---- Part A: standstill wind-up (neutral, so the gearbox cannot creep) -----------------
+        await ResetAsync();
+        bool neutral = await ShiftToNeutralAsync();
+        // The steering state survives ResetAsync (auto-centre only works above 0.4 m/s), so force a
+        // clean centred wheel; otherwise the wind-up would start from the previous manoeuvre's lock.
+        _vehicle.Steering.Reset();
+        // A real keyboard reports Steer = ±1 *and* SteerLeft/SteerRight; the scripted source mirrors
+        // that once AnalogSteering is off, which is what routes the input through the keyboard model.
+        _input.AnalogSteering = false;
+        _input.Steer = -1f;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+
+        float windupTime = -1f;
+        int measureFrames = MaxFrames(T12StandstillSeconds);
+        for (int i = 0; i < measureFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            if (windupTime < 0f && Mathf.Abs(_vehicle.Steering.CurrentSteer) >= T12WindupSteer) {
+                windupTime = frames * _dt;
+            }
+        }
+        float standstillSteerAbs = Mathf.Abs(_vehicle.Steering.CurrentSteer);
+        float standstillSteerSigned = _vehicle.Steering.CurrentSteer;
+
+        // Honour the 3 s wind-up timeout even when the 2.5 s measurement window did not reach 0.9.
+        int timeoutFrames = MaxFrames(T12WindupTimeoutSeconds);
+        while (frames < timeoutFrames && windupTime < 0f) {
+            await StepFrames(1);
+            frames++;
+            if (Mathf.Abs(_vehicle.Steering.CurrentSteer) >= T12WindupSteer) {
+                windupTime = frames * _dt;
+            }
+        }
+
+        // ---- Part B: high-speed hold cap -------------------------------------------------------
+        await ResetAsync(); // restores gear 1; still in keyboard mode (AnalogSteering = false)
+        _vehicle.Steering.Reset(); // ResetAsync does not touch the steering state
+        _input.AnalogSteering = false;
+        _input.Steer = 0f;
+        bool accelerated = await AccelerateToAsync(T12HighSpeedKmh, T12AccelTimeoutSeconds);
+        _input.Steer = -1f;
+        float targetMs = T12HighSpeedKmh / 3.6f;
+        float yawSum = 0f;
+        int yawFrames = 0;
+        int highSpeedFrames = MaxFrames(T12HighSpeedSeconds);
+        int convergeStart = highSpeedFrames - MaxFrames(T12ConvergeSeconds);
+        float maxSteerError = 0f;
+        float expectedSteer = 0f;
+        for (int i = 0; i < highSpeedFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            float speedMs = _vehicle.ForwardSpeed;
+            _input.Throttle = Mathf.Clamp((targetMs - speedMs) * 1.5f, 0f, 1f);
+            _input.Brake = Mathf.Clamp((speedMs - targetMs) * 0.8f, 0f, 1f);
+            // Same hold target as SteeringController.HoldTarget: the speed-dependent cap means the
+            // expected wheel position rises as the bus loses speed in the turn.
+            expectedSteer = Mathf.Lerp(
+                _vehicle.Preset.SteerKeyboardMaxPosition,
+                _vehicle.Preset.SteerKeyboardHighSpeedCap,
+                Mathf.Clamp(Mathf.Abs(speedMs)
+                            / Mathf.Max(_vehicle.Preset.SteerKeyboardLowSpeedReference, 0.1f), 0f, 1f));
+            if (i >= convergeStart) {
+                maxSteerError = Mathf.Max(maxSteerError,
+                    Mathf.Abs(Mathf.Abs(_vehicle.Steering.CurrentSteer) - expectedSteer));
+            }
+            yawSum += _vehicle.YawRate;
+            yawFrames++;
+            finite &= AllFinite(_vehicle);
+        }
+
+        float highSpeedSteer = Mathf.Abs(_vehicle.Steering.CurrentSteer);
+        float highSpeedSteerSigned = _vehicle.Steering.CurrentSteer;
+        float highSpeedKmh = _vehicle.SpeedKmh;
+        float yawAvg = yawFrames > 0 ? yawSum / yawFrames : 0f;
+
+        // Restore the analog convention before returning so the following tests are unaffected.
+        _input.AnalogSteering = true;
+        _input.Steer = 0f;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        _input.Handbrake = 0f;
+
+        result.Actual("windup_time_s", windupTime, "F3");
+        result.Actual("standstill_steer", standstillSteerAbs, "F3");
+        result.Actual("high_speed_steer", highSpeedSteer, "F3");
+        result.Actual("expected_steer", expectedSteer, "F3");
+        result.Actual("steer_expected_error", maxSteerError, "F3");
+        result.Actual("high_speed_kmh", highSpeedKmh, "F1");
+        result.Actual("yaw_avg", yawAvg, "F3");
+        result.Actual("neutral", neutral);
+        result.Actual("finite", finite);
+
+        if (!neutral) {
+            result.Fail("could not shift to neutral for the standstill wind-up");
+        }
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the keyboard steering test");
+        }
+        if (windupTime < 0f) {
+            result.Fail($"keyboard wind-up never reached |steer| >= {T12WindupSteer:F2} within "
+                        + $"{T12WindupTimeoutSeconds:F0} s");
+        } else if (windupTime < T12MinWindupSeconds) {
+            result.Fail($"keyboard wind-up reached |steer| >= {T12WindupSteer:F2} in {windupTime:F3} s, "
+                        + $"faster than the keyboard model allows (>= {T12MinWindupSeconds:F1} s): the "
+                        + "digital hold was routed through the direct/analog path");
+        }
+        if (standstillSteerAbs < T12MinStandstillSteer) {
+            result.Fail($"standstill steer only reached |{standstillSteerAbs:F3}| after "
+                        + $"{T12StandstillSeconds:F1} s (< {T12MinStandstillSteer:F2})");
+        }
+        if (standstillSteerSigned >= 0f) {
+            result.Fail($"standstill steer {standstillSteerSigned:F3} is not a left turn "
+                        + "(expected a negative steering position)");
+        }
+        if (!accelerated) {
+            result.Fail($"could not accelerate to {T12HighSpeedKmh:F0} km/h for the high-speed cap");
+        }
+        if (highSpeedSteer >= T12MaxOldDirectSteer) {
+            result.Fail($"high-speed held steer {highSpeedSteer:F3} >= {T12MaxOldDirectSteer:F2}: the "
+                        + "digital hold was routed through the direct path instead of the speed-capped "
+                        + "keyboard model");
+        }
+        if (highSpeedSteer <= T12MinHighSpeedSteer) {
+            result.Fail($"high-speed held steer {highSpeedSteer:F3} <= {T12MinHighSpeedSteer:F2}: the "
+                        + "wheel did not wind up against the speed-dependent hold target");
+        }
+        if (maxSteerError > T12MaxSteerError) {
+            result.Fail($"high-speed held steer {highSpeedSteer:F3} is {maxSteerError:F3} away from the "
+                        + $"speed-dependent hold target (expected {expectedSteer:F3} at "
+                        + $"{highSpeedKmh:F1} km/h, tolerance {T12MaxSteerError:F2})");
+        }
+        if (highSpeedSteerSigned >= 0f) {
+            result.Fail($"high-speed steer {highSpeedSteerSigned:F3} is not a left turn "
+                        + "(expected a negative steering position)");
+        }
+        Finish(result, frames);
+    }
+
+    /// <summary>
+    /// T13 — static friction hold. A parked bus with the front wheels at full left lock, the service
+    /// brake still applied and the gearbox in first must resist a 4 kN lateral push applied at the
+    /// front axle: the contact-patch anchor has to cover every wheel, including the steered front
+    /// axle. The brakes stay applied during the push so all four wheels are blocked — with the brake
+    /// released / neutral selected the steered front wheels can roll and the push would legitimately
+    /// rotate the bus. The push direction is frozen in the body frame at push start because the body
+    /// is not supposed to move.
+    /// </summary>
+    private async Task RunT13Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(13, "T13", "static-friction-hold");
+        await ResetAsync();
+
+        bool accelerated = await AccelerateToAsync(T13TargetKmh, T13AccelTimeoutSeconds);
+        float entrySpeedKmh = _vehicle.SpeedKmh;
+
+        // ---- turn left and brake to a standstill, keeping the brakes applied --------------------
+        _input.Steer = -1f;
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        bool finite = true;
+        int frames = 0;
+        int steerFrames = MaxFrames(T13SteerSeconds);
+        for (int i = 0; i < steerFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            finite &= AllFinite(_vehicle);
+        }
+
+        _input.Brake = 1f;
+        bool stopped = false;
+        int stopFrames = 0;
+        int stopLimit = MaxFrames(T13StopTimeoutSeconds);
+        while (stopFrames < stopLimit) {
+            await StepFrames(1);
+            frames++;
+            stopFrames++;
+            finite &= AllFinite(_vehicle);
+            if (_vehicle.SpeedKmh < T13StopSpeedKmh) {
+                stopped = true;
+                break;
+            }
+        }
+        // Keep the service brake on: with all wheels blocked the forward anchor component holds too,
+        // and the steered front wheels cannot roll away from the lateral push.
+        int anchorHoldFrames = MaxFrames(T13AnchorHoldSeconds);
+        for (int i = 0; i < anchorHoldFrames; i++) {
+            await StepFrames(1);
+            frames++;
+            finite &= AllFinite(_vehicle);
+        }
+
+        // ---- 4 kN push toward the physical left (+X), applied at the front axle -----------------
+        // Frozen at push start: the body barely moves, so the push stays body-lateral.
+        Basis pushBasis = _vehicle.GlobalTransform.Basis;
+        Vector3 pushLeft = pushBasis.X.Normalized();
+        float frontAxleZ = _vehicle.Axles.Count > 0 ? _vehicle.Axles[0].Preset.PositionZ : 3.2f;
+        Vector3 frontOffset = pushBasis * new Vector3(0f, 0f, frontAxleZ);
+        Vector3 pushForce = pushLeft * T13PushForceNewtons;
+        Vector3 pushStart = _vehicle.GlobalPosition;
+        float speedBeforeKmh = _vehicle.SpeedKmh;
+
+        float maxDisplacement = 0f;
+        float maxLateral = 0f;
+        float maxAbsYawRate = 0f;
+        int pushFrames = MaxFrames(T13PushSeconds);
+        for (int i = 0; i < pushFrames; i++) {
+            _vehicle.ApplyForce(pushForce, frontOffset);
+            await StepFrames(1);
+            frames++;
+            Vector3 offset = _vehicle.GlobalPosition - pushStart;
+            maxDisplacement = Mathf.Max(maxDisplacement, offset.Length());
+            maxLateral = Mathf.Max(maxLateral, Mathf.Abs(offset.Dot(pushLeft)));
+            maxAbsYawRate = Mathf.Max(maxAbsYawRate, Mathf.Abs(_vehicle.YawRate));
+            finite &= AllFinite(_vehicle);
+        }
+        _input.Throttle = 0f;
+        _input.Brake = 0f;
+        _input.Steer = 0f;
+        _input.Handbrake = 0f;
+
+        result.Actual("push_displacement_m", maxDisplacement, "F4");
+        result.Actual("push_yaw_rate_max", maxAbsYawRate, "F4");
+        result.Actual("push_lateral_m", maxLateral, "F4");
+        result.Actual("speed_before_kmh", speedBeforeKmh, "F2");
+        result.Actual("entry_speed_kmh", entrySpeedKmh, "F1");
+        result.Actual("stopped", stopped);
+        result.Actual("finite", finite);
+
+        if (!accelerated) {
+            result.Fail($"could not accelerate to {T13TargetKmh:F0} km/h before the anchor test");
+        }
+        if (!stopped) {
+            result.Fail($"did not stop below {T13StopSpeedKmh:F1} km/h within "
+                        + $"{T13StopTimeoutSeconds:F0} s");
+        }
+        if (speedBeforeKmh >= T13MaxRestSpeedKmh) {
+            result.Fail($"bus was still moving at {speedBeforeKmh:F2} km/h before the push "
+                        + $"(needs < {T13MaxRestSpeedKmh:F1} km/h)");
+        }
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the static friction test");
+        }
+        if (maxDisplacement >= T13MaxDisplacement) {
+            result.Fail($"parked bus slid {maxDisplacement:F4} m under the "
+                        + $"{T13PushForceNewtons / 1000f:F0} kN push (limit {T13MaxDisplacement:F2} m)");
+        }
+        if (maxAbsYawRate >= T13MaxAbsYawRate) {
+            result.Fail($"parked bus yawed at {maxAbsYawRate:F4} rad/s under the "
+                        + $"{T13PushForceNewtons / 1000f:F0} kN push (limit {T13MaxAbsYawRate:F2} rad/s)");
+        }
+        Finish(result, frames);
+    }
+
+    /// <summary>
+    /// T14 — service-brake stop must not produce a late "emergency-stop" nose dive. From 40 km/h the
+    /// full service brake is held to a standstill (plus a 1.5 s hold). The body pitch and pitch rate
+    /// are tracked the whole time; the regression is the stop-time dive that used to appear when the
+    /// ABS handed the full brake pressure back in one step at its 2 m/s minimum speed (the doubled
+    /// weight-transfer supplement made it worse). Thresholds: max |pitch| below 1.8 deg, max |pitch
+    /// rate| below 0.09 rad/s, and the pitch at the moment of standstill below 1.4 deg
+    /// (pre-fix: 2.46 deg / 0.103 rad/s / 1.92 deg; fixed: 1.40 / 0.048 / 1.04).
+    /// </summary>
+    private async Task RunT14Async() {
+        VehicleTelemetry.TestResult result = _telemetry.BeginTest(14, "T14", "service-brake-stop-dive");
+        await ResetAsync();
+        // Straight-line stop: centre the wheel explicitly (ResetAsync does not touch the steering
+        // state, and a leftover lock would contaminate the load transfer).
+        _vehicle.Steering.Reset();
+        bool accelerated = await AccelerateToAsync(T14TargetKmh, T14AccelTimeoutSeconds);
+
+        _input.Throttle = 0f;
+        _input.Steer = 0f;
+        _input.Handbrake = 0f;
+        _input.Brake = 1f;
+
+        float maxPitch = 0f;
+        float maxPitchRate = 0f;
+        float pitchAtStop = 0f;
+        float stopSpeedKmh = -1f;
+        bool stopped = false;
+        bool finite = true;
+        int frames = 0;
+        int postStopFrames = 0;
+        int limit = MaxFrames(T14StopTimeoutSeconds + T14HoldSeconds);
+        for (int i = 0; i < limit; i++) {
+            await StepFrames(1);
+            frames++;
+            float pitch = _vehicle.PitchAngleDegrees;
+            float pitchRate = _vehicle.AngularVelocity.Dot(_vehicle.GlobalTransform.Basis.X.Normalized());
+            maxPitch = Mathf.Max(maxPitch, Mathf.Abs(pitch));
+            maxPitchRate = Mathf.Max(maxPitchRate, Mathf.Abs(pitchRate));
+            finite &= AllFinite(_vehicle);
+            if (!stopped) {
+                if (_vehicle.SpeedKmh < T14StopSpeedKmh) {
+                    stopped = true;
+                    pitchAtStop = Mathf.Abs(pitch);
+                    stopSpeedKmh = _vehicle.SpeedKmh;
+                }
+            } else {
+                postStopFrames++;
+                if (postStopFrames >= MaxFrames(T14HoldSeconds)) {
+                    break;
+                }
+            }
+        }
+        _input.Brake = 0f;
+
+        result.Actual("max_pitch_deg", maxPitch, "F2");
+        result.Actual("max_pitch_rate", maxPitchRate, "F3");
+        result.Actual("pitch_at_stop_deg", pitchAtStop, "F2");
+        result.Actual("stop_speed_kmh", stopSpeedKmh, "F2");
+        result.Actual("stopped", stopped);
+        result.Actual("finite", finite);
+
+        if (!accelerated) {
+            result.Fail($"could not accelerate to {T14TargetKmh:F0} km/h before the brake stop");
+        }
+        if (!stopped) {
+            result.Fail($"did not stop below {T14StopSpeedKmh:F1} km/h within "
+                        + $"{T14StopTimeoutSeconds:F0} s");
+        }
+        if (!finite) {
+            result.Fail("non-finite telemetry value during the service-brake stop");
+        }
+        if (maxPitch >= T14MaxPitchDeg) {
+            result.Fail($"nose dive {maxPitch:F2} deg >= {T14MaxPitchDeg:F1} deg during the service "
+                        + "brake stop (the pitch transfer / ABS hand-off is exaggerating the dive)");
+        }
+        if (maxPitchRate >= T14MaxPitchRate) {
+            result.Fail($"pitch rate {maxPitchRate:F3} rad/s >= {T14MaxPitchRate:F2}: the nose dives "
+                        + "abruptly (ABS hand-off step) instead of pitching smoothly");
+        }
+        if (pitchAtStop >= T14MaxPitchAtStopDeg) {
+            result.Fail($"pitch at standstill {pitchAtStop:F2} deg >= {T14MaxPitchAtStopDeg:F1}: the "
+                        + "nose is still diving 'like an emergency stop' at the moment of stopping");
+        }
+        Finish(result, frames);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Verdict / reporting
     // ---------------------------------------------------------------------------------------------
-
     private void Finish(VehicleTelemetry.TestResult result, int frames) {
         _telemetry.EndTest(frames);
         string actual = string.Join(" ", result.Actuals.Select(actual => $"{actual.Key}={actual.Value}"));
@@ -1084,7 +1762,7 @@ public partial class VehicleDynamicsTestScene : Node3D {
         var selected = new HashSet<int>();
         foreach (string part in raw.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
             string digits = part.Trim().TrimStart('t', 'T').Trim();
-            if (int.TryParse(digits, out int index) && index >= 1 && index <= 9) {
+            if (int.TryParse(digits, out int index) && index >= 1 && index <= 14) {
                 selected.Add(index);
             }
         }

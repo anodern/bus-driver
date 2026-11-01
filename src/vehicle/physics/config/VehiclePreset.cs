@@ -9,6 +9,7 @@ namespace BusDriver.Vehicle;
 [GlobalClass]
 public partial class VehiclePreset : Resource {
     [Export] public string DisplayName = "Heavy Vehicle";
+
     /// <summary>
     /// SII source path this preset was built from (e.g. <c>vehicle/driveable/bydbus2.sii</c>), set by
     /// the loader. Used by the transmission catalog for per-vehicle bindings; empty for synthetic presets.
@@ -17,7 +18,6 @@ public partial class VehiclePreset : Resource {
 
     /// <summary>SII unit name of the source vehicle (e.g. <c>vehicle.bydbus2</c>); empty when unknown.</summary>
     public string SourceUnitName = "";
-
 
     [ExportGroup("Chassis")]
     /// <summary>Sprung mass (chassis + body), kg. Tractor ~8000, loaded trailer ~15000+.</summary>
@@ -41,10 +41,14 @@ public partial class VehiclePreset : Resource {
     [Export] public bool AutoCenterOfMass = true;
 
     /// <summary>
-    /// Extra pitch torque from longitudinal weight transfer (0 = suspension only).
-    /// Heavy vehicles with stiff springs need ~0.8–1.2 for visible squat/dive.
+    /// Extra pitch torque from longitudinal weight transfer, as a multiple of the physical
+    /// <c>m·a·h</c> moment. <b>0 (default) = physical only</b>: the contact-patch forces already
+    /// transfer the wheelbase load and the springs visibly compress, which is the correct amount.
+    /// Positive values exaggerate the *visible* squat/dive and also add extra axle load transfer
+    /// (0.5 ≈ 1.5× physical, 1.0 ≈ 2×) — that extra transfer changes braking grip and used to make
+    /// the nose dive "like an emergency stop" right before standstill, so opt in deliberately.
     /// </summary>
-    [Export(PropertyHint.Range, "0,2,0.05")] public float PitchTransferGain = 1.0f;
+    [Export(PropertyHint.Range, "0,2,0.05")] public float PitchTransferGain = 0.0f;
 
     /// <summary>Half-extents of an auto-generated box collider (set to zero to skip).</summary>
     [Export] public Vector3 BodyColliderExtents = new(1.25f, 1.2f, 4.5f);

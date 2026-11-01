@@ -30,6 +30,16 @@ public sealed class SteeringController {
         _preset = preset;
     }
 
+    /// <summary>
+    /// Centres the steering-wheel state (steering wheel back to straight ahead). Used on respawn /
+    /// teleport and by the headless test harness so a reset starts from a clean steering state
+    /// instead of keeping the previous manoeuvre's wheel position.
+    /// </summary>
+    public void Reset() {
+        _currentSteer = 0f;
+        _selfAligningTorque = 0f;
+    }
+
     public void Update(
         VehicleInputState input,
         bool analogSteering,
@@ -46,10 +56,19 @@ public sealed class SteeringController {
         if (analogSteering) {
             UpdateAnalog(steerInput, speedMagnitude, dt);
         } else if (_preset.SteeringMode == SteeringInputMode.KeyboardSimulation) {
-            if (Mathf.Abs(steerInput) > 0.12f) {
+            // Precedence: digital key holds first, then a scripted/AI partial axis, then auto-centre.
+            // A real keyboard reports Steer = ±1 while a key is held (VehicleController.ReadInput /
+            // GodotVehicleInputSource), so testing |Steer| first would route every key press through
+            // the direct path and leave the keyboard model (wind-up, high-speed cap, auto-centre,
+            // faster counter-steer) unreachable. The holds are the authoritative keyboard state.
+            if (input.SteerLeft || input.SteerRight) {
+                UpdateKeyboardSimulation(input.SteerLeft, input.SteerRight, speedMagnitude, dt);
+            } else if (Mathf.Abs(steerInput) > 0.12f) {
+                // Non-analog source that writes an axis without the digital holds (scripted tests, AI
+                // drivers, steering-wheel drivers): follow the axis directly.
                 UpdateDirect(steerInput, speedMagnitude, dt);
             } else {
-                UpdateKeyboardSimulation(input.SteerLeft, input.SteerRight, speedMagnitude, dt);
+                UpdateKeyboardSimulation(false, false, speedMagnitude, dt);
             }
         } else {
             UpdateDirect(steerInput, speedMagnitude, dt);
@@ -175,12 +194,20 @@ public sealed class SteeringController {
                 float inner = Mathf.RadToDeg(Mathf.Atan(wheelbase * tanA / (wheelbase - 0.5f * track * tanA)));
                 float outer = Mathf.RadToDeg(Mathf.Atan(wheelbase * tanA / (wheelbase + 0.5f * track * tanA)));
                 float sign = Mathf.Sign(angle);
-                if (angle > 0f) {
-                    axle.Right.SteerAngle = sign * inner;
-                    axle.Left.SteerAngle = sign * outer;
-                } else {
+
+                // The inner wheel of the turn must take the larger angle. Physical side: +X is the
+                // vehicle's LEFT (right-handed frame, +Z forward / -X right), so a left turn
+                // (angle < 0) has its inner wheel on +X and a right turn has it on -X. The wheel node
+                // *names* are not a reliable side indicator (code-built presets put "_L" at -X,
+                // while PMG-aligned loaded vehicles put it at +X), so the actual mount X is used.
+                float innerSideX = angle > 0f ? -1f : 1f;
+                bool leftWheelIsInner = axle.Left.Position.X * innerSideX > 0f;
+                if (leftWheelIsInner) {
                     axle.Left.SteerAngle = sign * inner;
                     axle.Right.SteerAngle = sign * outer;
+                } else {
+                    axle.Right.SteerAngle = sign * inner;
+                    axle.Left.SteerAngle = sign * outer;
                 }
             } else {
                 axle.Left.SteerAngle = angle;

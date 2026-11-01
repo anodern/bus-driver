@@ -53,6 +53,13 @@ public sealed class VehicleDrivingSystems {
     /// <summary>排气制动开关是否打开（HUD/测试可读）。</summary>
     public bool EngineBrakeSwitch => _engineBrakeSwitch;
 
+    /// <summary>
+    /// ABS 当前作用于该轮的制动压力系数 [0..1]（1 = 未干预）。诊断/HUD 用；索引与
+    /// <see cref="VehicleController.GetWheels"/> 一致（每轴先左后右）。
+    /// </summary>
+    public float AbsModifierAt(int wheelIndex) =>
+        wheelIndex >= 0 && wheelIndex < _absModifier.Length ? _absModifier[wheelIndex] : 1f;
+
     public VehicleDrivingSystems(VehicleController vehicle, VehiclePreset preset, DriverAidState aids) {
         _vehicle = vehicle;
         _preset = preset;
@@ -220,6 +227,16 @@ public sealed class VehicleDrivingSystems {
                                  && wheel.Load > 500f
                                  && speedAbs > _aidsPreset.AbsMinSpeedMs
                                  && totalServiceTorque > _aidsPreset.AbsMinBrakeTorque;
+            // ABS is still holding the brake pressure below its minimum speed: hand the driver's full
+            // pressure back gradually instead of dumping it in one step (see
+            // DrivingAidsPreset.AbsLowSpeedHandoffSeconds — the step is what makes the nose dive hard
+            // right before stopping with the service brake).
+            bool lowSpeedHandoff = !wheelEligible
+                                    && enabled
+                                    && wheel.IsGrounded
+                                    && wheel.Load > 500f
+                                    && speedAbs <= _aidsPreset.AbsMinSpeedMs
+                                    && totalServiceTorque > _aidsPreset.AbsMinBrakeTorque;
             if (wheelEligible) {
                 // 滑移率：以轮端原始纵向滑移率为主；同时用轮角速度换算一个等效滑移率并取较大者。
                 // 这样即使轮胎求解器把轮速“拉回”滚动状态，也能识别出车轮被制动扭矩抱死的趋势
@@ -258,8 +275,21 @@ public sealed class VehicleDrivingSystems {
                 if (regenTorque > 0f && (modifier < 0.999f || slip > target)) {
                     wheel.RegenTorque = 0f;
                 }
+            } else if (lowSpeedHandoff) {
+                // Smooth ABS hand-off: ramp the pressure modifier back to the driver's full pressure
+                // over AbsLowSpeedHandoffSeconds. At a standstill the ramp has finished, so the bus is
+                // held at full brake pressure; while still rolling the brake force (and the pitch dive
+                // / axle load transfer) rises gradually instead of stepping.
+                float handoffRate = 1f / Mathf.Max(_aidsPreset.AbsLowSpeedHandoffSeconds, 0.05f);
+                _absModifier[i] = Mathf.MoveToward(_absModifier[i], 1f, handoffRate * dt);
+                modifier = Mathf.Clamp(_absModifier[i], 0f, 1f);
+                if (modifier < 0.999f) {
+                    activitySum += 1f - modifier;
+                    activityCount++;
+                }
+                wheel.BrakeTorque = Mathf.Max(baseTorque * modifier, 0f);
             } else {
-                // 未接地/低速/未制动：复位，避免下次制动从“半压力”开始。
+                // 未接地/未制动：复位，避免下次制动从“半压力”开始。
                 _absModifier[i] = 1f;
                 wheel.BrakeTorque = baseTorque;
             }

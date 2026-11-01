@@ -12,6 +12,8 @@ namespace BusDriver.Vehicle;
 ///
 /// <para><b>调参入口</b>：<see cref="AbsSlipTarget"/>（ABS 目标滑移率）、
 /// <see cref="AbsApplyRatePerSecond"/> / <see cref="AbsReleaseRatePerSecond"/>（阀的加压/卸压速度）、
+/// <see cref="AbsMinSpeedMs"/> 与 <see cref="AbsLowSpeedHandoffSeconds"/>（低速退出速度与回压时间——
+/// 回压太急会让服务制动在"快停下"时减速度阶跃、车头猛点）、
 /// <see cref="TractionSlipTarget"/> / <see cref="TractionTorqueCut"/>（ASR 介入点与削扭比例）、
 /// <see cref="RetarderMaxTorque"/> / <see cref="RetarderLevels"/>（缓速器强度与挡数）。</para>
 /// </summary>
@@ -42,8 +44,19 @@ public partial class DrivingAidsPreset : Resource {
     /// <summary>ABS 保压阶段允许的最小压力系数，避免完全失去制动力。</summary>
     [Export(PropertyHint.Range, "0,0.5,0.01")] public float AbsMinPressureFraction = 0.05f;
 
-    /// <summary>ABS 生效的最低车速 (m/s)。低速时轮速信号/滑移率不可靠，直接放开。</summary>
+    /// <summary>ABS 生效的最低车速 (m/s)。低速时轮速信号/滑移率不可靠，不再做滑移率调节。</summary>
     [Export] public float AbsMinSpeedMs = 2.0f;
+
+    /// <summary>
+    /// 低于 <see cref="AbsMinSpeedMs"/> 后，把 ABS 保持的压力系数恢复到驾驶员全压所用的时间 (s)。
+    ///
+    /// <para><b>为什么不能瞬间放开</b>：ABS 在低速段一直在卸压保滑移，若在 2 m/s 处一步恢复全压，
+    /// 制动力/减速度会阶跃上升（实测 40 km/h 全踩从 ~2 m/s² 跳到 ~7.5 m/s²），车身俯仰随之
+    /// "像急刹一样"猛地下沉——这是"用 S 键刹车快停下时车头突然大幅下沉、空格式手刹却没有"
+    /// 的直接原因（手刹走独立的驻车通道，不经过 ABS）。这里改为在 susp 秒内线性回压，让减速度
+    /// 平缓过渡；车停稳时压力已恢复到全压，由驻车/静摩擦接管。</para>
+    /// </summary>
+    [Export(PropertyHint.Range, "0.05,3,0.05")] public float AbsLowSpeedHandoffSeconds = 0.8f;
 
     /// <summary>ABS 生效所需的最小制动扭矩 (Nm)，避免仅靠滚动阻力/缓速器时误触发。</summary>
     [Export] public float AbsMinBrakeTorque = 400f;

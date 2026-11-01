@@ -177,9 +177,25 @@ flowchart TB
 1. `FindHitPoint` — `AdaptiveGroundDetection.WheelCast`
 2. `UpdateSpringAndDamper` — 弹簧长度、smoothstep 力曲线、阻尼；**力施加在接触点** `_hit.Point`
 3. `UpdateHitVariables` — 接触点速度、纵向/横向方向
-4. `UpdateFriction` — 载荷敏感 μ、松弛后的 Pacejka 纵向/横向、摩擦圆、anti-creep、滚动阻力
+4. `UpdateFriction` — 载荷敏感 μ、松弛后的 Pacejka 纵向/横向、低速黏着钳制、静摩擦锚点、摩擦圆、滚动阻力
 5. `ApplyChassisTorque` — 轮角加速度反作用扭矩（接地 + 上限 2500 Nm）
 6. `UpdateVisual` — 子节点 Visual 的 roll + steer
+
+### 4.3 低速轮胎行为（2026-10-29 修复）
+
+低速（0–5 km/h）曾经几乎没有转向能力，并伴随“刹停后向弯外滑”。根因与修法：
+
+| 缺陷 | 旧行为 | 现值 |
+|------|--------|------|
+| 侧偏角分母 | 复用纵向滑移率下限 `Clamp(1.5·dt/0.005,1.5,10)`，60 Hz 下 = **5 m/s**；45° 舵角在 0.2 m/s 时被压成 ~1.6°，前轮横向力只有 ~1 kN（满载 26 kN 的 4%） | 侧偏角独立用 `max(|v_forward|, 0.25 m/s)`；低速由 `sideForceClamp` 提供“本步消除侧滑”的黏着约束，起步即能按转向几何转向（T10） |
+| 摩擦圆方向 | 只用滑移率/侧偏角归一化值算方向，且 `absForwardSpeed>2` 以下关闭；大舵角制动时纵向力沿轮平面产生巨大弯外分量 | 方向取真实接触斑滑移速度、低速也生效；大舵角锁死轮近似沿速度反方向摩擦（T11） |
+| Ackermann 内外轮 | 按节点名分配；代码预设 `_L` 在 -X（物理右），内轮角落到了外轮 | 按轮座 X 分配（+X=物理左），两种装载路径都正确 |
+| 停车位置保持 | 速度 <0.12 m/s 立即捕获参考点（可能仍在转弯），随后后轴被拉回旧位置 → 停住后横向拽车、反向横摆；只作用于未转向后轴、上限仅 4 m/s²·loadFrac | 升级为**静摩擦锚点**：车身速度 <0.03 m/s 连续 4 帧捕获；四轮参与（含转向前轴）；保持力上限 μFz，超限锚点随接触斑滑动；车身速度 >0.10 m/s 释放（T13） |
+| 纵向重量转移 | 符号相反：加速点头、制动抬头（制动时前轴卸载） | `pitchTorque = −m·a·h·gain`（加速抬头/制动点头） |
+
+调参入口：`TireModelPreset.LateralRelaxationLength`（力建立距离）、`WheelPreset.FrictionCircleStrength/Shape`（摩擦圆强度与方向权重）、
+`VehiclePreset.PitchTransferGain`（俯仰转移强度）、静摩擦常数 `WheelController.StaticFriction*`
+（捕获/释放车速、4 帧捕获窗口、1 cm 窗口位移）。回归：`scenes/dev/VehicleDynamicsTest.tscn` 的 T10–T13；人工复现/遥测：`scenes/dev/VehicleLowSpeedProbe.tscn`（见 `docs/driving-simulation.md` §4.1）。
 
 ---
 
@@ -430,9 +446,16 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 悬架施力点 | `WheelController.UpdateSpringAndDamper` | 接触点 `_hit.Point`，非 mount |
 | 弹簧曲线 | `Spring.EvaluateForceFactor` | 默认 smoothstep，非线性 |
 | 轮胎载荷敏感 | `WheelController.ResolveLoadSensitivity` | `μ(Fz)` 线性衰减，峰值力 = D·μ·Fz·grip |
-| 轮胎松弛 | `WheelController.UpdateSlipRelaxation` | 侧向/纵向一阶滞后（松弛长度 m） |
+| 轮胎松弛 | `WheelController.UpdateSlipRelaxation` | 侧向/纵向一阶滞后（松弛长度 m）；近静止时快速泄放残余滑移（10×），避免停车后残力继续推车 |
 | 滚动阻力 | `WheelController.ResolveRollingResistanceTorque` | Crr·Fz·(1+0.5·v/vref)，不再用常数力矩 |
-| 摩擦圆 | `WheelController.UpdateFriction` | 大油门时不削减纵向驱动力 |
+| 低速侧偏角 | `WheelController.UpdateFriction` | `atan2(v_side, max(|v_forward|, 0.25 m/s))`；**不得**沿用纵向 5 m/s 滑移率下限（2026-10-29 修复：旧值把 45° 舵角的低速侧偏角压到 ~1°，前轮几乎不出侧向力，起步推头） |
+| 低速抓地 | `sideForceClamp = m·loadFrac·|v_side|/dt` | 低速时把轮胎力限制为“本步内消除侧滑所需冲量”，等价于黏着约束（滚动/滑移区） |
+| 静止静摩擦 | `WheelController` 静摩擦锚点 | 车身速度 <0.03 m/s 连续 4 帧（窗口位移 <1 cm）捕获接触斑锚点；保持力上限 = 每轮 μFz，超限则锚点随接触斑滑动（动摩擦、不弹回）；四轮参与（含转向前轴），纵向分量仅对抱死轮；车身速度 >0.10 m/s 释放 |
+| 摩擦圆 | `WheelController.UpdateFriction` | 方向取**接触斑滑移速度** `-(v_fwd−ωR, v_side)`（不再用滑移率/侧偏角两种单位混算的角度）；低速（滑移速度 >0.01 m/s）同样生效；合力上限 = 摩擦极限；大油门时仍不削减纵向驱动力（防数值病态） |
+| Ackermann 内外轮 | `SteeringController.ApplyWheelAngles` | 内轮取更大转角，按**轮座 X 坐标**判定（+X = 物理左；`_L` 节点在代码预设里是 -X、PMG 装载车是 +X，不能按名字） |
+| 键盘转向模型 | `SteeringController.Update` | 数字按键优先：真实键盘按住 A/D 时 `Steer=±1` 且 `SteerLeft/Right=true`，先判断按键（ETS 卷绕/高速上限/回正），否则才用脚本轴直连（2026-10-29 修复前按键恒走直连、键盘模型为死代码） |
+| 纵向重量转移 | `VehicleController.ApplyWeightTransferPitch` | 绕 +X 正力矩 = 车头下沉，故 `pitchTorque = −m·a·h·gain`（加速抬头、制动点头）；旧符号相反（制动时反而给前轴卸载）。接触力本身已产生真实轴荷转移，gain 是**额外叠加**量：**默认 0 = 仅物理转移**；>0 才夸张视觉俯仰（0.5≈1.5×、1.0≈2×），同时会真实增加轴荷转移/改变制动抓地（2026-10-30 由默认 1.0 改为 0，见 driving-simulation.md §4.2） |
+| ABS 低速退出 | `VehicleDrivingSystems.ApplyAbs` | 低于 `AbsMinSpeedMs`（2 m/s）不再做滑移率调节，但按 `DrivingAidsPreset.AbsLowSpeedHandoffSeconds`（默认 0.8 s）线性回压；**不得**一步恢复全压（旧行为使减速度 2→7.5 m/s² 阶跃，S 键刹停时车头猛点、手刹却没有） |
 | 反作用扭矩 | `ApplyChassisTorque` | 仅接地；上限 2500 Nm/轮 |
 | 整车阻尼 | `VehicleController.ConfigureBody` | **必须 `Linear/AngularDampMode = Replace`**；Combine 会叠加项目默认 0.1，把极速锁在 ~30 km/h |
 | 防倾杆符号 | `VehicleAxle.ApplyAntiRollBar` | 压缩侧（弹簧更短）受力**向上**；旧符号相反会放大侧倾 |
@@ -485,6 +508,11 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 | 轮 cast 打到挂车/牵引车 | 未 exclusion | 挂接后 `AddExclusion` |
 | 制动距离过短/抱死 | 气压模型/比例阀/轮胎 μ | 检查 `BrakeSystemPreset` 压力与 `FrontBrakeShare`、`FrictionPreset.D`；ABS 应出现 `Aids.AbsActive` |
 | 怠速蠕行太强/太弱 | `EnginePreset.IdleCreepTorque` | 默认 34 Nm ≈ 缓慢蠕行；增大到 60–80 Nm 可更强 |
+| 低速（<5 km/h）打方向不转、前轮像被推着直走 | 低速侧偏角被滑移率下限压小 | 见 §11「低速侧偏角」；复跑动力学 `T10`（低速起步转向，kinematic ratio ≥0.45） |
+| 打足方向刹停后车身向弯外（如左转后向右）滑 | 制动纵向力沿舵角方向、或停车保持被中途捕获 | 见 §11「摩擦圆」「静止静摩擦」；复跑动力学 `T11`（左转刹停不出现反向横摆） |
+| 停住的巴士被侧推/残余力慢慢推走，或只有车尾被拉住而车头绕后轴摆 | 无真正静摩擦 / 静摩擦只作用于后轴 | 见 §11「静止静摩擦」（四轮接触斑锚点 + μFz 上限）；复跑动力学 `T13`（制动保持下 12 kN 前轴侧推位移 <0.03 m、|yaw| <0.009 rad/s；旧模型 41 mm / 13 mrad） |
+| 键盘 A/D 没有"方向盘卷绕/高速限角"手感，一按就到满舵 | 键盘输入 `Steer=±1` 被优先送进直连路径 | 见 §11「键盘转向模型」；复跑动力学 `T12`（静止卷绕 1.05 s 到 90%，高速保持量贴近随速目标；旧直连 0.35 s、恒 1.0） |
+| 用 S（脚刹）快停下时车头像急刹一样突然大幅下沉，空格（手刹）却没有 | ABS 在 2 m/s 处一步恢复全压（减速度阶跃）+ 俯仰补充力矩把轴荷转移翻倍 | 见 §11「ABS 低速退出」「纵向重量转移」与 `docs/driving-simulation.md` §4.2；复跑动力学 `T14`；确认 `PitchTransferGain = 0`（默认） |
 
 ---
 
@@ -504,7 +532,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 
 ---
 
-*文档版本与代码同步至 2026-10-20（Phase 2 驾驶模拟系统）；若 API 变更请优先以源码 XML 注释为准。
+*文档版本与代码同步至 2026-10-29（低速轮胎/转向修复）；若 API 变更请优先以源码 XML 注释为准。
 驾驶系统设计/调参/验收细节见 [driving-simulation.md](driving-simulation.md)。*
 
 > 2026-10-31：动力链变速箱部分已迁移到物理核心 `src/core/vehicle/transmission/`（AT/AMT/DCT/CVT/单速、

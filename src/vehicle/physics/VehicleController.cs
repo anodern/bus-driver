@@ -262,8 +262,16 @@ public partial class VehicleController : RigidBody3D {
     public float LongitudinalAcceleration { get; private set; }
     /// <summary>Body roll angle in degrees.</summary>
     public float RollAngleDegrees { get; private set; }
-    /// <summary>Body pitch angle in degrees (positive = nose up).</summary>
+    /// <summary>Body pitch angle in degrees (positive = nose down: -forward.Y is positive when the nose dips).</summary>
     public float PitchAngleDegrees { get; private set; }
+    /// <summary>
+    /// Pitch torque applied this step by the weight-transfer supplement, Nm (positive = nose down).
+    /// Diagnostics only: shows how much of the visible dive/squat comes from
+    /// <see cref="ApplyWeightTransferPitch"/> rather than the suspension geometry.
+    /// </summary>
+    public float PitchTransferTorque { get; private set; }
+    /// <summary>Smoothed longitudinal acceleration used by the weight-transfer pitch, m/s² (diagnostics).</summary>
+    public float SmoothedLongitudinalAccel => _smoothedLongAccel;
     /// <summary>Number of wheels currently touching the ground.</summary>
     public int GroundedWheelCount => _groundedWheelCount;
 
@@ -780,26 +788,41 @@ public partial class VehicleController : RigidBody3D {
     }
 
     /// <summary>
-    /// Supplements suspension load transfer with a pitch torque from longitudinal acceleration.
-    /// Traction/brake forces at the tyre contact patch are horizontal and do not produce a
-    /// wheelbase pitch moment; stiff springs also hide the vertical load shift.
+    /// Supplement to the suspension load transfer, as a pitch torque from longitudinal acceleration.
+    ///
+    /// <para><b>Sign.</b> A positive torque about the vehicle's +X axis (physical left) rotates +Z
+    /// toward -Y, i.e. nose <b>down</b>. Forward acceleration must therefore produce a NEGATIVE torque
+    /// (nose up / squat) and braking a positive one (nose down / dive).</para>
+    ///
+    /// <para><b>Magnitude.</b> The contact-patch forces already create the physical wheelbase transfer
+    /// (≈ m·a·h / L per axle) about the centre of mass; this torque is an <b>additional</b> term that
+    /// only exists to exaggerate the visible squat/dive (it also adds real axle load transfer). The
+    /// shipped default is <c>PitchTransferGain = 0</c> (physical only): the extra term used to double
+    /// the load transfer, which made the nose dive hard right before standstill when the ABS handed
+    /// the service brake back. Presets may opt into 0.5 (≈1.5×) or 1.0 (≈2×) deliberately.</para>
     /// </summary>
     private void ApplyWeightTransferPitch(float dt, PhysicsDirectBodyState3D bodyState) {
-        if (Preset.PitchTransferGain <= 0f || _groundedWheelCount == 0) {
-            return;
-        }
+        PitchTransferTorque = 0f;
 
+        // Keep the smoothed longitudinal acceleration current even when the supplement is disabled:
+        // it is published as telemetry (<see cref="SmoothedLongitudinalAccel"/>) and used by the
+        // headless brake-stop diagnostics.
         float longAccel = (ForwardSpeed - _prevForwardSpeed) / dt;
         float smooth = 1f - Mathf.Exp(-dt / 0.1f);
         _smoothedLongAccel = Mathf.Lerp(_smoothedLongAccel, longAccel, smooth);
 
+        if (Preset.PitchTransferGain <= 0f || _groundedWheelCount == 0) {
+            return;
+        }
+
         float cgHeight = EstimateCgHeightAboveGround(bodyState);
-        float pitchTorque = Mass * _smoothedLongAccel * cgHeight * Preset.PitchTransferGain;
+        float pitchTorque = -Mass * _smoothedLongAccel * cgHeight * Preset.PitchTransferGain;
 
         // Cap to avoid instability on spikes (wheel spin, hitch snaps, etc.).
         float wheelbase = EstimateWheelbase();
         float maxTorque = Mass * wheelbase * 4.5f;
         pitchTorque = Mathf.Clamp(pitchTorque, -maxTorque, maxTorque);
+        PitchTransferTorque = pitchTorque;
 
         Vector3 pitchAxis = GlobalTransform.Basis.X.Normalized();
         ApplyTorque(pitchAxis * pitchTorque);
