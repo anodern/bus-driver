@@ -21,13 +21,15 @@ namespace BusDriver.Vehicle;
 /// vehicle rig (13 500 kg chassis, 0.52 m wheel radius, final drive from the definition, optional
 /// rolling/aero/grade resistance, speed-boundary output shaft).
 ///
-/// <para><b>Coverage (T1–T9).</b> assembly/definition provenance; flat launch/gears/shift (AT 1→2,
+/// <para><b>Coverage (T1–T11).</b> assembly/definition provenance; flat launch/gears/shift (AT 1→2,
 /// AMT, DCT preselection, CVT continuous ratio, single-speed unchanged); 8% grade start; kickdown /
 /// overrun / brake-stop-restart / low-speed reverse; same-upshift raw acceleration and 100 ms
 /// low-pass jerk (reports P95/peak/filter); P2 shift gating (brake request; ABS/HV gating is not a
 /// model input and is reported SKIP); model-level Paused/Reset/duplicate-step/direction/over-speed
 /// gating; 60 vs 120 Hz consistency (final speed / shift time / loss); 30 s stability (finite,
-/// energy residual bound) plus per-step Stopwatch P95 and managed-allocation measurement.</para>
+/// energy residual bound) plus per-step Stopwatch P95 and managed-allocation measurement;
+/// MT stall on a stop in gear with starter restart; dead-engine (stalled/shut-down) compression drag
+/// versus bearing friction only.</para>
 ///
 /// <para><b>Commands (only after they actually pass).</b></para>
 /// <code>
@@ -196,6 +198,7 @@ public partial class TransmissionTestScene : Node3D {
         RunSelected(8, "rate-consistency-60-vs-120hz", RunT8RateConsistency);
         RunSelected(9, "continuous-30s-stability-and-core-timing", RunT9Stability);
         RunSelected(10, "manual-stall-when-stopping-in-gear-and-starter-restart", RunT10ManualStall);
+        RunSelected(11, "dead-engine-compression-drag", RunT11DeadEngineDrag);
     }
 
     /// <summary>Runs one T# test only when selected by <see cref="TestsEnv"/> (empty = all).</summary>
@@ -1520,6 +1523,160 @@ public partial class TransmissionTestScene : Node3D {
             Actual($"stall:{id}:max_throttle_rpm", maxThrottleRpm, "0");
             Actual($"stall:{id}:restart_rpm", last.EngineRpm, "0");
             Actual($"stall:{id}:pullaway_ms", rig.SpeedMs, "0.00");
+        }
+    }
+
+    // =============================================================================================
+    // T11 — dead engine: compression (motoring) drag, not just bearing friction
+    // =============================================================================================
+
+    void RunT11DeadEngineDrag() {
+        if (_catalog == null) {
+            Fail("drag", "no catalog");
+            return;
+        }
+        foreach (KeyValuePair<string, TransmissionDefinition> pair in _catalog.Definitions) {
+            string id = pair.Key;
+            bool manual = pair.Value.Kind == TransmissionKind.Manual
+                || (pair.Value.Amt?.ManualClutch ?? false);
+            if (!manual) {
+                continue;
+            }
+            EngineDefinition? engine = pair.Value.Engine;
+            if (engine == null) {
+                Skip($"drag:{id}", "definition has no engine");
+                continue;
+            }
+            if (TryCreateModel(id, out string error) is not { } model) {
+                Skip($"drag:{id}", $"model unavailable ({error})");
+                continue;
+            }
+            TransmissionDefinition definition = _definitions[id];
+            // Below StartRpm, so the stalled crank cannot bump-start itself while being dragged.
+            float stalledRpm = MathF.Min(engine.StallRpm, engine.StartRpm * 0.8f);
+            float fastRpm = MathF.Max(engine.IdleRpm * 2f, engine.StartRpm * 2f);
+
+            // ---- 1. Core engine: a dead crank is a pump, so the drag is far above bearing friction. ----
+            var stalledBody = new RotationalBody {
+                Name = "crank",
+                InertiaKgM2 = MathF.Max(engine.InertiaKgM2, 0.1f),
+            };
+            var stalledEngine = new CoreEngine(engine, stalledBody, startRunning: false) { AllowStall = true };
+            stalledEngine.ForceState(EngineRunState.Stalled, stalledRpm);
+            stalledEngine.Step(ScriptDt, 0f, false, true, false, false);
+            float stalledDragNm = -stalledEngine.NetTorqueNm;
+            float expectedStalledDrag = engine.DeadEngineDragTorqueNm(stalledRpm);
+
+            var offBody = new RotationalBody {
+                Name = "crank",
+                InertiaKgM2 = MathF.Max(engine.InertiaKgM2, 0.1f),
+            };
+            var offEngine = new CoreEngine(engine, offBody, startRunning: false);
+            offEngine.ForceState(EngineRunState.Off, fastRpm);
+            offEngine.Step(ScriptDt, 0f, false, true, false, false);
+            float offDragNm = -offEngine.NetTorqueNm;
+            float expectedOffDrag = engine.DeadEngineDragTorqueNm(fastRpm);
+
+            var stillBody = new RotationalBody {
+                Name = "crank",
+                InertiaKgM2 = MathF.Max(engine.InertiaKgM2, 0.1f),
+            };
+            var stillEngine = new CoreEngine(engine, stillBody, startRunning: false) { AllowStall = true };
+            stillEngine.ForceState(EngineRunState.Stalled, 0f);
+            stillEngine.Step(ScriptDt, 0f, false, true, false, false);
+            float stillDragNm = MathF.Abs(stillEngine.NetTorqueNm);
+
+            Check(MathF.Abs(stalledDragNm - expectedStalledDrag) <= MathF.Max(expectedStalledDrag * 0.02f, 1f),
+                $"drag:{id} stalled crank drag follows the compression curve",
+                $"drag={stalledDragNm:F1}Nm expect={expectedStalledDrag:F1}Nm rpm={stalledRpm:F0}");
+            Check(stalledDragNm > engine.FrictionTorqueNm * 1.5f,
+                $"drag:{id} stalled drag clearly exceeds bearing friction",
+                $"drag={stalledDragNm:F1}Nm friction={engine.FrictionTorqueNm:F1}Nm");
+            Check(MathF.Abs(offDragNm - expectedOffDrag) <= MathF.Max(expectedOffDrag * 0.02f, 1f)
+                  && offDragNm > stalledDragNm * 1.4f,
+                $"drag:{id} dead-engine drag grows with crank speed",
+                $"slow={stalledDragNm:F1}Nm fast={offDragNm:F1}Nm (expect {expectedOffDrag:F1}Nm)");
+            Check(stillDragNm < 0.01f, $"drag:{id} a dead crank at standstill has no drag torque",
+                $"drag={stillDragNm:F4}Nm");
+
+            // ---- 2. Rig: the dead engine brakes a rolling bus, so the free-wheel distance is short. ----
+            var rig = new Rig(definition, model, 0f) { TestId = "T11", Sink = null };
+            rig.Reset();
+            rig.Direction = TransmissionDirection.Drive;
+            rig.ClutchPedal = 1f;
+            bool finite = true;
+            for (int i = 0; i < 90; i++) {
+                finite &= IsResultFinite(rig.Step(ScriptDt, SubstepCount60));
+            }
+            rig.ManualUpshift = false;
+            for (int i = 0; i < 120; i++) {
+                finite &= IsResultFinite(rig.Step(ScriptDt, SubstepCount60));
+            }
+            rig.ClutchPedal = 0f;
+            rig.SpeedMs = 1.2f;
+            rig.Throttle = 0f;
+            rig.Brake = 1f;
+            bool stalled = false;
+            for (int i = 0; i < (int)(4f / ScriptDt); i++) {
+                TransmissionStepResult result = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(result);
+                if (result.EngineState == EngineRunState.Stalled) {
+                    stalled = true;
+                    break;
+                }
+            }
+            if (!stalled) {
+                Fail($"drag:{id} rig", "engine did not stall, drag measurement skipped");
+                continue;
+            }
+
+            // Release the brake and roll at walking pace with the pedal out: the wheels have to motor the
+            // dead engine, which is a big air pump. Then repeat with the clutch pressed (engine
+            // disconnected) from the same state — the difference is the stall resistance the driver feels.
+            rig.Brake = 0f;
+            rig.Throttle = 0f;
+            rig.ClutchPedal = 0f;
+            rig.SpeedMs = 0.5f;
+            const float CoastSeconds = 1.2f;
+            int coastFrames = (int)(CoastSeconds / ScriptDt);
+            float gearDistance0 = rig.DistanceM;
+            bool stayedStalled = true;
+            float minGearSpeed = float.MaxValue;
+            for (int i = 0; i < coastFrames; i++) {
+                TransmissionStepResult result = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(result);
+                stayedStalled &= result.EngineState == EngineRunState.Stalled;
+                minGearSpeed = MathF.Min(minGearSpeed, MathF.Abs(rig.SpeedMs));
+            }
+            float gearDistanceM = MathF.Abs(rig.DistanceM - gearDistance0);
+            float gearSpeedMs = rig.SpeedMs;
+
+            rig.ClutchPedal = 1f;   // clutch pressed: the dead engine no longer drags the driveline
+            rig.SpeedMs = 0.5f;
+            float neutralDistance0 = rig.DistanceM;
+            for (int i = 0; i < coastFrames; i++) {
+                TransmissionStepResult result = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(result);
+            }
+            float neutralDistanceM = MathF.Abs(rig.DistanceM - neutralDistance0);
+            float neutralSpeedMs = rig.SpeedMs;
+
+            Check(finite, $"drag:{id} dead-engine coast results finite");
+            Check(stayedStalled, $"drag:{id} engine stays stalled while the wheels turn the crank");
+            Check(minGearSpeed < 0.05f,
+                $"drag:{id} a stalled engine drags the rolling bus to a halt",
+                $"min_speed={minGearSpeed:F2}m/s from 0.50 within {CoastSeconds:F1}s");
+            Check(gearDistanceM < neutralDistanceM * 0.6f,
+                $"drag:{id} stall resistance is above a free (clutch-in) coast",
+                $"in_gear={gearDistanceM:F2}m/{gearSpeedMs:F2}m/s "
+                + $"clutch_in={neutralDistanceM:F2}m/{neutralSpeedMs:F2}m/s");
+
+            Actual($"drag:{id}:stalled_drag_nm", stalledDragNm, "0.0");
+            Actual($"drag:{id}:off_drag_nm", offDragNm, "0.0");
+            Actual($"drag:{id}:gear_coast_m", gearDistanceM, "0.00");
+            Actual($"drag:{id}:gear_coast_speed_ms", gearSpeedMs, "0.00");
+            Actual($"drag:{id}:clutch_in_coast_m", neutralDistanceM, "0.00");
+            Actual($"drag:{id}:clutch_in_coast_speed_ms", neutralSpeedMs, "0.00");
         }
     }
 

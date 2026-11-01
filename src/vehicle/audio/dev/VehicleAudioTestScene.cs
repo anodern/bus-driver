@@ -30,7 +30,7 @@ namespace BusDriver.Vehicle;
 ///   LoadedFromVfs) and sample-availability refresh.</item>
 /// <item><b>A3</b> engine model — idle baseline, free-rev layer takeover/pitch, load modulation
 ///   only on combustion layers, coasting (overrun) behaviour, 10 ms smoothing, finite outputs,
-///   missing-layer silence, discontinuity snap.</item>
+///   missing-layer silence, dead-engine (stall) silence, discontinuity snap.</item>
 /// <item><b>A4</b> generator probe — Start/capacity/mix rate/push path, dummy-clock consumption
 ///   measurement (reported, not required headless), Skips, Stop, Start→Stop→Start, safe destroy.</item>
 /// <item><b>A5</b> real VFS playback path — profile samples decoded, controller audible, engine
@@ -1104,6 +1104,43 @@ public partial class VehicleAudioTestScene : Node3D {
             && restored.Available && Mathf.Abs(restored.Gain01 - baseGain) < 0.002f,
             $"missing(gain={missing.Gain01:F3} audible={missing.Audible} available={missing.Available}) "
             + $"restored(gain={restored.Gain01:F4} expect~{baseGain:F4} available={restored.Available})");
+
+        // ---- a dead engine (stall / shutdown) must not keep the combustion layers playing ----
+        // The state is authoritative: the wheels may still turn a stalled crank, but that is pumping
+        // resistance, not engine work. Off must fade every layer out, Running must bring them back.
+        model.Reset();
+        EngineAudioFrame aliveIdleFrame = MakeEngineFrame(600f, 0f, 60f, 60f, 1000f, throttle01: 0f);
+        EngineAudioFrame deadStallFrame = MakeEngineFrame(600f, 0f, 0f, 0f, 1000f, throttle01: 0f);
+        deadStallFrame.State = EngineOperatingState.Off;
+        for (int block = 0; block < 20; block++) {
+            model.Update(aliveIdleFrame, 0.01f);
+        }
+        bool audibleAlive = false;
+        for (int layer = 0; layer < layerCount; layer++) {
+            audibleAlive |= model.GetLayerOutput(layer).Audible;
+        }
+        for (int block = 0; block < 260; block++) {
+            model.Update(deadStallFrame, 0.01f);
+        }
+        bool deadAudible = false;
+        float deadMaxGain = 0f;
+        for (int layer = 0; layer < layerCount; layer++) {
+            EngineAudioLayerOutput output = model.GetLayerOutput(layer);
+            deadAudible |= output.Audible;
+            deadMaxGain = MathF.Max(deadMaxGain, output.Gain01);
+        }
+        float deadRpm = model.SmoothedRpm;
+        for (int block = 0; block < 220; block++) {
+            model.Update(aliveIdleFrame, 0.01f);
+        }
+        bool audibleRevived = false;
+        for (int layer = 0; layer < layerCount; layer++) {
+            audibleRevived |= model.GetLayerOutput(layer).Audible;
+        }
+        Check("[A3]", "dead-engine-silent",
+            audibleAlive && !deadAudible && deadMaxGain < 0.005f && deadRpm < 1f && audibleRevived,
+            $"alive={audibleAlive} deadAudible={deadAudible} deadMaxGain={deadMaxGain:F4} "
+            + $"deadRpm={deadRpm:F0} revived={audibleRevived}");
 
         // ---- discontinuity: snap both slew inputs and outputs, identical to a freshly initialised model ----
         var fresh = new EngineAudioModel(diesel.Engine);
@@ -2731,7 +2768,15 @@ public partial class VehicleAudioTestScene : Node3D {
 
             Powertrain.EngineTelemetry? engine = vehicle.Powertrain?.Engine;
             if (engine != null) {
-                EngineStateMatches &= frame.Engine.State == EngineOperatingState.Running;
+                // The diesel source publishes the real physical run state (a stalled engine is Off), so the
+                // frame state must follow the powertrain state instead of a hard-coded Running.
+                EngineOperatingState expectedState = vehicle.Powertrain!.EngineState switch {
+                    EngineRunState.Running => EngineOperatingState.Running,
+                    EngineRunState.Cranking => EngineOperatingState.Cranking,
+                    EngineRunState.Stopping => EngineOperatingState.Stopping,
+                    _ => EngineOperatingState.Off,
+                };
+                EngineStateMatches &= frame.Engine.State == expectedState;
                 MaxRpmDelta = MathF.Max(MaxRpmDelta, MathF.Abs(frame.Engine.Rpm.OrZero - engine.Rpm));
                 MaxDriveDelta = MathF.Max(MaxDriveDelta,
                     MathF.Abs(frame.Engine.DriveTorqueNm.OrZero - engine.DriveTorque));

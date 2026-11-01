@@ -119,13 +119,9 @@ public sealed class CoreEngine {
 
         switch (State) {
             case EngineRunState.Off:
-                // Spin-down friction only; the engine cannot be turned backwards by a drag torque.
-                torque = -DragTorqueNm;
-                if (Body.Omega <= 0.5f) {
-                    Body.Omega = 0f;
-                    torque = 0f;
-                    DragTorqueNm = 0f;
-                }
+                // Shut-down engine being turned by the wheels: compression drag only, it cannot be
+                // turned backwards by a drag torque.
+                torque = DeadEngineTorque();
                 break;
             case EngineRunState.Cranking:
                 _crankTimer += dt;
@@ -140,7 +136,8 @@ public sealed class CoreEngine {
                 }
                 break;
             case EngineRunState.Stopping:
-                torque = -DragTorqueNm;
+                // Fuel is already cut: the engine is still turning on compression work alone.
+                torque = DeadEngineTorque();
                 if (rpm < Definition.StopRpm) {
                     State = EngineRunState.Off;
                     Body.Omega = 0f;
@@ -156,8 +153,10 @@ public sealed class CoreEngine {
                     _stallTimer = 0f;
                     goto default;
                 }
-                // Dead engine: no combustion, no idle governor, just friction spinning it down. It stays
-                // stalled until the starter cranks it again — it never self-revives at zero rpm.
+                // Dead engine: no combustion, no idle governor. It is still a big air pump, so whatever
+                // keeps the crank turning (the wheels through the closed clutch) has to overcome the
+                // compression drag — that is the resistance a driver feels right after a stall. It stays
+                // stalled until the starter cranks it again; it never self-revives at zero rpm.
                 torque = DeadEngineTorque();
                 break;
             default:
@@ -205,9 +204,13 @@ public sealed class CoreEngine {
         }
     }
 
-    /// <summary>Friction-only torque of a dead (stalled) engine; it can reach exactly zero rpm.</summary>
+    /// <summary>
+    /// Drag torque of a dead (stalled / shut-down) engine: friction plus compression work, so a crank
+    /// that the wheels keep turning is a real load on the driveline. The crank can reach exactly zero
+    /// rpm (no reverse rotation from drag alone).
+    /// </summary>
     private float DeadEngineTorque() {
-        DragTorqueNm = Definition.DragTorqueNm(Rpm);
+        DragTorqueNm = Definition.DeadEngineDragTorqueNm(Rpm);
         if (Body.Omega <= 0.5f) {
             Body.Omega = 0f;
             DragTorqueNm = 0f;

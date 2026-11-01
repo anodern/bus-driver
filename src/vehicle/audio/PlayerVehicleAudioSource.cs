@@ -259,19 +259,24 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
             return default; // State = Unknown, all AudioValue = Unavailable.
         }
 
+        // The diesel path publishes the physical run state too: a stalled (or shut-down) engine must not
+        // keep the combustion layers running just because the wheels turn the crank. Only a running
+        // engine receives the combustion throttle; a dead one just gets turned over by the driveline.
+        EngineRunState runState = powertrain!.EngineState;
+        bool running = runState == EngineRunState.Running;
         float rpm = engine.Rpm;
         var frame = new EngineAudioFrame {
-            State = EngineOperatingState.Running,
+            State = MapEngineState(runState),
             Rpm = AudioValue.Simulated(rpm),
-            DriveTorqueNm = AudioValue.Simulated(engine.DriveTorque),
-            GovernorTorqueNm = AudioValue.Simulated(engine.GovernorTorque),
+            DriveTorqueNm = AudioValue.Simulated(running ? engine.DriveTorque : 0f),
+            GovernorTorqueNm = AudioValue.Simulated(running ? engine.GovernorTorque : 0f),
             OutputTorqueNm = AudioValue.Simulated(engine.OutputTorque),
             DragTorqueNm = AudioValue.Simulated(engine.DragTorque),
-            ExhaustBrakeTorqueNm = AudioValue.Simulated(engine.ExhaustBrakeTorque),
+            ExhaustBrakeTorqueNm = AudioValue.Simulated(running ? engine.ExhaustBrakeTorque : 0f),
             AvailableTorqueNm = AudioValue.Derived(vehicle.Preset.Engine.GetTorqueAtRpm(rpm)),
             IdleRpm = AudioValue.Simulated(engine.IdleRpm),
             MaxRpm = AudioValue.Simulated(engine.MaxRpm),
-            Throttle01 = AudioValue.Simulated(Clamp01(vehicle.Input.Throttle)),
+            Throttle01 = AudioValue.Simulated(running ? Clamp01(vehicle.Input.Throttle) : 0f),
             ServiceBrake01 = AudioValue.Simulated(Clamp01(vehicle.Input.Brake)),
         };
         return frame;

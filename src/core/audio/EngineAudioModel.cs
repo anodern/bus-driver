@@ -130,7 +130,11 @@ public sealed class EngineAudioModel {
         float shaftPower = EngineAudioDerivation.ShaftPowerW(frame);
         ShaftPowerW = float.IsFinite(shaftPower) ? shaftPower : 0f;
 
-        float targetRpm = frame.Rpm.IsAvailable ? frame.Rpm.Value : 0f;
+        // 熄火/停机（State = Off）的发动机没有任何燃烧噪声：曲轴可能还被车轮拖着转，但那是泵气与机械阻力，
+        // 不是发动机的工作声。目标转速与负载都归零，让各层按自身响应时间淡出——不能继续把“怠速轰鸣”喂给声部。
+        bool dead = frame.State == EngineOperatingState.Off;
+
+        float targetRpm = !dead && frame.Rpm.IsAvailable ? frame.Rpm.Value : 0f;
         if (!float.IsFinite(targetRpm) || targetRpm < 0f) {
             targetRpm = 0f;
         }
@@ -154,7 +158,9 @@ public sealed class EngineAudioModel {
         // 原版 FUN_00504180：负载目标取油门；制动 > 0.05 或目标低于当前时按释放速率下降，
         // 否则按加载速率上升（升 1.7/s、降 1.8/s）。
         float loadTarget;
-        if (_profile.UseThrottleLoad && frame.Throttle01.IsAvailable) {
+        if (dead) {
+            loadTarget = 0f;
+        } else if (_profile.UseThrottleLoad && frame.Throttle01.IsAvailable) {
             loadTarget = Math.Clamp(frame.Throttle01.Value, 0f, 1f);
         } else {
             loadTarget = Math.Clamp(CombustionLoad01, 0f, 1f);
@@ -185,7 +191,9 @@ public sealed class EngineAudioModel {
         int layerCount = _profile.Layers.Count;
         for (int i = 0; i < layerCount; i++) {
             CompiledEngineAudioLayer layer = _profile.Layers[i];
-            float targetGain = _targetGain[i] * headroomScale;
+            // 熄火（State = Off）时每一层都必须强制静音：Constant 增益层不随转速/负载变化，
+            // 只把目标转速和负载归零无法让它淡出，否则熄火后仍有 0.33 的“底噪”在播放。
+            float targetGain = dead ? 0f : _targetGain[i] * headroomScale;
             if (!float.IsFinite(targetGain) || targetGain < 0f) {
                 targetGain = 0f;
             } else if (targetGain > 1f) {

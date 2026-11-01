@@ -203,6 +203,14 @@ public interface IVehicleInputSource {
   带挡滑行/刹停时，若发动机转速被传动系拖到 350 rpm 以下并持续 0.10 s，状态进入 `EngineRunState.Stalled`，
   油门、怠速调速器、排气制动全部失效——怠速调速器只在 `Running` 状态工作，**不会**像旧链那样
   在 0 rpm 时注入怠速扭矩把熄火的车“重新拉回怠速”。熄火后发动机只剩摩擦/泵气拖曳（`DeadEngineTorque`）。
+- **熄火后的阻力**（`EngineDefinition.MotoringTorqueNm`，默认 240 N·m；`MotoringReferenceRpm` 默认 1000 rpm）：
+  `DeadEngineTorque` 不再只算 60 N·m 摩擦，而是 `FrictionTorqueNm + MotoringTorqueNm × clamp(rpm/reference, 0, 1.8)`，
+  按被传动系拖动的转速施加泵气/压缩阻力——336 rpm 约 141 N·m、1200 rpm 约 348 N·m、静止为 0
+  （`Off/Stopping/Stalled` 三态共用），因此熄火带挡滑行比空挡滑行明显更快减速，静止后不再有残余扭矩。
+- **音频**：柴油音效帧的 `State` 改为发布真实 `EngineRunState`（熄火是 `Off`），熄火后油门/调速/排气制动
+  的音频输入一并归零；`EngineAudioModel` 在 `Off` 时把**所有**声部目标增益强制为 0（包括原版“底噪”
+  这类 Constant 增益层），只保留各层自身响应时间做淡出，所以熄火后声音自然消失、不再继续播怠速轰鸣；
+  重新起机后各层按同样响应恢复。
 - **起动机**（`StarterTorqueNm`，默认 700 N·m）：按 `engine_start`（默认 **I** 键）请求起动；
   起动只在**踩下离合（踏板 ≥ 0.6）或空挡**时被接受，状态 `Stalled/Off → Cranking`，
   起动机在转速低于 `StartRpm`（420 rpm）期间持续加扭，达到 `StartSeconds`（0.7 s）且越过
@@ -211,7 +219,11 @@ public interface IVehicleInputSource {
   `ENGINE STALLED`（琥珀/红色）。`TransmissionDisplay` 与音效映射同步（`Stalled` 视为 `Off`）。
 - 验收：`TransmissionTest` T10（`xmq6127_mt`，12 checks）——带挡刹停熄火（熄火转速 167 rpm < 350）、
   熄火后松刹车 3 s 转速不回升（`max 155 rpm` < 0.6×怠速）、踩油门 1.5 s 不复燃、踩离合按起动键
-  起机到怠速以上（2318 rpm）、咬合点起步 3.34 m/s 且不再熄火。
+  起机到怠速以上（2318 rpm）、咬合点起步 3.34 m/s 且不再熄火；T11（`xmq6127_mt`，8 checks）——
+  死机拖曳 336 rpm 141 N·m（= `DeadEngineDragTorqueNm`，> 1.5×摩擦）、1200 rpm 348 N·m、
+  静止 0 N·m，带挡滑行 0.22 m/1.2 s 就停住且全程保持 `Stalled`，明显短于空挡（离合踩下）滑行的
+  0.40 m/1.2 s。音频侧 `VehicleAudioTest` A3 `dead-engine-silent`（88 checks）验证熄火后所有声部增益
+  归零、重新起机后恢复。
 
 ### 5.5 SII 标定（`VehiclePresetBuilder`）
 

@@ -62,11 +62,12 @@ public readonly record struct AudioEntityKey(
 }
 
 /// <summary>
-/// 发动机运行状态。柴油物理层是“点火即怠速运行”的简化模型，只报告 <see cref="Running"/>
-/// （或无权威来源的 <see cref="Unknown"/>）；并联混动适配器报告真实的
-/// Off/Cranking/Running/Stopping；纯电没有发动机，始终是 <see cref="Unknown"/>。
+/// 发动机运行状态。柴油物理层报告真实的
+/// <c>BusDriver.Core.Vehicle.Powertrain.EngineRunState</c>（运行、启动、停机，以及手动挡熄火映射为
+/// <see cref="Off"/>）；没有权威来源时是 <see cref="Unknown"/>；纯电没有发动机，始终是
+/// <see cref="Unknown"/>。熄火/停机的发动机没有燃烧噪声，<c>EngineAudioModel</c> 据此让各层淡出。
 ///
-/// <para>新能源适配器会报告真实的启停状态（<c>BusDriver.Core.Vehicle.Powertrain.EngineRunState</c>）：
+/// <para>并联混动适配器报告真实的启停状态（<c>BusDriver.Core.Vehicle.Powertrain.EngineRunState</c>）：
 /// 并联混动在 Off/Cranking/Running/Stopping 之间切换。新增枚举值只追加在末尾，
 /// <see cref="Running"/> = 1 保持不变，旧柴油路径行为不变。</para>
 /// </summary>
@@ -123,8 +124,8 @@ public struct EngineAudioFrame {
     /// </summary>
     public AudioValue ServiceBrake01;
     /// <summary>
-    /// 运行状态：柴油 = <see cref="EngineOperatingState.Running"/>；并联混动按适配器
-    /// Off/Cranking/Running/Stopping；纯电 = <see cref="EngineOperatingState.Unknown"/>（无发动机）。
+    /// 运行状态：柴油 = 真实 <c>EngineRunState</c>（Running；手动挡熄火 = <see cref="EngineOperatingState.Off"/>）；
+    /// 并联混动按适配器 Off/Cranking/Running/Stopping；纯电 = <see cref="EngineOperatingState.Unknown"/>（无发动机）。
     /// </summary>
     public EngineOperatingState State;
 

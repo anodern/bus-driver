@@ -76,6 +76,21 @@ public sealed class EngineDefinition {
     /// </summary>
     public float StallSeconds = 0.10f;
 
+    /// <summary>
+    /// Compression (motoring) drag of a dead engine at <see cref="MotoringReferenceRpm"/>, N·m.
+    /// A stalled or shut-down diesel that the wheels keep turning has to pump air through closed
+    /// valves, which is far larger than the bearing friction in <see cref="FrictionTorqueNm"/>: an
+    /// ~11 L bus engine needs 200-300 N·m to be motored around 1000 rpm. This is the torque a driver
+    /// feels as engine braking when a manual bus is dragged in gear with a dead engine.
+    /// </summary>
+    public float MotoringTorqueNm = 240f;
+
+    /// <summary>
+    /// Crankshaft speed at which <see cref="MotoringTorqueNm"/> is reached, rpm. The motoring torque
+    /// scales linearly with speed below it and saturates at 1.8x above it.
+    /// </summary>
+    public float MotoringReferenceRpm = 1000f;
+
     /// <summary>Optional explicit full-load curve. Empty = use the built-in heavy-diesel shape.</summary>
     public List<EngineCurvePoint> Curve = new();
 
@@ -125,6 +140,21 @@ public sealed class EngineDefinition {
         return MathF.Max(0f, FrictionTorqueNm + BrakingCoeffNmPerRadPerSec * overIdleRad);
     }
 
+    /// <summary>
+    /// Drag torque of a dead (stalled or shut-down) engine at <paramref name="rpm"/>, positive
+    /// magnitude: bearing/accessory friction plus the compression work needed to keep turning a
+    /// non-firing engine. Zero at standstill; from there it scales with speed, which is why a bus
+    /// rolling in gear with a stalled engine slows down hard instead of free-wheeling.
+    /// </summary>
+    public float DeadEngineDragTorqueNm(float rpm) {
+        if (!float.IsFinite(rpm) || rpm <= 0f) {
+            return 0f;
+        }
+        float reference = MathF.Max(MotoringReferenceRpm, 1f);
+        float speedScale = Math.Clamp(rpm / reference, 0f, 1.8f);
+        return FrictionTorqueNm + MotoringTorqueNm * speedScale;
+    }
+
     public EngineDefinition Clone() {
         var copy = (EngineDefinition)MemberwiseClone();
         copy.Curve = new List<EngineCurvePoint>(Curve);
@@ -146,6 +176,10 @@ public sealed class EngineDefinition {
         TransmissionValidation.RequireFinite(errors, $"{path}.start_seconds", StartSeconds, 0f, 5f);
         TransmissionValidation.RequireFinite(errors, $"{path}.stall_rpm", StallRpm, 0f, IdleRpm);
         TransmissionValidation.RequireFinite(errors, $"{path}.stall_seconds", StallSeconds, 0f, 2f);
+        TransmissionValidation.RequireFinite(errors, $"{path}.motoring_torque_nm", MotoringTorqueNm, 0f,
+            MaxTorqueNm);
+        TransmissionValidation.RequireFinite(errors, $"{path}.motoring_reference_rpm", MotoringReferenceRpm, 50f,
+            MaxRpm);
         for (int i = 0; i < Curve.Count; i++) {
             TransmissionValidation.RequireFinite(errors, $"{path}.curve[{i}].rpm", Curve[i].Rpm, 0f, 10000f);
             TransmissionValidation.RequireFinite(errors, $"{path}.curve[{i}].torque_nm", Curve[i].TorqueNm, 0f, 10000f);
