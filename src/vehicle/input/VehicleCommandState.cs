@@ -40,6 +40,12 @@ public sealed class VehicleCommandState {
     /// <summary>Toggle the parking brake (edge).</summary>
     public bool ParkingBrakeToggle;
 
+    /// <summary>
+    /// Crank the engine (edge). A diesel starts when the command arrives and the driveline cannot drag
+    /// it (neutral, or clutch pedal depressed); a stalled manual bus is restarted this way.
+    /// </summary>
+    public bool EngineStart;
+
     /// <summary>Horn held down (level, not an edge).</summary>
     public bool Horn;
 
@@ -55,5 +61,6 @@ public sealed class VehicleCommandState {
         RetarderDown = false;
         EngineBrakeToggle = false;
         ParkingBrakeToggle = false;
+        EngineStart = false;
     }
 }

@@ -315,6 +315,8 @@ public sealed class PlayerVehicleAudioSource : IDisposable {
         EngineRunState.Running => EngineOperatingState.Running,
         EngineRunState.Stopping => EngineOperatingState.Stopping,
         EngineRunState.Off => EngineOperatingState.Off,
+        // A stalled engine is silent (no combustion) until the starter cranks it again.
+        EngineRunState.Stalled => EngineOperatingState.Off,
         _ => EngineOperatingState.Unknown,
     };
 

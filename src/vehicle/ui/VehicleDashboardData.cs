@@ -204,7 +204,10 @@ public sealed class VehicleDashboardData {
     /// <summary>Hybrid operating mode (Ready / ElectricLaunch / EngineDrive / ...).</summary>
     public HybridMode HybridMode;
 
-    /// <summary>Combustion-engine run state (Off for a BEV; Running/Off for diesel/hybrid).</summary>
+    /// <summary>
+    /// Combustion-engine run state (Off for a BEV; Running/Off/Stalled for a diesel or hybrid). A manual
+    /// gearbox can stall the engine when the driver stops in gear without pressing the clutch.
+    /// </summary>
     public EngineRunState EngineRunState;
 
     /// <summary>Mechanical (AMT) gear of the hybrid powertrain; 0 on a BEV / diesel vehicle.</summary>

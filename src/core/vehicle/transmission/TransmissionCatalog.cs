@@ -519,9 +519,12 @@ internal static class TransmissionJson {
             IdleGovernorGainNmPerRpm = Float(obj, "idle_governor_gain_nm_per_rpm", 3f),
             ExhaustBrakeTorqueNm = Float(obj, "exhaust_brake_torque_nm", 420f),
             CrankingDragTorqueNm = Float(obj, "cranking_drag_torque_nm", 140f),
+            StarterTorqueNm = Float(obj, "starter_torque_nm", 700f),
             StartRpm = Float(obj, "start_rpm", 420f),
             StartSeconds = Float(obj, "start_seconds", 0.7f),
             StopRpm = Float(obj, "stop_rpm", 150f),
+            StallRpm = Float(obj, "stall_rpm", 350f),
+            StallSeconds = Float(obj, "stall_seconds", 0.10f),
         };
         if (obj["curve"] is JsonArray curve) {
             foreach (JsonNode? point in curve) {

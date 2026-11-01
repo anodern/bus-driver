@@ -20,9 +20,22 @@ public enum HighVoltageState {
 /// <summary>Engine run state (P2 hybrid; never used by the BEV facade in P0).</summary>
 public enum EngineRunState {
     Off,
+
+    /// <summary>Starter motor is cranking the engine (no combustion yet).</summary>
     Cranking,
+
+    /// <summary>Engine is firing and making torque.</summary>
     Running,
+
+    /// <summary>Engine was switched off by command and is spinning down.</summary>
     Stopping,
+
+    /// <summary>
+    /// Engine died because it was dragged below its stall speed (a manual-gearbox driver stopped in
+    /// gear without pressing the clutch, or let the clutch out under too much load). A stalled engine
+    /// makes no torque and the idle governor cannot revive it; the starter has to crank it again.
+    /// </summary>
+    Stalled,
 }
 
 /// <summary>Driver-commanded direction. Mechanical gear selection is separate (P2).</summary>

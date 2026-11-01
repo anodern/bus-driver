@@ -106,6 +106,7 @@ public sealed class GodotVehicleInputSource : IVehicleInputSource {
         commands.RetarderDown |= Godot.Input.IsActionJustPressed("retarder_down");
         commands.EngineBrakeToggle |= Godot.Input.IsActionJustPressed("engine_brake_toggle");
         commands.ParkingBrakeToggle |= Godot.Input.IsActionJustPressed("parking_brake_toggle");
+        commands.EngineStart |= Godot.Input.IsActionJustPressed("engine_start");
         commands.Horn |= Godot.Input.IsActionPressed("horn");
     }
 

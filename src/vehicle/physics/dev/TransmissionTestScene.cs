@@ -195,6 +195,7 @@ public partial class TransmissionTestScene : Node3D {
         RunSelected(7, "model-gating-paused-reset-duplicate-direction-overspeed", RunT7ModelGating);
         RunSelected(8, "rate-consistency-60-vs-120hz", RunT8RateConsistency);
         RunSelected(9, "continuous-30s-stability-and-core-timing", RunT9Stability);
+        RunSelected(10, "manual-stall-when-stopping-in-gear-and-starter-restart", RunT10ManualStall);
     }
 
     /// <summary>Runs one T# test only when selected by <see cref="TestsEnv"/> (empty = all).</summary>
@@ -1371,6 +1372,158 @@ public partial class TransmissionTestScene : Node3D {
     }
 
     // =============================================================================================
+    // T10 — manual gearbox: stall when stopping in gear, no governor revival, starter restart
+    // =============================================================================================
+
+    void RunT10ManualStall() {
+        if (_catalog == null) {
+            Fail("catalog", "no catalog");
+            return;
+        }
+        // Every manual-clutch definition in the catalog (the bench set has no manual box; the MT
+        // variant is bound through the SII catalog entries).
+        foreach (KeyValuePair<string, TransmissionDefinition> pair in _catalog.Definitions) {
+            string id = pair.Key;
+            bool manual = pair.Value.Kind == TransmissionKind.Manual
+                || (pair.Value.Amt?.ManualClutch ?? false);
+            if (!manual) {
+                continue;
+            }
+            if (TryCreateModel(id, out string error) is not { } model) {
+                Skip($"stall:{id}", $"model unavailable ({error})");
+                continue;
+            }
+            TransmissionDefinition definition = _definitions[id];
+            float idleRpm = definition.Engine?.IdleRpm ?? 600f;
+            float stallRpm = definition.Engine?.StallRpm ?? 350f;
+            TransmissionStepResult last;
+            bool finite = true;
+            float engagedGear = 0f;
+
+            // ---- 1. Rolling slowly in 1st gear with the clutch out, then brake to a stop. -----------
+            var rig = new Rig(definition, model, 0f) { TestId = "T10", Sink = null };
+            rig.Reset();
+            rig.Direction = TransmissionDirection.Drive;
+            rig.ClutchPedal = 1f;
+            rig.Throttle = 0f;
+            for (int i = 0; i < 90; i++) {
+                finite &= IsResultFinite(rig.Step(ScriptDt, SubstepCount60));
+            }
+            rig.ManualUpshift = false;
+            for (int i = 0; i < 120; i++) {
+                finite &= IsResultFinite(rig.Step(ScriptDt, SubstepCount60));
+            }
+            last = rig.LastResult;
+            engagedGear = last.EngagedGear;
+            Check(engagedGear >= 1, $"stall:{id} manual box selects 1st with the clutch in",
+                $"gear={engagedGear}");
+
+            rig.ClutchPedal = 0f;     // clutch out: engine coupled to the wheels
+            rig.SpeedMs = 1.2f;       // rolling at ~4 km/h
+            rig.Throttle = 0f;
+            rig.Brake = 1f;           // driver stops without touching the clutch
+            bool stalled = false;
+            float rpmAtStall = -1f;
+            for (int i = 0; i < (int)(4f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+                if (last.EngineState == EngineRunState.Stalled) {
+                    stalled = true;
+                    rpmAtStall = last.EngineRpm;
+                    break;
+                }
+            }
+            Check(finite, $"stall:{id} stop-in-gear results finite");
+            Check(stalled, $"stall:{id} engine stalls when stopping in gear without the clutch",
+                $"state={last.EngineState} rpm={last.EngineRpm:0}");
+            Check(!stalled || rpmAtStall < stallRpm,
+                $"stall:{id} stall happens below the stall speed",
+                $"rpm_at_stall={rpmAtStall:0} stall_rpm={stallRpm:0}");
+
+            // ---- 2. The old bug: releasing the brake must NOT let the governor revive the engine. --
+            rig.Brake = 0f;
+            rig.Throttle = 0f;
+            rig.ClutchPedal = 0f;
+            rig.SpeedMs = 0f;
+            float maxRevivedRpm = 0f;
+            bool stayedStalled = true;
+            for (int i = 0; i < (int)(3f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+                maxRevivedRpm = MathF.Max(maxRevivedRpm, last.EngineRpm);
+                stayedStalled &= last.EngineState == EngineRunState.Stalled;
+            }
+            Check(stayedStalled, $"stall:{id} stalled engine stays dead with the brake released",
+                $"state={last.EngineState}");
+            Check(maxRevivedRpm < idleRpm * 0.6f,
+                $"stall:{id} idle governor does not revive the stalled engine",
+                $"max_rpm={maxRevivedRpm:0} idle={idleRpm:0}");
+
+            // ---- 3. Throttle alone cannot refire a stalled engine (needs the starter). -------------
+            rig.Throttle = 1f;
+            float maxThrottleRpm = 0f;
+            for (int i = 0; i < (int)(1.5f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+                maxThrottleRpm = MathF.Max(maxThrottleRpm, last.EngineRpm);
+            }
+            Check(last.EngineState == EngineRunState.Stalled,
+                $"stall:{id} throttle alone does not restart a stalled engine",
+                $"state={last.EngineState} rpm={maxThrottleRpm:0}");
+            rig.Throttle = 0f;
+
+            // ---- 4. Starter restart with the clutch depressed, then pull away. ---------------------
+            rig.ClutchPedal = 1f;
+            rig.EngineStartRequest = true;
+            for (int i = 0; i < 2; i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                rig.EngineStartRequest = false;
+            }
+            for (int i = 0; i < (int)(2.5f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+            }
+            Check(last.EngineState == EngineRunState.Running,
+                $"stall:{id} starter restarts the stalled engine with the clutch in",
+                $"state={last.EngineState} rpm={last.EngineRpm:0}");
+            Check(last.EngineRpm >= idleRpm * 0.8f,
+                $"stall:{id} restarted engine settles near idle",
+                $"rpm={last.EngineRpm:0} idle={idleRpm:0}");
+
+            // Release the clutch like a driver: hold it near the bite point with light throttle until the
+            // bus is rolling, then let the pedal all the way out.
+            rig.Throttle = 0.5f;
+            rig.ClutchPedal = 0.30f;
+            for (int i = 0; i < (int)(1.5f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+            }
+            for (int i = 0; i < (int)(0.5f / ScriptDt); i++) {
+                rig.ClutchPedal = MathF.Max(0f, rig.ClutchPedal - ScriptDt * 1.5f);
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+            }
+            for (int i = 0; i < (int)(1.5f / ScriptDt); i++) {
+                last = rig.Step(ScriptDt, SubstepCount60);
+                finite &= IsResultFinite(last);
+            }
+            Check(rig.SpeedMs > 0.5f, $"stall:{id} bus pulls away after the restart",
+                $"speed={rig.SpeedMs:0.00}m/s");
+            Check(last.EngineState == EngineRunState.Running,
+                $"stall:{id} engine keeps running while pulling away",
+                $"state={last.EngineState} rpm={last.EngineRpm:0}");
+            Check(finite, $"stall:{id} T10 results finite");
+
+            Actual($"stall:{id}:gear", (int)engagedGear);
+            Actual($"stall:{id}:rpm_at_stall", rpmAtStall, "0");
+            Actual($"stall:{id}:max_revived_rpm", maxRevivedRpm, "0");
+            Actual($"stall:{id}:max_throttle_rpm", maxThrottleRpm, "0");
+            Actual($"stall:{id}:restart_rpm", last.EngineRpm, "0");
+            Actual($"stall:{id}:pullaway_ms", rig.SpeedMs, "0.00");
+        }
+    }
+
+    // =============================================================================================
     // Rig — uniform chassis + scripted input around one transmission model
     // =============================================================================================
 
@@ -1393,6 +1546,13 @@ public partial class TransmissionTestScene : Node3D {
         public bool EngineStartRequest;
         public bool EngineStopRequest;
         public bool ExhaustBrakeRequested;
+
+        /// <summary>Manual clutch pedal travel [0..1] (1 = fully pressed / disengaged).</summary>
+        public float ClutchPedal;
+
+        /// <summary>One-shot manual shift edges (cleared by <see cref="BuildInput"/>).</summary>
+        public bool ManualUpshift;
+        public bool ManualDownshift;
 
         public TransmissionStepResult LastResult = null!;
         public long LastInputStepIndex;
@@ -1434,6 +1594,9 @@ public partial class TransmissionTestScene : Node3D {
             EngineStartRequest = false;
             EngineStopRequest = false;
             ExhaustBrakeRequested = false;
+            ClutchPedal = 0f;
+            ManualUpshift = false;
+            ManualDownshift = false;
             LastResult = null!;
             LastInputStepIndex = 0;
             GearSequence.Clear();
@@ -1562,13 +1725,16 @@ public partial class TransmissionTestScene : Node3D {
                 };
                 motorTorque = direction * Throttle * HybridMotorAssistNm;
             }
-            return new TransmissionStepInput {
+            var input = new TransmissionStepInput {
                 StepIndex = StepIndex,
                 Dt = dt,
                 SubstepCount = substeps,
                 Throttle = Throttle,
                 ForwardSpeedMs = SpeedMs,
                 Direction = Direction,
+                ManualUpshift = ManualUpshift,
+                ManualDownshift = ManualDownshift,
+                ClutchPedal = ClutchPedal,
                 OutputAngularVelocityRadPerSec = SpeedMs / WheelRadiusM * FinalDrive,
                 OutputInertiaKgM2 = 0f,
                 // Speed-boundary mode, exactly like the vehicle adapter: the wheel/vehicle model owns
@@ -1585,6 +1751,10 @@ public partial class TransmissionTestScene : Node3D {
                 ParkingBrakeEngaged = ParkingBrake,
                 Paused = false,
             };
+            // Manual shift edges are one-shot, exactly like the vehicle input source.
+            ManualUpshift = false;
+            ManualDownshift = false;
+            return input;
         }
 
         float ResistanceForce() {
@@ -1709,6 +1879,9 @@ public partial class TransmissionTestScene : Node3D {
         return definition.Id switch {
             "p2_bus_amt" => 4.6f,        // bydbus2 AMT final drive (from SII in the real assembly)
             "generic_bus_at" => 5.0f,    // catalog value; kept explicit for clarity
+            // XMQ61271 variants pull their final drive from base/def/vehicle/transmission/transmission_xmq.sii
+            // (differential_ratio 5.2) through the real assembly layer, which the bench cannot mount.
+            "xmq6127_amt" or "xmq6127_dct" or "xmq6127_cvt" or "xmq6127_mt" => 5.2f,
             _ => definition.FinalDriveRatio > 0.1f ? definition.FinalDriveRatio : 4.6f,
         };
     }

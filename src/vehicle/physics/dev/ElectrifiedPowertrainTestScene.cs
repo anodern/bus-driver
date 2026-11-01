@@ -2469,6 +2469,7 @@ public partial class ElectrifiedPowertrainTestScene : Node3D {
         EngineRunState.Running => EngineOperatingState.Running,
         EngineRunState.Stopping => EngineOperatingState.Stopping,
         EngineRunState.Off => EngineOperatingState.Off,
+        EngineRunState.Stalled => EngineOperatingState.Off,
         _ => EngineOperatingState.Unknown,
     };
 

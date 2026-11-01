@@ -123,6 +123,11 @@ public sealed class Powertrain {
     private float _lastThrottle;
     private bool _physicalFaultReported;
     private bool _physicalFaulted;
+    private bool _engineStartPending;
+
+    /// <summary>Clutch pedal travel at or above which a stalled engine may be cranked in gear.</summary>
+    private const float EngineStartClutchPedal = 0.6f;
+
     private readonly bool _debug = System.Environment.GetEnvironmentVariable(
         "BUSDRIVER_POWERTRAIN_DEBUG") is { Length: > 0 } debugValue
         && debugValue != "0" && !string.Equals(debugValue, "false", StringComparison.OrdinalIgnoreCase);
@@ -299,6 +304,25 @@ public sealed class Powertrain {
     public bool ConverterLocked => Converter.IsLocked;
 
     /// <summary>
+    /// Requests one starter crank (driven by <see cref="VehicleCommandState.EngineStart"/>). The request
+    /// is honoured on the next physics step only when the driveline cannot drag the engine: the gearbox
+    /// is in neutral, or the clutch pedal is pressed past <see cref="EngineStartClutchPedal"/> — a stalled
+    /// manual bus is restarted with the clutch in, exactly like the real thing. Cleared after one step.
+    /// </summary>
+    public void RequestEngineStart() {
+        _engineStartPending = true;
+    }
+
+    /// <summary>
+    /// Engine state reported by the physical transmission (<see cref="EngineRunState.Running"/> while the
+    /// legacy chain is active). A diesel can be <see cref="EngineRunState.Stalled"/> on a manual gearbox.
+    /// </summary>
+    public EngineRunState EngineState { get; private set; } = EngineRunState.Running;
+
+    /// <summary>True while the combustion engine has stalled and waits for the starter.</summary>
+    public bool EngineStalled => EngineState == EngineRunState.Stalled;
+
+    /// <summary>
     /// Sets the driver's exhaust-brake switch (called by <see cref="VehicleDrivingSystems"/>). The
     /// physical AT forwards it as <see cref="TransmissionStepInput.ExhaustBrakeRequested"/>; the legacy
     /// fallback writes it to <see cref="EngineComponent.ExhaustBrakeRequested"/> exactly as before.
@@ -348,6 +372,16 @@ public sealed class Powertrain {
         TransmissionDirection direction = ResolveDirection(
             shiftDown, shiftUp, throttle, forwardSpeed, out bool manualUp, out bool manualDown);
 
+        // Starter: the driver's edge only reaches the engine when the driveline cannot drag it down
+        // (neutral, or clutch pedal depressed). A crank request in gear with the clutch out is refused,
+        // so it can never fight the wheels — that is what stalling is about.
+        bool engineStartRequest = false;
+        if (_engineStartPending) {
+            _engineStartPending = false;
+            float pedal = Mathf.Clamp(clutchInput, 0f, 1f);
+            engineStartRequest = pedal >= EngineStartClutchPedal || Transmission.Gear == 0;
+        }
+
         var input = new TransmissionStepInput {
             StepIndex = _stepIndex++,
             Dt = dt,
@@ -363,7 +397,7 @@ public sealed class Powertrain {
             OutputInertiaKgM2 = 0f,
             OutputLoadTorqueNm = 0f,
             EnginePresent = true,
-            EngineStartRequest = false,
+            EngineStartRequest = engineStartRequest,
             EngineStopRequest = false,
             ExhaustBrakeRequested = _exhaustBrakeRequested,
             MotorTorqueNm = 0f,
@@ -472,6 +506,7 @@ public sealed class Powertrain {
     private void UpdatePhysicalTelemetry(TransmissionStepResult result, float efficiency) {
         float rpm = Sanitize(result.EngineRpm);
         float netTorque = Sanitize(result.EngineTorqueNm);
+        EngineState = result.EngineState;
         Engine.Rpm = rpm;
         Engine.OutputTorque = netTorque;
         Engine.DriveTorque = Mathf.Max(netTorque, 0f);
@@ -588,6 +623,7 @@ public sealed class Powertrain {
             return;
         }
         Engine.Rpm = _legacyEngine.Rpm;
+        EngineState = _legacyEngine.Rpm > 1f ? EngineRunState.Running : EngineRunState.Off;
         Engine.DriveTorque = _legacyEngine.DriveTorque;
         Engine.GovernorTorque = _legacyEngine.GovernorTorque;
         Engine.OutputTorque = _legacyEngine.OutputTorque;

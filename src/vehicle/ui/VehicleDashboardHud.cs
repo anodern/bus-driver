@@ -386,7 +386,9 @@ public partial class VehicleDashboardHud : CanvasLayer {
 
         // Diesel / trailer: exactly the original behaviour; only neutral EV values are published.
         Data.MechanicalGear = dieselGear;
-        Data.EngineRunState = powertrain != null ? EngineRunState.Running : EngineRunState.Off;
+        // Publish the real engine state instead of claiming "running": a manual bus can stall when the
+        // driver stops in gear without the clutch, and the dashboard has to show that.
+        Data.EngineRunState = powertrain != null ? powertrain.EngineState : EngineRunState.Off;
     }
 
     /// <summary>
@@ -829,7 +831,14 @@ public partial class VehicleDashboardHud : CanvasLayer {
             string phase = Data.TransmissionPhase is "" or "Steady" ? "" : $" {Data.TransmissionPhase}";
             env += $"   {Data.TransmissionKindId.ToUpperInvariant()}{phase}";
         }
+        bool stalled = Data.EngineRunState == EngineRunState.Stalled;
+        if (stalled) {
+            env += "   ENGINE STALLED";
+        }
         SetText(_statusEnv, env);
+        _statusEnv.AddThemeColorOverride("font_color", stalled
+            ? new Color(1f, 0.45f, 0.35f)
+            : new Color(0.58f, 0.64f, 0.74f));
 
         // Gear.
         SetText(_gearValue, Data.GearLabel);

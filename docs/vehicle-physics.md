@@ -321,6 +321,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `retarder_up` / `retarder_down` | ; / ' | 缓速器挡位 ±1 |
 | `engine_brake_toggle` | E | 排气/发动机制动开关 |
 | `parking_brake_toggle` | M | 驻车制动开关 |
+| `engine_start` | I | 起动机：手动挡熄火后踩离合（踏板 ≥0.6）或空挡才接受；柴油/天然气发动机状态机 `Stalled → Cranking → Running` |
 | `camera_first`…`camera_start` | 1–7、0 | 多视角相机切换 |
 
 > 键盘踏板不是开关：`throttle`/`brake`/`clutch` 的 action 强度先经过

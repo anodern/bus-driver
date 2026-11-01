@@ -26,7 +26,7 @@
 
 ### 2.2 发动机与变矩器
 
-- `CoreEngine`：扭矩由外特性曲线×油门 + 怠速调速器/拖曳/排气制动；转速由飞轮惯量与负载反作用积分（不再用目标转速插值）。支持 Off/Cranking/Running/Stopping（P2 起停）。
+- `CoreEngine`：扭矩由外特性曲线×油门 + 怠速调速器/拖曳/排气制动；转速由飞轮惯量与负载反作用积分（不再用目标转速插值）。支持 Off/Cranking/Running/Stopping（P2 起停）与 **Stalled**（手动挡被传动系拖熄火）：转速低于 `stall_rpm`（默认 350）持续 `stall_seconds`（0.10 s）即进 `Stalled`，油门/调速器/排气制动失效、只剩 `DeadEngineTorque`；`engine_start` 在踩离合（踏板 ≥ `EngineStartClutchPedal` 0.6）或空挡时置 `EngineStartRequest`，Cranking 期间叠加 `starter_torque_nm`（默认 700 N·m，P2 混动用 C0 后电机拖动、不用 12 V 起动机）。怠速调速器只在 Running 下工作，**不再**把 0 rpm 的发动机拉回怠速。
 - `CoreTorqueConverter`：容量因子 `Tp=C·ωp²`、速比相关扭矩比、倒拖/超越工况单独处理（`Tt·ωt ≤ Tp·ωp`）；TCC 是独立有界容量摩擦路径，按容量锁止而非计时。
 
 ## 3. 六种机构（当前状态）
@@ -37,7 +37,7 @@
 | AMT | `AmtModel.cs` | 完成：C1 滑差 PID、锥面同步器、动态 dog、断扭窗口实测；M1 92 checks。 |
 | DCT | `DctModel.cs` | 完成：双输入轴、预选、交接、同轴解耦；D1 63 checks。 |
 | CVT | `CvtModel.cs` | 完成：连续速比、速率限制、带滑/热、方向机构；C1 67 checks。 |
-| Manual（MT） | `AmtModel.cs`（`ManualClutch`） | 完成：与 AMT 同一平行轴/同步器/dog 机构，但 C1 容量由**离合踏板**曲线控制；换挡只在踩下离合时接受，无自动换挡/无自动补油/无蠕动；M1 manual 42 checks（顺序/门控/断扭 533 ms/热/倒挡/15 s 残差 0.35%）。 |
+| Manual（MT） | `AmtModel.cs`（`ManualClutch`） | 完成：与 AMT 同一平行轴/同步器/dog 机构，但 C1 容量由**离合踏板**曲线控制；换挡只在踩下离合时接受，无自动换挡/无自动补油/无蠕动；带挡不踩离合停车会被拖**熄火**（`Stalled`），熄火后怠速调速器不再复活、需按 `engine_start`（默认 I）踩离合/空挡由起动机重启；M1 manual 42 checks（顺序/门控/断扭 533 ms/热/倒挡/15 s 残差 0.35%）、T10 熄火/起动 12 checks。 |
 | SingleSpeed（BEV） | `SingleSpeedModel.cs` | 完成：固定减速比、方向门控、驱动/回收容量、能量账本 |
 
 ### 3.1 XMQ61271 变体（数据驱动，不改代码分支）
@@ -89,9 +89,9 @@
 |---|---|---|
 | `VehicleDynamicsTest` | **14/14 PASS**（exit 0） | 柴油默认 `generic_bus_at`（CR-CR 4AT + 物理变矩器/TCC）：T2 11.65 s / 107.1 m（旧链 12.55 s / 114.7 m；50 km/h 在 2 挡达到，阈值未改）、T9 22.4 km/h 1 挡 SR 1.000 锁止/停稳释放/WOT 不锁、T7 蠕行 1.744 m/s（旧 0.259 m/s，真实变矩器行为，仍 <3 m/s）、T1 0.003 m、其余同基线；日志 `artifacts/transmission/final/VehicleDynamicsTest.log` |
 | `ElectrifiedPowertrainTest` | **20/20 PASS**（E1–E14 + H1–H6） | BEV 走 `SingleSpeedModel`（catalog `bev_single_speed`，ratio 6.2 含主减，模型输出扭矩/功直接结算，无重复乘减速比/效率；ASR 按实际轮端扭矩比例缩放）；混动走 `AmtModel`（Engine—C0—共同轴—C1—AMT，C0/C1/Kgear 独立遥测，H4 断扭窗口 0.10 s、窗内轮端 0 Nm，H1 jerk 71 m/s³）；日志 `artifacts/transmission/final/ElectrifiedPowertrainTest.log` |
-| `VehicleSystemsTest` | PASS 40 checks | 车门联锁/雨刷/灯光/HUD 不受影响；`artifacts/transmission/final/VehicleSystemsTest.log` |
+| `VehicleSystemsTest` | PASS 61 checks | 车门联锁/雨刷/灯光/HUD/键盘踏板斜坡（S8）不受影响；`artifacts/transmission/final/VehicleSystemsTest.log` |
 | `VvvfProgramTest` | PASS 313 checks（0 skipped） | VVVF 牵引程序/载波/音频快照未受影响；`artifacts/transmission/final/VvvfProgramTest.log` |
-| `TransmissionTest`（新场景） | **10/10 PASS**（177 checks，0 fail，0 skip，exit 0） | T1 catalog→5 模型装配与绑定链；T2 平地起步（AT 1>2、p2_amt 1>2>3>4>5、DCT 1>2>3>4>5、CVT 64 个连续速比、BEV 单速）；T3 8% 坡起（AT 28.8 m、p2 34.3 m、DCT 32.0 m、CVT 10.8 m、BEV 17.9 m，无无界发热）；T4 kickdown（DCT 5→4，1304 rpm < catalog 1350）/收油反拖/刹停再起步/倒挡；T5 jerk（一阶 EMA τ=100 ms：AT P95 5.3、AMT 17.2、DCT 11.1 m/s³；AMT/DCT 超初始目标 10，只记录不判失败）；T6 P2 断扭窗 + 制动叠加（residual 24 J）；T7 Paused/重复步/Reset/方向门控/超速/驻车；T8 60/120 Hz（AT 0.02%/25 ms/0.70%，CVT 0.22%/0.32%，BEV 0.17%/0.44%）；T9 30 s 循环 finite/timing/distance + 独立 10 s 稳态段能量（AT −972.5 J/10665 J、p2 766/16929、DCT 1169/9660、CVT −4659.6/5724、BEV −247.7/7926 全部 PASS）；timing P95 0.002–0.018 ms/step；alloc ≈714 B/step（如实报告，非 0）。日志 `artifacts/transmission/final/TransmissionTest.log`。 |
+| `TransmissionTest`（新场景） | **11/11 PASS**（189 checks，0 fail，0 skip，exit 0） | T1 catalog→5 模型装配与绑定链；T2 平地起步（AT 1>2、p2_amt 1>2>3>4>5、DCT 1>2>3>4>5、CVT 64 个连续速比、BEV 单速）；T3 8% 坡起（AT 28.8 m、p2 34.3 m、DCT 32.0 m、CVT 10.8 m、BEV 17.9 m，无无界发热）；T4 kickdown（DCT 5→4，1304 rpm < catalog 1350）/收油反拖/刹停再起步/倒挡；T5 jerk（一阶 EMA τ=100 ms：AT P95 5.3、AMT 17.2、DCT 11.1 m/s³；AMT/DCT 超初始目标 10，只记录不判失败）；T6 P2 断扭窗 + 制动叠加（residual 24 J）；T7 Paused/重复步/Reset/方向门控/超速/驻车；T8 60/120 Hz（AT 0.02%/25 ms/0.70%，CVT 0.22%/0.32%，BEV 0.17%/0.44%）；T9 30 s 循环 finite/timing/distance + 独立 10 s 稳态段能量（AT −972.5 J/10665 J、p2 766/16929、DCT 1169/9660、CVT −4659.6/5724、BEV −247.7/7926 全部 PASS）；**T10 手动挡带挡停车熄火 + 起动机重启**（`xmq6127_mt` 12 checks：带挡刹停熄火，`rpm_at_stall=167` < 350；熄火后松刹车 3 s 转速停在 155 rpm、< 0.6×怠速，不再被怠速调速器拉回怠速；踩油门 1.5 s 不复燃（117 rpm）；踩离合按 `engine_start` 起机 2318 rpm 返回 Running；咬合点 0.30 保持后 1.5/s 松离合起步 3.34 m/s 且不熄火）；timing P95 0.002–0.018 ms/step；alloc ≈714 B/step（如实报告，非 0）。日志 `artifacts/transmission/final/TransmissionTest.log`。 |
 | 柴油/纯电/混动装配日志 | 已核对（含 per-vehicle 绑定） | 真实 Loader：`[TransmissionCatalog] ParallelHybrid -> p2_bus_amt ... source=vehicle_path:p2_bus_amt`（bydbus2）、`BatteryElectric -> bev_single_speed ... source=vehicle_path:bev_single_speed`（bydbus3-vvvf）；合成/未绑定车辆 `Diesel -> generic_bus_at source=default_Diesel`；解析失败/非法 override 大声报错并回退（明确日志，不静默换柴油）。 |
 | 音频 | PASS 87 checks（VehicleAudioTest，由柴油集成成员实跑） | 引擎声音来自 `Result.EngineRpm/EngineTorqueNm`，换挡事件来自模型阶段。 |
 | HUD/遥测 | 已接入并验证发布 | `VehicleController.PublishTransmissionDisplay()` 每步发布弱引用快照；`VehicleDashboardHud` 显示 D/N/R+实际挡（CVT→`D CVT`、断扭琥珀色），`VehicleDebugHud` 增加机构/定义/挡位/目标/预选/阶段/输入轴/滑差/温度/中断/残差行；`TransmissionTest` 内验证 label（D1/CVT/BEV/N/R）与 null 安全，VehicleSystemsTest 40 项仍 PASS。 |
@@ -110,5 +110,5 @@
 8. 正常 HUD 的 `TransmissionDisplay` 已由三个 adapter 每步发布（`Powertrain`/`ElectricPowertrain`/`HybridPowertrain` 暴露 `TransmissionResult`/`TransmissionDefinition`，`VehicleController.PublishTransmissionDisplay()` 写入弱引用快照），仪表只在有快照时覆盖 D/N/R+实际挡，无数据（legacy）时保持旧行为；实车日志可见 `[TransmissionDisplay] DynamicsBus: planetary_at/generic_bus_at gear=0 driver=1 phase=Fill label='N'`，随后进入 D1。T5 的 AMT P95 17.2 / DCT 11.1 m/s³ 超出初始舒适目标 10 m/s³，已记录峰值与滤波方式，未为过测放宽模型。
 9. `TransmissionTest` 的每步托管分配约 714 B（`GC.GetAllocatedBytesForCurrentThread`，含场景 telemetry/字符串），未达“0 B/步”目标；核心 p95 耗时 AT 0.018 ms、DCT 0.015 ms、CVT 0.007 ms、BEV 0.002 ms（Debug，本机 16 核），远低于 0.5 ms 预算。
 10. CVT 方向离合器容量按 `max(1, r)` 放大（profile 值是输出侧额定）；起步滑差目标用“目标发动机转速 − primary”而非绝对滑差（绝对 180 rpm 会在静止压灭发动机），均在代码注释说明。AMT 的同步器反作用峰值（2700 N·m / 132 kNm/s）是机械必需，已作为物理结果报告而非隐藏。
-11. **MT/XMQ 变体限制**：MT 必须由驾驶员踩离合（`Input.Clutch` → `TransmissionStepInput.ClutchPedal`）才能换挡/挂挡，模型刻意保留无自动补油、无蠕行、可滑摩过热；键盘/手柄只有开关量离合，起步与半联动的手感需要在设置/输入层标定。XMQ 变体沿用 XMQ61271 车身/发动机/主减（from_sii 5.2），齿比与换挡点是项目开发标定，不是厂商配置；`xmq6127cvt` 是机械 CVT 等效模型，不是实车装车件。
+11. **MT/XMQ 变体限制**：MT 必须由驾驶员踩离合（`Input.Clutch` → `TransmissionStepInput.ClutchPedal`）才能换挡/挂挡，模型刻意保留无自动补油、无蠕行、可滑摩过热；键盘/手柄只有开关量离合（经键盘踏板斜坡后为 0–0.9/加速 1.0 的渐变），起步与半联动的手感需要在设置/输入层标定。**熄火/起动**：带挡不踩离合刹停会被拖熄火且不会自动重启（真实 MT 语义），必须按 `engine_start`（默认 I）并在踩离合（≥0.6）或空挡时由起动机重启；熄火或起动失败时 HUD 显示 `ENGINE STALLED`、音效按 `Off` 处理；`VehicleLoadTest` 的 180 帧脚本化起步在 MT 上仍能通过（干净树实测 1 挡 2.672 m/s；主工作树 2.732 m/s，差异来自未提交的低速轮胎 WIP），但脚本没有覆盖停车熄火路径（由 T10 覆盖）。XMQ 变体沿用 XMQ61271 车身/发动机/主减（from_sii 5.2），齿比与换挡点是项目开发标定，不是厂商配置；`xmq6127cvt` 是机械 CVT 等效模型，不是实车装车件。
 

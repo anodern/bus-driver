@@ -193,6 +193,12 @@ public sealed class AmtModel : TransmissionModelBase {
         RotationalBody engineBody = System.AddBody("engine", MathF.Max(Definition.Engine!.InertiaKgM2, 0.1f));
         EngineBody = engineBody;
         Engine = new CoreEngine(Definition.Engine, engineBody, true);
+        // A manual gearbox lets the driver drag the engine down with the clutch closed, so it can stall.
+        // The automatic models keep the launch controller in charge and never load the engine to zero.
+        Engine.AllowStall = _manualClutch;
+        // A P2 hybrid turns the engine with its traction motor through C0; a plain diesel cranks on
+        // its own starter motor (needed to restart after a stall).
+        Engine.StarterAssist = !_amt.HasC0;
 
         _input = System.AddBody("amt_input", MathF.Max(Definition.InputInertiaKgM2, 1e-3f));
 

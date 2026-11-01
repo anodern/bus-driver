@@ -118,6 +118,7 @@ public interface IVehicleInputSource {
 | `RetarderUp/Down` | `;` / `'` | 缓速器挡位 ±1 |
 | `EngineBrakeToggle` | `E` | 排气/发动机制动开关 |
 | `ParkingBrakeToggle` | `M` | 驻车制动开关（缺气时弹簧制动自动保持） |
+| `EngineStart` | `I` | 起动机（手动挡熄火后：踩离合或空挡才接受） |
 | `Horn` | `B` / 手柄 X | 喇叭（长按） |
 | `Camera*` | `1`–`7`, `0` | 多视角相机（沿用原 action） |
 
@@ -193,7 +194,26 @@ public interface IVehicleInputSource {
   放宽后仍保留小迟滞，不会产生升/降挡循环。
 - 无头验收中 0–50 km/h 只出现 2 次升挡、0 次抖动（`VehicleDynamicsTest` T2），且最长“转速平段”为 0.00 s。
 
-### 5.4 SII 标定（`VehiclePresetBuilder`）
+### 5.4 手动挡熄火与起动（物理变速 `CoreEngine`）
+
+物理变速模型接管柴油/混动车后，手动挡（`TransmissionKind.Manual`，与 AMT 同一平行轴/同步器/dog 机构，
+仅 C1 容量由离合踏板控制）带有真实发动机生命周期：
+
+- **熄火判定**（`EngineDefinition.StallRpm`，默认 350 rpm；`StallSeconds` 默认 0.10 s）：
+  带挡滑行/刹停时，若发动机转速被传动系拖到 350 rpm 以下并持续 0.10 s，状态进入 `EngineRunState.Stalled`，
+  油门、怠速调速器、排气制动全部失效——怠速调速器只在 `Running` 状态工作，**不会**像旧链那样
+  在 0 rpm 时注入怠速扭矩把熄火的车“重新拉回怠速”。熄火后发动机只剩摩擦/泵气拖曳（`DeadEngineTorque`）。
+- **起动机**（`StarterTorqueNm`，默认 700 N·m）：按 `engine_start`（默认 **I** 键）请求起动；
+  起动只在**踩下离合（踏板 ≥ 0.6）或空挡**时被接受，状态 `Stalled/Off → Cranking`，
+  起动机在转速低于 `StartRpm`（420 rpm）期间持续加扭，达到 `StartSeconds`（0.7 s）且越过
+  `StartRpm` 后转为 `Running`。P2 混动用 C0 后的牵引电机拖动曲轴，不使用 12 V 起动机。
+- **HUD**：柴油路径不再恒定发布 `Running`，而是发布真实 `EngineRunState`；熄火时状态栏显示
+  `ENGINE STALLED`（琥珀/红色）。`TransmissionDisplay` 与音效映射同步（`Stalled` 视为 `Off`）。
+- 验收：`TransmissionTest` T10（`xmq6127_mt`，12 checks）——带挡刹停熄火（熄火转速 167 rpm < 350）、
+  熄火后松刹车 3 s 转速不回升（`max 155 rpm` < 0.6×怠速）、踩油门 1.5 s 不复燃、踩离合按起动键
+  起机到怠速以上（2318 rpm）、咬合点起步 3.34 m/s 且不再熄火。
+
+### 5.5 SII 标定（`VehiclePresetBuilder`）
 
 原版 SII 数值单位与 Prism3D 内部单位不同，直接当 Nm 用会得到 100–1e9 的荒谬值。当前映射含注释常量：
 
@@ -429,3 +449,6 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 柴油默认 `generic_bus_at`（CR-CR 4AT + 变矩器/TCC）、bydbus2 为 P2 AMT、bydbus1/3 为单速、DCT/CVT 为显式开发预设。
 实现、台架/整车验收数字与已知限制见 [transmission-impl.md](transmission-impl.md)；旧 `TransmissionComponent` 仅作为
 装配失败时的明确 legacy 回退保留。
+手动挡另有真实熄火/起动机生命周期：带挡不踩离合停车会被传动系**拖熄火**（`EngineRunState.Stalled`），
+怠速调速器只在 `Running` 下工作、不会把 0 rpm 的发动机拉回怠速；熄火后按 `engine_start`（默认 I）
+在踩离合或空挡时由起动机重新起动。详见 §5.4。

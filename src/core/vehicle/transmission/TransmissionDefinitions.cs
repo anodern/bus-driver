@@ -48,6 +48,13 @@ public sealed class EngineDefinition {
     /// <summary>Drag torque while being cranked by the motor (no combustion), N·m.</summary>
     public float CrankingDragTorqueNm = 140f;
 
+    /// <summary>
+    /// Starter-motor torque while cranking a diesel that has no integrated starter/generator, N·m.
+    /// It has to beat <see cref="CrankingDragTorqueNm"/> plus friction to reach <see cref="StartRpm"/>
+    /// within <see cref="StartSeconds"/> (11 L bus starters sit around 600-800 N·m at the flywheel).
+    /// </summary>
+    public float StarterTorqueNm = 700f;
+
     /// <summary>Speed at which a cranked engine is considered started, rpm.</summary>
     public float StartRpm = 420f;
 
@@ -56,6 +63,18 @@ public sealed class EngineDefinition {
 
     /// <summary>Speed below which a stopping engine is considered off, rpm.</summary>
     public float StopRpm = 150f;
+
+    /// <summary>
+    /// Speed at or below which a loaded engine dies (stalls) instead of being held by the idle
+    /// governor, rpm. Only used by models that allow stalling (manual gearboxes).
+    /// </summary>
+    public float StallRpm = 350f;
+
+    /// <summary>
+    /// How long the engine has to stay below <see cref="StallRpm"/> before it is considered stalled, s.
+    /// A short dwell keeps single-substep numerical dips from killing the engine.
+    /// </summary>
+    public float StallSeconds = 0.10f;
 
     /// <summary>Optional explicit full-load curve. Empty = use the built-in heavy-diesel shape.</summary>
     public List<EngineCurvePoint> Curve = new();
@@ -123,7 +142,10 @@ public sealed class EngineDefinition {
         TransmissionValidation.RequireFinite(errors, $"{path}.idle_governor_gain", IdleGovernorGainNmPerRpm, 0f, 100f);
         TransmissionValidation.RequireFinite(errors, $"{path}.exhaust_brake_torque_nm", ExhaustBrakeTorqueNm, 0f, MaxTorqueNm);
         TransmissionValidation.RequireFinite(errors, $"{path}.cranking_drag_torque_nm", CrankingDragTorqueNm, 0f, MaxTorqueNm);
+        TransmissionValidation.RequireFinite(errors, $"{path}.starter_torque_nm", StarterTorqueNm, 0f, MaxTorqueNm * 2f);
         TransmissionValidation.RequireFinite(errors, $"{path}.start_seconds", StartSeconds, 0f, 5f);
+        TransmissionValidation.RequireFinite(errors, $"{path}.stall_rpm", StallRpm, 0f, IdleRpm);
+        TransmissionValidation.RequireFinite(errors, $"{path}.stall_seconds", StallSeconds, 0f, 2f);
         for (int i = 0; i < Curve.Count; i++) {
             TransmissionValidation.RequireFinite(errors, $"{path}.curve[{i}].rpm", Curve[i].Rpm, 0f, 10000f);
             TransmissionValidation.RequireFinite(errors, $"{path}.curve[{i}].torque_nm", Curve[i].TorqueNm, 0f, 10000f);

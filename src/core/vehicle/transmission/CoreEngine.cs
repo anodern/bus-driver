@@ -22,7 +22,25 @@ public sealed class CoreEngine {
     /// <summary>External torque-shaping factor used by the shift controller during a hand-over.</summary>
     public float TorqueScale = 1f;
 
+    /// <summary>
+    /// When true the engine can stall: if the load drags it below
+    /// <see cref="EngineDefinition.StallRpm"/> for <see cref="EngineDefinition.StallSeconds"/> it dies
+    /// instead of being kept alive by the idle governor. Manual-gearbox models enable this (a driver
+    /// who stops in gear without the clutch drags the engine to a stop); automatics leave it off.
+    /// </summary>
+    public bool AllowStall;
+
+    /// <summary>
+    /// True for a diesel without an integrated starter/generator: the starter motor turns the crank
+    /// during <see cref="EngineRunState.Cranking"/> instead of the P2 motor through C0.
+    /// </summary>
+    public bool StarterAssist = true;
+
+    /// <summary>True for the single substep in which the engine stalled (one-shot event flag).</summary>
+    public bool JustStalled { get; private set; }
+
     private float _crankTimer;
+    private float _stallTimer;
 
     public CoreEngine(EngineDefinition definition, RotationalBody body, bool startRunning) {
         Definition = definition;
@@ -56,6 +74,8 @@ public sealed class CoreEngine {
     public void ForceState(EngineRunState state, float rpm = 0f) {
         State = state;
         _crankTimer = 0f;
+        _stallTimer = 0f;
+        JustStalled = false;
         Body.Omega = TransmissionMath.RpmToRadPerSec(rpm);
         NetTorqueNm = DriveTorqueNm = DragTorqueNm = GovernorTorqueNm = ExhaustTorqueNm = 0f;
     }
@@ -73,13 +93,17 @@ public sealed class CoreEngine {
             Body.Omega = 0f;
             NetTorqueNm = DriveTorqueNm = DragTorqueNm = GovernorTorqueNm = ExhaustTorqueNm = 0f;
             Body.ExternalTorque = 0f;
+            JustStalled = false;
+            _stallTimer = 0f;
             return;
         }
+
+        JustStalled = false;
 
         if (stopRequest && State is EngineRunState.Running or EngineRunState.Cranking) {
             State = EngineRunState.Stopping;
         }
-        if (startRequest && State is EngineRunState.Off or EngineRunState.Stopping) {
+        if (startRequest && State is EngineRunState.Off or EngineRunState.Stopping or EngineRunState.Stalled) {
             RequestStart();
         }
 
@@ -106,6 +130,11 @@ public sealed class CoreEngine {
             case EngineRunState.Cranking:
                 _crankTimer += dt;
                 torque = -Definition.CrankingDragTorqueNm - DragTorqueNm;
+                // The starter motor turns the crank up to the firing speed (diesel without ISG); the
+                // torque is cut once the crank is above StartRpm so it does not over-speed.
+                if (StarterAssist && rpm < Definition.StartRpm) {
+                    torque += Definition.StarterTorqueNm;
+                }
                 if (_crankTimer >= Definition.StartSeconds && rpm >= Definition.StartRpm) {
                     State = EngineRunState.Running;
                 }
@@ -119,7 +148,35 @@ public sealed class CoreEngine {
                     DragTorqueNm = 0f;
                 }
                 break;
+            case EngineRunState.Stalled:
+                // A stalled engine that the wheels drag back above the firing speed refires (bump
+                // start), exactly like a diesel with the ignition on that is towed in gear.
+                if (AllowStall && rpm >= Definition.StartRpm) {
+                    State = EngineRunState.Running;
+                    _stallTimer = 0f;
+                    goto default;
+                }
+                // Dead engine: no combustion, no idle governor, just friction spinning it down. It stays
+                // stalled until the starter cranks it again — it never self-revives at zero rpm.
+                torque = DeadEngineTorque();
+                break;
             default:
+                // A loaded engine that is dragged below stall speed dies. This is the manual-gearbox
+                // behaviour when a driver rolls to a stop in gear without pressing the clutch: the
+                // wheels drive the engine through the closed clutch faster than the governor can
+                // recover, so combustion stops instead of the engine being pulled back up to idle.
+                if (AllowStall && rpm < Definition.StallRpm) {
+                    _stallTimer += dt;
+                    if (_stallTimer >= Definition.StallSeconds) {
+                        State = EngineRunState.Stalled;
+                        _stallTimer = 0f;
+                        JustStalled = true;
+                        torque = DeadEngineTorque();
+                        break;
+                    }
+                } else {
+                    _stallTimer = 0f;
+                }
                 DriveTorqueNm = pedal * Definition.EvaluateFullLoadTorqueNm(rpm) * Math.Clamp(TorqueScale, 0f, 1.5f);
                 if (exhaustRequested && pedal < 0.06f && rpm > idle * 1.15f) {
                     float rpmFactor = Math.Clamp((rpm - idle) / MathF.Max(max - idle, 1f), 0.25f, 1f);
@@ -146,5 +203,16 @@ public sealed class CoreEngine {
         if (Body.Omega < 0f) {
             Body.Omega = 0f;
         }
+    }
+
+    /// <summary>Friction-only torque of a dead (stalled) engine; it can reach exactly zero rpm.</summary>
+    private float DeadEngineTorque() {
+        DragTorqueNm = Definition.DragTorqueNm(Rpm);
+        if (Body.Omega <= 0.5f) {
+            Body.Omega = 0f;
+            DragTorqueNm = 0f;
+            return 0f;
+        }
+        return -DragTorqueNm;
     }
 }

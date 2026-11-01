@@ -628,6 +628,12 @@ public partial class VehicleController : RigidBody3D {
         Electric?.BeginStep(this, dt);
         Hybrid?.BeginStep(this, dt);
 
+        // Starter edge: only the diesel chain owns a combustion engine here; the hybrid starts its own
+        // engine through C0. The powertrain gates the request (neutral or clutch pedal depressed).
+        if (Commands.EngineStart) {
+            _powertrain?.RequestEngineStart();
+        }
+
         _powertrain?.Update(Input.Throttle, Input.Clutch, Input.ShiftUp, Input.ShiftDown, ForwardSpeed, dt);
 
         // Electric air compressor: the core decides when it runs; the brake system may only refill the
