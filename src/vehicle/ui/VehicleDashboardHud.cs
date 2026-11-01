@@ -32,12 +32,22 @@ public partial class VehicleDashboardHud : CanvasLayer {
     /// <summary>When false the warning-lamp row is hidden (used by cutscenes/cinematics).</summary>
     public bool ShowWarnings = true;
 
+    /// <summary>When false the clutch/brake/throttle input module docked left of the panel is hidden.</summary>
+    public bool ShowPedals = true;
+
     private const int WarningCount = 12;
     private const float TargetRetrySeconds = 1f;
+
+    /// <summary>Dim colour of a pedal percentage readout while the pedal is released.</summary>
+    private static readonly Color PedalIdleLabelColor = new(0.55f, 0.62f, 0.7f);
 
     private Control _root = null!;
     private Control _panel = null!;
     private VehicleDashboardCanvas _canvas = null!;
+    private VehiclePedalPanel _pedalPanel = null!;
+    private Label _pedalClutchValue = null!;
+    private Label _pedalBrakeValue = null!;
+    private Label _pedalThrottleValue = null!;
     private Label _vehicleName = null!;
     private Label _statusDoors = null!;
     private Label _statusEnv = null!;
@@ -104,6 +114,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
         UpdateVisuals();
         UpdatePanelScale();
         _canvas.QueueRedraw();
+        _pedalPanel?.QueueRedraw();
     }
 
     /// <summary>
@@ -141,6 +152,8 @@ public partial class VehicleDashboardHud : CanvasLayer {
         Data.Clutch = Safe(powertrain?.ClutchEngagement ?? 0f);
         Data.Throttle = Mathf.Clamp(Safe(vehicle.Input.Throttle), 0f, 1f);
         Data.Brake = Mathf.Clamp(Safe(vehicle.Input.Brake), 0f, 1f);
+        // Raw clutch-pedal travel for the PEDALS module; Data.Clutch above stays the engagement.
+        Data.ClutchPedal = Mathf.Clamp(Safe(vehicle.Input.Clutch), 0f, 1f);
         Data.Steer = Mathf.Clamp(Safe(vehicle.Input.Steer), -1f, 1f);
         Data.Handbrake = vehicle.Input.Handbrake > 0.5f;
 
@@ -470,6 +483,7 @@ public partial class VehicleDashboardHud : CanvasLayer {
         Data.Clutch = 0f;
         Data.Throttle = 0f;
         Data.Brake = 0f;
+        Data.ClutchPedal = 0f;
         Data.Steer = 0f;
         Data.Handbrake = false;
         Data.BrakePressureBar = 0f;
@@ -689,6 +703,44 @@ public partial class VehicleDashboardHud : CanvasLayer {
         _evEngine = MakeLabel(_evStrip, new Vector2(22f, 31f), new Vector2(836f, 13f), "", 8,
             new Color(1f, 0.8f, 0.45f));
         _evEngine.Visible = false;
+
+        // Pedal input module ("PEDALS"): docked to the left of the panel, bottom-aligned and a child
+        // of the panel so it scales with it. Drawing the three bars is the canvas' job; the captions
+        // and live percentages are ordinary Labels. Existing dashboard layout is untouched.
+        _pedalPanel = new VehiclePedalPanel {
+            Name = "PedalPanel",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Position = DashboardLayout.PedalPanelPosition,
+            Size = new Vector2(DashboardLayout.PedalPanelWidth, DashboardLayout.PedalPanelHeight),
+            Data = Data,
+        };
+        _panel.AddChild(_pedalPanel);
+
+        MakeLabel(_pedalPanel, new Vector2(0f, 8f), new Vector2(DashboardLayout.PedalPanelWidth, 14f),
+            "PEDALS", 9, dimColor, HorizontalAlignment.Center);
+
+        Color[] pedalColors = {
+            VehiclePedalPanel.ClutchColor, VehiclePedalPanel.BrakeColor, VehiclePedalPanel.ThrottleColor,
+        };
+        string[] pedalCaptions = { "CLT", "BRK", "THR" };
+        string[] pedalValueNames = { "ClutchValue", "BrakeValue", "ThrottleValue" };
+        var pedalValues = new Label[3];
+        for (int i = 0; i < pedalValues.Length; i++) {
+            float barX = DashboardLayout.PedalBarLeft
+                         + i * (DashboardLayout.PedalBarWidth + DashboardLayout.PedalBarGap);
+            Color pedalColor = pedalColors[i];
+            MakeLabel(_pedalPanel, new Vector2(barX, DashboardLayout.PedalCaptionY),
+                new Vector2(DashboardLayout.PedalBarWidth, 12f), pedalCaptions[i], 8,
+                new Color(pedalColor.R, pedalColor.G, pedalColor.B, 0.8f), HorizontalAlignment.Center);
+            pedalValues[i] = MakeLabel(_pedalPanel,
+                new Vector2(barX + DashboardLayout.PedalBarWidth * 0.5f - 20f,
+                    DashboardLayout.PedalValueY),
+                new Vector2(40f, 14f), "0%", 9, PedalIdleLabelColor, HorizontalAlignment.Center);
+            pedalValues[i].Name = pedalValueNames[i];
+        }
+        _pedalClutchValue = pedalValues[0];
+        _pedalBrakeValue = pedalValues[1];
+        _pedalThrottleValue = pedalValues[2];
     }
 
     private static Label MakeLabel(
@@ -729,6 +781,17 @@ public partial class VehicleDashboardHud : CanvasLayer {
     private void UpdatePanelScale() {
         Vector2 viewportSize = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
         float scale = viewportSize.X <= 1f ? 1f : Mathf.Clamp(viewportSize.X / 1280f, 0.72f, 1.15f);
+        // The pedal module hangs in the left margin, so the scaled panel plus that module must still
+        // fit the viewport. The panel itself stays centred (unchanged); only the scale is capped, so
+        // the module never leaves the screen (needs viewport width >= 2 * (604 * 0.55 + margin)).
+        float halfWidth = DashboardLayout.PanelWidth * 0.5f;
+        if (ShowPedals) {
+            halfWidth += DashboardLayout.PedalPanelWidth + DashboardLayout.PedalPanelGap;
+        }
+        if (viewportSize.X > 1f && halfWidth > 1f) {
+            float fit = (viewportSize.X * 0.5f - DashboardLayout.ViewportMargin) / halfWidth;
+            scale = Mathf.Min(scale, Mathf.Max(fit, 0.55f));
+        }
         if (Mathf.IsEqualApprox(scale, _panelScale)) {
             return;
         }
@@ -813,6 +876,33 @@ public partial class VehicleDashboardHud : CanvasLayer {
         SetText(_retValue, $"{Data.RetarderLevel}/{Mathf.Max(Data.RetarderLevelCount, 1)}");
 
         UpdateElectrifiedStrip();
+        UpdatePedalBars();
+    }
+
+    /// <summary>
+    /// Updates the "PEDALS" module from the raw pedal travel. The vertical bar fills are drawn by
+    /// <see cref="VehiclePedalPanel"/>; this method only switches visibility and the percentage text.
+    /// </summary>
+    private void UpdatePedalBars() {
+        if (_pedalPanel == null) {
+            return;
+        }
+        if (_pedalPanel.Visible != ShowPedals) {
+            _pedalPanel.Visible = ShowPedals;
+        }
+        if (!ShowPedals) {
+            return;
+        }
+
+        SetPedalValue(_pedalClutchValue, Data.ClutchPedal, VehiclePedalPanel.ClutchColor);
+        SetPedalValue(_pedalBrakeValue, Data.Brake, VehiclePedalPanel.BrakeColor);
+        SetPedalValue(_pedalThrottleValue, Data.Throttle, VehiclePedalPanel.ThrottleColor);
+    }
+
+    private static void SetPedalValue(Label label, float value, Color color) {
+        float clamped = Mathf.Clamp(Safe(value), 0f, 1f);
+        SetText(label, $"{Mathf.RoundToInt(clamped * 100f)}%");
+        label.AddThemeColorOverride("font_color", clamped > 0.005f ? color : PedalIdleLabelColor);
     }
 
     /// <summary>Updates the compact EV/hybrid strip (hidden while the vehicle is diesel/trailer).</summary>
@@ -977,6 +1067,9 @@ internal static class DashboardLayout {
     public const float PanelHeight = 270f;
     public const float BottomMargin = 18f;
 
+    /// <summary>Free gap kept between the dashboard group and the viewport edges when scaling.</summary>
+    public const float ViewportMargin = 12f;
+
     public const float CenterX = PanelWidth * 0.5f;
 
     public static readonly Vector2 SpeedCenter = new(150f, 150f);
@@ -1019,6 +1112,120 @@ internal static class DashboardLayout {
     public static readonly Vector2 RetarderBarPosition = new(CenterX - 102f, 210f);
     public const float BarWidth = 172f;
     public const float BarHeight = 8f;
+
+    // ---- Pedal input module (docked left of the panel, bottom-aligned, scales with the panel) ----
+    public const float PedalPanelWidth = 152f;
+    public const float PedalPanelHeight = 214f;
+    public const float PedalPanelGap = 12f;
+
+    /// <summary>Panel-local position of the module (negative X = hanging in the left margin).</summary>
+    public static readonly Vector2 PedalPanelPosition =
+        new(-(PedalPanelWidth + PedalPanelGap), PanelHeight - PedalPanelHeight);
+
+    public const float PedalBarWidth = 28f;
+    public const float PedalBarGap = 12f;
+
+    /// <summary>Module-local X of the first (clutch) lane; the module is 3 lanes + 2 gaps wide.</summary>
+    public const float PedalBarLeft = (PedalPanelWidth - (PedalBarWidth * 3f + PedalBarGap * 2f)) * 0.5f;
+
+    public const float PedalBarTop = 40f;
+    public const float PedalBarBottom = 166f;
+    public const float PedalCaptionY = 170f;
+    public const float PedalValueY = 182f;
+}
+
+/// <summary>
+/// Custom-drawn "PEDALS" module docked to the left of the dashboard panel: a rounded plate with three
+/// vertical bars showing the raw clutch / brake / throttle pedal travel (the fill grows from the
+/// bottom). Lanes run left-to-right like a pedal box: clutch, brake, throttle.
+///
+/// <para>Only drawing lives here — the captions and live percentages are <see cref="Label"/> nodes
+/// created by <see cref="VehicleDashboardHud"/>, so the module stays headless-safe like the rest of
+/// the dashboard (plain <see cref="Control"/> primitives, no imported font/texture assets).</para>
+/// </summary>
+internal partial class VehiclePedalPanel : Control {
+    /// <summary>Snapshot to render (owned by the HUD and refreshed every frame).</summary>
+    public VehicleDashboardData Data = null!;
+
+    public static readonly Color ClutchColor = new(0.45f, 0.85f, 1f);
+    public static readonly Color BrakeColor = new(1f, 0.45f, 0.35f);
+    public static readonly Color ThrottleColor = new(0.45f, 0.95f, 0.6f);
+
+    private static readonly Color TrackColor = new(1f, 1f, 1f, 0.07f);
+    private static readonly Color TrackBorderColor = new(1f, 1f, 1f, 0.16f);
+    private static readonly Color GridColor = new(1f, 1f, 1f, 0.10f);
+
+    private StyleBoxFlat? _plateStyle;
+
+    public override void _Ready() {
+        var style = new StyleBoxFlat {
+            BgColor = new Color(0.045f, 0.055f, 0.075f, 0.88f),
+            BorderColor = new Color(1f, 1f, 1f, 0.08f),
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            CornerRadiusTopLeft = 16,
+            CornerRadiusTopRight = 16,
+            CornerRadiusBottomLeft = 16,
+            CornerRadiusBottomRight = 16,
+        };
+        _plateStyle = style;
+    }
+
+    public override void _Draw() {
+        if (Data == null) {
+            Data = new VehicleDashboardData();
+        }
+
+        DrawPlate();
+        DrawPedalBar(0, Mathf.Clamp(Data.ClutchPedal, 0f, 1f), ClutchColor);
+        DrawPedalBar(1, Mathf.Clamp(Data.Brake, 0f, 1f), BrakeColor);
+        DrawPedalBar(2, Mathf.Clamp(Data.Throttle, 0f, 1f), ThrottleColor);
+    }
+
+    private void DrawPlate() {
+        var rect = new Rect2(Vector2.Zero, Size);
+        if (_plateStyle != null) {
+            DrawStyleBox(_plateStyle, rect);
+        } else {
+            DrawRect(rect, new Color(0.045f, 0.055f, 0.075f, 0.88f));
+        }
+
+        // Thin accent trim on the top edge, matching the main panel's "glass cockpit" look.
+        DrawLine(new Vector2(16f, 2f), new Vector2(Size.X - 16f, 2f),
+            new Color(0.4f, 0.8f, 1f, 0.30f), 1.5f, true);
+    }
+
+    /// <summary>Draws one pedal lane: track, 25/50/75% guides and the bottom-up fill with a bright cap.</summary>
+    private void DrawPedalBar(int index, float value, Color color) {
+        float x = DashboardLayout.PedalBarLeft
+                  + index * (DashboardLayout.PedalBarWidth + DashboardLayout.PedalBarGap);
+        float height = DashboardLayout.PedalBarBottom - DashboardLayout.PedalBarTop;
+        var track = new Rect2(new Vector2(x, DashboardLayout.PedalBarTop),
+            new Vector2(DashboardLayout.PedalBarWidth, height));
+
+        DrawRect(track, TrackColor);
+        for (int i = 1; i < 4; i++) {
+            float y = track.Position.Y + track.Size.Y * i / 4f;
+            DrawLine(new Vector2(track.Position.X, y), new Vector2(track.End.X, y), GridColor, 1f, true);
+        }
+
+        if (value > 0.001f) {
+            float innerTop = track.Position.Y + 1f;
+            float innerBottom = track.End.Y - 1f;
+            float fillHeight = Mathf.Max((innerBottom - innerTop) * value, 2f);
+            var fill = new Rect2(new Vector2(track.Position.X + 1f, innerBottom - fillHeight),
+                new Vector2(track.Size.X - 2f, fillHeight));
+            DrawRect(fill, new Color(color.R, color.G, color.B, 0.82f));
+            // Bright cap so the current travel reads even at a distance / on a low-contrast backdrop.
+            DrawLine(new Vector2(fill.Position.X, fill.Position.Y),
+                new Vector2(fill.End.X, fill.Position.Y),
+                new Color(color.R, color.G, color.B, 0.95f), 2f, true);
+        }
+
+        DrawRect(track, TrackBorderColor, false, 1f);
+    }
 }
 
 /// <summary>

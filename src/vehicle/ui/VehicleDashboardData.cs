@@ -284,6 +284,21 @@ public sealed class VehicleDashboardData {
     /// <summary>CVT variator ratio (primary/secondary); 0 on other mechanisms.</summary>
     public float TransmissionCvtRatio;
 
+    // ==========================================================================================
+    // Pedal input (dashboard "PEDALS" module).
+    //
+    // Raw pedal travel reported by the input layer, [0,1] — the driver's foot, not an actuator.
+    // <see cref="Throttle"/> / <see cref="Brake"/> above already are that raw travel; this block only
+    // adds the clutch pedal, because <see cref="Clutch"/> is the powertrain's *engagement* (1 = locked,
+    // kept backwards compatible) and must not be mistaken for the pedal position.
+    // ==========================================================================================
+
+    /// <summary>
+    /// Clutch pedal travel, [0,1]; 1 = fully pressed (disengaged), the same convention as
+    /// <see cref="VehicleInputState.Clutch"/>. Stays 0 on a vehicle without a clutch pedal.
+    /// </summary>
+    public float ClutchPedal;
+
     // ---- Convenience computed states (not serialized separately) ----
     /// <summary>True when the active powertrain is a pure battery-electric drive (no diesel engine).</summary>
     public bool IsBatteryElectric => PowertrainKind == PowertrainKind.BatteryElectric;

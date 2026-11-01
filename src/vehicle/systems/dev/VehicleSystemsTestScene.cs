@@ -330,6 +330,44 @@ public partial class VehicleSystemsTestScene : Node3D {
         Check("S5", "HUD drivetrain telemetry sane", saneTelemetry,
             $"name=\"{data.VehicleName}\" gear={data.GearLabel} rpm={data.EngineRpm:F0} "
             + $"maxRpm={data.EngineMaxRpm:F0} engineBrake={data.EngineBrakeActive}");
+
+        // Pedal input module: exists and follows the RAW pedal travel (data.ClutchPedal, not the
+        // clutch engagement kept in data.Clutch). Drive the scripted input, let the HUD refresh,
+        // then compare both the snapshot and the rendered percentage labels.
+        Control? pedalPanel = _hud.GetNodeOrNull<Control>("DashboardRoot/Panel/PedalPanel");
+        Check("S5", "HUD built the pedal input module", pedalPanel is { Visible: true },
+            $"node={(pedalPanel != null ? pedalPanel.Name : "<missing>")} "
+            + $"show={_hud.ShowPedals}");
+
+        float savedThrottle = _input.Throttle;
+        float savedBrake = _input.Brake;
+        float savedClutch = _input.Clutch;
+        _input.Throttle = 0.42f;
+        _input.Brake = 0.31f;
+        _input.Clutch = 0.87f;
+        await ProcessFrames(4);
+        Check("S5", "HUD pedal travel matches scripted input",
+            Mathf.Abs(data.Throttle - 0.42f) <= 0.05f
+            && Mathf.Abs(data.Brake - 0.31f) <= 0.05f
+            && Mathf.Abs(data.ClutchPedal - 0.87f) <= 0.05f,
+            $"throttle={data.Throttle:F2} brake={data.Brake:F2} clutchPedal={data.ClutchPedal:F2}");
+
+        Label? clutchValue = _hud.GetNodeOrNull<Label>("DashboardRoot/Panel/PedalPanel/ClutchValue");
+        Label? brakeValue = _hud.GetNodeOrNull<Label>("DashboardRoot/Panel/PedalPanel/BrakeValue");
+        Label? throttleValue = _hud.GetNodeOrNull<Label>("DashboardRoot/Panel/PedalPanel/ThrottleValue");
+        Check("S5", "HUD pedal bars show input percentages",
+            clutchValue?.Text == "87%" && brakeValue?.Text == "31%" && throttleValue?.Text == "42%",
+            $"clutch={clutchValue?.Text} brake={brakeValue?.Text} throttle={throttleValue?.Text}");
+
+        _input.Throttle = savedThrottle;
+        _input.Brake = savedBrake;
+        _input.Clutch = savedClutch;
+        await ProcessFrames(4);
+        Check("S5", "HUD pedal travel follows scripted idle",
+            Mathf.Abs(data.Throttle - savedThrottle) <= 0.05f
+            && Mathf.Abs(data.Brake - savedBrake) <= 0.05f
+            && Mathf.Abs(data.ClutchPedal - savedClutch) <= 0.05f,
+            $"throttle={data.Throttle:F2} brake={data.Brake:F2} clutchPedal={data.ClutchPedal:F2}");
     }
 
     // ---- S6: door animation rigging on an SII vehicle (needs base/ game data) -------------

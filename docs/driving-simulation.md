@@ -262,6 +262,10 @@ public interface IVehicleInputSource {
   速度表 0–120 km/h、转速表（红区）、挡位 N/R/1..、AIR/BRK 压力条、RET 缓速器挡、ABS/ASR/ESP/PARK/
   LOW AIR/DOORS/RETARDER/ENG BRK 警示灯、左右转向箭头+双闪、DOORS/WIPERS/LIGHTS 状态行。
   纯 `Control`/`_Draw`，无字体/贴图依赖，headless 安全；`Data` 每帧刷新可供测试读取。
+  面板左侧另有 `PEDALS` 输入模块（`VehiclePedalPanel`，面板子节点、随面板一起缩放）：CLT/BRK/THR 三条
+  竖条自下而上填充**踏板原始输入量**并显示实时百分比（`Data.ClutchPedal`/`Brake`/`Throttle`）；
+  注意 `Data.Clutch` 仍是离合**接合度**，与踏板行程 `Data.ClutchPedal` 语义不同。`ShowPedals=false`
+  可隐藏该模块。踏板模块存在性/数值与百分比文本由 `VehicleSystemsTest` S5 断言。
 - `VehicleDebugHud`（`BUSDRIVER_DEBUG_HUD=1` 打开）：逐轮 load/slip/grounded、相机模式等开发者数据。
 - `VehicleTelemetry`（`src/vehicle/physics/dev/VehicleTelemetry.cs`）：每物理帧采样（速度/加速度/yaw/
   roll/pitch/steer/rpm/gear/各轮 load+slip+grounded/ABS/TC/缓速器/驻车），可导出 JSON 摘要 + 全量样本 + CSV。

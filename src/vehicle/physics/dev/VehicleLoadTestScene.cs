@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using BusDriver.Core.Vehicle.Transmission;
 using Godot;
 
@@ -12,6 +13,12 @@ namespace BusDriver.Vehicle;
 /// clutch for the manual variants, apply throttle, release the clutch), assert that a physical
 /// transmission model was assembled, the vehicle actually moves and the HUD snapshot is published,
 /// then exit with 0/1.</para>
+///
+/// <para>Visual checks (no <c>--headless</c>): set <c>BUSDRIVER_LOAD_TEST_CAPTURE=&lt;png&gt;</c> (plus
+/// optional <c>BUSDRIVER_LOAD_TEST_CAPTURE_FRAMES</c>, default 150) to save a screenshot of the scene
+/// with the dashboard; unless the self-test is also running, a scripted pedal hold (clutch 0.65,
+/// brake 0.25, throttle 0.55) is applied so the dashboard's clutch/brake/throttle input bars are
+/// visible, then the scene quits.</para>
 /// </summary>
 public partial class VehicleLoadTestScene : Node3D {
     [Export] public string SiiPath = "/vehicle/driveable/XMQ61271.sii";
@@ -22,6 +29,9 @@ public partial class VehicleLoadTestScene : Node3D {
     private VehicleController _vehicle = null!;
     private ScriptedInputSource? _scripted;
     private bool _selftest;
+    private bool _pedalHold;
+    private string? _capturePath;
+    private int _captureFrames = 150;
     private int _frames;
 
     public override void _Ready() {
@@ -30,6 +40,12 @@ public partial class VehicleLoadTestScene : Node3D {
             SiiPath = overridePath.Trim();
         }
         _selftest = System.Environment.GetEnvironmentVariable("BUSDRIVER_LOAD_TEST_SELFTEST") == "1";
+
+        string? capturePath = System.Environment.GetEnvironmentVariable("BUSDRIVER_LOAD_TEST_CAPTURE");
+        if (!string.IsNullOrWhiteSpace(capturePath)) {
+            _capturePath = capturePath.Trim();
+            _captureFrames = ParseEnvInt("BUSDRIVER_LOAD_TEST_CAPTURE_FRAMES", 150);
+        }
 
         VehicleTestWorld.BuildEnvironment(this);
 
@@ -44,6 +60,14 @@ public partial class VehicleLoadTestScene : Node3D {
             _vehicle.InputSource = _scripted;
             _vehicle.ReadPlayerInput = true;
             _scripted.QueueShift(1); // N -> D (the MT variant still needs the clutch to engage).
+        } else if (_capturePath != null) {
+            // Keep a scripted pedal hold so a captured dashboard shows all three input bars filled.
+            _scripted = new ScriptedInputSource { AnalogSteering = true };
+            _vehicle.InputSource = _scripted;
+            _vehicle.ReadPlayerInput = true;
+            _scripted.QueueShift(1);
+            _pedalHold = true;
+            GD.Print($"[VehicleLoadTest] capture pedal hold: clutch=0.65 brake=0.25 throttle=0.55 -> {_capturePath}");
         }
 
         var cam = new VehicleMultiViewCamera {
@@ -70,9 +94,29 @@ public partial class VehicleLoadTestScene : Node3D {
             };
             AddChild(hud);
         }
+
+        if (_capturePath != null) {
+            if (DisplayServer.GetName() == "headless") {
+                GD.Print("[VehicleLoadTest] capture skipped: headless rendering is unavailable "
+                         + "(run without --headless to capture)");
+                // Without this the headless scene would idle forever: capture is the only quit path.
+                if (!_selftest) {
+                    GetTree().Quit(0);
+                }
+            } else {
+                _ = CaptureAsync(_capturePath);
+            }
+        }
     }
 
     public override void _PhysicsProcess(double delta) {
+        if (_pedalHold && _scripted != null) {
+            _frames++;
+            _scripted.Clutch = 0.65f;
+            _scripted.Brake = 0.25f;
+            _scripted.Throttle = 0.55f;
+            return;
+        }
         if (!_selftest || _scripted == null) {
             return;
         }
@@ -85,6 +129,29 @@ public partial class VehicleLoadTestScene : Node3D {
         if (_frames >= 180) {
             FinishSelftest();
         }
+    }
+
+    /// <summary>
+    /// Waits for <c>BUSDRIVER_LOAD_TEST_CAPTURE_FRAMES</c> rendered frames, saves the viewport and quits
+    /// (0 on a successful save). Mirrors the capture hooks of the other development scenes.
+    /// </summary>
+    private async Task CaptureAsync(string capturePath) {
+        for (int i = 0; i < _captureFrames; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        Image image = GetViewport().GetTexture().GetImage();
+        Error error = image.SavePng(capturePath);
+        GD.Print($"LOAD_CAPTURE path={capturePath} error={error} frames={_captureFrames} "
+                 + $"speed={_vehicle.SpeedKmh:0.0}km/h throttle={_vehicle.Input.Throttle:0.00} "
+                 + $"brake={_vehicle.Input.Brake:0.00} clutch={_vehicle.Input.Clutch:0.00}");
+        GetTree().Quit(error == Error.Ok ? 0 : 1);
+    }
+
+    private static int ParseEnvInt(string name, int fallback) {
+        string? value = System.Environment.GetEnvironmentVariable(name);
+        return int.TryParse(value, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
     }
 
     private void FinishSelftest() {
