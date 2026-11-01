@@ -5,15 +5,37 @@ using Godot;
 namespace BusDriver.Vehicle;
 
 /// <summary>
-/// Minimal on-screen telemetry for a vehicle: speed, RPM, gear and per-wheel grounded / load / slip.
-/// Shows a warning when any wheel hits suspension travel limits.
+/// Dev-only vehicle telemetry, split into two independent UI blocks so the full dump never covers the
+/// driving view:
+/// <list type="bullet">
+/// <item><b>Primary block</b> — compact one-glance traction summary. VVVF vehicles only: program/stage,
+/// waveform/pattern, carrier / f_e, voltage utilization and the motor operating point. Always visible.</item>
+/// <item><b>Detail block</b> — the complete per-frame dump (wheels, camera, audio, every program field).
+/// VVVF vehicles start with it hidden and toggle it with <c>F3</c> (or start shown with
+/// <c>BUSDRIVER_DEBUG_HUD_DETAIL=1</c>); diesel/generic vehicles keep the legacy always-on behaviour.</item>
+/// </list>
+/// A red suspension-limit warning stays above both blocks. The HUD is read-only: it never feeds anything
+/// back into the vehicle.
 /// </summary>
 public partial class VehicleDebugHud : CanvasLayer {
     public VehicleController Target;
     public VehicleMultiViewCamera Camera;
 
-    private Label _label;
-    private Label _warning;
+    private VBoxContainer _column = null!;
+    private Label _warning = null!;
+    private PanelContainer _primaryPanel = null!;
+    private Label _primaryLabel = null!;
+    private PanelContainer _detailPanel = null!;
+    private Label _detailLabel = null!;
+
+    private bool _isVvvf;
+    private bool _showDetail;
+
+    /// <summary>Detail block starts visible when <c>BUSDRIVER_DEBUG_HUD_DETAIL=1</c>.</summary>
+    private static bool DetailRequestedByEnvironment() {
+        string? setting = System.Environment.GetEnvironmentVariable("BUSDRIVER_DEBUG_HUD_DETAIL");
+        return !string.IsNullOrWhiteSpace(setting) && setting.Trim() == "1";
+    }
 
     /// <summary>
     /// True when the vehicle uses the VVVF induction drive/program/audio path. These vehicles turn on
@@ -66,33 +88,210 @@ public partial class VehicleDebugHud : CanvasLayer {
     }
 
     public override void _Ready() {
-        _warning = new Label {
+        _showDetail = DetailRequestedByEnvironment();
+        _isVvvf = IsVvvfVehicle(Target);
+
+        _column = new VBoxContainer {
+            Name = "HudColumn",
             Position = new Vector2(16, 16),
-            Theme = null,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _column.AddThemeConstantOverride("separation", 6);
+        AddChild(_column);
+
+        _warning = CreateLabel(new Color(1f, 0.35f, 0.2f), 5);
+        _warning.Name = "SuspensionWarning";
+        _warning.Visible = false;
+        _column.AddChild(_warning);
+
+        _primaryPanel = new PanelContainer {
+            Name = "PrimaryBlock",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
             Visible = false,
         };
-        _warning.AddThemeColorOverride("font_color", new Color(1f, 0.35f, 0.2f));
-        _warning.AddThemeColorOverride("font_outline_color", Colors.Black);
-        _warning.AddThemeConstantOverride("outline_size", 5);
-        AddChild(_warning);
+        _primaryPanel.AddThemeStyleboxOverride("panel",
+            PanelStyle(new Color(0.03f, 0.08f, 0.14f, 0.78f), new Color(0.25f, 0.65f, 0.95f, 0.70f)));
+        _primaryLabel = CreateLabel(Colors.White, 4);
+        _primaryLabel.Name = "PrimaryText";
+        _primaryLabel.AddThemeFontSizeOverride("font_size", 14);
+        _primaryPanel.AddChild(_primaryLabel);
+        _column.AddChild(_primaryPanel);
 
-        _label = new Label {
-            Position = new Vector2(16, 16),
-            Theme = null,
+        _detailPanel = new PanelContainer {
+            Name = "DetailBlock",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
         };
-        _label.AddThemeColorOverride("font_color", Colors.White);
-        _label.AddThemeColorOverride("font_outline_color", Colors.Black);
-        _label.AddThemeConstantOverride("outline_size", 4);
-        AddChild(_label);
+        _detailPanel.AddThemeStyleboxOverride("panel",
+            PanelStyle(new Color(0f, 0f, 0f, 0.55f), new Color(1f, 1f, 1f, 0.18f)));
+        _detailLabel = CreateLabel(Colors.White, 4);
+        _detailLabel.Name = "DetailText";
+        _detailPanel.AddChild(_detailLabel);
+        _column.AddChild(_detailPanel);
+
+        ApplyBlockVisibility();
     }
 
     public override void _Process(double delta) {
-        if (Target == null || _label == null) {
+        if (Target == null || _detailLabel == null) {
             return;
+        }
+
+        bool vvvf = IsVvvfVehicle(Target);
+        if (vvvf != _isVvvf) {
+            _isVvvf = vvvf;
+            ApplyBlockVisibility();
         }
 
         UpdateSuspensionWarning();
 
+        if (_isVvvf) {
+            _primaryLabel.Text = NormalizeLines(BuildPrimaryText());
+        }
+
+        if (DetailVisible) {
+            _detailLabel.Text = NormalizeLines(BuildDetailText());
+        }
+    }
+
+    /// <summary>
+    /// Godot's <see cref="Label"/> treats a Windows <c>\r\n</c> pair as two line breaks, so the
+    /// <see cref="StringBuilder.AppendLine()"/> default newline would insert a blank line after every
+    /// telemetry row. Normalize to <c>\n</c> so the block stays compact (this alone halves its height).
+    /// </summary>
+    private static string NormalizeLines(string text) {
+        return text.ReplaceLineEndings("\n");
+    }
+
+    /// <summary><c>F3</c> toggles the detail block on VVVF vehicles; other vehicles keep the legacy dump.</summary>
+    public override void _UnhandledInput(InputEvent @event) {
+        if (!_isVvvf || @event is not InputEventKey key || !key.Pressed || key.Echo) {
+            return;
+        }
+
+        if (key.PhysicalKeycode != Key.F3 && key.Keycode != Key.F3) {
+            return;
+        }
+
+        _showDetail = !_showDetail;
+        ApplyBlockVisibility();
+        GetViewport().SetInputAsHandled();
+    }
+
+    private bool DetailVisible => !_isVvvf || _showDetail;
+
+    private void ApplyBlockVisibility() {
+        if (_primaryPanel == null || _detailPanel == null) {
+            return;
+        }
+
+        _primaryPanel.Visible = _isVvvf;
+        _detailPanel.Visible = DetailVisible;
+    }
+
+    /// <summary>
+    /// Compact VVVF traction summary: the handful of fields that identify what the inverter is doing
+    /// (program/stage, modulation pattern, carrier, f_e, voltage utilization, motor operating point).
+    /// The full field list stays in the detail block.
+    /// </summary>
+    private string BuildPrimaryText() {
+        DriveProgramState program = default;
+        ElectricDriveState drive = default;
+        PowertrainStepResult snapshot = default;
+        bool haveSnapshot = false;
+        bool haveAdapter = false;
+        if (Target.Electric != null) {
+            haveAdapter = true;
+            program = Target.Electric.DriveProgramState;
+            if (Target.Electric.Snapshot is { } electricSnapshot) {
+                snapshot = electricSnapshot;
+                drive = electricSnapshot.Drive;
+                haveSnapshot = true;
+            }
+        } else if (Target.Hybrid != null) {
+            haveAdapter = true;
+            program = Target.Hybrid.DriveProgramState;
+            if (Target.Hybrid.Snapshot is { } hybridSnapshot) {
+                snapshot = hybridSnapshot;
+                drive = hybridSnapshot.Drive;
+                haveSnapshot = true;
+            }
+        }
+
+        var sb = new StringBuilder();
+        string name = string.IsNullOrEmpty(Target.Preset?.DisplayName) ? "VVVF" : Target.Preset.DisplayName;
+        string hv = haveSnapshot ? snapshot.HvState.ToString() : "-";
+        string soc = haveSnapshot ? $"{snapshot.BatterySoc * 100f:0}%" : "n/a";
+        sb.AppendLine($"{name} VVVF | {Target.ForwardSpeed * 3.6f,5:0.0} km/h | HV {hv} | SOC {soc} | " +
+                      $"thr {Target.Input.Throttle:0.00} brk {Target.Input.Brake:0.00}");
+
+        bool programActive = haveAdapter && (program.HasStage || program.Status != DriveProgramStatus.Legacy);
+        if (programActive) {
+            string id = string.IsNullOrEmpty(program.ProgramId) ? "(none)" : program.ProgramId;
+            string branch = string.IsNullOrEmpty(program.BranchId) ? "-" : program.BranchId;
+            string stage = string.IsNullOrEmpty(program.StageId) ? "-" : program.StageId;
+            sb.AppendLine($"Program: {id} | {program.Status} | {branch}[{program.BranchIndex}] -> " +
+                          $"{stage}[{program.StageIndex}] | {program.OperatingMode}/{program.RealizedPowerFlow}/" +
+                          $"{program.PowerRegion}/{program.RotationDirection} | t {program.ProgramTimeSeconds:0.00}s");
+            var waveform = new StringBuilder($"Waveform: {program.ModulationKind} | {program.ModulationAlgorithm} | " +
+                                             $"pattern {Disp(program.PatternId)} | lock {program.PatternLock} | " +
+                                             $"sync {program.SynchronizationState}");
+            if (program.CarrierRelation == MotorCarrierRelation.Synchronous) {
+                waveform.Append($" | q {program.ResolvedPulseRatio:0.##} | pulses {program.PulseNumber} | " +
+                                $"edges {program.TotalEdgesHz:0}/s");
+            }
+
+            if (program.ModulationKind == ModulationKind.CornerFold) {
+                waveform.Append($" | fold {program.FoldAngleRad * 180f / MathF.PI:0.0} deg");
+            }
+
+            sb.AppendLine(waveform.ToString());
+            string carrier = program.CarrierAvailable
+                ? $"req {program.RequestedCarrierHz:0} -> res {program.ResolvedCarrierHz:0} Hz" +
+                  (program.CarrierLimited ? " LIMITED" : "")
+                : "n/a";
+            sb.AppendLine($"Carrier: {carrier} | {program.CarrierRelation}/{program.CarrierLaw} | " +
+                          $"transition {program.CarrierTransition} | " +
+                          $"f_e {(drive.Available ? $"{drive.ElectricalFrequencyHz:0.0} Hz" : "n/a")} | " +
+                          $"phase {program.ElectricalPhaseRad:0.00} rad");
+            string utilization = program.VoltageUtilizationAvailable
+                ? $"{program.VoltageUtilization:0.00}"
+                : "n/a";
+            sb.AppendLine($"Voltage: demand {program.VoltageDemandV:0}/cap {program.AvailableFundamentalV:0}/" +
+                          $"actual {program.ActualFundamentalV:0} V LL RMS | util {utilization} | " +
+                          $"MI {program.ModulationIndex:0.000} | limit {program.ModulationLimit} | " +
+                          $"incompatible {program.VoltageIncompatible}");
+            string transition = program.TransitionSequence > 0
+                ? $"{program.TransitionKind} #{program.TransitionSequence} k={program.TransitionProgress:0.00} " +
+                  $"({Disp(program.FromStageId)} -> {Disp(program.ToStageId)}, {program.TransitionReason})"
+                : "none yet";
+            sb.AppendLine($"Transition: {transition} | safety override {program.SafetyOverride}");
+        } else if (haveAdapter) {
+            sb.AppendLine($"Program: legacy | modulation {drive.Modulation} | " +
+                          $"carrier {drive.CarrierFrequencyHz:0} Hz | " +
+                          $"f_e {(drive.Available ? $"{drive.ElectricalFrequencyHz:0.0} Hz" : "n/a")} | " +
+                          $"V {drive.StatorVoltageV:0}/{drive.AvailableVoltageV:0} | " +
+                          $"util {(drive.VoltageUtilizationAvailable ? $"{drive.VoltageUtilization:0.00}" : "n/a")}");
+        } else {
+            sb.AppendLine("Program: no powertrain adapter");
+        }
+
+        if (haveSnapshot) {
+            // Round near-zero away from "-0 rpm" when the rotor is at standstill.
+            float motorRpm = MathF.Abs(snapshot.MotorRpm) < 0.5f ? 0f : snapshot.MotorRpm;
+            sb.AppendLine($"Motor: {motorRpm:0} rpm | {snapshot.MotorTorqueNm:0} N·m | " +
+                          $"{snapshot.MotorMechanicalPowerKw:0.0} kW mech / {snapshot.MotorDcPowerKw:0.0} kW dc | " +
+                          $"limit {snapshot.DriveLimit}/{snapshot.RegenLimit} | " +
+                          $"range {snapshot.RangeKmEstimate:0.0} km");
+        }
+
+        sb.AppendLine(_showDetail ? "[F3] hide detail block" : "[F3] show detail block");
+        return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>Full per-frame telemetry dump (the legacy HUD content).</summary>
+    private string BuildDetailText() {
         var sb = new StringBuilder();
         float kmh = Target.ForwardSpeed * 3.6f;
         sb.AppendLine($"{Target.Preset?.DisplayName}");
@@ -131,8 +330,35 @@ public partial class VehicleDebugHud : CanvasLayer {
                 $"{axle.Preset.Name,-7} L[{Mark(axle.Left)} {axle.Left.Load,7:0} {CompressionPct(axle.Left),4} {axle.Left.ForwardSlip,6:0.00} {axle.Left.SidewaysSlip,6:0.00}] " +
                 $"R[{Mark(axle.Right)} {axle.Right.Load,7:0} {CompressionPct(axle.Right),4} {axle.Right.ForwardSlip,6:0.00} {axle.Right.SidewaysSlip,6:0.00}]");
         }
-        _label.Text = sb.ToString();
-        _label.Position = new Vector2(16, _warning.Visible ? _warning.Size.Y + 20f : 16f);
+        return sb.ToString().TrimEnd();
+    }
+
+    private static Label CreateLabel(Color color, int outlineSize) {
+        var label = new Label {
+            Theme = null,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        label.AddThemeColorOverride("font_color", color);
+        label.AddThemeColorOverride("font_outline_color", Colors.Black);
+        label.AddThemeConstantOverride("outline_size", outlineSize);
+        return label;
+    }
+
+    private static StyleBoxFlat PanelStyle(Color background, Color border) {
+        var style = new StyleBoxFlat {
+            BgColor = background,
+            BorderColor = border,
+            BorderWidthLeft = 1,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6,
+        };
+        style.SetContentMarginAll(8f);
+        return style;
     }
 
     /// <summary>

@@ -163,7 +163,10 @@ v1 保持原字段/默认值/载波限制/legacy 数值路径，通过编译适�
 
 ## 7. HUD、日志与试听
 
-- **VVVF 车辆默认打开** `VehicleDebugHud`（MapDrive/RouteDrive/VehicleLoad 开发场景）：只要车辆为 `MotorDriveModel.ImVvvf`/有牵引程序/VVVF 音频后端就自动显示；`BUSDRIVER_DEBUG_HUD=0` 强制关闭，`=1` 强制所有车辆打开。柴油/generic 保持旧的默认关闭行为。HUD 显示：程序 id/状态/版本、调度轴/值/单位/输入有效性、RequestedStage→EffectiveStage 与 divergence/limit 原因、ModulationKind/PatternId/算法、脉冲数、每桥臂与三桥臂边沿率、`ElectricalPhaseRad`、折角、载波可用/请求/实际/limited/transition、PatternLock、f_e、电压需求/能力/实际/利用率、`ModulationLimit` flags、`VoltageIncompatible`、损耗。无程序时显示 legacy。
+- **VVVF 车辆默认打开** `VehicleDebugHud`（MapDrive/RouteDrive/VehicleLoad 开发场景）：只要车辆为 `MotorDriveModel.ImVvvf`/有牵引程序/VVVF 音频后端就自动显示；`BUSDRIVER_DEBUG_HUD=0` 强制关闭，`=1` 强制所有车辆打开。柴油/generic 保持旧的默认关闭行为。
+- **HUD 分两块（2026-11-01）**：为避免全量调试信息盖住画面，调试 HUD 拆成两个独立 UI 块：
+  - **主块（VVVF 常显）**：只放一眼要看懂的重点——程序 id/状态、Branch/Stage、OperatingMode/PowerFlow/PowerRegion、ModulationKind/算法/PatternId/PatternLock/SynchronizationState、脉冲数/三桥臂边沿率（同步时）、折角（折角时）、载波请求→实际（含 LIMITED 与 CarrierRelation/Law/Transition）、`f_e`、电气相位、电压需求/能力/实际与利用率、`ModulationIndex`/`ModulationLimit`/`VoltageIncompatible`、Transition 序号与原因、SafetyOverride、电机 rpm/扭矩/机械与直流功率/限值/续航；
+  - **详情块**：保留原逐轮全量转储（速度/档位/踏板/传动/相机/音频/`MotorAudio`/程序全部字段/各轮 Load/Slip）。VVVF 车辆默认收起，按 **`F3`** 切换；`BUSDRIVER_DEBUG_HUD_DETAIL=1` 让它默认展开。柴油/generic 行为不变（原全量 HUD 常显）。
 - 转换日志：物理层有界环（仿真 step/程序时间、from/to、kind/reason、Guard 是否满足、是否被最小驻留阻挡、载波/同步），适配器每步仅在确实发生转换时排空并计数，不会逐物理帧写盘。设置 `BUSDRIVER_DRIVE_PROGRAM_LOG=1` 时每条转换打印一次 `[DriveProgram] ...`（自然按转换频率限频）；`ElectricPowertrain.DriveProgramTransitionCount` / `TryDequeueDriveProgramTransition` 供 HUD/工具读取。
 - 试听/波形证据：`dotnet run --project tools/BusDriver.Smoke -- --vvvf-program-preview [--program <id>]` 使用真实选中 profile/program（不是硬编码 2000–6000 Hz/645 V/140 Hz）渲染。选择：`--program` > `BUSDRIVER_DRIVE_PROGRAM` > 默认 `reference_multisync_fold`；支持 `reference_async_curve_onepulse`，旧 `dev_im_program_a` 仍可用。固定物理 tick（1/120 s，独立于音频 block 256/480），输出到 `artifacts/vvvf-program/`（`BUSDRIVER_VVVF_PROGRAM_ARTIFACT_DIR` 可覆盖）：
   `*_preview.wav`、`*_spectrum.csv`、`*_timeline.csv`、`*_waveform.csv`（Sa/Sb/Sc/Vab/Vbc/Vca/phase，理想参考）、`*_flux.csv`（理想 ∫V 磁链轨迹，注明无 R/饱和）、`*_waveform.svg`、`*_flux.svg`。时间线含每 tick 的轴值、fe、requested/effective stage、pattern/kind/pulses/edges/carrier/fold/voltage/limit/acoustic map/mode，用于核对 B 的 27.5 跳变与 A 的八段。WAV 可直接用系统播放器试听；波形/磁链是理想图案参考，不是开关级电磁仿真。

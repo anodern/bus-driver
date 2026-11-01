@@ -344,11 +344,11 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块）/ 调试无联锁 S7 / 键盘踏板渐变 S8，默认 61 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 75）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
 
 无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
-`BUSDRIVER_DEBUG_HUD=1` 可切回旧的逐轮调试 HUD。
+`BUSDRIVER_DEBUG_HUD=1` 强制打开逐轮调试 HUD（`=0` 强制关闭；默认 VVVF 车辆打开、柴油/generic 关闭）。
 
 `VehicleTestWorld.BuildEnvironment(parent)` 创建：400×400 地面、坡道、路缘、若干凸起、定向光与天空。
 
-`VehicleDebugHud` 显示：速度、档位、RPM、接地轮数、各轮 Load/Slip 等（绑定 `Target` 为 `VehicleController`）。
+`VehicleDebugHud` 分两个独立 UI 块（详见 [vvvf-traction-program.md §7](vvvf-traction-program.md#7-hud日志与试听)）：VVVF 车辆常显紧凑的**主块**（程序/阶段、波形/载波、`f_e`、电压利用率、电机工作点），原逐轮全量转储收进**详情块**，默认收起、`F3` 切换（`BUSDRIVER_DEBUG_HUD_DETAIL=1` 默认展开）；柴油/generic 仍常显原全量 HUD。绑定 `Target` 为 `VehicleController`。
 `VehicleDashboardHud` 是面向玩家的仪表（速度/转速/挡位/气压/缓速器/ABS/ASR/车门/灯光状态）。
 
 ---
