@@ -351,6 +351,60 @@ public partial class PropertyWindow : Window {
         return value;
     }
 
+    /// <summary>Adds an editable single-line text row (Misc Item Name, Unique ID, …).</summary>
+    public LineEdit AddTextFieldRow(string label, string text) => AddTextFieldRow(_rows!, label, text);
+
+    /// <summary>Adds an editable single-line text row into a column/group.</summary>
+    public LineEdit AddTextFieldRow(VBoxContainer parent, string label, string text) {
+        HBoxContainer row = NewRow(parent, label);
+        var edit = new LineEdit {
+            Name = label.Replace(' ', '_').ToLowerInvariant(),
+            Text = text,
+            CustomMinimumSize = new Vector2(240f, 26f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        row.AddChild(edit);
+        return edit;
+    }
+
+    /// <summary>
+    /// Adds a read-only list row (the BusStop dialog's "Used in:" mission list). No Add/Remove
+    /// buttons and no selection-driven behaviour — callers only display the lines.
+    /// </summary>
+    public ItemList AddReadOnlyListRow(string label, IReadOnlyList<string> lines, float height = 120f) {
+        HBoxContainer row = NewRow(_rows!, label, 60f);
+        var list = new ItemList {
+            Name = label.Replace(' ', '_').ToLowerInvariant(),
+            CustomMinimumSize = new Vector2(360f, height),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        foreach (string line in lines) {
+            list.AddItem(line);
+        }
+
+        row.AddChild(list);
+        return list;
+    }
+
+    /// <summary>
+    /// Adds a titled sub-group (the Buildings dialog's "First Building" box) and returns the
+    /// container that subsequent <c>(parent, …)</c> row overloads should be added to.
+    /// </summary>
+    public VBoxContainer AddGroupRow(string title) {
+        var group = new VBoxContainer { Name = $"group_{_rowLabels.Count}" };
+        group.AddThemeConstantOverride("separation", 6);
+        if (!string.IsNullOrEmpty(title)) {
+            var header = new Label { Text = title };
+            header.AddThemeFontSizeOverride("font_size", 14);
+            header.AddThemeColorOverride("font_color", new Color(0.85f, 0.9f, 1f));
+            group.AddChild(header);
+        }
+
+        _rows!.AddChild(group);
+        _rowLabels.Add("group:" + title);
+        return group;
+    }
+
     // ------------------------------------------------------------------ extended row builders (Road/Prefab/Signs)
 
     /// <summary>Adds a labelled checkbox row.</summary>

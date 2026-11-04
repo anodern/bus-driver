@@ -43,6 +43,9 @@ public partial class MapEditorTestScene : Node3D {
     public const string OpenPropertiesEnv = "BUSDRIVER_EDITOR_OPEN_PROPERTIES";
     public const string OpenSignsEnv = "BUSDRIVER_EDITOR_OPEN_SIGNS";
 
+    /// <summary>Open a type-specific page for a screenshot: busstop|city|building|mover|missionmodel.</summary>
+    public const string OpenPageEnv = "BUSDRIVER_EDITOR_OPEN_PAGE";
+
     MapEditorController _controller = null!;
     EditorCamera _camera = null!;
     Label _hud = null!;
@@ -100,6 +103,37 @@ public partial class MapEditorTestScene : Node3D {
             Button? editSigns = _controller.RoadEditor?.Window?.GetButton("Edit Signs");
             editSigns?.EmitSignal(BaseButton.SignalName.Pressed);
             GD.Print($"[map-editor] capture open signs dialog: {_controller.SignEditor?.IsOpen == true}");
+        }
+
+        string? openPage = System.Environment.GetEnvironmentVariable(OpenPageEnv);
+        if (!string.IsNullOrEmpty(openPage)) {
+            IMapEditorDocument? doc = _controller.Document;
+            uint pageOrigin = uint.MaxValue;
+            if (doc != null) {
+                for (uint i = 0; i < doc.OriginCount; i++) {
+                    Origin? candidate = doc.GetOrigin(i);
+                    bool match = openPage switch {
+                        "busstop" => candidate is MbdFile.BusStop,
+                        "city" => candidate is MbdFile.City,
+                        "building" => candidate is MbdFile.Building,
+                        "mover" => candidate is MbdFile.Mover,
+                        "missionmodel" => candidate is MbdFile.MissionModel,
+                        _ => false,
+                    };
+                    if (match) {
+                        pageOrigin = i;
+                        break;
+                    }
+                }
+            }
+
+            if (pageOrigin != uint.MaxValue) {
+                _controller.SelectOrigin(pageOrigin, out _);
+                bool opened = _controller.OpenPropertyEditor(out string pageMessage);
+                GD.Print($"[map-editor] capture open page '{openPage}' at origin {pageOrigin}: {opened} ({pageMessage})");
+            } else {
+                GD.Print($"[map-editor] capture open page '{openPage}': no matching origin");
+            }
         }
 
         string? capturePath = System.Environment.GetEnvironmentVariable(CaptureEnv);
@@ -411,14 +445,19 @@ public partial class MapEditorTestScene : Node3D {
                 "mover reappears exactly once at end A");
         }
 
-        // E5 placeholder: selections that have no dedicated page (Model/Road/Prefab all have one)
-        // reuse the same window frame with a schema placeholder.
+        // E5 placeholder: selections that have no dedicated page (Model/Road/Prefab/Signs/BusStop/
+        // City/Building/Mover/MissionModel all have one) reuse the same window frame with a placeholder.
         uint nonModelOrigin = uint.MaxValue;
         for (uint i = 0; i < document.OriginCount; i++) {
             if (document.GetOrigin(i) is { } candidate
                 && candidate is not MbdFile.Model
                 && candidate is not MbdFile.Road
-                && candidate is not MbdFile.Prefab) {
+                && candidate is not MbdFile.Prefab
+                && candidate is not MbdFile.BusStop
+                && candidate is not MbdFile.City
+                && candidate is not MbdFile.Building
+                && candidate is not MbdFile.Mover
+                && candidate is not MbdFile.MissionModel) {
                 nonModelOrigin = i;
                 break;
             }
@@ -1070,6 +1109,11 @@ public partial class MapEditorTestScene : Node3D {
         RoadPropertyEditorChecks.Run(_controller, Check);
         PrefabPropertyEditorChecks.Run(_controller, Check);
         SignPropertyEditorChecks.Run(_controller, Check);
+        BusStopPropertyEditorChecks.Run(_controller, Check);
+        CityPropertyEditorChecks.Run(_controller, Check);
+        BuildingPropertyEditorChecks.Run(_controller, Check);
+        MoverPropertyEditorChecks.Run(_controller, Check);
+        MissionModelPropertyEditorChecks.Run(_controller, Check);
     }
 
     /// <summary>

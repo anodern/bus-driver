@@ -81,6 +81,32 @@ public sealed class MbdDocumentAdapter : IMapEditorDocument {
     public bool ApplySignListEdit(uint originIndex, IReadOnlyList<SignEdit> signs) =>
         _document.ApplySignListEdit(originIndex, signs);
 
+    public bool TryReadBusStop(uint originIndex, out BusStopSnapshot snapshot) =>
+        _document.TryReadBusStop(originIndex, out snapshot);
+
+    public bool ApplyBusStopEdit(uint originIndex, BusStopEdit edit) => _document.ApplyBusStopEdit(originIndex, edit);
+
+    public bool TryReadCity(uint originIndex, out CitySnapshot snapshot) =>
+        _document.TryReadCity(originIndex, out snapshot);
+
+    public bool ApplyCityEdit(uint originIndex, CityEdit edit) => _document.ApplyCityEdit(originIndex, edit);
+
+    public bool TryReadMover(uint originIndex, out MoverSnapshot snapshot) =>
+        _document.TryReadMover(originIndex, out snapshot);
+
+    public bool ApplyMoverEdit(uint originIndex, MoverEdit edit) => _document.ApplyMoverEdit(originIndex, edit);
+
+    public bool TryReadMissionModel(uint originIndex, out MissionModelSnapshot snapshot) =>
+        _document.TryReadMissionModel(originIndex, out snapshot);
+
+    public bool ApplyMissionModelEdit(uint originIndex, MissionModelEdit edit) =>
+        _document.ApplyMissionModelEdit(originIndex, edit);
+
+    public bool TryReadBuilding(uint originIndex, out BuildingSnapshot snapshot) =>
+        _document.TryReadBuilding(originIndex, out snapshot);
+
+    public bool ApplyBuildingEdit(uint originIndex, BuildingEdit edit) => _document.ApplyBuildingEdit(originIndex, edit);
+
     public Vec3 GetNodePosition(uint nodeIndex) =>
         nodeIndex < _document.NodeCount
             ? _document.Payload.nodes[nodeIndex].position

@@ -66,6 +66,36 @@ public interface IMapEditorDocument {
     /// <summary>Replaces the whole sign list (signCount follows the list length).</summary>
     bool ApplySignListEdit(uint originIndex, IReadOnlyList<SignEdit> signs);
 
+    /// <summary>Reads the editable fields of a BusStop origin (BusStop Properties).</summary>
+    bool TryReadBusStop(uint originIndex, out BusStopSnapshot snapshot);
+
+    /// <summary>Applies BusStop fields (stopNum/stopId); returns false when nothing changed.</summary>
+    bool ApplyBusStopEdit(uint originIndex, BusStopEdit edit);
+
+    /// <summary>Reads the editable fields of a City origin (City Properties).</summary>
+    bool TryReadCity(uint originIndex, out CitySnapshot snapshot);
+
+    /// <summary>Applies City fields (cityName/width/height); returns false when nothing changed.</summary>
+    bool ApplyCityEdit(uint originIndex, CityEdit edit);
+
+    /// <summary>Reads the editable fields of a Mover origin (Mover Properties).</summary>
+    bool TryReadMover(uint originIndex, out MoverSnapshot snapshot);
+
+    /// <summary>Applies Mover fields (record + tangents + route nodes); counts follow array lengths.</summary>
+    bool ApplyMoverEdit(uint originIndex, MoverEdit edit);
+
+    /// <summary>Reads the editable fields of a MissionModel origin (Mission Model Properties).</summary>
+    bool TryReadMissionModel(uint originIndex, out MissionModelSnapshot snapshot);
+
+    /// <summary>Applies MissionModel fields; missionCount follows the mission-name list length.</summary>
+    bool ApplyMissionModelEdit(uint originIndex, MissionModelEdit edit);
+
+    /// <summary>Reads the editable fields of a Building origin (Building Properties).</summary>
+    bool TryReadBuilding(uint originIndex, out BuildingSnapshot snapshot);
+
+    /// <summary>Applies Building fields (record + models/adds); counts follow the array lengths.</summary>
+    bool ApplyBuildingEdit(uint originIndex, BuildingEdit edit);
+
     Vec3 GetNodePosition(uint nodeIndex);
 
     /// <summary>First node a spawner anchors the origin to (Model → nodeIndex, Road → startIndex, …).</summary>

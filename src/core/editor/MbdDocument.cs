@@ -688,6 +688,515 @@ public sealed class MbdDocument {
         return true;
     }
 
+    // ------------------------------------------------------------------
+    // 其余原版属性对话框：BusStop / City / Mover / MissionModel / Building
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 读取 BusStop origin 的属性快照（BusStop Properties）。origin 越界、不是 BusStop、
+    /// 或 nodeIndex 指向越界/空节点时返回 false。
+    /// </summary>
+    public bool TryReadBusStop(uint originIndex, out BusStopSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.BusStop busStop) {
+            return false;
+        }
+        if (!IsValidNodeReference(busStop.nodeIndex)) {
+            return false;
+        }
+
+        snapshot = new BusStopSnapshot(originIndex, unchecked((int)busStop.nodeIndex), busStop.stopNum, busStop.stopID);
+        return true;
+    }
+
+    /// <summary>应用一次 BusStop 属性编辑；无变化返回 false（不产生撤销步）。nodeIndex 属结构字段，不在此编辑范围内。</summary>
+    public bool ApplyBusStopEdit(uint originIndex, BusStopEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.BusStop busStop) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 BusStop（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (!IsValidNodeReference(busStop.nodeIndex)) {
+            throw new InvalidOperationException(
+                $"BusStop origin[{originIndex}] nodeIndex={busStop.nodeIndex} 不存在（nodeCount={Payload.nodeCount}）");
+        }
+
+        bool changed = busStop.stopNum != edit.StopNum || busStop.stopID != edit.StopId;
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        busStop.stopNum = edit.StopNum;
+        busStop.stopID = edit.StopId;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 City origin 的属性快照（City Properties）。origin 越界、不是 City、
+    /// 或 nodeIndex 指向越界/空节点时返回 false。
+    /// </summary>
+    public bool TryReadCity(uint originIndex, out CitySnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.City city) {
+            return false;
+        }
+        if (!IsValidNodeReference(city.nodeIndex)) {
+            return false;
+        }
+
+        snapshot = new CitySnapshot(originIndex, unchecked((int)city.nodeIndex), city.cityName?.Value ?? 0,
+            city.width, city.height);
+        return true;
+    }
+
+    /// <summary>应用一次 City 属性编辑（宽度/高度必须有限值）；无变化返回 false。nodeIndex 属结构字段，不在此编辑范围内。</summary>
+    public bool ApplyCityEdit(uint originIndex, CityEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.City city) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 City（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (!IsValidNodeReference(city.nodeIndex)) {
+            throw new InvalidOperationException(
+                $"City origin[{originIndex}] nodeIndex={city.nodeIndex} 不存在（nodeCount={Payload.nodeCount}）");
+        }
+
+        CheckFinite(edit.Width, $"City origin[{originIndex}].Width");
+        CheckFinite(edit.Height, $"City origin[{originIndex}].Height");
+
+        bool changed = (city.cityName?.Value ?? 0) != edit.CityName
+            || !city.width.Equals(edit.Width)
+            || !city.height.Equals(edit.Height);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        city.cityName = new Token(edit.CityName);
+        city.width = edit.Width;
+        city.height = edit.Height;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 Mover origin 的属性快照（Mover Properties）。origin 越界、不是 Mover、
+    /// 航线节点为空或有越界引用时返回 false。<see cref="MoverSnapshot.NodeIndex"/> 取首节点。
+    /// </summary>
+    public bool TryReadMover(uint originIndex, out MoverSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Mover mover) {
+            return false;
+        }
+        if (mover.nodeIndexs is not { Length: > 0 } nodeIndexes) {
+            return false;
+        }
+        for (int i = 0; i < nodeIndexes.Length; i++) {
+            if (!IsValidNodeReference(nodeIndexes[i])) {
+                return false;
+            }
+        }
+
+        float[] tangents = mover.tangents ?? [];
+        snapshot = new MoverSnapshot(
+            originIndex,
+            unchecked((int)nodeIndexes[0]),
+            mover.moverNum,
+            mover.speed,
+            mover.delay,
+            unchecked((byte)mover.flag),
+            mover.distance,
+            tangents.Length,
+            (float[])tangents.Clone(),
+            nodeIndexes.Length,
+            (uint[])nodeIndexes.Clone());
+        return true;
+    }
+
+    /// <summary>
+    /// 应用一次 Mover 属性编辑（Mover Properties）：记录字段 + 控制线数组 + 航线节点数组。
+    /// <para>校验：控制线/节点数组不能为 null；航线至少 2 个节点且每个引用都存在；
+    /// 速度/延迟/控制线必须有限；flag 高位（已知位 0x1F 之外）只告警。写下时
+    /// <c>tangentCount</c>/<c>nodeCount</c> 按数组长度同步。无变化返回 false。</para>
+    /// </summary>
+    public bool ApplyMoverEdit(uint originIndex, MoverEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Mover mover) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Mover（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (!IsValidNodeReference(mover.nodeIndexs is { Length: > 0 } existingNodes ? existingNodes[0] : uint.MaxValue)) {
+            throw new InvalidOperationException(
+                $"Mover origin[{originIndex}] 航线首节点不存在（nodeCount={Payload.nodeCount}）");
+        }
+        if (edit.Tangents == null) {
+            throw new ArgumentException("MoverEdit.Tangents 不能为 null", nameof(edit));
+        }
+        if (edit.NodeIndexes == null) {
+            throw new ArgumentException("MoverEdit.NodeIndexes 不能为 null", nameof(edit));
+        }
+        if (edit.NodeIndexes.Length < 2) {
+            throw new InvalidOperationException(
+                $"Mover origin[{originIndex}] 航线节点数 {edit.NodeIndexes.Length} < 2（原版 mover 至少 2 个节点）");
+        }
+        for (int i = 0; i < edit.NodeIndexes.Length; i++) {
+            if (!IsValidNodeReference(edit.NodeIndexes[i])) {
+                throw new InvalidOperationException(
+                    $"Mover origin[{originIndex}] nodeIndexs[{i}]={edit.NodeIndexes[i]} 越界（nodeCount={Payload.nodeCount}）");
+            }
+        }
+        CheckFinite(edit.Speed, $"Mover origin[{originIndex}].Speed");
+        CheckFinite(edit.Delay, $"Mover origin[{originIndex}].Delay");
+        for (int i = 0; i < edit.Tangents.Length; i++) {
+            CheckFinite(edit.Tangents[i], $"Mover origin[{originIndex}].Tangents[{i}]");
+        }
+
+        uint unknownFlagBits = (uint)(edit.Flag & ~KnownMoverFlagMask);
+        if (unknownFlagBits != 0) {
+            CoreLog.Warn(
+                $"Mover origin[{originIndex}] flag=0x{edit.Flag:X2} 含未知位 0x{unknownFlagBits:X2}（已知掩码 0x{KnownMoverFlagMask:X2}；仍按输入写入）");
+        }
+        if (edit.Distance > 3) {
+            throw new ArgumentOutOfRangeException(nameof(edit.Distance), edit.Distance,
+                $"Mover origin[{originIndex}] distance={edit.Distance} 超出 0..3（Default/Near/Medium/Far）");
+        }
+
+        var tangents = (float[])edit.Tangents.Clone();
+        var nodeIndexes = (uint[])edit.NodeIndexes.Clone();
+        byte currentFlag = unchecked((byte)mover.flag);
+        bool changed = mover.moverNum != edit.MoverNum
+            || !mover.speed.Equals(edit.Speed)
+            || !mover.delay.Equals(edit.Delay)
+            || currentFlag != edit.Flag
+            || mover.distance != edit.Distance
+            || mover.tangentCount != (uint)tangents.Length
+            || !FloatArrayEquals(mover.tangents, tangents)
+            || mover.nodeCount != (uint)nodeIndexes.Length
+            || !UIntArrayEquals(mover.nodeIndexs, nodeIndexes);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        mover.moverNum = edit.MoverNum;
+        mover.speed = edit.Speed;
+        mover.delay = edit.Delay;
+        mover.flag = (mover.flag & ~0xFFu) | edit.Flag;
+        mover.distance = edit.Distance;
+        mover.tangents = tangents;
+        mover.tangentCount = (uint)tangents.Length;
+        mover.nodeIndexs = nodeIndexes;
+        mover.nodeCount = (uint)nodeIndexes.Length;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 MissionModel origin 的属性快照（Mission Model Properties）。origin 越界、不是
+    /// MissionModel、或 nodeIndex 指向越界/空节点时返回 false。
+    /// </summary>
+    public bool TryReadMissionModel(uint originIndex, out MissionModelSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.MissionModel missionModel) {
+            return false;
+        }
+        if (!IsValidNodeReference(missionModel.nodeIndex)) {
+            return false;
+        }
+
+        ulong[] names = missionModel.missionName ?? [];
+        snapshot = new MissionModelSnapshot(
+            originIndex,
+            unchecked((int)missionModel.nodeIndex),
+            missionModel.modelNum,
+            missionModel.matNum,
+            missionModel.rotation,
+            missionModel.scale,
+            missionModel.distance,
+            (ulong[])names.Clone());
+        return true;
+    }
+
+    /// <summary>
+    /// 应用一次 MissionModel 属性编辑（Mission Model Properties）：模型/材质/旋转/缩放 + 线路名列表。
+    /// <para>校验：旋转/缩放必须有限；能取到 model.def 时 <c>ModelNum</c> 必须有效；
+    /// 写下时 <c>missionCount</c> 按列表长度同步（原版记录要求两值一致）。无变化返回 false。</para>
+    /// </summary>
+    public bool ApplyMissionModelEdit(uint originIndex, MissionModelEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.MissionModel missionModel) {
+            throw new InvalidOperationException(
+                $"origin[{originIndex}] 不是 MissionModel（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (!IsValidNodeReference(missionModel.nodeIndex)) {
+            throw new InvalidOperationException(
+                $"MissionModel origin[{originIndex}] nodeIndex={missionModel.nodeIndex} 不存在（nodeCount={Payload.nodeCount}）");
+        }
+        if (edit.MissionNames == null) {
+            throw new ArgumentException("MissionModelEdit.MissionNames 不能为 null", nameof(edit));
+        }
+
+        int modelDefCount = SafeModelDefCount();
+        if (modelDefCount > 0 && edit.ModelNum >= modelDefCount) {
+            throw new InvalidOperationException(
+                $"MissionModel origin[{originIndex}] modelNum {edit.ModelNum} 超出 model.def 条目数 {modelDefCount}");
+        }
+        CheckFinite(edit.Rotation, $"MissionModel origin[{originIndex}].Rotation");
+        CheckFinite(edit.Scale, $"MissionModel origin[{originIndex}].Scale");
+        if (edit.Distance > 3) {
+            throw new ArgumentOutOfRangeException(nameof(edit.Distance), edit.Distance,
+                $"MissionModel origin[{originIndex}] distance={edit.Distance} 超出 0..3（Default/Near/Medium/Far）");
+        }
+
+        var names = (ulong[])edit.MissionNames.Clone();
+        bool changed = missionModel.modelNum != edit.ModelNum
+            || missionModel.matNum != edit.MatNum
+            || !Vec3Equals(missionModel.rotation, edit.Rotation)
+            || !Vec3Equals(missionModel.scale, edit.Scale)
+            || missionModel.distance != edit.Distance
+            || missionModel.missionCount != (uint)names.Length
+            || !ULongArrayEquals(missionModel.missionName, names);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        missionModel.modelNum = edit.ModelNum;
+        missionModel.matNum = edit.MatNum;
+        missionModel.rotation = edit.Rotation;
+        missionModel.scale = edit.Scale;
+        missionModel.distance = edit.Distance;
+        missionModel.missionName = names;
+        missionModel.missionCount = (uint)names.Length;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 Building origin 的属性快照（Building Properties）。origin 越界、不是 Building、
+    /// 或 index0 指向越界/空节点时返回 false。
+    /// </summary>
+    public bool TryReadBuilding(uint originIndex, out BuildingSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Building building) {
+            return false;
+        }
+        if (!IsValidNodeReference(building.index0)) {
+            return false;
+        }
+
+        MbdFile.Building.ModelData[] models = building.models ?? [];
+        MbdFile.Building.AddData[] adds = building.adds ?? [];
+        var modelSnapshots = new BuildingModelSnapshot[models.Length];
+        for (int i = 0; i < models.Length; i++) {
+            modelSnapshots[i] = new BuildingModelSnapshot(
+                models[i].modelNum, models[i].baseLook, models[i].topLook, models[i].accLook);
+        }
+        var addSnapshots = new BuildingAddSnapshot[adds.Length];
+        for (int i = 0; i < adds.Length; i++) {
+            addSnapshots[i] = new BuildingAddSnapshot(
+                adds[i].baseModel, adds[i].topModel, adds[i].accModel, adds[i].unbyte);
+        }
+
+        snapshot = new BuildingSnapshot(
+            originIndex,
+            unchecked((int)building.index0),
+            building.buildingNum,
+            building.index0,
+            building.index1,
+            building.index2,
+            building.index3,
+            building.length,
+            building.firstBuilding,
+            building.fbLook,
+            building.seed,
+            building.float1,
+            building.flag,
+            building.distance,
+            modelSnapshots,
+            addSnapshots);
+        return true;
+    }
+
+    /// <summary>
+    /// 应用一次 Building 属性编辑（Building Properties）：记录字段 + models/adds 数组。
+    /// <para>校验：models/adds 数组不能为 null；length/float1 必须有限；index0 节点必须存在；
+    /// <c>firstBuilding</c>/<c>fbLook</c>=0xFFFFFFFF 表示「无」。写下时
+    /// <c>modelCount</c>/<c>addCount</c> 按数组长度同步。无变化返回 false。</para>
+    /// </summary>
+    public bool ApplyBuildingEdit(uint originIndex, BuildingEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Building building) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Building（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (!IsValidNodeReference(building.index0)) {
+            throw new InvalidOperationException(
+                $"Building origin[{originIndex}] index0={building.index0} 不存在（nodeCount={Payload.nodeCount}）");
+        }
+        if (edit.Models == null) {
+            throw new ArgumentException("BuildingEdit.Models 不能为 null", nameof(edit));
+        }
+        if (edit.Adds == null) {
+            throw new ArgumentException("BuildingEdit.Adds 不能为 null", nameof(edit));
+        }
+        CheckFinite(building.length, $"Building origin[{originIndex}].Length");
+        CheckFinite(edit.Float1, $"Building origin[{originIndex}].Float1");
+
+        var models = new MbdFile.Building.ModelData[edit.Models.Length];
+        for (int i = 0; i < models.Length; i++) {
+            models[i] = new MbdFile.Building.ModelData {
+                modelNum = edit.Models[i].ModelNum,
+                baseLook = edit.Models[i].BaseLook,
+                topLook = edit.Models[i].TopLook,
+                accLook = edit.Models[i].AccLook,
+            };
+        }
+        var adds = new MbdFile.Building.AddData[edit.Adds.Length];
+        for (int i = 0; i < adds.Length; i++) {
+            adds[i] = new MbdFile.Building.AddData {
+                baseModel = edit.Adds[i].BaseModel,
+                topModel = edit.Adds[i].TopModel,
+                accModel = edit.Adds[i].AccModel,
+                unbyte = edit.Adds[i].Unbyte,
+            };
+        }
+
+        bool changed = building.buildingNum != edit.BuildingNum
+            || building.firstBuilding != edit.FirstBuilding
+            || building.fbLook != edit.FbLook
+            || building.seed != edit.Seed
+            || !building.float1.Equals(edit.Float1)
+            || building.flag != edit.Flag
+            || building.distance != edit.Distance
+            || building.modelCount != (uint)models.Length
+            || !BuildingModelArrayEquals(building.models, models)
+            || building.addCount != (uint)adds.Length
+            || !BuildingAddArrayEquals(building.adds, adds);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        building.buildingNum = edit.BuildingNum;
+        building.firstBuilding = edit.FirstBuilding;
+        building.fbLook = edit.FbLook;
+        building.seed = edit.Seed;
+        building.float1 = edit.Float1;
+        building.flag = edit.Flag;
+        building.distance = edit.Distance;
+        building.models = models;
+        building.modelCount = (uint)models.Length;
+        building.adds = adds;
+        building.addCount = (uint)adds.Length;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>nodeIndex 是否指向一个存在的 MBD 节点。</summary>
+    bool IsValidNodeReference(uint nodeIndex) =>
+        nodeIndex < Payload.nodeCount && Payload.nodes[nodeIndex] != null;
+
+    /// <summary>Mover.Flag 已知位并集（UseCurve/ActiveDay/ActiveNight/BounceAtEnd/FollowDir）。</summary>
+    const byte KnownMoverFlagMask = 0x1F;
+
+    /// <summary>model.def 条目数；无 base/def 或读取失败时返回 0（跳过 modelNum 范围校验）。</summary>
+    static int SafeModelDefCount() {
+        try {
+            return GamePaths.Vfs.Exists("def/world/model.def") ? ModelDefLoader.Count : 0;
+        } catch (Exception ex) {
+            CoreLog.Warn($"model.def 读取失败，跳过 MissionModel modelNum 范围校验：{ex.Message}");
+            return 0;
+        }
+    }
+
+    static bool FloatArrayEquals(float[]? actual, float[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (!actual[i].Equals(expected[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool ULongArrayEquals(ulong[]? actual, ulong[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (actual[i] != expected[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool BuildingModelArrayEquals(MbdFile.Building.ModelData[]? actual, MbdFile.Building.ModelData[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (actual[i].modelNum != expected[i].modelNum
+                || actual[i].baseLook != expected[i].baseLook
+                || actual[i].topLook != expected[i].topLook
+                || actual[i].accLook != expected[i].accLook) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool BuildingAddArrayEquals(MbdFile.Building.AddData[]? actual, MbdFile.Building.AddData[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (actual[i].baseModel != expected[i].baseModel
+                || actual[i].topModel != expected[i].topModel
+                || actual[i].accModel != expected[i].accModel
+                || actual[i].unbyte != expected[i].unbyte) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>MbdFile.SignData.Flag 已知位并集（0x01..0x20、0x0100..0x0400、0x1000..0x4000、0x010000..0x040000、FollowRoad）。</summary>
     const uint KnownSignFlagMask = 0x0107773F;
 

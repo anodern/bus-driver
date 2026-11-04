@@ -58,6 +58,11 @@ static class MbdEditorDocumentTests {
         RoadEditSynthetic();
         SignListSynthetic();
         PrefabEditSynthetic();
+        BusStopEditSynthetic();
+        CityEditSynthetic();
+        MoverEditSynthetic();
+        MissionModelEditSynthetic();
+        BuildingEditSynthetic();
 
         bool baseReady = MountBase(basePath);
         if (baseReady) {
@@ -66,6 +71,7 @@ static class MbdEditorDocumentTests {
             RealModelEdit();
             RealPrefabValidation();
             RealRoadPrefabSignEdit();
+            RealOtherOriginEdits();
         } else {
             Console.WriteLine("  [SKIP] 真实地图/端到端断言（base 未挂载）");
         }
@@ -1016,6 +1022,313 @@ static class MbdEditorDocumentTests {
         Assert(doc.UndoCount == 1, "被拒绝的 Prefab 编辑不新增 Undo 步");
     }
 
+    static void BusStopEditSynthetic() {
+        Console.WriteLine("-- BusStop property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(1, 2, 3), V(0, 258, 0)));
+        const uint origin = 8; // BuildFullSyntheticMap: BusStop(3)
+        byte[] original = doc.Serialize();
+
+        Assert(doc.TryReadBusStop(origin, out BusStopSnapshot snapshot), "synthetic: TryReadBusStop(BusStop) true");
+        Assert(snapshot.OriginIndex == origin && snapshot.NodeIndex == 3, "synthetic: BusStop OriginIndex/NodeIndex");
+        Assert(snapshot.StopNum == 0 && snapshot.StopId == 0, "synthetic: BusStop 初始 stopNum/stopId");
+        Assert(!doc.TryReadBusStop(0, out _), "synthetic: TryReadBusStop(Model) false");
+        Assert(!doc.TryReadBusStop(99, out _), "synthetic: TryReadBusStop(越界) false");
+        Assert(!doc.TryReadCity(origin, out _), "synthetic: TryReadCity(BusStop) false");
+
+        var edit = new BusStopEdit { StopNum = 12, StopId = 0xABCDEF01 };
+        Assert(doc.ApplyBusStopEdit(origin, edit), "synthetic: ApplyBusStopEdit true");
+        Assert(doc.UndoCount == 1, "synthetic: ApplyBusStopEdit 记一步 Undo");
+        Assert(doc.TryReadBusStop(origin, out BusStopSnapshot applied), "synthetic: ApplyBusStopEdit 后重读成功");
+        Assert(applied.StopNum == 12 && applied.StopId == 0xABCDEF01, "synthetic: BusStop 重读 == 编辑值");
+        var parsed = (MbdFile.BusStop)MbdFile.FromBytes(doc.Serialize()).origins[origin];
+        Assert(parsed.stopNum == 12 && parsed.stopID == 0xABCDEF01, "synthetic: BusStop 序列化往返字段");
+        byte[] editedBytes = doc.Serialize();
+
+        Assert(!doc.ApplyBusStopEdit(origin, BusStopEdit.FromSnapshot(applied)), "synthetic: BusStop 无变化返回 false");
+        Assert(doc.UndoCount == 1, "synthetic: BusStop 无变化不新增 Undo 步");
+        Assert(doc.Undo(), "synthetic: Undo BusStop 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "synthetic: Undo BusStop 恢复原始字节");
+        Assert(doc.Redo() && doc.Serialize().SequenceEqual(editedBytes), "synthetic: Redo BusStop 恢复编辑字节");
+
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyBusStopEdit(origin, null!),
+            "synthetic: ApplyBusStopEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyBusStopEdit(99, edit),
+            "synthetic: ApplyBusStopEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyBusStopEdit(0, edit),
+            "synthetic: ApplyBusStopEdit(Model) 抛 InvalidOperationException");
+    }
+
+    static void CityEditSynthetic() {
+        Console.WriteLine("-- City property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(1, 2, 3), V(0, 258, 0)));
+        const uint origin = 6; // BuildFullSyntheticMap: City(4)
+        byte[] original = doc.Serialize();
+
+        Assert(doc.TryReadCity(origin, out CitySnapshot snapshot), "synthetic: TryReadCity(City) true");
+        Assert(snapshot.OriginIndex == origin && snapshot.NodeIndex == 4, "synthetic: City OriginIndex/NodeIndex");
+        Assert(snapshot.CityName == 0 && snapshot.Width == 100f && snapshot.Height == 100f,
+            "synthetic: City 初始 width/height/name");
+        Assert(!doc.TryReadCity(0, out _), "synthetic: TryReadCity(Model) false");
+        Assert(!doc.TryReadCity(99, out _), "synthetic: TryReadCity(越界) false");
+        Assert(!doc.TryReadBusStop(origin, out _), "synthetic: TryReadBusStop(City) false");
+
+        var edit = new CityEdit { CityName = 0x1122334455667788UL, Width = 120.5f, Height = 90.25f };
+        Assert(doc.ApplyCityEdit(origin, edit), "synthetic: ApplyCityEdit true");
+        Assert(doc.UndoCount == 1, "synthetic: ApplyCityEdit 记一步 Undo");
+        Assert(doc.TryReadCity(origin, out CitySnapshot applied), "synthetic: ApplyCityEdit 后重读成功");
+        Assert(applied.CityName == edit.CityName && applied.Width == edit.Width && applied.Height == edit.Height,
+            "synthetic: City 重读 == 编辑值");
+        var parsed = (MbdFile.City)MbdFile.FromBytes(doc.Serialize()).origins[origin];
+        Assert(parsed.cityName.Value == edit.CityName && parsed.width == edit.Width && parsed.height == edit.Height,
+            "synthetic: City 序列化往返字段");
+
+        Assert(!doc.ApplyCityEdit(origin, CityEdit.FromSnapshot(applied)), "synthetic: City 无变化返回 false");
+        Assert(doc.UndoCount == 1, "synthetic: City 无变化不新增 Undo 步");
+        Assert(doc.Undo(), "synthetic: Undo City 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "synthetic: Undo City 恢复原始字节");
+
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyCityEdit(origin, null!),
+            "synthetic: ApplyCityEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyCityEdit(99, edit),
+            "synthetic: ApplyCityEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyCityEdit(0, edit),
+            "synthetic: ApplyCityEdit(Model) 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyCityEdit(origin,
+                new CityEdit { Width = float.NaN, Height = 1f }),
+            "synthetic: City Width=NaN 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyCityEdit(origin,
+                new CityEdit { Width = 1f, Height = float.PositiveInfinity }),
+            "synthetic: City Height=Inf 抛 InvalidOperationException");
+    }
+
+    static void MoverEditSynthetic() {
+        Console.WriteLine("-- Mover property read/edit API (synthetic) --");
+        MbdFile map = BuildFullSyntheticMap(V(1, 2, 3), V(0, 258, 0));
+        var moverRecord = (MbdFile.Mover)map.origins[4];
+        moverRecord.tangentCount = 1;
+        moverRecord.tangents = [2.0f];
+        moverRecord.nodeCount = 2;
+        moverRecord.nodeIndexs = [1, 2];
+        var doc = new MbdDocument(map);
+        const uint origin = 4;
+        byte[] original = doc.Serialize();
+
+        Assert(doc.TryReadMover(origin, out MoverSnapshot snapshot), "synthetic: TryReadMover(Mover) true");
+        Assert(snapshot.OriginIndex == origin && snapshot.NodeIndex == 1, "synthetic: Mover OriginIndex/NodeIndex=首节点");
+        Assert(snapshot.NodeCount == 2 && snapshot.TangentCount == 1, "synthetic: Mover NodeCount=2/TangentCount=1");
+        Assert(snapshot.NodeIndexes.SequenceEqual(new uint[] { 1, 2 }) && snapshot.Tangents.SequenceEqual(new[] { 2.0f }),
+            "synthetic: Mover 初始 tangents/nodeIndexs");
+        Assert(!doc.TryReadMover(0, out _), "synthetic: TryReadMover(Model) false");
+        Assert(!doc.TryReadMover(99, out _), "synthetic: TryReadMover(越界) false");
+        Assert(!doc.TryReadBuilding(origin, out _), "synthetic: TryReadBuilding(Mover) false");
+
+        var edit = new MoverEdit {
+            MoverNum = 7,
+            Speed = 3.5f,
+            Delay = 1.25f,
+            Flag = 0x08,
+            Distance = 3,
+            Tangents = [1.5f, 2.5f],
+            NodeIndexes = [2, 3],
+        };
+        Assert(doc.ApplyMoverEdit(origin, edit), "synthetic: ApplyMoverEdit true（2 节点边界）");
+        Assert(doc.UndoCount == 1, "synthetic: ApplyMoverEdit 记一步 Undo");
+        Assert(doc.TryReadMover(origin, out MoverSnapshot applied), "synthetic: ApplyMoverEdit 后重读成功");
+        Assert(applied.MoverNum == 7 && applied.Speed == 3.5f && applied.Delay == 1.25f && applied.Flag == 0x08,
+            "synthetic: Mover 重读记录字段 == 编辑值");
+        Assert(applied.Distance == 3, "synthetic: Mover 重读 Distance == 3");
+        Assert(applied.NodeIndexes.SequenceEqual(new uint[] { 2, 3 }) && applied.Tangents.SequenceEqual(new[] { 1.5f, 2.5f }),
+            "synthetic: Mover 重读数组 == 编辑值");
+        var parsed = (MbdFile.Mover)MbdFile.FromBytes(doc.Serialize()).origins[origin];
+        Assert(parsed.tangentCount == 2 && parsed.tangents.SequenceEqual(new[] { 1.5f, 2.5f })
+               && parsed.nodeCount == 2 && parsed.nodeIndexs.SequenceEqual(new uint[] { 2, 3 })
+               && parsed.moverNum == 7 && parsed.flag == 0x08 && parsed.distance == 3,
+            "synthetic: Mover 序列化按数组长度同步 tangentCount/nodeCount 并往返");
+
+        Assert(!doc.ApplyMoverEdit(origin, MoverEdit.FromSnapshot(applied)), "synthetic: Mover 无变化返回 false");
+        Assert(doc.UndoCount == 1, "synthetic: Mover 无变化不新增 Undo 步");
+        Assert(doc.Undo(), "synthetic: Undo Mover 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "synthetic: Undo Mover 恢复原始字节");
+
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyMoverEdit(origin, null!),
+            "synthetic: ApplyMoverEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMoverEdit(99, edit),
+            "synthetic: ApplyMoverEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMoverEdit(0, edit),
+            "synthetic: ApplyMoverEdit(Model) 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMoverEdit(origin,
+                MoverEditFrom(snapshot, nodeIndexes: [1])),
+            "synthetic: Mover 节点数 < 2 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMoverEdit(origin,
+                MoverEditFrom(snapshot, nodeIndexes: [2, (uint)doc.NodeCount])),
+            "synthetic: Mover 节点越界抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMoverEdit(origin,
+                MoverEditFrom(snapshot, speed: float.NaN)),
+            "synthetic: Mover Speed=NaN 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMoverEdit(origin,
+                MoverEditFrom(snapshot, tangents: [float.PositiveInfinity])),
+            "synthetic: Mover Tangent=Inf 抛 InvalidOperationException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyMoverEdit(origin, new MoverEdit {
+                MoverNum = snapshot.MoverNum, Speed = snapshot.Speed, Delay = snapshot.Delay,
+                Flag = snapshot.Flag, Distance = snapshot.Distance,
+                Tangents = null!, NodeIndexes = (uint[])snapshot.NodeIndexes.Clone(),
+            }),
+            "synthetic: Mover Tangents=null 抛 ArgumentException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyMoverEdit(origin, new MoverEdit {
+                MoverNum = snapshot.MoverNum, Speed = snapshot.Speed, Delay = snapshot.Delay,
+                Flag = snapshot.Flag, Distance = snapshot.Distance,
+                Tangents = (float[])snapshot.Tangents.Clone(), NodeIndexes = null!,
+            }),
+            "synthetic: Mover NodeIndexes=null 抛 ArgumentException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMoverEdit(origin,
+                MoverEditFrom(snapshot, distance: 4)),
+            "synthetic: Mover Distance=4 抛 ArgumentOutOfRangeException");
+    }
+
+    static void MissionModelEditSynthetic() {
+        Console.WriteLine("-- MissionModel property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(1, 2, 3), V(0, 258, 0)));
+        const uint origin = 10; // BuildFullSyntheticMap: MissionModel(1)
+        byte[] original = doc.Serialize();
+
+        Assert(doc.TryReadMissionModel(origin, out MissionModelSnapshot snapshot),
+            "synthetic: TryReadMissionModel(MissionModel) true");
+        Assert(snapshot.OriginIndex == origin && snapshot.NodeIndex == 1, "synthetic: MissionModel OriginIndex/NodeIndex");
+        Assert(snapshot.MissionNames.Length == 0 && VecExact(snapshot.Scale, Vec3.One),
+            "synthetic: MissionModel 初始 names/scale");
+        Assert(!doc.TryReadMissionModel(0, out _), "synthetic: TryReadMissionModel(Model) false");
+        Assert(!doc.TryReadMissionModel(99, out _), "synthetic: TryReadMissionModel(越界) false");
+        Assert(!doc.TryReadMover(origin, out _), "synthetic: TryReadMover(MissionModel) false");
+
+        var edit = new MissionModelEdit {
+            ModelNum = 0,
+            MatNum = 3,
+            Rotation = V(10, 20, 30),
+            Scale = V(2, 1, 1),
+            Distance = 2,
+            MissionNames = [0x1122334455667788UL, 0x42UL],
+        };
+        Assert(doc.ApplyMissionModelEdit(origin, edit), "synthetic: ApplyMissionModelEdit true");
+        Assert(doc.UndoCount == 1, "synthetic: ApplyMissionModelEdit 记一步 Undo");
+        Assert(doc.TryReadMissionModel(origin, out MissionModelSnapshot applied),
+            "synthetic: ApplyMissionModelEdit 后重读成功");
+        Assert(applied.MatNum == 3 && VecExact(applied.Rotation, edit.Rotation) && VecExact(applied.Scale, edit.Scale)
+               && applied.MissionNames.SequenceEqual(edit.MissionNames),
+            "synthetic: MissionModel 重读 == 编辑值");
+        Assert(applied.Distance == 2, "synthetic: MissionModel 重读 Distance == 2");
+        var parsed = (MbdFile.MissionModel)MbdFile.FromBytes(doc.Serialize()).origins[origin];
+        Assert(parsed.matNum == 3 && parsed.missionCount == 2 && parsed.missionName.SequenceEqual(edit.MissionNames)
+               && parsed.distance == 2,
+            "synthetic: MissionModel 序列化 missionCount 按列表长度同步并往返");
+
+        Assert(!doc.ApplyMissionModelEdit(origin, MissionModelEdit.FromSnapshot(applied)),
+            "synthetic: MissionModel 无变化返回 false");
+        Assert(doc.UndoCount == 1, "synthetic: MissionModel 无变化不新增 Undo 步");
+        Assert(doc.Undo(), "synthetic: Undo MissionModel 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "synthetic: Undo MissionModel 恢复原始字节");
+
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyMissionModelEdit(origin, null!),
+            "synthetic: ApplyMissionModelEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMissionModelEdit(99, edit),
+            "synthetic: ApplyMissionModelEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMissionModelEdit(0, edit),
+            "synthetic: ApplyMissionModelEdit(Model) 抛 InvalidOperationException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyMissionModelEdit(origin, new MissionModelEdit {
+                ModelNum = snapshot.ModelNum, MatNum = snapshot.MatNum, Rotation = snapshot.Rotation,
+                Scale = snapshot.Scale, Distance = snapshot.Distance, MissionNames = null!,
+            }),
+            "synthetic: MissionNames=null 抛 ArgumentException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMissionModelEdit(origin,
+                MissionModelEditFrom(snapshot, rotation: new Vec3(float.NaN, 0, 0))),
+            "synthetic: MissionModel Rotation=NaN 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyMissionModelEdit(origin,
+                MissionModelEditFrom(snapshot, scale: new Vec3(1, 1, float.PositiveInfinity))),
+            "synthetic: MissionModel Scale=Inf 抛 InvalidOperationException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMissionModelEdit(origin,
+                MissionModelEditFrom(snapshot, distance: 4)),
+            "synthetic: MissionModel Distance=4 抛 ArgumentOutOfRangeException");
+    }
+
+    static void BuildingEditSynthetic() {
+        Console.WriteLine("-- Building property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(1, 2, 3), V(0, 258, 0)));
+        const uint origin = 3; // BuildFullSyntheticMap: Building(1)
+        byte[] original = doc.Serialize();
+
+        Assert(doc.TryReadBuilding(origin, out BuildingSnapshot snapshot), "synthetic: TryReadBuilding(Building) true");
+        Assert(snapshot.OriginIndex == origin && snapshot.NodeIndex == 1, "synthetic: Building OriginIndex/NodeIndex");
+        Assert(snapshot.Index0 == 1 && snapshot.Index1 == 2 && snapshot.Index2 == 3 && snapshot.Index3 == 4,
+            "synthetic: Building index0..3");
+        Assert(snapshot.FirstBuilding == 0xFFFFFFFF && snapshot.FbLook == 0xFFFFFFFF,
+            "synthetic: Building 初始 firstBuilding/fbLook=0xFFFFFFFF（无）");
+        Assert(snapshot.Models.Length == 0 && snapshot.Adds.Length == 0, "synthetic: Building 初始 models/adds 空");
+        Assert(!doc.TryReadBuilding(0, out _), "synthetic: TryReadBuilding(Model) false");
+        Assert(!doc.TryReadBuilding(99, out _), "synthetic: TryReadBuilding(越界) false");
+        Assert(!doc.TryReadCity(origin, out _), "synthetic: TryReadCity(Building) false");
+
+        var edit = new BuildingEdit {
+            BuildingNum = 5,
+            FirstBuilding = 0xFFFFFFFF,
+            FbLook = 0xFFFFFFFF,
+            Seed = 7,
+            Float1 = 2.5f,
+            Flag = 0x10,
+            Distance = 2,
+            Models = [
+                new BuildingModelSnapshot(1, 2, 3, 4),
+                new BuildingModelSnapshot(5, 6, 7, 8),
+            ],
+            Adds = [new BuildingAddSnapshot(9, 10, 11, 12)],
+        };
+        Assert(doc.ApplyBuildingEdit(origin, edit), "synthetic: ApplyBuildingEdit true");
+        Assert(doc.UndoCount == 1, "synthetic: ApplyBuildingEdit 记一步 Undo");
+        Assert(doc.TryReadBuilding(origin, out BuildingSnapshot applied), "synthetic: ApplyBuildingEdit 后重读成功");
+        Assert(applied.BuildingNum == 5 && applied.Seed == 7 && applied.Float1 == 2.5f
+               && applied.Flag == 0x10 && applied.Distance == 2,
+            "synthetic: Building 重读记录字段 == 编辑值");
+        Assert(applied.FirstBuilding == 0xFFFFFFFF && applied.FbLook == 0xFFFFFFFF,
+            "synthetic: Building 无 first building 可写回（0xFFFFFFFF 保留）");
+        Assert(applied.Models.Length == 2 && applied.Adds.Length == 1
+               && applied.Models[0].ModelNum == 1 && applied.Models[1].AccLook == 8
+               && applied.Adds[0].Unbyte == 12,
+            "synthetic: Building 重读 models/adds == 编辑值");
+        var parsed = (MbdFile.Building)MbdFile.FromBytes(doc.Serialize()).origins[origin];
+        Assert(parsed.modelCount == 2 && parsed.models.Length == 2 && parsed.models[0].baseLook == 2
+               && parsed.addCount == 1 && parsed.adds.Length == 1 && parsed.adds[0].topModel == 10
+               && parsed.firstBuilding == 0xFFFFFFFF && parsed.fbLook == 0xFFFFFFFF,
+            "synthetic: Building 序列化按数组长度同步 modelCount/addCount 并往返");
+
+        Assert(!doc.ApplyBuildingEdit(origin, BuildingEdit.FromSnapshot(applied)),
+            "synthetic: Building 无变化返回 false");
+        Assert(doc.UndoCount == 1, "synthetic: Building 无变化不新增 Undo 步");
+        Assert(doc.Undo(), "synthetic: Undo Building 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "synthetic: Undo Building 恢复原始字节");
+
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyBuildingEdit(origin, null!),
+            "synthetic: ApplyBuildingEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyBuildingEdit(99, edit),
+            "synthetic: ApplyBuildingEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyBuildingEdit(0, edit),
+            "synthetic: ApplyBuildingEdit(Model) 抛 InvalidOperationException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyBuildingEdit(origin, new BuildingEdit {
+                BuildingNum = snapshot.BuildingNum, FirstBuilding = snapshot.FirstBuilding,
+                FbLook = snapshot.FbLook, Seed = snapshot.Seed, Float1 = snapshot.Float1,
+                Flag = snapshot.Flag, Distance = snapshot.Distance,
+                Models = null!, Adds = (BuildingAddSnapshot[])snapshot.Adds.Clone(),
+            }),
+            "synthetic: Building Models=null 抛 ArgumentException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyBuildingEdit(origin, new BuildingEdit {
+                BuildingNum = snapshot.BuildingNum, FirstBuilding = snapshot.FirstBuilding,
+                FbLook = snapshot.FbLook, Seed = snapshot.Seed, Float1 = snapshot.Float1,
+                Flag = snapshot.Flag, Distance = snapshot.Distance,
+                Models = (BuildingModelSnapshot[])snapshot.Models.Clone(), Adds = null!,
+            }),
+            "synthetic: Building Adds=null 抛 ArgumentException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyBuildingEdit(origin,
+                BuildingEditFrom(snapshot, float1: float.NaN)),
+            "synthetic: Building Float1=NaN 抛 InvalidOperationException");
+    }
+
     // ==================================================================
     // L2：真实数据（挂 base）
     // ==================================================================
@@ -1651,6 +1964,189 @@ static class MbdEditorDocumentTests {
         Assert(doc.Serialize().SequenceEqual(original), "v: Undo 后字节 == 原始文件");
     }
 
+    static void RealOtherOriginEdits() {
+        Console.WriteLine("-- BusStop/City/Mover/MissionModel/Building property edit API (base: bus1.mbd) --");
+        const string path = "/map/bus1.mbd";
+        if (!GamePaths.Vfs.Exists(path)) {
+            Console.WriteLine("  [SKIP] bus1.mbd not in base");
+            return;
+        }
+        MbdDocument doc = MbdDocument.Open(path);
+        byte[] original = doc.Serialize();
+
+        if (FindOriginIndex<MbdFile.BusStop>(doc.Payload) is uint busStopOrigin) {
+            Assert(doc.TryReadBusStop(busStopOrigin, out BusStopSnapshot before), "bus1: TryReadBusStop 返回 true");
+            Assert(!doc.TryReadCity(busStopOrigin, out _), "bus1: TryReadCity(BusStop) false");
+            var edit = new BusStopEdit {
+                StopNum = unchecked((ushort)(before.StopNum + 1)),
+                StopId = before.StopId ^ 1u,
+            };
+            Assert(doc.ApplyBusStopEdit(busStopOrigin, edit), "bus1: ApplyBusStopEdit");
+            Assert(doc.TryReadBusStop(busStopOrigin, out BusStopSnapshot applied), "bus1: ApplyBusStopEdit 后重读");
+            Assert(applied.StopNum == edit.StopNum && applied.StopId == edit.StopId,
+                "bus1: BusStop 重读 == 编辑值");
+            var parsed = (MbdFile.BusStop)MbdFile.FromBytes(doc.Serialize()).origins[busStopOrigin];
+            Assert(parsed.stopNum == edit.StopNum && parsed.stopID == edit.StopId,
+                "bus1: BusStop 序列化往返");
+            Assert(!doc.ApplyBusStopEdit(busStopOrigin, BusStopEdit.FromSnapshot(applied)),
+                "bus1: BusStop 无变化返回 false");
+            Assert(doc.Undo(), "bus1: Undo BusStop 编辑");
+            Assert(doc.Serialize().SequenceEqual(original), "bus1: Undo BusStop 字节还原");
+        } else {
+            Console.WriteLine("  [SKIP] bus1 has no BusStop origin");
+        }
+
+        if (FindOriginIndex<MbdFile.City>(doc.Payload) is uint cityOrigin) {
+            Assert(doc.TryReadCity(cityOrigin, out CitySnapshot before), "bus1: TryReadCity 返回 true");
+            Assert(!doc.TryReadBusStop(cityOrigin, out _), "bus1: TryReadBusStop(City) false");
+            var edit = new CityEdit {
+                CityName = before.CityName,
+                Width = before.Width + 5f,
+                Height = before.Height + 7f,
+            };
+            Assert(doc.ApplyCityEdit(cityOrigin, edit), "bus1: ApplyCityEdit");
+            Assert(doc.TryReadCity(cityOrigin, out CitySnapshot applied), "bus1: ApplyCityEdit 后重读");
+            Assert(applied.Width == edit.Width && applied.Height == edit.Height && applied.CityName == edit.CityName,
+                "bus1: City 重读 == 编辑值");
+            var parsed = (MbdFile.City)MbdFile.FromBytes(doc.Serialize()).origins[cityOrigin];
+            Assert(parsed.width == edit.Width && parsed.height == edit.Height
+                   && parsed.cityName.Value == edit.CityName,
+                "bus1: City 序列化往返");
+            Assert(!doc.ApplyCityEdit(cityOrigin, CityEdit.FromSnapshot(applied)),
+                "bus1: City 无变化返回 false");
+            Assert(doc.Undo(), "bus1: Undo City 编辑");
+            Assert(doc.Serialize().SequenceEqual(original), "bus1: Undo City 字节还原");
+        } else {
+            Console.WriteLine("  [SKIP] bus1 has no City origin");
+        }
+
+        if (FindOriginIndex<MbdFile.Mover>(doc.Payload) is uint moverOrigin) {
+            Assert(doc.TryReadMover(moverOrigin, out MoverSnapshot before), "bus1: TryReadMover 返回 true");
+            Assert(!doc.TryReadBuilding(moverOrigin, out _), "bus1: TryReadBuilding(Mover) false");
+            var tangents = (float[])before.Tangents.Clone();
+            if (tangents.Length > 0) {
+                tangents[0] += 0.5f;
+            }
+            byte moverDistance = (byte)((before.Distance + 1) % 4);
+            var edit = MoverEditFrom(before,
+                speed: before.Speed + 1.5f,
+                delay: before.Delay + 0.25f,
+                flag: (byte)(before.Flag ^ 0x08),
+                distance: moverDistance,
+                tangents: tangents,
+                nodeIndexes: (uint[])before.NodeIndexes.Clone());
+            Assert(doc.ApplyMoverEdit(moverOrigin, edit), "bus1: ApplyMoverEdit");
+            Assert(doc.TryReadMover(moverOrigin, out MoverSnapshot applied), "bus1: ApplyMoverEdit 后重读");
+            Assert(applied.Speed == edit.Speed && applied.Delay == edit.Delay
+                   && applied.Flag == edit.Flag && applied.Distance == edit.Distance,
+                "bus1: Mover 重读记录字段 == 编辑值");
+            Assert(applied.NodeIndexes.SequenceEqual(edit.NodeIndexes)
+                   && applied.Tangents.SequenceEqual(edit.Tangents),
+                "bus1: Mover 重读数组 == 编辑值");
+            var parsed = (MbdFile.Mover)MbdFile.FromBytes(doc.Serialize()).origins[moverOrigin];
+            Assert(parsed.speed == edit.Speed && parsed.delay == edit.Delay && parsed.flag == edit.Flag
+                   && parsed.distance == edit.Distance
+                   && parsed.tangents.SequenceEqual(edit.Tangents)
+                   && parsed.nodeIndexs.SequenceEqual(edit.NodeIndexes),
+                "bus1: Mover 序列化往返");
+            Assert(!doc.ApplyMoverEdit(moverOrigin, MoverEdit.FromSnapshot(applied)),
+                "bus1: Mover 无变化返回 false");
+            ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMoverEdit(moverOrigin,
+                    MoverEditFrom(applied, distance: 4)),
+                "bus1: Mover Distance=4 抛 ArgumentOutOfRangeException");
+            Assert(doc.Undo(), "bus1: Undo Mover 编辑");
+            Assert(doc.Serialize().SequenceEqual(original), "bus1: Undo Mover 字节还原");
+        } else {
+            Console.WriteLine("  [SKIP] bus1 has no Mover origin");
+        }
+
+        if (FindOriginIndex<MbdFile.MissionModel>(doc.Payload) is uint missionOrigin) {
+            Assert(doc.TryReadMissionModel(missionOrigin, out MissionModelSnapshot before),
+                "bus1: TryReadMissionModel 返回 true");
+            Assert(!doc.TryReadMover(missionOrigin, out _), "bus1: TryReadMover(MissionModel) false");
+            int modelDefCount = ModelDefLoader.Count;
+            if (modelDefCount > 0 && before.ModelNum < modelDefCount) {
+                var names = before.MissionNames.Concat(new[] { 0UL }).ToArray();
+                byte missionDistance = (byte)((before.Distance + 1) % 4);
+                var edit = MissionModelEditFrom(before,
+                    matNum: before.MatNum + 1,
+                    rotation: new Vec3(before.Rotation.x + 1f, before.Rotation.y, before.Rotation.z),
+                    distance: missionDistance,
+                    missionNames: names);
+                Assert(doc.ApplyMissionModelEdit(missionOrigin, edit), "bus1: ApplyMissionModelEdit");
+                Assert(doc.TryReadMissionModel(missionOrigin, out MissionModelSnapshot applied),
+                    "bus1: ApplyMissionModelEdit 后重读");
+                Assert(applied.MatNum == edit.MatNum && applied.Distance == edit.Distance
+                       && applied.MissionNames.SequenceEqual(edit.MissionNames),
+                    "bus1: MissionModel 重读 == 编辑值");
+                var parsed = (MbdFile.MissionModel)MbdFile.FromBytes(doc.Serialize()).origins[missionOrigin];
+                Assert(parsed.matNum == edit.MatNum && parsed.distance == edit.Distance
+                       && parsed.missionCount == edit.MissionNames.Length
+                       && parsed.missionName.SequenceEqual(edit.MissionNames),
+                    "bus1: MissionModel 序列化（missionCount 同步）往返");
+                Assert(!doc.ApplyMissionModelEdit(missionOrigin, MissionModelEditFrom(applied)),
+                    "bus1: MissionModel 无变化返回 false");
+                ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyMissionModelEdit(missionOrigin,
+                        MissionModelEditFrom(applied, distance: 4)),
+                    "bus1: MissionModel Distance=4 抛 ArgumentOutOfRangeException");
+                Assert(doc.Undo(), "bus1: Undo MissionModel 编辑");
+                Assert(doc.Serialize().SequenceEqual(original), "bus1: Undo MissionModel 字节还原");
+            } else {
+                Console.WriteLine($"  [SKIP] bus1 MissionModel modelNum={before.ModelNum} 超出 model.def 数 {modelDefCount}");
+            }
+        } else {
+            Console.WriteLine("  [SKIP] bus1 has no MissionModel origin");
+        }
+
+        if (FindOriginIndex<MbdFile.Building>(doc.Payload) is uint buildingOrigin) {
+            Assert(doc.TryReadBuilding(buildingOrigin, out BuildingSnapshot before),
+                "bus1: TryReadBuilding 返回 true");
+            Assert(!doc.TryReadCity(buildingOrigin, out _), "bus1: TryReadCity(Building) false");
+            var models = (BuildingModelSnapshot[])before.Models.Clone();
+            if (models.Length > 0) {
+                models[0] = new BuildingModelSnapshot(
+                    unchecked((byte)(models[0].ModelNum + 1)), models[0].BaseLook,
+                    models[0].TopLook, models[0].AccLook);
+            } else {
+                models = [new BuildingModelSnapshot(1, 2, 3, 4)];
+            }
+            var adds = (BuildingAddSnapshot[])before.Adds.Clone();
+            if (adds.Length > 0) {
+                adds[0] = new BuildingAddSnapshot(adds[0].BaseModel, adds[0].TopModel,
+                    unchecked((byte)(adds[0].AccModel + 1)), adds[0].Unbyte);
+            }
+            var edit = BuildingEditFrom(before,
+                buildingNum: before.BuildingNum + 1,
+                seed: before.Seed + 1,
+                float1: before.Float1 + 0.5f,
+                flag: before.Flag ^ 0x10u,
+                distance: (byte)((before.Distance + 1) % 4),
+                models: models,
+                adds: adds);
+            Assert(doc.ApplyBuildingEdit(buildingOrigin, edit), "bus1: ApplyBuildingEdit");
+            Assert(doc.TryReadBuilding(buildingOrigin, out BuildingSnapshot applied),
+                "bus1: ApplyBuildingEdit 后重读");
+            Assert(applied.BuildingNum == edit.BuildingNum && applied.Seed == edit.Seed
+                   && applied.Float1 == edit.Float1 && applied.Flag == edit.Flag
+                   && applied.Distance == edit.Distance,
+                "bus1: Building 重读记录字段 == 编辑值");
+            Assert(applied.Models.Length == models.Length && applied.Adds.Length == adds.Length
+                   && applied.Models[0].ModelNum == models[0].ModelNum,
+                "bus1: Building 重读 models/adds 长度与首项");
+            var parsed = (MbdFile.Building)MbdFile.FromBytes(doc.Serialize()).origins[buildingOrigin];
+            Assert(parsed.buildingNum == edit.BuildingNum && parsed.seed == edit.Seed
+                   && parsed.float1 == edit.Float1 && parsed.flag == edit.Flag && parsed.distance == edit.Distance
+                   && parsed.modelCount == (uint)models.Length && parsed.addCount == (uint)adds.Length,
+                "bus1: Building 序列化（modelCount/addCount 同步）往返");
+            Assert(!doc.ApplyBuildingEdit(buildingOrigin, BuildingEdit.FromSnapshot(applied)),
+                "bus1: Building 无变化返回 false");
+            Assert(doc.Undo(), "bus1: Undo Building 编辑");
+            Assert(doc.Serialize().SequenceEqual(original), "bus1: Undo Building 字节还原");
+        } else {
+            Console.WriteLine("  [SKIP] bus1 has no Building origin");
+        }
+    }
+
     // ==================================================================
     // 辅助
     // ==================================================================
@@ -1776,6 +2272,44 @@ static class MbdEditorDocumentTests {
         Distance = distance ?? snapshot.Distance,
         NodeIndexes = nodeIndexes ?? snapshot.NodeIndexes,
         Terrain = terrain ?? snapshot.Terrain,
+    };
+
+    static MoverEdit MoverEditFrom(MoverSnapshot snapshot, ushort? moverNum = null, float? speed = null,
+        float? delay = null, byte? flag = null, byte? distance = null, float[]? tangents = null,
+        uint[]? nodeIndexes = null) => new() {
+        MoverNum = moverNum ?? snapshot.MoverNum,
+        Speed = speed ?? snapshot.Speed,
+        Delay = delay ?? snapshot.Delay,
+        Flag = flag ?? snapshot.Flag,
+        Distance = distance ?? snapshot.Distance,
+        Tangents = tangents ?? (float[])snapshot.Tangents.Clone(),
+        NodeIndexes = nodeIndexes ?? (uint[])snapshot.NodeIndexes.Clone(),
+    };
+
+    static MissionModelEdit MissionModelEditFrom(MissionModelSnapshot snapshot, uint? modelNum = null,
+        uint? matNum = null, Vec3? rotation = null, Vec3? scale = null, byte? distance = null,
+        ulong[]? missionNames = null) => new() {
+        ModelNum = modelNum ?? snapshot.ModelNum,
+        MatNum = matNum ?? snapshot.MatNum,
+        Rotation = rotation ?? snapshot.Rotation,
+        Scale = scale ?? snapshot.Scale,
+        Distance = distance ?? snapshot.Distance,
+        MissionNames = missionNames ?? (ulong[])snapshot.MissionNames.Clone(),
+    };
+
+    static BuildingEdit BuildingEditFrom(BuildingSnapshot snapshot, uint? buildingNum = null,
+        uint? firstBuilding = null, uint? fbLook = null, uint? seed = null, float? float1 = null,
+        uint? flag = null, byte? distance = null, BuildingModelSnapshot[]? models = null,
+        BuildingAddSnapshot[]? adds = null) => new() {
+        BuildingNum = buildingNum ?? snapshot.BuildingNum,
+        FirstBuilding = firstBuilding ?? snapshot.FirstBuilding,
+        FbLook = fbLook ?? snapshot.FbLook,
+        Seed = seed ?? snapshot.Seed,
+        Float1 = float1 ?? snapshot.Float1,
+        Flag = flag ?? snapshot.Flag,
+        Distance = distance ?? snapshot.Distance,
+        Models = models ?? (BuildingModelSnapshot[])snapshot.Models.Clone(),
+        Adds = adds ?? (BuildingAddSnapshot[])snapshot.Adds.Clone(),
     };
 
     static bool RoadSideMatches(MbdFile.RoadData? side, RoadSideSnapshot snapshot) =>

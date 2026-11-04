@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using BusDriver.Core;
 
@@ -12,9 +13,22 @@ public sealed class BuildingDefEntry {
     public float Depth;
 }
 
+/// <summary>One <c>schemeN</c> entry of <c>building.def</c> (Buildings dialog scheme list).</summary>
+public sealed class BuildingSchemeDef {
+    /// <summary>Display name (e.g. <c>hotel02</c>).</summary>
+    public string Name = "";
+
+    /// <summary>Building model indices the scheme places along an edge (may be empty).</summary>
+    public int[] ModelIndices = [];
+
+    /// <summary>True when the shipped file declared this scheme.</summary>
+    public bool Enabled => Name.Length > 0 && ModelIndices.Length > 0;
+}
+
 /// <summary>Maps building model indices to PMD paths from building.def.</summary>
 public static class BuildingDefLoader {
     static BuildingDefEntry[] _models = [];
+    static BuildingSchemeDef[] _schemes = [];
     static bool _loaded;
 
     public static bool HasCatalog {
@@ -40,9 +54,65 @@ public static class BuildingDefLoader {
             if (def.keys.TryGetValue("model_count", out var temp)) {
                 LoadFromDef(def, int.Parse(temp), "model");
             }
+            if (def.keys.TryGetValue("scheme_count", out var schemeCountText)) {
+                LoadSchemes(def, int.Parse(schemeCountText));
+            }
         } catch (Exception e) {
             CoreLog.Warn($"building.def load failed: {e.Message}");
         }
+    }
+
+    /// <summary>All <c>schemeN</c> entries (empty slots keep <see cref="BuildingSchemeDef.Enabled"/> false).</summary>
+    public static IReadOnlyList<BuildingSchemeDef> Schemes {
+        get {
+            EnsureLoaded();
+            return _schemes;
+        }
+    }
+
+    public static BuildingSchemeDef? GetScheme(int index) {
+        EnsureLoaded();
+        if (index < 0 || index >= _schemes.Length) {
+            return null;
+        }
+        return _schemes[index];
+    }
+
+    static void LoadSchemes(DefReader def, int count) {
+        _schemes = new BuildingSchemeDef[count];
+        for (int i = 0; i < count; i++) {
+            if (!def.keys.TryGetValue("scheme" + i, out var temp) || temp.Trim() == "\"\"") {
+                _schemes[i] = new BuildingSchemeDef();
+                continue;
+            }
+
+            temp = temp.Trim().Trim('"').Trim();
+            int bar = temp.IndexOf('|');
+            string name = (bar >= 0 ? temp[..bar] : temp).Trim();
+            string modelText = bar >= 0 ? temp[(bar + 1)..] : "";
+            _schemes[i] = new BuildingSchemeDef {
+                Name = name,
+                ModelIndices = ParseSchemeModels(modelText),
+            };
+        }
+    }
+
+    static int[] ParseSchemeModels(string text) {
+        var list = new List<int>();
+        foreach (string token in text.Split(new[] { ' ', ',', '\t', ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+            int dash = token.IndexOf('-');
+            if (dash > 0 && int.TryParse(token[..dash], out int start) && int.TryParse(token[(dash + 1)..], out int end)
+                && end >= start && end - start <= 1024) {
+                for (int i = start; i <= end; i++) {
+                    list.Add(i);
+                }
+                continue;
+            }
+            if (int.TryParse(token, out int single)) {
+                list.Add(single);
+            }
+        }
+        return list.ToArray();
     }
 
     static void LoadFromDef(DefReader def, int count, string prefix) {

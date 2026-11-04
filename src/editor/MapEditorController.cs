@@ -73,12 +73,32 @@ public partial class MapEditorController : Node3D {
     /// <summary>Signs Properties page, opened from the Road page's "Edit Signs".</summary>
     public SignPropertyEditor? SignEditor => _signEditor;
 
-    /// <summary>True while any item-properties window (Model/Road/Prefab/Signs) is visible.</summary>
+    /// <summary>Misc Item Properties page (BusStop origins).</summary>
+    public BusStopPropertyEditor? BusStopEditor => _busStopEditor;
+
+    /// <summary>City Item Properties page (City origins).</summary>
+    public CityPropertyEditor? CityEditor => _cityEditor;
+
+    /// <summary>Buildings Edge Properties page (Building origins).</summary>
+    public BuildingPropertyEditor? BuildingEditor => _buildingEditor;
+
+    /// <summary>Mover Properties page (Mover origins).</summary>
+    public MoverPropertyEditor? MoverEditor => _moverEditor;
+
+    /// <summary>Mission Model Item Properties page (MissionModel origins).</summary>
+    public MissionModelPropertyEditor? MissionModelEditor => _missionModelEditor;
+
+    /// <summary>True while any item-properties window is visible.</summary>
     public bool AnyPropertyWindowOpen =>
         _propertyEditor?.IsOpen == true
         || _roadEditor?.IsOpen == true
         || _prefabEditor?.IsOpen == true
-        || _signEditor?.IsOpen == true;
+        || _signEditor?.IsOpen == true
+        || _busStopEditor?.IsOpen == true
+        || _cityEditor?.IsOpen == true
+        || _buildingEditor?.IsOpen == true
+        || _moverEditor?.IsOpen == true
+        || _missionModelEditor?.IsOpen == true;
 
     /// <summary>Wireframe selection overlay (no centre marker; the official selected pin marks the point).</summary>
     public SelectionOverlay? Overlay => _overlay;
@@ -168,6 +188,11 @@ public partial class MapEditorController : Node3D {
     RoadPropertyEditor? _roadEditor;
     PrefabPropertyEditor? _prefabEditor;
     SignPropertyEditor? _signEditor;
+    BusStopPropertyEditor? _busStopEditor;
+    CityPropertyEditor? _cityEditor;
+    BuildingPropertyEditor? _buildingEditor;
+    MoverPropertyEditor? _moverEditor;
+    MissionModelPropertyEditor? _missionModelEditor;
     float _lastPinHeight = -1f;
     Vector3? _lastPinCenter;
     float _lastPinRadius = -1f;
@@ -211,6 +236,17 @@ public partial class MapEditorController : Node3D {
         _signEditor = new SignPropertyEditor(this);
         _signEditor.EnsureWindow(this);
         _roadEditor.Signs = _signEditor;
+
+        _busStopEditor = new BusStopPropertyEditor(this);
+        _busStopEditor.EnsureWindow(this);
+        _cityEditor = new CityPropertyEditor(this);
+        _cityEditor.EnsureWindow(this);
+        _buildingEditor = new BuildingPropertyEditor(this);
+        _buildingEditor.EnsureWindow(this);
+        _moverEditor = new MoverPropertyEditor(this);
+        _moverEditor.EnsureWindow(this);
+        _missionModelEditor = new MissionModelPropertyEditor(this);
+        _missionModelEditor.EnsureWindow(this);
 
         LoadWholeMap = System.Environment.GetEnvironmentVariable(LoadAllEnv) == "1";
         UpdateHud();
@@ -521,6 +557,11 @@ public partial class MapEditorController : Node3D {
         _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
         _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
         _signEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _busStopEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _cityEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _buildingEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _moverEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _missionModelEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         message = $"editor: selected origin {originIndex} ({origin.nodeType})" +
                   (SelectedNode is uint n ? $", node {n}" : ", no anchor node");
@@ -596,6 +637,11 @@ public partial class MapEditorController : Node3D {
         _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
         _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
         _signEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _busStopEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _cityEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _buildingEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _moverEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _missionModelEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         string nodeText = pin.NodeIndex == EditorPin.NoNode ? "" : $", node {pin.NodeIndex}";
         message = $"editor: selected {pin.Category} pin (origin {pin.OriginIndex}{nodeText})";
@@ -891,6 +937,11 @@ public partial class MapEditorController : Node3D {
         _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
         _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
         _signEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _busStopEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _cityEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _buildingEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _moverEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _missionModelEditor?.RefreshForSelection(Document, SelectedOrigin);
         }
 
         UpdateHud();
@@ -1172,6 +1223,16 @@ public partial class MapEditorController : Node3D {
             opened = _roadEditor?.OpenForSelection(Document, originIndex, out message) == true;
         } else if (origin is MbdFile.Prefab) {
             opened = _prefabEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.BusStop) {
+            opened = _busStopEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.City) {
+            opened = _cityEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.Building) {
+            opened = _buildingEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.Mover) {
+            opened = _moverEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.MissionModel) {
+            opened = _missionModelEditor?.OpenForSelection(Document, originIndex, out message) == true;
         } else {
             opened = _propertyEditor?.OpenForSelection(Document, originIndex, out message) == true;
         }
@@ -1191,6 +1252,11 @@ public partial class MapEditorController : Node3D {
         any |= _roadEditor?.Cancel() == true;
         any |= _prefabEditor?.Cancel() == true;
         any |= _signEditor?.Cancel() == true;
+        any |= _busStopEditor?.Cancel() == true;
+        any |= _cityEditor?.Cancel() == true;
+        any |= _buildingEditor?.Cancel() == true;
+        any |= _moverEditor?.Cancel() == true;
+        any |= _missionModelEditor?.Cancel() == true;
         return any;
     }
 
