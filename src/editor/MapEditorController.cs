@@ -196,9 +196,20 @@ public partial class MapEditorController : Node3D {
     protected virtual IMapEditorDocument CreateDocument(byte[] bytes, string sourcePath) =>
         MbdDocumentAdapter.OpenBytes(bytes, sourcePath);
 
-    /// <summary>Opens <c>BUSDRIVER_EDITOR_MAP</c> (or <c>test-default</c>) at scene start.</summary>
+    /// <summary>
+    /// Map requested by the console <c>edit</c> launcher for the next editor-scene load (consumed once by
+    /// <see cref="OpenDefaultMap"/>; null/empty = fall back to <c>BUSDRIVER_EDITOR_MAP</c>). This carries a
+    /// map name across the console's scene switch without process-global env vars.
+    /// </summary>
+    public static string? PendingMapArgument { get; set; }
+
+    /// <summary>Opens <c>BUSDRIVER_EDITOR_MAP</c> (or <c>bus1</c>) at scene start.</summary>
     public void OpenDefaultMap() {
-        string requested = System.Environment.GetEnvironmentVariable(MapEnv)?.Trim() ?? "";
+        string requested = PendingMapArgument?.Trim() ?? "";
+        PendingMapArgument = null;
+        if (requested.Length == 0) {
+            requested = System.Environment.GetEnvironmentVariable(MapEnv)?.Trim() ?? "";
+        }
         if (requested.Length == 0) {
             requested = DefaultMapName;
         }
@@ -258,7 +269,12 @@ public partial class MapEditorController : Node3D {
         return true;
     }
 
-    bool TryResolveMap(string argument, out string vfsPath, out string? physicalPath, out string error) {
+    /// <summary>
+    /// Resolves a map argument (<c>name</c>, <c>name.mbd</c>, <c>/map/bus1.mbd</c> or a physical path) to a
+    /// VFS path and optional physical path. Static so the console launcher can validate an argument before
+    /// switching scenes (a bad argument would otherwise make the editor scene abort on a failed open).
+    /// </summary>
+    public static bool TryResolveMap(string argument, out string vfsPath, out string? physicalPath, out string error) {
         vfsPath = "";
         physicalPath = null;
         error = "";

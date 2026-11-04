@@ -230,6 +230,33 @@ public partial class DebugConsoleTestScene : Control {
             "route command reports a clear message without a provider" +
             (routeLines.Count > 0 ? $": '{routeLines[^1].Text}'" : ""));
 
+        // 14c/14d/14e — `edit` without an editor host uses the global launcher (scene switch in the game);
+        // this scene has no editor host, so a fake launcher stands in for the Godot scene switch.
+        IMapEditorLauncher? previousLauncher = MapEditorLauncherBridge.Current;
+        var editLauncher = new FakeEditorLauncher();
+        MapEditorLauncherBridge.Current = editLauncher;
+        int editBefore = session.Log.Count;
+        int editCode = console.Execute("edit bus1");
+        Check(editCode == -2 && editLauncher.LastMap == "bus1" &&
+              NewLines(session, editBefore).Any(l => l.Text == "fake editor: bus1"),
+            "edit without an editor host delegates to the global launcher");
+
+        editLauncher.Accept = false;
+        editLauncher.FailWithMessage = true;
+        int editFailBefore = session.Log.Count;
+        int editFailCode = console.Execute("edit bus1");
+        Check(editFailCode == -3 &&
+              NewLines(session, editFailBefore).Any(l => l.Text == "fake editor failure"),
+            "edit launcher failure logs the error and returns -3");
+
+        editLauncher.FailWithMessage = false;
+        int editDeclinedBefore = session.Log.Count;
+        int editDeclinedCode = console.Execute("edit bus1");
+        Check(editDeclinedCode == -2 &&
+              NewLines(session, editDeclinedBefore).Any(l => l.Text == "edit: not implemented in this port"),
+            "declining launcher keeps the legacy not-implemented line");
+        MapEditorLauncherBridge.Current = previousLauncher;
+
         // 12 — g_minicon strip while the console is closed (public MiniBarVisible API).
         console.Close();
         session.Cvars.SetString("g_minicon", "1", out _);
@@ -365,6 +392,23 @@ public partial class DebugConsoleTestScene : Control {
     sealed class FakeHost : IConsoleHost {
         public string VersionString => "0.1 (selftest)";
         public string DataDirectory { get; set; } = "";
+    }
+
+    /// <summary>Stands in for the Godot scene-switch launcher in the headless console self-test.</summary>
+    sealed class FakeEditorLauncher : IMapEditorLauncher {
+        public bool Accept { get; set; } = true;
+        public bool FailWithMessage { get; set; }
+        public string? LastMap { get; private set; }
+
+        public bool TryOpenEditor(string mapArgument, out string message) {
+            LastMap = mapArgument;
+            if (Accept) {
+                message = $"fake editor: {mapArgument}";
+                return true;
+            }
+            message = FailWithMessage ? "fake editor failure" : "";
+            return false;
+        }
     }
 
     static List<ConsoleLine> NewLines(ConsoleSession session, int fromIndex) {

@@ -16,7 +16,8 @@ namespace BusDriver.Core.Terminal;
 /// editor scene implements it and publishes the active instance through
 /// <see cref="MapEditorConsoleBridge"/> (set by <c>DebugConsole.RegisterMapEditorHost</c>).</para>
 ///
-/// <para>没有宿主时（菜单/普通玩法场景/无头工具）<c>edit</c> 保持原版行为，打印
+/// <para>没有编辑器宿主时，<c>edit</c> 先询问全局 <see cref="IMapEditorLauncher"/>（Godot 自动加载
+/// <c>DebugConsole</c> 注册，负责切换到编辑器场景）；无启动器时（无头工具）保持原版行为，打印
 /// <c>edit: not implemented in this port</c> 并返回 -2。</para>
 /// </summary>
 public interface IMapEditorConsoleHost {
@@ -54,6 +55,31 @@ public interface IMapEditorConsoleHost {
 public static class MapEditorConsoleBridge {
     /// <summary>Active editor host, or null when no editor scene is loaded.</summary>
     public static IMapEditorConsoleHost? Current { get; set; }
+}
+
+/// <summary>
+/// Global fallback for the <c>edit</c> command: enters the map editor when no editor scene is loaded.
+///
+/// <para>Defined in core for the same reason as <see cref="IMapEditorConsoleHost"/> (the headless
+/// <c>BusDriver.Smoke</c> project links <c>src/core/**</c> only). The Godot layer registers a launcher
+/// on the autoload (<c>DebugConsole.Initialize</c>) that switches the current scene to the editor and
+/// hands it the requested map; headless tools leave the bridge empty and keep the legacy
+/// <c>edit: not implemented in this port</c> line.</para>
+/// </summary>
+public interface IMapEditorLauncher {
+    /// <summary>
+    /// Tries to enter the editor, optionally with <paramref name="mapArgument"/> (empty = editor default).
+    /// Returns true when the entry was accepted (the scene switch is then already queued). A false result
+    /// with an empty message means "not available here" (the command keeps the legacy fallback); a false
+    /// result with a message is a user-visible failure.
+    /// </summary>
+    bool TryOpenEditor(string mapArgument, out string message);
+}
+
+/// <summary>Process-wide bridge that publishes the global <see cref="IMapEditorLauncher"/>.</summary>
+public static class MapEditorLauncherBridge {
+    /// <summary>Global editor launcher, or null in headless tools / before the autoload initializes.</summary>
+    public static IMapEditorLauncher? Current { get; set; }
 }
 
 /// <summary>
@@ -130,7 +156,7 @@ public static class ConsoleBuiltins {
         commands.Register(Spec("map", ctx => NotInPort(ctx, "map"), help: "Original: load a map (not in port)"));
         commands.Register(Spec("preview", ctx => NotInPort(ctx, "preview"), help: "Original: preview (not in port)"));
         commands.Register(Spec("edit", ctx => Edit(ctx),
-            help: "Enter/reload the map editor (port: needs an active editor scene)",
+            help: "Enter/reload the map editor (switches to the editor scene when needed)",
             usage: "edit [map]"));
         commands.Register(Spec("g_path", ctx => NotInPort(ctx, "g_path"), help: "Original: render path (not in port)"));
         commands.Register(Spec("g_mode", ctx => {
@@ -515,23 +541,39 @@ public static class ConsoleBuiltins {
     }
 
     /// <summary>
-    /// <c>edit [map]</c>: delegates to the active map-editor host (Godot editor scene). Without a host
-    /// it keeps the original port behaviour (prints the not-implemented line).
+    /// <c>edit [map]</c>: with an active editor scene it delegates to the editor host (open/reload);
+    /// otherwise it asks the global <see cref="IMapEditorLauncher"/> (Godot autoload) to switch to the
+    /// editor and open <c>map</c>. Without either (headless tools) it keeps the original port behaviour
+    /// (prints the not-implemented line).
     /// </summary>
     static int Edit(ConsoleCommandContext ctx) {
-        IMapEditorConsoleHost? host = MapEditorConsoleBridge.Current;
-        if (host == null) {
-            return NotInPort(ctx, "edit");
-        }
-
         string mapArgument = ctx.Arg(1).Trim();
-        if (!host.EnterEditor(mapArgument, out string message)) {
-            ctx.Session.Log.Add(message, ConsoleLineType.Error);
-            return -3;
+
+        IMapEditorConsoleHost? host = MapEditorConsoleBridge.Current;
+        if (host != null) {
+            if (!host.EnterEditor(mapArgument, out string hostMessage)) {
+                ctx.Session.Log.Add(hostMessage, ConsoleLineType.Error);
+                return -3;
+            }
+            ctx.Session.Log.Add(hostMessage);
+            return -2;
         }
 
-        ctx.Session.Log.Add(message);
-        return -2;
+        IMapEditorLauncher? launcher = MapEditorLauncherBridge.Current;
+        if (launcher != null) {
+            if (!launcher.TryOpenEditor(mapArgument, out string launchMessage)) {
+                if (!string.IsNullOrEmpty(launchMessage)) {
+                    ctx.Session.Log.Add(launchMessage, ConsoleLineType.Error);
+                    return -3;
+                }
+                // The launcher declined (e.g. the editor scene is already current): keep the legacy line.
+                return NotInPort(ctx, "edit");
+            }
+            ctx.Session.Log.Add(launchMessage);
+            return -2;
+        }
+
+        return NotInPort(ctx, "edit");
     }
 
     static int Help(ConsoleCommandContext ctx) {

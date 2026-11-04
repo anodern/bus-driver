@@ -131,6 +131,10 @@ public partial class DebugConsole : CanvasLayer {
         // Original order: /autoexec.cfg runs before the console window is created (recon §4.5/§5.4).
         Session.ExecuteAutoExec();
 
+        // Global fallback for `edit` outside the editor scene: the console is an autoload, but the editor
+        // state lives in a scene, so the command switches to that scene (map argument carried across).
+        MapEditorLauncherBridge.Current = new MapEditorSceneLauncher(this);
+
         BuildUi();
 
         Session.Cvars.Changed += OnCvarChanged;

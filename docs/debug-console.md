@@ -134,7 +134,7 @@
 | `quit` / `exit` | 入消息队列 1，游戏壳帧末退出 | ✅ 立即调用 `IConsoleHost.Quit()`（移植为主线程立即执行，偏差见 §10） |
 | `map <...>` | 进入地图 | ⚠️ **未实现**：注册但打印 `map: not implemented in this port`（场景切换由 `MapDriveTest` 等开发场景承担） |
 | `preview` | 预览 | ⚠️ 同上（`preview: not implemented in this port`） |
-| `edit [map]` | 进入地图编辑器 | ✅ **有宿主时**委托 `IMapEditorConsoleHost`（`MapEditorTest` 场景注册；无地图名重载当前图，有地图名重载该图）；无宿主（菜单/驾驶/无头工具）**逐字**保留 `edit: not implemented in this port`。移植扩展命令：`editor info\|reload\|save\|select <i>\|start\|camera\|undo\|redo`（仅编辑器宿主存在时可用）。见 `docs/map-editor-impl.md` |
+| `edit [map]` | 进入地图编辑器 | ✅ **全局入口**：有编辑器宿主时委托 `IMapEditorConsoleHost`（`MapEditorTest` 场景注册；无地图名重载当前图，有地图名打开该图）；没有宿主时（菜单/驾驶等任意场景）经自动加载注册的 `IMapEditorLauncher` 切换到 `scenes/dev/MapEditorTest.tscn` 并打开 `map`（默认 `bus1`，参数先校验，失败不切场景）；只有无启动器的无头工具才**逐字**保留 `edit: not implemented in this port`。移植扩展命令：`editor info\|reload\|save\|select <i>\|start\|camera\|undo\|redo`（仅编辑器宿主存在时可用）。见 `docs/map-editor-impl.md` |
 | `g_path <n>` | 选择渲染路径 | ⚠️ 同上（Godot 渲染路径不可运行时切换） |
 | `pause` | 暂停（默认绑定带 privileged） | ✅ `SceneTree.Paused` 切换并打印 `[sys] pause: paused/resumed`；命令保留 privileged 标记 |
 | `screenshot` | 截图到 `/home/screenshot/bus_%05u.png` | ✅ 窗口模式写入 `<home>/screenshot/bus_%05d.png`（1–99999，自动建目录）；headless 报 `screenshot: not available in headless mode` |
@@ -237,6 +237,7 @@ DebugConsole.Instance.RegisterModule(new MyDebugCommands());
 - 场景在 `_Ready` 中用 `DebugConsole.Instance.RegisterVehicleHost(...)` / `RegisterWorldHost(...)` / `RegisterRouteHost(...)` 注册，在 `_ExitTree` 中对应 `Unregister*`（注册同时写入 `ConsoleHostRegistry`，命令层与宿主适配器共用）。
 - 未注册时相关命令打印明确提示（`vehicle: no active vehicle host`、`g_info: no world provider`、`route: no active route host` 等），不影响其它命令。
 - 命令处理器只依赖接口，因此车辆/世界/线路实现（`MapDriveTest`、`RouteDriveTest` 或未来的玩法层）可替换而不改核心。
+- **`edit` 的全局入口**：编辑器状态属于编辑器场景，而控制台是自动加载（全局）的；没有编辑器场景时 `edit` 先询问核心接口 `IMapEditorLauncher`（`MapEditorLauncherBridge`），由 `src/console/hosts/MapEditorSceneLauncher.cs` 实现——用 `SceneTree.ChangeSceneToFile` 切到 `scenes/dev/MapEditorTest.tscn`，地图参数经 `MapEditorController.PendingMapArgument` 跨场景传递（`OpenDefaultMap` 消费后优先于 `BUSDRIVER_EDITOR_MAP`），切换前用 `MapEditorController.TryResolveMap` 校验参数（打错地图名返回 -3 且不切场景）。已在编辑器场景内时启动器拒绝（返回 false + 空消息），保留原有 no-host 文本，避免自检/无宿主路径重载场景。
 
 ```csharp
 // 场景内实现 + 注册示例
@@ -345,7 +346,7 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\busdriver-console-selftest"
   --path . --headless --fixed-fps 60 scenes/dev/DebugConsoleTest.tscn
 ```
 
-预期：逐项 `[ok] ...`，最后 `DebugConsoleTest PASS`，退出码 0（失败输出 `FAIL` 并退出 1）。实际输出 25 条断言，覆盖以下 17 组：
+预期：逐项 `[ok] ...`，最后 `DebugConsoleTest PASS`，退出码 0（失败输出 `FAIL` 并退出 1）。实际输出 28 条断言，覆盖以下 18 组：
 
 1. `DebugConsole` 自动加载单例存在、`Session` 非空；
 2. `g_console` 默认 `0`（若设 `BUSDRIVER_CONSOLE` 则记录覆盖值）；独立新 session 的 `g_console`/`g_minicon` 默认均为 `0`；
@@ -362,8 +363,9 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\busdriver-console-selftest"
 13. `RegisterCommand("testext", ...)` 运行时扩展可执行并写日志；
 14. `vehicle` 无宿主时输出 `vehicle: no active vehicle host`（有宿主时接受列表输出）；
 15. `route` 无宿主时输出 `route: no active route host`（有宿主时 `route list` 列出任务、`route <mission>` 切线路）；
-16. `g_minicon=1` 且控制台关闭时 `MiniBarVisible=true`；`Close()` → `IsOpen=false` 且 `InputLocked=false`；
-17. 独立 session 的 `config.cfg` + `.history.sii` 保存在临时目录并可重新加载（`g_console=1`/`testcvar=7`/25 条历史保留）。
+16. `edit` 无编辑器宿主时委托全局 `IMapEditorLauncher`：假启动器接受时返回 -2 并写消息；假启动器返回失败消息时返回 -3；启动器拒绝（空消息）时逐字回退 `edit: not implemented in this port`；
+17. `g_minicon=1` 且控制台关闭时 `MiniBarVisible=true`；`Close()` → `IsOpen=false` 且 `InputLocked=false`；
+18. 独立 session 的 `config.cfg` + `.history.sii` 保存在临时目录并可重新加载（`g_console=1`/`testcvar=7`/25 条历史保留）。
 
 `g_minicon`/minibar 通过公开的 `DebugConsole.MiniBarVisible` 断言；该 API 缺失时打印说明并跳过（不判失败）。
 

@@ -181,6 +181,8 @@ $env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 
 **编辑器操作（E4b/E5）**：`LMB` 选择 pin/拖动、`RMB` 平移视角、滚轮/PgUp/PgDn 缩放（V7）、方向键 nudge（`Shift` 精调）、`P` 打开 Item Properties（Model 属性窗口）、`S` 写起点、`C` 写相机、`V` 看向相机、`Ctrl+S` 保存、`Ctrl+Z/Y` 撤销/重做、`R` 重载、`Esc` 关窗/清除选择；控制台 `edit [map]` / `editor …`。
 
+**控制台 `edit` 的全局入口**：控制台是自动加载（所有场景都有），编辑器状态属于编辑器场景。在编辑器场景内 `edit [map]` 走 `IMapEditorConsoleHost`（无参数重载当前图、有参数打开该图）；在其它场景（菜单、`RouteDriveTest`/`MapDriveTest` 等驾驶场景、无头开发场景）由 `DebugConsole` 注册的 `MapEditorSceneLauncher` 切到本场景并打开 `map`（默认 `bus1`）——参数先经 `MapEditorController.TryResolveMap` 校验（打错地图名返回 -3 且不切场景），地图名通过 `PendingMapArgument` 跨场景传入。切场景后编辑器内的 `editor …` 子命令照常由宿主处理。
+
 **环境变量**
 
 | 变量 | 作用 |
