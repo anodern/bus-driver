@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BusDriver.Core;
 using BusDriver.Core.Editor;
 using BusDriver.Core.fs;
@@ -43,6 +44,27 @@ public interface IMapEditorDocument {
     /// Returns false when nothing changed; validation/Undo are handled by the core document.
     /// </summary>
     bool ApplyModelEdit(uint originIndex, ModelEdit edit);
+
+    /// <summary>Reads the editable fields of a Road origin (Road Edge Properties).</summary>
+    bool TryReadRoad(uint originIndex, out RoadSnapshot snapshot);
+
+    /// <summary>
+    /// Applies Road fields: Road record + left/right RoadData. Returns false when nothing changed;
+    /// signs are edited through <see cref="ApplySignListEdit"/>.
+    /// </summary>
+    bool ApplyRoadEdit(uint originIndex, RoadEdit edit);
+
+    /// <summary>Reads the editable fields of a Prefab origin (Prefab Edge Properties).</summary>
+    bool TryReadPrefab(uint originIndex, out PrefabSnapshot snapshot);
+
+    /// <summary>Applies Prefab record + indexs + terrain; rejects PDD node-count mismatches.</summary>
+    bool ApplyPrefabEdit(uint originIndex, PrefabEdit edit);
+
+    /// <summary>Reads the sign list of a Road origin (Signs Properties); false when it is not a Road.</summary>
+    bool TryReadSigns(uint originIndex, out IReadOnlyList<SignSnapshot> signs);
+
+    /// <summary>Replaces the whole sign list (signCount follows the list length).</summary>
+    bool ApplySignListEdit(uint originIndex, IReadOnlyList<SignEdit> signs);
 
     Vec3 GetNodePosition(uint nodeIndex);
 

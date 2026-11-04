@@ -55,6 +55,9 @@ static class MbdEditorDocumentTests {
         AtomicSaveAndReload();
         SelectionAndHandleStability();
         ModelEditSynthetic();
+        RoadEditSynthetic();
+        SignListSynthetic();
+        PrefabEditSynthetic();
 
         bool baseReady = MountBase(basePath);
         if (baseReady) {
@@ -62,6 +65,7 @@ static class MbdEditorDocumentTests {
             RealEndToEnd();
             RealModelEdit();
             RealPrefabValidation();
+            RealRoadPrefabSignEdit();
         } else {
             Console.WriteLine("  [SKIP] 真实地图/端到端断言（base 未挂载）");
         }
@@ -759,6 +763,259 @@ static class MbdEditorDocumentTests {
                && cloned.Distance == read.Distance, "ModelEdit.FromSnapshot copies fields");
     }
 
+    // ------------------------------------------------------------------
+    // Road / Signs / Prefab 属性 API（L1：合成文档；Prefab 的 Undo/序列化重解析依赖 PDD，见 L2）
+    // ------------------------------------------------------------------
+
+    static void RoadEditSynthetic() {
+        Console.WriteLine("-- Road property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(0, 0, 0), V(0, 258.4f, 0)));
+        const uint roadOrigin = 1;
+        var road = (MbdFile.Road)doc.GetOrigin(roadOrigin);
+        byte[] baseline = doc.Serialize();
+        int undoBefore = doc.UndoCount;
+
+        Assert(doc.TryReadRoad(roadOrigin, out RoadSnapshot before), "TryReadRoad(Road origin) 返回 true");
+        Assert(before.OriginIndex == roadOrigin && before.NodeIndex == road.startIndex,
+            "RoadSnapshot.OriginIndex/NodeIndex(=startIndex)");
+        AssertRoadMatches(road, before, "TryReadRoad");
+        Assert(before.Signs.Count == 0, "RoadSnapshot.Signs 初始为空");
+
+        Assert(!doc.TryReadRoad(0, out _), "TryReadRoad(非 Road origin) 返回 false");
+        Assert(!doc.TryReadRoad(9999, out _), "TryReadRoad(越界 originIndex) 返回 false");
+
+        var edit = new RoadEdit {
+            RoadNum = 7,
+            MatNum = 3,
+            CenterNum = 12,
+            Flag = 0x000A0212,
+            Distance = 2,
+            Left = new RoadSideEdit {
+                RailNum = 3, RailOffset = -4, ModelNum = 9, ModelOffset = 5, ModelDistance = 40,
+                TerrMatNum = 6, TerrQuad = 1, TerrType = 2, TerrCoef = 2.5f, Tree = 11,
+                Sidewalk = 12, Height = 77,
+            },
+            Right = new RoadSideEdit {
+                RailNum = 65535, RailOffset = 7, ModelNum = 65534, ModelOffset = -8, ModelDistance = 25,
+                TerrMatNum = 2, TerrQuad = 8, TerrType = 1, TerrCoef = 0.5f, Tree = 65535,
+                Sidewalk = 65535, Height = 3,
+            },
+        };
+        Assert(doc.ApplyRoadEdit(roadOrigin, edit), "ApplyRoadEdit 改 Road 记录 + 左右 RoadData 返回 true");
+        Assert(doc.IsDirty && doc.UndoCount == undoBefore + 1, "ApplyRoadEdit 标记 dirty 且恰好记一步 Undo");
+        Assert(doc.TryReadRoad(roadOrigin, out RoadSnapshot applied), "ApplyRoadEdit 后重读成功");
+        Assert(applied.RoadNum == edit.RoadNum && applied.MatNum == edit.MatNum
+               && applied.CenterNum == edit.CenterNum && applied.Flag == edit.Flag
+               && applied.Distance == edit.Distance, "重读 Road 记录字段 == 编辑值");
+        AssertRoadMatches(road, applied, "apply→re-read");
+        Assert(RoadSideMatches(road.dataLeft, applied.Left), "重读左侧 RoadData == 写入值");
+        Assert(RoadSideMatches(road.dataRight, applied.Right), "重读右侧 RoadData == 写入值");
+
+        byte[] editedBytes = doc.Serialize();
+        var reparsed = MbdFile.FromBytes(editedBytes);
+        var reparsedRoad = (MbdFile.Road)reparsed.origins[(int)roadOrigin];
+        Assert(reparsedRoad.roadNum == 7 && reparsedRoad.matNum == 3 && reparsedRoad.centerNum == 12
+               && reparsedRoad.flag == 0x000A0212 && reparsedRoad.distance == 2,
+            "serialize→reparse Road 记录字段");
+        Assert(RoadSideMatches(reparsedRoad.dataLeft, applied.Left), "serialize→reparse 左侧 RoadData");
+        Assert(RoadSideMatches(reparsedRoad.dataRight, applied.Right), "serialize→reparse 右侧 RoadData");
+
+        Assert(!doc.ApplyRoadEdit(roadOrigin, RoadEditFrom(applied)), "无变化 RoadEdit 返回 false");
+        Assert(doc.UndoCount == undoBefore + 1, "无变化 RoadEdit 不新增 Undo 步");
+
+        Assert(doc.Undo(), "Undo Road 属性编辑");
+        Assert(doc.Serialize().SequenceEqual(baseline), "Undo 后序列化字节 == 编辑前");
+        Assert(doc.TryReadRoad(roadOrigin, out RoadSnapshot undone), "Undo 后重读成功");
+        var undoneRoad = (MbdFile.Road)doc.GetOrigin(roadOrigin);
+        AssertRoadMatches(undoneRoad, undone, "Undo 恢复 Road 字段");
+        Assert(!doc.IsDirty, "Undo 回到基线清除 dirty");
+        Assert(doc.Redo(), "Redo Road 属性编辑");
+        Assert(doc.Serialize().SequenceEqual(editedBytes), "Redo 后字节 == 编辑后");
+
+        byte[] beforeNegative = doc.Serialize();
+        int undoBeforeNegative = doc.UndoCount;
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyRoadEdit(roadOrigin, null!),
+            "ApplyRoadEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyRoadEdit(9999, edit),
+            "ApplyRoadEdit(越界 originIndex) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyRoadEdit(0, edit),
+            "ApplyRoadEdit(非 Road origin) 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplyRoadEdit(roadOrigin, RoadEditFrom(applied, left: SideFrom(applied.Left, terrCoef: float.NaN))),
+            "Road 左 TerrCoef=NaN 抛 InvalidOperationException");
+        Assert(doc.Serialize().SequenceEqual(beforeNegative), "被拒绝的 Road 编辑不改变文档字节");
+        Assert(doc.UndoCount == undoBeforeNegative, "被拒绝的 Road 编辑不新增 Undo 步");
+    }
+
+    static void SignListSynthetic() {
+        Console.WriteLine("-- Signs property read/edit API (synthetic) --");
+        var doc = new MbdDocument(BuildFullSyntheticMap(V(0, 0, 0), V(0, 258.4f, 0)));
+        const uint roadOrigin = 1;
+        var road = (MbdFile.Road)doc.GetOrigin(roadOrigin);
+        byte[] baseline = doc.Serialize();
+
+        Assert(doc.TryReadSigns(roadOrigin, out IReadOnlyList<SignSnapshot> initial), "TryReadSigns(Road) 返回 true");
+        Assert(initial.Count == 0 && road.signCount == 0, "初始 sign 列表为空");
+        Assert(!doc.TryReadSigns(0, out _), "TryReadSigns(非 Road) 返回 false");
+        Assert(!doc.TryReadSigns(9999, out _), "TryReadSigns(越界) 返回 false");
+
+        var signs = new List<SignEdit> {
+            new() {
+                SignNum = 3, Offset = 1.5f, Flag = 0x0101, PosCoef = 0.25f, Height = 2.5f, Rotation = 90f,
+                Board1 = new SignBoardSnapshot { Road = 1, Text1 = 0x1111, Text2 = 0x2222 },
+                Board2 = new SignBoardSnapshot { Road = 2, Text1 = 0x3333, Text2 = 0x4444 },
+                Board3 = new SignBoardSnapshot { Road = 3, Text1 = 0x5555, Text2 = 0x6666 },
+            },
+            new() {
+                SignNum = 7, Offset = -2f, Flag = 0x2004, PosCoef = 0.75f, Height = 1f, Rotation = -45f,
+                Board1 = new SignBoardSnapshot { Road = 10, Text1 = 0xAAAA, Text2 = 0xBBBB },
+                Board2 = new SignBoardSnapshot { Road = 11, Text1 = 0xCCCC, Text2 = 0xDDDD },
+                Board3 = new SignBoardSnapshot { Road = 12, Text1 = 0xEEEE, Text2 = 0xFFFF },
+            },
+        };
+        Assert(doc.ApplySignListEdit(roadOrigin, signs), "ApplySignListEdit 新增 2 个 sign 返回 true");
+        Assert(road.signCount == 2 && road.signs.Length == 2, "ApplySignListEdit 同步 signCount = signs.Length");
+        Assert(doc.IsDirty && doc.UndoCount == 1, "ApplySignListEdit 标记 dirty 且记一步 Undo");
+        Assert(doc.TryReadSigns(roadOrigin, out IReadOnlyList<SignSnapshot> read), "ApplySignListEdit 后重读成功");
+        Assert(read.Count == 2 && read[0].Index == 0 && read[1].Index == 1,
+            "重读 SignSnapshot.Index = 列表序号");
+        AssertSignMatches(road.signs[0], read[0], "apply sign[0]");
+        AssertSignMatches(road.signs[1], read[1], "apply sign[1]");
+
+        byte[] editedBytes = doc.Serialize();
+        var reparsed = MbdFile.FromBytes(editedBytes);
+        var reparsedRoad = (MbdFile.Road)reparsed.origins[(int)roadOrigin];
+        Assert(reparsedRoad.signCount == 2 && reparsedRoad.signs.Length == 2,
+            "serialize→reparse signCount=2 且 signs.Length=2");
+        AssertSignMatches(reparsedRoad.signs[0], read[0], "reparse sign[0]");
+        AssertSignMatches(reparsedRoad.signs[1], read[1], "reparse sign[1]");
+
+        var roundTrip = new List<SignEdit>(read.Count);
+        foreach (SignSnapshot snapshot in read) {
+            roundTrip.Add(SignEditFrom(snapshot));
+        }
+        Assert(!doc.ApplySignListEdit(roadOrigin, roundTrip), "无变化整表替换返回 false");
+        Assert(doc.UndoCount == 1, "无变化整表替换不新增 Undo 步");
+
+        Assert(doc.ApplySignListEdit(roadOrigin, new[] { SignEditFrom(read[1]) }), "整表替换为 1 个 sign");
+        var one = (MbdFile.Road)MbdFile.FromBytes(doc.Serialize()).origins[(int)roadOrigin];
+        Assert(one.signCount == 1 && one.signs.Length == 1 && one.signs[0].signNum == 7,
+            "替换后 serialize→reparse signCount=1 且保留 signNum=7");
+
+        Assert(doc.ApplySignListEdit(roadOrigin, Array.Empty<SignEdit>()), "清空 sign 列表");
+        var empty = (MbdFile.Road)MbdFile.FromBytes(doc.Serialize()).origins[(int)roadOrigin];
+        Assert(empty.signCount == 0 && (empty.signs == null || empty.signs.Length == 0),
+            "清空后 serialize→reparse signCount=0");
+
+        Assert(doc.Undo() && doc.Undo() && doc.Undo(), "连续 Undo 3 步 sign 列表编辑");
+        Assert(doc.Serialize().SequenceEqual(baseline), "Undo 全部 sign 编辑后字节 == 基线");
+        Assert(doc.Redo() && doc.Redo() && doc.Redo(), "连续 Redo 3 步 sign 列表编辑");
+        var redone = (MbdFile.Road)MbdFile.FromBytes(doc.Serialize()).origins[(int)roadOrigin];
+        Assert(redone.signCount == 0 && (redone.signs == null || redone.signs.Length == 0),
+            "Redo 3 步后 sign 列表为空");
+
+        byte[] beforeNegative = doc.Serialize();
+        int undoBeforeNegative = doc.UndoCount;
+        ExpectThrows<ArgumentNullException>(() => doc.ApplySignListEdit(roadOrigin, null!),
+            "ApplySignListEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplySignListEdit(9999, signs),
+            "ApplySignListEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplySignListEdit(0, signs),
+            "ApplySignListEdit(非 Road) 抛 InvalidOperationException");
+        ExpectThrows<ArgumentException>(() => doc.ApplySignListEdit(roadOrigin, new SignEdit[] { null! }),
+            "ApplySignListEdit(列表含 null) 抛 ArgumentException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplySignListEdit(roadOrigin, new[] { SignEditFrom(read[0], offset: float.NaN) }),
+            "sign Offset=NaN 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(
+            () => doc.ApplySignListEdit(roadOrigin, new[] { SignEditFrom(read[0], rotation: float.PositiveInfinity) }),
+            "sign Rotation=Inf 抛 InvalidOperationException");
+        Assert(doc.Serialize().SequenceEqual(beforeNegative), "被拒绝的 sign 编辑不改变文档字节");
+        Assert(doc.UndoCount == undoBeforeNegative, "被拒绝的 sign 编辑不新增 Undo 步");
+    }
+
+    static void PrefabEditSynthetic() {
+        Console.WriteLine("-- Prefab property read/edit API (synthetic; 内存读写) --");
+        var doc = new MbdDocument(BuildPrefabMap());
+        const uint prefabOrigin = 0;
+        var prefab = (MbdFile.Prefab)doc.GetOrigin(prefabOrigin);
+        byte[] baseline = doc.Serialize();
+
+        Assert(doc.TryReadPrefab(prefabOrigin, out PrefabSnapshot before), "TryReadPrefab(Prefab) 返回 true");
+        Assert(before.OriginIndex == prefabOrigin && before.PrefabNum == (int)prefab.prefabNum
+               && before.LookNum == (int)prefab.lookNum, "PrefabSnapshot OriginIndex/PrefabNum/LookNum");
+        Assert(before.Unknown == prefab.unknown && before.NodeIndex == prefab.nodeIndex
+               && before.RotY == prefab.rotY && before.RotZ == prefab.rotZ && before.Flag == prefab.flag,
+            "PrefabSnapshot 标量字段 == Prefab 记录（rotY/rotZ 直传）");
+        Assert(before.Distance == prefab.distance, "PrefabSnapshot.Distance == Origin.distance");
+        Assert(before.NodeIndexes.SequenceEqual(prefab.indexs), "PrefabSnapshot.NodeIndexes == prefab.indexs");
+        Assert(before.Terrain.Count == prefab.terrain.Length, "PrefabSnapshot.Terrain 长度 == prefab.terrain");
+        AssertPrefabTerrainMatches(prefab.terrain[0], before.Terrain[0], "TryReadPrefab terrain[0]");
+
+        var full = new MbdDocument(BuildFullSyntheticMap(V(0, 0, 0), V(0, 258.4f, 0)));
+        Assert(!full.TryReadPrefab(0, out _), "TryReadPrefab(非 Prefab origin) 返回 false");
+        Assert(!doc.TryReadPrefab(9999, out _), "TryReadPrefab(越界 originIndex) 返回 false");
+
+        var reversedIndexes = before.NodeIndexes.Reverse().ToArray();
+        var terrain = before.Terrain.ToArray();
+        terrain[0] = new PrefabTerrainSnapshot {
+            TerrQuad = 7, TerrType = 3, Reserved = 9, TerrMatNum = 4, TerCoef = 2.25f, Tree = 5,
+        };
+        var edit = new PrefabEdit {
+            PrefabNum = before.PrefabNum,
+            LookNum = before.LookNum + 1,
+            Unknown = 1,
+            NodeIndex = 2,
+            RotY = 123,
+            RotZ = -45,
+            Flag = 0x1000A,
+            Distance = 2,
+            NodeIndexes = reversedIndexes,
+            Terrain = terrain,
+        };
+        Assert(doc.ApplyPrefabEdit(prefabOrigin, edit), "ApplyPrefabEdit 改 Prefab 记录 + indexs + terrain + Distance");
+        Assert(doc.IsDirty && doc.UndoCount == 1, "ApplyPrefabEdit 标记 dirty 且记一步 Undo");
+        Assert(prefab.lookNum == (uint)edit.LookNum && prefab.unknown == edit.Unknown
+               && prefab.nodeIndex == edit.NodeIndex && prefab.rotY == edit.RotY && prefab.rotZ == edit.RotZ
+               && prefab.flag == edit.Flag, "ApplyPrefabEdit 写回标量字段（rotY/rotZ 直传）");
+        Assert(prefab.distance == edit.Distance, "ApplyPrefabEdit 写回 Origin.distance");
+        Assert(prefab.indexs.SequenceEqual(reversedIndexes), "ApplyPrefabEdit 写回 indexs");
+        Assert(prefab.terrain[0].terCoef == 2.25f && prefab.terrain[0].terrQuad == 7
+               && prefab.terrain[0].terrType == 3 && prefab.terrain[0].reserved == 9,
+            "ApplyPrefabEdit 写回 terrain[0]");
+        Assert(doc.TryReadPrefab(prefabOrigin, out PrefabSnapshot applied), "ApplyPrefabEdit 后重读成功");
+        AssertPrefabMatches(prefab, applied, "apply→re-read");
+        Assert(applied.Distance == edit.Distance, "重读 Distance == 编辑值");
+
+        Assert(!doc.ApplyPrefabEdit(prefabOrigin, PrefabEditFrom(applied)), "无变化 PrefabEdit 返回 false");
+        Assert(doc.UndoCount == 1, "无变化 PrefabEdit 不新增 Undo 步");
+
+        byte[] beforeNegative = doc.Serialize();
+        ExpectThrows<ArgumentNullException>(() => doc.ApplyPrefabEdit(prefabOrigin, null!),
+            "ApplyPrefabEdit(null) 抛 ArgumentNullException");
+        ExpectThrows<ArgumentOutOfRangeException>(() => doc.ApplyPrefabEdit(9999, edit),
+            "ApplyPrefabEdit(越界) 抛 ArgumentOutOfRangeException");
+        ExpectThrows<InvalidOperationException>(() => full.ApplyPrefabEdit(0, edit),
+            "ApplyPrefabEdit(非 Prefab origin) 抛 InvalidOperationException");
+        ExpectThrows<ArgumentException>(() => doc.ApplyPrefabEdit(prefabOrigin, new PrefabEdit {
+            NodeIndexes = null!, Terrain = terrain,
+        }), "PrefabEdit.NodeIndexes=null 抛 ArgumentException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin, new PrefabEdit {
+            NodeIndexes = reversedIndexes.Take(2).ToArray(), Terrain = terrain,
+        }), "indexs 与 terrain 长度不等抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, nodeIndexes: new[] { doc.NodeCount, 0u, 1u })),
+            "indexs 元素 >= nodeCount 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, terrain: new[] {
+                    new PrefabTerrainSnapshot { TerCoef = float.NaN },
+                    applied.Terrain[1], applied.Terrain[2],
+                })),
+            "terrain TerCoef=NaN 抛 InvalidOperationException");
+        Assert(doc.Serialize().SequenceEqual(beforeNegative), "被拒绝的 Prefab 编辑不改变文档字节");
+        Assert(doc.UndoCount == 1, "被拒绝的 Prefab 编辑不新增 Undo 步");
+    }
+
     // ==================================================================
     // L2：真实数据（挂 base）
     // ==================================================================
@@ -1113,6 +1370,287 @@ static class MbdEditorDocumentTests {
             "prefabNum outside prefab.def detected");
     }
 
+    // ------------------------------------------------------------------
+    // Road / Prefab / Sign 属性编辑 API（base：as.mbd / v.mbd / ui|bus1）
+    // ------------------------------------------------------------------
+
+    static void RealRoadPrefabSignEdit() {
+        RealRoadEdit();
+        RealSignEdits();
+        RealPrefabEdit();
+    }
+
+    static void RealRoadEdit() {
+        Console.WriteLine("-- Road property edit API (base: as.mbd) --");
+        const string path = "/map/as.mbd";
+        if (!GamePaths.Vfs.Exists(path)) {
+            Console.WriteLine("  [SKIP] as.mbd not in base");
+            return;
+        }
+        byte[] original = ReadVfs(path);
+        MbdDocument doc = MbdDocument.Open(path);
+        if (FindOriginIndex<MbdFile.Road>(doc.Payload) is not uint roadOrigin) {
+            Console.WriteLine("  [SKIP] as.mbd has no Road origin");
+            return;
+        }
+        var road = (MbdFile.Road)doc.GetOrigin(roadOrigin);
+        Assert(doc.TryReadRoad(roadOrigin, out RoadSnapshot before), "as: TryReadRoad(Road) 返回 true");
+        AssertRoadMatches(road, before, "as TryReadRoad");
+        Assert(before.Signs.Count == (road.signs?.Length ?? 0), "as: RoadSnapshot.Signs 数量 == road.signs");
+
+        int lookCount = RoadDefLoader.GetLookCount();
+        Assert(lookCount > 0, "as: road.def 已加载（matNum 越界告警可用）");
+        var edit = RoadEditFrom(before,
+            roadNum: before.RoadNum + 1,
+            matNum: lookCount + 5,
+            centerNum: (ushort)(before.CenterNum + 2),
+            flag: before.Flag ^ (uint)MbdFile.Road.Flag.Cracks,
+            distance: (byte)Math.Min(3, before.Distance + 1),
+            left: SideFrom(before.Left, terrCoef: 1.75f));
+        Assert(doc.ApplyRoadEdit(roadOrigin, edit), "as: ApplyRoadEdit（matNum 超 road.def 仅告警不拒绝）");
+        Assert(doc.UndoCount == 1, "as: ApplyRoadEdit 记一步 Undo");
+        Assert(doc.TryReadRoad(roadOrigin, out RoadSnapshot applied), "as: ApplyRoadEdit 后重读成功");
+        Assert(applied.RoadNum == edit.RoadNum && applied.MatNum == edit.MatNum
+               && applied.CenterNum == edit.CenterNum && applied.Flag == edit.Flag
+               && applied.Distance == edit.Distance, "as: 重读 Road 记录字段 == 编辑值");
+        Assert(road.dataLeft.terrCoef == 1.75f, "as: 左侧 TerrCoef 写入");
+        Assert(RoadSideMatches(road.dataLeft, applied.Left), "as: 重读左侧 RoadData == 写入值");
+
+        byte[] editedBytes = doc.Serialize();
+        var reparsed = MbdFile.FromBytes(editedBytes);
+        var reparsedRoad = (MbdFile.Road)reparsed.origins[(int)roadOrigin];
+        Assert(reparsedRoad.roadNum == (uint)edit.RoadNum && reparsedRoad.matNum == (uint)edit.MatNum
+               && reparsedRoad.centerNum == edit.CenterNum && reparsedRoad.flag == edit.Flag
+               && reparsedRoad.distance == edit.Distance, "as: serialize→reparse Road 记录字段");
+        Assert(RoadSideMatches(reparsedRoad.dataLeft, applied.Left), "as: serialize→reparse 左侧 RoadData");
+
+        Assert(!doc.ApplyRoadEdit(roadOrigin, RoadEditFrom(applied)), "as: 无变化 RoadEdit 返回 false");
+        Assert(doc.UndoCount == 1, "as: 无变化 RoadEdit 不新增 Undo 步");
+
+        string dir = CreateTempDir("road-edit");
+        try {
+            string target = Path.Combine(dir, "as-road.mbd");
+            Assert(doc.SaveAtomic(target) > 0 && File.Exists(target), "as: SaveAtomic 写盘");
+            Assert(File.ReadAllBytes(target).SequenceEqual(editedBytes), "as: 落盘字节 == 序列化字节");
+            MbdDocument reloaded = MbdDocument.FromBytes(File.ReadAllBytes(target));
+            Assert(reloaded.TryReadRoad(roadOrigin, out RoadSnapshot reloadedSnap), "as: reloaded TryReadRoad");
+            var reloadedRoad = reloaded.GetOrigin(roadOrigin) as MbdFile.Road;
+            Assert(reloadedRoad != null, "as: reloaded Road 记录");
+            if (reloadedRoad != null) {
+                AssertRoadMatches(reloadedRoad, reloadedSnap, "as reloaded");
+            }
+            Assert(!reloaded.Validate().HasErrors, "as: reloaded 校验 0 error");
+        } finally {
+            CleanupDir(dir);
+        }
+
+        Assert(doc.Undo(), "as: Undo Road 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "as: Undo 后字节 == 原始文件");
+    }
+
+    static void RealSignEdits() {
+        Console.WriteLine("-- Signs property edit API (base) --");
+        const string path = "/map/as.mbd";
+        if (!GamePaths.Vfs.Exists(path)) {
+            Console.WriteLine("  [SKIP] as.mbd not in base");
+            return;
+        }
+        byte[] original = ReadVfs(path);
+        MbdDocument doc = MbdDocument.Open(path);
+        if (FindOriginIndex<MbdFile.Road>(doc.Payload) is not uint roadOrigin) {
+            Console.WriteLine("  [SKIP] as.mbd has no Road origin");
+            return;
+        }
+        var road = (MbdFile.Road)doc.GetOrigin(roadOrigin);
+        Assert(doc.TryReadSigns(roadOrigin, out IReadOnlyList<SignSnapshot> initial),
+            "as: TryReadSigns(Road) 返回 true");
+        Assert(initial.Count == (road.signs?.Length ?? 0), "as: TryReadSigns 数量 == road.signs");
+
+        int signDefCount = 0;
+        try {
+            signDefCount = SignDefLoader.Count;
+        } catch {
+            /* base 缺 sign.def 时按宽松策略继续 */
+        }
+        uint signNum = signDefCount > 0 ? (uint)Math.Min(3, signDefCount - 1) : 42;
+        var signs = new List<SignEdit> {
+            new() {
+                SignNum = signNum, Offset = 3.25f, Flag = 0x0101, PosCoef = 0.5f, Height = 2f, Rotation = 180f,
+                Board1 = new SignBoardSnapshot { Road = 1, Text1 = 0x1234, Text2 = 0x5678 },
+                Board2 = new SignBoardSnapshot { Road = 2, Text1 = 0x9ABC, Text2 = 0xDEF0 },
+                Board3 = new SignBoardSnapshot { Road = 3, Text1 = 0x0F0F, Text2 = 0xF0F0 },
+            },
+            new() {
+                SignNum = 0, Offset = -1.5f, Flag = 0x2004, PosCoef = 0.125f, Height = 1.25f, Rotation = -90f,
+                Board1 = new SignBoardSnapshot { Road = 4, Text1 = 0xAAAA, Text2 = 0xBBBB },
+                Board2 = new SignBoardSnapshot { Road = 5, Text1 = 0xCCCC, Text2 = 0xDDDD },
+                Board3 = new SignBoardSnapshot { Road = 6, Text1 = 0xEEEE, Text2 = 0xFFFF },
+            },
+        };
+        Assert(doc.ApplySignListEdit(roadOrigin, signs), "as: ApplySignListEdit 新增 2 个 sign");
+        Assert(road.signCount == 2 && road.signs.Length == 2, "as: signCount 同步");
+        Assert(doc.TryReadSigns(roadOrigin, out IReadOnlyList<SignSnapshot> read), "as: 重读 signs");
+        Assert(read.Count == 2, "as: 重读 signs 数量 = 2");
+
+        byte[] editedBytes = doc.Serialize();
+        var reparsedRoad = (MbdFile.Road)MbdFile.FromBytes(editedBytes).origins[(int)roadOrigin];
+        Assert(reparsedRoad.signCount == 2 && reparsedRoad.signs.Length == 2,
+            "as: serialize→reparse signCount=2");
+        AssertSignMatches(reparsedRoad.signs[0], read[0], "as reparse sign[0]");
+        AssertSignMatches(reparsedRoad.signs[1], read[1], "as reparse sign[1]");
+
+        string dir = CreateTempDir("sign-edit");
+        try {
+            string target = Path.Combine(dir, "as-signs.mbd");
+            Assert(doc.SaveAtomic(target) > 0 && File.Exists(target), "as: SaveAtomic 写盘（signs）");
+            MbdDocument reloaded = MbdDocument.FromBytes(File.ReadAllBytes(target));
+            Assert(reloaded.TryReadSigns(roadOrigin, out IReadOnlyList<SignSnapshot> reloadedSigns),
+                "as: reloaded TryReadSigns");
+            Assert(reloadedSigns.Count == 2, "as: reloaded signs 数量 = 2");
+            AssertSignMatches(((MbdFile.Road)reloaded.GetOrigin(roadOrigin)).signs[0], reloadedSigns[0],
+                "as reloaded sign[0]");
+        } finally {
+            CleanupDir(dir);
+        }
+
+        Assert(doc.Undo(), "as: Undo sign 列表编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "as: Undo 后字节 == 原始文件");
+
+        // 真实既有 sign：扫描 ui/bus1 中第一个带 sign 的 Road，读快照并与记录比对 + 无变化 false。
+        foreach (string candidate in new[] { "/map/ui.mbd", "/map/bus1.mbd" }) {
+            if (!GamePaths.Vfs.Exists(candidate)) {
+                continue;
+            }
+            MbdDocument signDoc = MbdDocument.Open(candidate);
+            if (FindRoadWithSigns(signDoc.Payload) is not uint signOrigin) {
+                continue;
+            }
+            var signRoad = (MbdFile.Road)signDoc.GetOrigin(signOrigin);
+            Assert(signDoc.TryReadSigns(signOrigin, out IReadOnlyList<SignSnapshot> existing),
+                $"{candidate}: TryReadSigns(Road origin {signOrigin})");
+            Assert(existing.Count == signRoad.signs.Length && existing.Count > 0,
+                $"{candidate}: 快照数量 == road.signs 且 > 0（{existing.Count} 个）");
+            bool allMatch = existing.Count == signRoad.signs.Length;
+            for (int i = 0; i < existing.Count && i < signRoad.signs.Length; i++) {
+                allMatch &= SignDataMatches(signRoad.signs[i], existing[i]);
+            }
+            Assert(allMatch, $"{candidate}: 快照字段 == SignData 记录");
+            var reEdits = new List<SignEdit>(existing.Count);
+            foreach (SignSnapshot snapshot in existing) {
+                reEdits.Add(SignEditFrom(snapshot));
+            }
+            int undoBefore = signDoc.UndoCount;
+            Assert(!signDoc.ApplySignListEdit(signOrigin, reEdits),
+                $"{candidate}: 真实 sign 整表无变化返回 false");
+            Assert(signDoc.UndoCount == undoBefore, $"{candidate}: 无变化不新增 Undo 步");
+            break;
+        }
+    }
+
+    static void RealPrefabEdit() {
+        Console.WriteLine("-- Prefab property edit API (base: v.mbd) --");
+        const string path = "/map/v.mbd";
+        if (!GamePaths.Vfs.Exists(path)) {
+            Console.WriteLine("  [SKIP] v.mbd not in base");
+            return;
+        }
+        byte[] original = ReadVfs(path);
+        MbdDocument doc = MbdDocument.Open(path);
+        if (FindOriginIndex<MbdFile.Prefab>(doc.Payload) is not uint prefabOrigin) {
+            Console.WriteLine("  [SKIP] v.mbd has no Prefab origin");
+            return;
+        }
+        var prefab = (MbdFile.Prefab)doc.GetOrigin(prefabOrigin);
+        int pddCount = Cache.GetPddCount();
+        if (pddCount <= 0) {
+            Console.WriteLine("  [SKIP] prefab.def/PDD 未加载，跳过 ApplyPrefabEdit 断言");
+            return;
+        }
+        PddFile? pdd = Cache.GetPdd(prefab.prefabNum);
+        Assert(pdd != null, "v: Cache.GetPdd(prefabNum) 非 null");
+        Assert(doc.TryReadPrefab(prefabOrigin, out PrefabSnapshot before), "v: TryReadPrefab 返回 true");
+        AssertPrefabMatches(prefab, before, "v TryReadPrefab");
+        Assert(before.NodeIndexes.Count == pdd!.nodeCount, "v: indexs 数量 == PDD nodeCount");
+
+        var reversedIndexes = before.NodeIndexes.Reverse().ToArray();
+        var terrain = before.Terrain.ToArray();
+        Array.Reverse(terrain);
+        terrain[0] = new PrefabTerrainSnapshot {
+            TerrQuad = 6, TerrType = 2, Reserved = 1, TerrMatNum = 3, TerCoef = 1.5f, Tree = 42,
+        };
+        var edit = PrefabEditFrom(before,
+            lookNum: before.LookNum + 1, unknown: 2, nodeIndex: 1, rotY: 321, rotZ: -12,
+            flag: before.Flag ^ 0x08u, distance: 3,
+            nodeIndexes: reversedIndexes, terrain: terrain);
+        Assert(doc.ApplyPrefabEdit(prefabOrigin, edit), "v: ApplyPrefabEdit");
+        Assert(doc.UndoCount == 1, "v: ApplyPrefabEdit 记一步 Undo");
+        Assert(doc.TryReadPrefab(prefabOrigin, out PrefabSnapshot applied), "v: ApplyPrefabEdit 后重读");
+        Assert(applied.LookNum == edit.LookNum && applied.Unknown == edit.Unknown
+               && applied.NodeIndex == edit.NodeIndex && applied.RotY == edit.RotY
+               && applied.RotZ == edit.RotZ && applied.Flag == edit.Flag,
+            "v: 重读 Prefab 标量字段 == 编辑值");
+        Assert(applied.Distance == edit.Distance, "v: 重读 Distance == 编辑值");
+        Assert(applied.NodeIndexes.SequenceEqual(reversedIndexes), "v: 重读 indexs == 编辑值");
+        Assert(applied.Terrain[0].TerCoef == 1.5f && applied.Terrain[0].TerrQuad == 6,
+            "v: 重读 terrain[0]");
+
+        byte[] editedBytes = doc.Serialize();
+        var reparsedPrefab = (MbdFile.Prefab)MbdFile.FromBytes(editedBytes).origins[(int)prefabOrigin];
+        Assert(reparsedPrefab.lookNum == (uint)edit.LookNum && reparsedPrefab.unknown == edit.Unknown
+               && reparsedPrefab.nodeIndex == edit.NodeIndex && reparsedPrefab.rotY == edit.RotY
+               && reparsedPrefab.rotZ == edit.RotZ && reparsedPrefab.flag == edit.Flag
+               && reparsedPrefab.distance == edit.Distance,
+            "v: serialize→reparse Prefab 标量字段（rotY/rotZ 直传 + Distance）");
+        Assert(reparsedPrefab.indexs.SequenceEqual(reversedIndexes), "v: serialize→reparse indexs");
+        Assert(reparsedPrefab.terrain[0].terCoef == 1.5f && reparsedPrefab.terrain[0].terrQuad == 6,
+            "v: serialize→reparse terrain[0]");
+
+        string dir = CreateTempDir("prefab-edit");
+        try {
+            string target = Path.Combine(dir, "v-prefab.mbd");
+            Assert(doc.SaveAtomic(target) > 0 && File.Exists(target), "v: SaveAtomic 写盘");
+            MbdDocument reloaded = MbdDocument.FromBytes(File.ReadAllBytes(target));
+            Assert(reloaded.TryReadPrefab(prefabOrigin, out PrefabSnapshot reloadedSnap),
+                "v: reloaded TryReadPrefab");
+            var reloadedPrefab = reloaded.GetOrigin(prefabOrigin) as MbdFile.Prefab;
+            Assert(reloadedPrefab != null, "v: reloaded Prefab 记录");
+            if (reloadedPrefab != null) {
+                AssertPrefabMatches(reloadedPrefab, reloadedSnap, "v reloaded");
+                Assert(reloadedSnap.Distance == edit.Distance, "v: reloaded Distance");
+            }
+            Assert(!reloaded.Validate().HasErrors, "v: reloaded 校验 0 error");
+        } finally {
+            CleanupDir(dir);
+        }
+
+        Assert(!doc.ApplyPrefabEdit(prefabOrigin, PrefabEditFrom(applied)), "v: 无变化 PrefabEdit 返回 false");
+        Assert(doc.UndoCount == 1, "v: 无变化不新增 Undo 步");
+
+        byte[] beforeNegative = doc.Serialize();
+        int undoBeforeNegative = doc.UndoCount;
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, prefabNum: 999_999)),
+            "v: prefabNum 超出 prefab.def 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, nodeIndexes: applied.NodeIndexes.Take(1).ToArray(),
+                    terrain: applied.Terrain.ToArray())),
+            "v: indexs/terrain 长度不等抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, nodeIndexes: new[] { doc.NodeCount, 0u, 1u })),
+            "v: indexs 元素 >= MBD nodeCount 抛 InvalidOperationException");
+        ExpectThrows<InvalidOperationException>(() => doc.ApplyPrefabEdit(prefabOrigin,
+                PrefabEditFrom(applied, terrain: new[] {
+                    new PrefabTerrainSnapshot { TerCoef = float.NaN },
+                    applied.Terrain[1], applied.Terrain[2],
+                })),
+            "v: terrain TerCoef=NaN 抛 InvalidOperationException");
+        Assert(doc.Serialize().SequenceEqual(beforeNegative), "v: 被拒绝的 Prefab 编辑不改变文档字节");
+        Assert(doc.UndoCount == undoBeforeNegative, "v: 被拒绝的 Prefab 编辑不新增 Undo 步");
+
+        Assert(doc.Undo(), "v: Undo Prefab 编辑");
+        Assert(doc.Serialize().SequenceEqual(original), "v: Undo 后字节 == 原始文件");
+    }
+
     // ==================================================================
     // 辅助
     // ==================================================================
@@ -1165,6 +1703,170 @@ static class MbdEditorDocumentTests {
         MatNum = matNum ?? snapshot.MatNum,
         Distance = distance ?? snapshot.Distance,
     };
+
+    static uint? FindOriginIndex<T>(MbdFile payload) where T : Origin {
+        for (uint i = 0; i < payload.originCount; i++) {
+            if (payload.origins[i] is T) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    static uint? FindRoadWithSigns(MbdFile payload) {
+        for (uint i = 0; i < payload.originCount; i++) {
+            if (payload.origins[i] is MbdFile.Road { signs.Length: > 0 }) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    static RoadSideEdit SideFrom(RoadSideSnapshot snapshot, float? terrCoef = null) => new() {
+        RailNum = snapshot.RailNum,
+        RailOffset = snapshot.RailOffset,
+        ModelNum = snapshot.ModelNum,
+        ModelOffset = snapshot.ModelOffset,
+        ModelDistance = snapshot.ModelDistance,
+        TerrMatNum = snapshot.TerrMatNum,
+        TerrQuad = snapshot.TerrQuad,
+        TerrType = snapshot.TerrType,
+        TerrCoef = terrCoef ?? snapshot.TerrCoef,
+        Tree = snapshot.Tree,
+        Sidewalk = snapshot.Sidewalk,
+        Height = snapshot.Height,
+    };
+
+    static RoadEdit RoadEditFrom(RoadSnapshot snapshot, int? roadNum = null, int? matNum = null,
+        ushort? centerNum = null, uint? flag = null, byte? distance = null,
+        RoadSideEdit? left = null, RoadSideEdit? right = null) => new() {
+        RoadNum = roadNum ?? snapshot.RoadNum,
+        MatNum = matNum ?? snapshot.MatNum,
+        CenterNum = centerNum ?? snapshot.CenterNum,
+        Flag = flag ?? snapshot.Flag,
+        Distance = distance ?? snapshot.Distance,
+        Left = left ?? SideFrom(snapshot.Left),
+        Right = right ?? SideFrom(snapshot.Right),
+    };
+
+    static SignEdit SignEditFrom(SignSnapshot snapshot, uint? signNum = null, float? offset = null,
+        uint? flag = null, float? posCoef = null, float? height = null, float? rotation = null) => new() {
+        SignNum = signNum ?? snapshot.SignNum,
+        Offset = offset ?? snapshot.Offset,
+        Flag = flag ?? snapshot.Flag,
+        PosCoef = posCoef ?? snapshot.PosCoef,
+        Height = height ?? snapshot.Height,
+        Rotation = rotation ?? snapshot.Rotation,
+        Board1 = snapshot.Board1,
+        Board2 = snapshot.Board2,
+        Board3 = snapshot.Board3,
+    };
+
+    static PrefabEdit PrefabEditFrom(PrefabSnapshot snapshot, int? prefabNum = null, int? lookNum = null,
+        short? unknown = null, short? nodeIndex = null, short? rotY = null, short? rotZ = null,
+        uint? flag = null, byte? distance = null, IReadOnlyList<uint>? nodeIndexes = null,
+        IReadOnlyList<PrefabTerrainSnapshot>? terrain = null) => new() {
+        PrefabNum = prefabNum ?? snapshot.PrefabNum,
+        LookNum = lookNum ?? snapshot.LookNum,
+        Unknown = unknown ?? snapshot.Unknown,
+        NodeIndex = nodeIndex ?? snapshot.NodeIndex,
+        RotY = rotY ?? snapshot.RotY,
+        RotZ = rotZ ?? snapshot.RotZ,
+        Flag = flag ?? snapshot.Flag,
+        Distance = distance ?? snapshot.Distance,
+        NodeIndexes = nodeIndexes ?? snapshot.NodeIndexes,
+        Terrain = terrain ?? snapshot.Terrain,
+    };
+
+    static bool RoadSideMatches(MbdFile.RoadData? side, RoadSideSnapshot snapshot) =>
+        side != null
+        && snapshot.RailNum == side.railNum
+        && snapshot.RailOffset == side.railOffset
+        && snapshot.ModelNum == side.modelNum
+        && snapshot.ModelOffset == side.modelOffset
+        && snapshot.ModelDistance == side.modelDistance
+        && snapshot.TerrMatNum == side.terrMatNum
+        && snapshot.TerrQuad == side.terrQuad
+        && snapshot.TerrType == side.terrType
+        && snapshot.TerrCoef.Equals(side.terrCoef)
+        && snapshot.Tree == side.tree
+        && snapshot.Sidewalk == side.sidewalk
+        && snapshot.Height == side.height;
+
+    static void AssertRoadMatches(MbdFile.Road road, RoadSnapshot snapshot, string name) {
+        Assert(snapshot.RoadNum == unchecked((int)road.roadNum)
+               && snapshot.MatNum == unchecked((int)road.matNum)
+               && snapshot.CenterNum == road.centerNum
+               && snapshot.Flag == road.flag
+               && snapshot.Distance == road.distance
+               && snapshot.StartIndex == road.startIndex
+               && snapshot.EndIndex == road.endIndex
+               && snapshot.Unknown == unchecked((ushort)road.unknown),
+            $"{name}: RoadSnapshot 记录字段 == Road");
+        Assert(snapshot.NodeIndex == road.startIndex, $"{name}: RoadSnapshot.NodeIndex == startIndex");
+        Assert(VecExact(snapshot.Tangent, new Vec3(road.tangent, 0f, 0f)),
+            $"{name}: RoadSnapshot.Tangent == (tangent,0,0)");
+        Assert(RoadSideMatches(road.dataLeft, snapshot.Left), $"{name}: Left == dataLeft");
+        Assert(RoadSideMatches(road.dataRight, snapshot.Right), $"{name}: Right == dataRight");
+    }
+
+    static bool BoardMatches(MbdFile.SignData.SignSubData? sub, SignBoardSnapshot board) =>
+        sub != null
+        && board.Road == sub.road
+        && board.Text1 == (sub.text1?.Value ?? 0)
+        && board.Text2 == (sub.text2?.Value ?? 0);
+
+    static bool SignDataMatches(MbdFile.SignData record, SignSnapshot snapshot) =>
+        snapshot.SignNum == record.signNum
+        && snapshot.Offset.Equals(record.offset)
+        && snapshot.Flag == record.flag
+        && snapshot.PosCoef.Equals(record.posCoef)
+        && snapshot.Height.Equals(record.height)
+        && snapshot.Rotation.Equals(record.rotation)
+        && BoardMatches(record.data1, snapshot.Board1)
+        && BoardMatches(record.data2, snapshot.Board2)
+        && BoardMatches(record.data3, snapshot.Board3);
+
+    static void AssertSignMatches(MbdFile.SignData record, SignSnapshot snapshot, string name) =>
+        Assert(SignDataMatches(record, snapshot),
+            $"{name}: SignSnapshot 字段（signNum/offset/flag/posCoef/height/rotation/boards） == SignData");
+
+    static bool PrefabTerrainMatches(MbdFile.PrefabTerrain? terrain, PrefabTerrainSnapshot snapshot) =>
+        terrain != null
+        && snapshot.TerrQuad == terrain.terrQuad
+        && snapshot.TerrType == unchecked((byte)terrain.terrType)
+        && snapshot.Reserved == terrain.reserved
+        && snapshot.TerrMatNum == terrain.terrMatNum
+        && snapshot.TerCoef.Equals(terrain.terCoef)
+        && snapshot.Tree == terrain.tree;
+
+    static void AssertPrefabTerrainMatches(MbdFile.PrefabTerrain? terrain, PrefabTerrainSnapshot snapshot,
+        string name) =>
+        Assert(PrefabTerrainMatches(terrain, snapshot), $"{name}: PrefabTerrainSnapshot 字段 == PrefabTerrain");
+
+    static void AssertPrefabMatches(MbdFile.Prefab prefab, PrefabSnapshot snapshot, string name) {
+        Assert(snapshot.PrefabNum == unchecked((int)prefab.prefabNum)
+               && snapshot.LookNum == unchecked((int)prefab.lookNum)
+               && snapshot.Unknown == prefab.unknown
+               && snapshot.NodeIndex == prefab.nodeIndex
+               && snapshot.RotY == prefab.rotY
+               && snapshot.RotZ == prefab.rotZ
+               && snapshot.Flag == prefab.flag
+               && snapshot.Distance == prefab.distance,
+            $"{name}: PrefabSnapshot 标量字段 == Prefab 记录");
+        Assert(snapshot.NodeIndexes.SequenceEqual(prefab.indexs), $"{name}: NodeIndexes == indexs");
+        Assert(snapshot.Terrain.Count == prefab.terrain.Length, $"{name}: Terrain 数量 == prefab.terrain");
+        if (snapshot.Terrain.Count == prefab.terrain.Length) {
+            bool ok = true;
+            for (int i = 0; i < prefab.terrain.Length; i++) {
+                if (!PrefabTerrainMatches(prefab.terrain[i], snapshot.Terrain[i])) {
+                    ok = false;
+                    break;
+                }
+            }
+            Assert(ok, $"{name}: Terrain 字段 == prefab.terrain");
+        }
+    }
 
     static string CreateTempDir(string tag) {
         string dir = Path.Combine(Path.GetTempPath(),

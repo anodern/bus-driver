@@ -435,15 +435,18 @@ public class MbdFile {
             Cracks = 0x4000,
 
             Terrain = 0x010000,  //TODO: 道路模型 or 模型 ? railing/model
-            RightShiftModels = 0x020000,
-            LeftShiftModels = 0x040000,
+            // 原版 RT_DIALOG 100 的控件位（recon/map-editor-notes/property-dialogs-2026-11-04.md）：
+            // Invert railing 左/右 = 0x40000/0x20000；Shift models 左/右 = 0x200000/0x100000。
+            LeftInvertRailing = 0x040000,
+            RightInvertRailing = 0x020000,
+            LeftShiftModels = 0x200000,
+            RightShiftModels = 0x100000,
             CityRoad = 0x080000,
-            RightInvertRailing = 0x100000,
-            LeftInvertRailing = 0x200000,
             NoTraffic = 0x400000,
 
             HalfRoadStep = 0x01000000,
-            ShowInUiMap = 0x02000000,  //关gps?
+            // 原版复选框是反相语义：勾选 = 清位（item+0x38 bit25）。
+            ShowInUiMap = 0x02000000,
             NoSpeedSigns = 0x04000000, //无随机标志?
             NoBoundary = 0x08000000
         }

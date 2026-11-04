@@ -370,6 +370,552 @@ public sealed class MbdDocument {
     public bool ApplyModelEdit(OriginHandle handle, ModelEdit edit) =>
         ApplyModelEdit(RequireOriginIndex(handle), edit);
 
+    // ------------------------------------------------------------------
+    // 属性编辑：Road / Prefab / Signs（原版三个属性对话框的 core 侧）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 读取 Road origin 的属性快照（Road Edge Properties）。origin 越界、不是 Road、
+    /// 或 startIndex 指向越界/空节点时返回 false。
+    /// </summary>
+    public bool TryReadRoad(uint originIndex, out RoadSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Road road) {
+            return false;
+        }
+        if (road.startIndex >= Payload.nodeCount || Payload.nodes[road.startIndex] == null) {
+            return false;
+        }
+
+        var signSnapshots = new List<SignSnapshot>(road.signs?.Length ?? 0);
+        if (road.signs != null) {
+            for (int i = 0; i < road.signs.Length; i++) {
+                if (road.signs[i] == null) {
+                    return false;
+                }
+                signSnapshots.Add(ToSignSnapshot(i, road.signs[i]));
+            }
+        }
+
+        snapshot = new RoadSnapshot {
+            OriginIndex = originIndex,
+            NodeIndex = road.startIndex,
+            RoadNum = unchecked((int)road.roadNum),
+            MatNum = unchecked((int)road.matNum),
+            CenterNum = road.centerNum,
+            Flag = road.flag,
+            Distance = road.distance,
+            StartIndex = road.startIndex,
+            EndIndex = road.endIndex,
+            Tangent = new Vec3(road.tangent, 0f, 0f),
+            Unknown = unchecked((ushort)road.unknown),
+            Left = ToRoadSideSnapshot(road.dataLeft),
+            Right = ToRoadSideSnapshot(road.dataRight),
+            Signs = signSnapshots,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// 应用一次 Road 属性编辑（Road Edge Properties）：Road 记录 + 左右 RoadData。
+    /// 任何字段变化记一步撤销；无变化返回 false。startIndex/endIndex/tangent/unknown/signs
+    /// 属结构/派生/sign 列表字段，不在本编辑范围内（sign 列表见 <see cref="ApplySignListEdit"/>）。
+    /// </summary>
+    public bool ApplyRoadEdit(uint originIndex, RoadEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Road road) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Road（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+
+        int roadNum = ClampNonNegative(edit.RoadNum, nameof(edit.RoadNum), "Road", originIndex);
+        int matNum = ClampNonNegative(edit.MatNum, nameof(edit.MatNum), "Road", originIndex);
+        ValidateRoadSide(edit.Left, "左侧", originIndex);
+        ValidateRoadSide(edit.Right, "右侧", originIndex);
+
+        int lookCount = SafeRoadLookCount();
+        if (lookCount > 0 && matNum >= lookCount) {
+            CoreLog.Warn($"Road origin[{originIndex}] matNum={matNum} 超出 road.def look 条目数 {lookCount}（仍按输入写入）");
+        }
+
+        bool changed = road.roadNum != (uint)roadNum
+            || road.matNum != (uint)matNum
+            || road.centerNum != edit.CenterNum
+            || road.flag != edit.Flag
+            || road.distance != edit.Distance
+            || !RoadSideEquals(road.dataLeft, edit.Left)
+            || !RoadSideEquals(road.dataRight, edit.Right);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        road.roadNum = (uint)roadNum;
+        road.matNum = (uint)matNum;
+        road.centerNum = edit.CenterNum;
+        road.flag = edit.Flag;
+        road.distance = edit.Distance;
+        road.dataLeft = WriteRoadSide(road.dataLeft, edit.Left);
+        road.dataRight = WriteRoadSide(road.dataRight, edit.Right);
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 Prefab origin 的属性快照（Prefab Edge Properties）。origin 越界或不是 Prefab 时返回 false。
+    /// indexs/terrain 长度以当前记录为准（正常文件应等于对应 PDD 的 nodeCount）。
+    /// </summary>
+    public bool TryReadPrefab(uint originIndex, out PrefabSnapshot snapshot) {
+        snapshot = null!;
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Prefab prefab) {
+            return false;
+        }
+
+        uint[] nodeIndexes = prefab.indexs ?? [];
+        var nodeIndexesCopy = new uint[nodeIndexes.Length];
+        Array.Copy(nodeIndexes, nodeIndexesCopy, nodeIndexes.Length);
+
+        MbdFile.PrefabTerrain[] terrain = prefab.terrain ?? [];
+        var terrainSnapshots = new PrefabTerrainSnapshot[terrain.Length];
+        for (int i = 0; i < terrain.Length; i++) {
+            terrainSnapshots[i] = ToPrefabTerrainSnapshot(terrain[i]);
+        }
+
+        snapshot = new PrefabSnapshot {
+            OriginIndex = originIndex,
+            PrefabNum = unchecked((int)prefab.prefabNum),
+            LookNum = unchecked((int)prefab.lookNum),
+            Unknown = prefab.unknown,
+            NodeIndex = prefab.nodeIndex,
+            RotY = prefab.rotY,
+            RotZ = prefab.rotZ,
+            Flag = prefab.flag,
+            Distance = prefab.distance,
+            NodeIndexes = nodeIndexesCopy,
+            Terrain = terrainSnapshots,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// 应用一次 Prefab 属性编辑（Prefab Edge Properties）：Prefab 记录 + indexs + terrain。
+    /// <para>校验：<c>indexs</c>/<c>terrain</c> 必须等长；每个 <c>indexs</c> 必须 &lt; nodeCount；
+    /// 能取到 prefab.def/PDD 时，<c>prefabNum</c> 必须有效且节点数必须与 PDD 的 nodeCount 一致
+    /// （否则保存后 <see cref="MbdFile"/> 无法再解析该记录）。<c>rotY/rotZ</c> 按 MbdFile 现有
+    /// 读写的取反约定直传字段（读-改-写不产生漂移）。</para>
+    /// </summary>
+    public bool ApplyPrefabEdit(uint originIndex, PrefabEdit edit) {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Prefab prefab) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Prefab（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+        if (edit.NodeIndexes == null) {
+            throw new ArgumentException("PrefabEdit.NodeIndexes 不能为 null", nameof(edit));
+        }
+        if (edit.Terrain == null) {
+            throw new ArgumentException("PrefabEdit.Terrain 不能为 null", nameof(edit));
+        }
+        if (edit.NodeIndexes.Count != edit.Terrain.Count) {
+            throw new InvalidOperationException(
+                $"Prefab origin[{originIndex}] indexs 数 {edit.NodeIndexes.Count} 与 terrain 数 {edit.Terrain.Count} 不一致（记录要求等长）");
+        }
+
+        int prefabNum = ClampNonNegative(edit.PrefabNum, nameof(edit.PrefabNum), "Prefab", originIndex);
+        int lookNum = ClampNonNegative(edit.LookNum, nameof(edit.LookNum), "Prefab", originIndex);
+
+        int pddCount = KnownPddCount();
+        if (pddCount > 0) {
+            if (prefabNum >= pddCount) {
+                throw new InvalidOperationException(
+                    $"Prefab origin[{originIndex}] prefabNum {prefabNum} 超出 prefab.def 条目数 {pddCount}");
+            }
+            PddFile? pdd = Cache.GetPdd((uint)prefabNum);
+            if (pdd == null) {
+                throw new InvalidOperationException(
+                    $"Prefab origin[{originIndex}] prefabNum {prefabNum} 在 prefab.def 中未启用（无 PDD），保存后不可解析");
+            }
+            if (pdd.nodeCount != edit.NodeIndexes.Count) {
+                throw new InvalidOperationException(
+                    $"Prefab origin[{originIndex}] 节点数 {edit.NodeIndexes.Count} 与 PDD（prefabNum {prefabNum}）nodeCount {pdd.nodeCount} 不一致");
+            }
+        }
+
+        var nodeIndexes = new uint[edit.NodeIndexes.Count];
+        for (int i = 0; i < nodeIndexes.Length; i++) {
+            uint nodeIndex = edit.NodeIndexes[i];
+            if (nodeIndex >= Payload.nodeCount) {
+                throw new InvalidOperationException(
+                    $"Prefab origin[{originIndex}] indexs[{i}]={nodeIndex} 越界（nodeCount={Payload.nodeCount}）");
+            }
+            nodeIndexes[i] = nodeIndex;
+        }
+
+        var terrain = new MbdFile.PrefabTerrain[edit.Terrain.Count];
+        for (int i = 0; i < terrain.Length; i++) {
+            PrefabTerrainSnapshot terrainSnapshot = edit.Terrain[i];
+            CheckFinite(terrainSnapshot.TerCoef, $"Prefab origin[{originIndex}] terrain[{i}].TerCoef");
+            terrain[i] = WritePrefabTerrain(null, terrainSnapshot);
+        }
+
+        bool changed = prefab.prefabNum != (uint)prefabNum
+            || prefab.lookNum != (uint)lookNum
+            || prefab.unknown != edit.Unknown
+            || prefab.nodeIndex != edit.NodeIndex
+            || prefab.rotY != edit.RotY
+            || prefab.rotZ != edit.RotZ
+            || prefab.flag != edit.Flag
+            || prefab.distance != edit.Distance
+            || !UIntArrayEquals(prefab.indexs, nodeIndexes)
+            || !PrefabTerrainArrayEquals(prefab.terrain, terrain);
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        prefab.prefabNum = (uint)prefabNum;
+        prefab.lookNum = (uint)lookNum;
+        prefab.unknown = edit.Unknown;
+        prefab.nodeIndex = edit.NodeIndex;
+        prefab.rotY = edit.RotY;
+        prefab.rotZ = edit.RotZ;
+        prefab.flag = edit.Flag;
+        prefab.distance = edit.Distance;
+        prefab.indexs = nodeIndexes;
+        prefab.terrain = terrain;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 读取 Road origin 的 sign 列表（Signs Properties）。origin 越界或不是 Road 时返回 false。
+    /// <see cref="SignSnapshot.Index"/> 为列表内序号。
+    /// </summary>
+    public bool TryReadSigns(uint originIndex, out IReadOnlyList<SignSnapshot> signs) {
+        signs = Array.Empty<SignSnapshot>();
+        if (originIndex >= Payload.originCount) {
+            return false;
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Road road) {
+            return false;
+        }
+
+        MbdFile.SignData[] source = road.signs ?? [];
+        var list = new List<SignSnapshot>(source.Length);
+        for (int i = 0; i < source.Length; i++) {
+            if (source[i] == null) {
+                return false;
+            }
+            list.Add(ToSignSnapshot(i, source[i]));
+        }
+        signs = list;
+        return true;
+    }
+
+    /// <summary>
+    /// 整表替换 Road 的 sign 列表（Signs Properties）；允许增删，序列化时同步
+    /// <c>Road.signCount</c>（MbdFile.Road.Write 按 signCount 写 signs，必须保持一致）。
+    /// 列表内容无变化返回 false（不产生撤销步）。
+    /// </summary>
+    public bool ApplySignListEdit(uint originIndex, IReadOnlyList<SignEdit> signs) {
+        ArgumentNullException.ThrowIfNull(signs);
+        if (originIndex >= Payload.originCount) {
+            throw new ArgumentOutOfRangeException(nameof(originIndex), originIndex,
+                $"originIndex 越界（originCount={Payload.originCount}）");
+        }
+        if (Payload.origins[originIndex] is not MbdFile.Road road) {
+            throw new InvalidOperationException($"origin[{originIndex}] 不是 Road（实际 {Payload.origins[originIndex]?.nodeType}）");
+        }
+
+        int signDefCount = SafeSignCount();
+        var newSigns = new MbdFile.SignData[signs.Count];
+        for (int i = 0; i < signs.Count; i++) {
+            SignEdit entry = signs[i] ?? throw new ArgumentException($"signs[{i}] 为 null", nameof(signs));
+            CheckFinite(entry.Offset, $"signs[{i}].Offset");
+            CheckFinite(entry.PosCoef, $"signs[{i}].PosCoef");
+            CheckFinite(entry.Height, $"signs[{i}].Height");
+            CheckFinite(entry.Rotation, $"signs[{i}].Rotation");
+            uint unknownFlagBits = entry.Flag & ~KnownSignFlagMask;
+            if (unknownFlagBits != 0) {
+                CoreLog.Warn($"signs[{i}] flag=0x{entry.Flag:X8} 含未知位 0x{unknownFlagBits:X8}（已知掩码 0x{KnownSignFlagMask:X8}；仍按输入写入）");
+            }
+            if (signDefCount > 0 && entry.SignNum >= signDefCount) {
+                CoreLog.Warn($"signs[{i}] signNum={entry.SignNum} 超出 sign.def 条目数 {signDefCount}（仍按输入写入）");
+            }
+            newSigns[i] = new MbdFile.SignData {
+                signNum = entry.SignNum,
+                offset = entry.Offset,
+                flag = entry.Flag,
+                posCoef = entry.PosCoef,
+                height = entry.Height,
+                rotation = entry.Rotation,
+                data1 = ToSignSubData(entry.Board1),
+                data2 = ToSignSubData(entry.Board2),
+                data3 = ToSignSubData(entry.Board3),
+            };
+        }
+
+        MbdFile.SignData[] existing = road.signs ?? [];
+        bool changed = existing.Length != newSigns.Length;
+        if (!changed) {
+            for (int i = 0; i < existing.Length; i++) {
+                if (existing[i] == null || !SignDataEquals(existing[i], newSigns[i])) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (!changed) {
+            return false;
+        }
+
+        RecordBeforeMutation();
+        road.signs = newSigns;
+        road.signCount = (uint)newSigns.Length;
+        _dirty = true;
+        return true;
+    }
+
+    /// <summary>MbdFile.SignData.Flag 已知位并集（0x01..0x20、0x0100..0x0400、0x1000..0x4000、0x010000..0x040000、FollowRoad）。</summary>
+    const uint KnownSignFlagMask = 0x0107773F;
+
+    static void CheckFinite(float value, string field) {
+        if (!float.IsFinite(value)) {
+            throw new InvalidOperationException($"属性 {field} 含 NaN/Inf：{value}");
+        }
+    }
+
+    static int ClampNonNegative(int value, string field, string type, uint originIndex) {
+        if (value >= 0) {
+            return value;
+        }
+        CoreLog.Warn($"{type} origin[{originIndex}] {field}={value} 为负，按 0 写入");
+        return 0;
+    }
+
+    static RoadSideSnapshot ToRoadSideSnapshot(MbdFile.RoadData? side) {
+        if (side == null) {
+            return default;
+        }
+        return new RoadSideSnapshot {
+            RailNum = side.railNum,
+            RailOffset = side.railOffset,
+            ModelNum = side.modelNum,
+            ModelOffset = side.modelOffset,
+            ModelDistance = side.modelDistance,
+            TerrMatNum = side.terrMatNum,
+            TerrQuad = side.terrQuad,
+            TerrType = side.terrType,
+            TerrCoef = side.terrCoef,
+            Tree = side.tree,
+            Sidewalk = side.sidewalk,
+            Height = side.height,
+        };
+    }
+
+    static bool RoadSideEquals(MbdFile.RoadData? side, RoadSideEdit edit) {
+        if (side == null) {
+            return false;
+        }
+        return side.railNum == edit.RailNum
+            && side.railOffset == edit.RailOffset
+            && side.modelNum == edit.ModelNum
+            && side.modelOffset == edit.ModelOffset
+            && side.modelDistance == edit.ModelDistance
+            && side.terrMatNum == edit.TerrMatNum
+            && side.terrQuad == edit.TerrQuad
+            && side.terrType == edit.TerrType
+            && side.terrCoef.Equals(edit.TerrCoef)
+            && side.tree == edit.Tree
+            && side.sidewalk == edit.Sidewalk
+            && side.height == edit.Height;
+    }
+
+    static MbdFile.RoadData WriteRoadSide(MbdFile.RoadData? side, RoadSideEdit edit) {
+        side ??= new MbdFile.RoadData();
+        side.railNum = edit.RailNum;
+        side.railOffset = edit.RailOffset;
+        side.modelNum = edit.ModelNum;
+        side.modelOffset = edit.ModelOffset;
+        side.modelDistance = edit.ModelDistance;
+        side.terrMatNum = edit.TerrMatNum;
+        side.terrQuad = edit.TerrQuad;
+        side.terrType = edit.TerrType;
+        side.terrCoef = edit.TerrCoef;
+        side.tree = edit.Tree;
+        side.sidewalk = edit.Sidewalk;
+        side.height = edit.Height;
+        return side;
+    }
+
+    static void ValidateRoadSide(RoadSideEdit side, string which, uint originIndex) {
+        CheckFinite(side.TerrCoef, $"Road origin[{originIndex}] {which}.TerrCoef");
+    }
+
+    /// <summary>road.def look 条目数；无 base/def 或读取失败时返回 0（跳过范围告警）。</summary>
+    static int SafeRoadLookCount() {
+        try {
+            return GamePaths.Vfs.Exists("def/world/road.def") ? RoadDefLoader.GetLookCount() : 0;
+        } catch (Exception ex) {
+            CoreLog.Warn($"road.def 读取失败，跳过 Road 材质编号范围校验：{ex.Message}");
+            return 0;
+        }
+    }
+
+    /// <summary>sign.def 条目数；无 base/def 或读取失败时返回 0（跳过范围告警）。</summary>
+    static int SafeSignCount() {
+        try {
+            return GamePaths.Vfs.Exists("def/world/sign.def") ? SignDefLoader.Count : 0;
+        } catch (Exception ex) {
+            CoreLog.Warn($"sign.def 读取失败，跳过 sign 编号范围校验：{ex.Message}");
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// prefab.def 条目数（PDD 未加载时尝试按 base 加载一次）；无 base/def 或读取失败时返回 0
+    /// （此时无法做 Prefab↔PDD 一致性校验，按宽松策略放行）。
+    /// </summary>
+    static int KnownPddCount() {
+        int count = Cache.GetPddCount();
+        if (count > 0) {
+            return count;
+        }
+        try {
+            if (!GamePaths.Vfs.Exists("def/world/prefab.def")) {
+                return 0;
+            }
+            Cache.PreLoadPrefabDef();
+            return Cache.GetPddCount();
+        } catch (Exception ex) {
+            CoreLog.Warn($"prefab.def/PDD 读取失败，跳过 Prefab 编号/节点数校验：{ex.Message}");
+            return 0;
+        }
+    }
+
+    static SignSnapshot ToSignSnapshot(int index, MbdFile.SignData sign) => new() {
+        Index = index,
+        SignNum = sign.signNum,
+        Offset = sign.offset,
+        Flag = sign.flag,
+        PosCoef = sign.posCoef,
+        Height = sign.height,
+        Rotation = sign.rotation,
+        Board1 = ToSignBoardSnapshot(sign.data1),
+        Board2 = ToSignBoardSnapshot(sign.data2),
+        Board3 = ToSignBoardSnapshot(sign.data3),
+    };
+
+    static SignBoardSnapshot ToSignBoardSnapshot(MbdFile.SignData.SignSubData? sub) {
+        if (sub == null) {
+            return default;
+        }
+        return new SignBoardSnapshot {
+            Road = sub.road,
+            Text1 = sub.text1?.Value ?? 0,
+            Text2 = sub.text2?.Value ?? 0,
+        };
+    }
+
+    static MbdFile.SignData.SignSubData ToSignSubData(SignBoardSnapshot board) => new() {
+        road = board.Road,
+        text1 = new Token(board.Text1),
+        text2 = new Token(board.Text2),
+    };
+
+    static bool SignDataEquals(MbdFile.SignData a, MbdFile.SignData b) =>
+        a.signNum == b.signNum
+        && a.offset.Equals(b.offset)
+        && a.flag == b.flag
+        && a.posCoef.Equals(b.posCoef)
+        && a.height.Equals(b.height)
+        && a.rotation.Equals(b.rotation)
+        && SignSubDataEquals(a.data1, b.data1)
+        && SignSubDataEquals(a.data2, b.data2)
+        && SignSubDataEquals(a.data3, b.data3);
+
+    static bool SignSubDataEquals(MbdFile.SignData.SignSubData? a, MbdFile.SignData.SignSubData? b) {
+        if (a == null || b == null) {
+            return ReferenceEquals(a, b);
+        }
+        return a.road == b.road
+            && (a.text1?.Value ?? 0) == (b.text1?.Value ?? 0)
+            && (a.text2?.Value ?? 0) == (b.text2?.Value ?? 0);
+    }
+
+    static PrefabTerrainSnapshot ToPrefabTerrainSnapshot(MbdFile.PrefabTerrain? terrain) {
+        if (terrain == null) {
+            return default;
+        }
+        return new PrefabTerrainSnapshot {
+            TerrQuad = terrain.terrQuad,
+            TerrType = unchecked((byte)terrain.terrType),
+            Reserved = terrain.reserved,
+            TerrMatNum = terrain.terrMatNum,
+            TerCoef = terrain.terCoef,
+            Tree = terrain.tree,
+        };
+    }
+
+    static MbdFile.PrefabTerrain WritePrefabTerrain(MbdFile.PrefabTerrain? terrain, PrefabTerrainSnapshot snapshot) {
+        terrain ??= new MbdFile.PrefabTerrain();
+        terrain.terrQuad = snapshot.TerrQuad;
+        terrain.terrType = snapshot.TerrType;
+        terrain.reserved = snapshot.Reserved;
+        terrain.terrMatNum = snapshot.TerrMatNum;
+        terrain.terCoef = snapshot.TerCoef;
+        terrain.tree = snapshot.Tree;
+        return terrain;
+    }
+
+    static bool PrefabTerrainEquals(MbdFile.PrefabTerrain? actual, MbdFile.PrefabTerrain expected) {
+        if (actual == null) {
+            return false;
+        }
+        return actual.terrQuad == expected.terrQuad
+            && unchecked((byte)actual.terrType) == expected.terrType
+            && actual.reserved == expected.reserved
+            && actual.terrMatNum == expected.terrMatNum
+            && actual.terCoef.Equals(expected.terCoef)
+            && actual.tree == expected.tree;
+    }
+
+    static bool PrefabTerrainArrayEquals(MbdFile.PrefabTerrain[]? actual, MbdFile.PrefabTerrain[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (!PrefabTerrainEquals(actual[i], expected[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool UIntArrayEquals(uint[]? actual, uint[] expected) {
+        if (actual == null || actual.Length != expected.Length) {
+            return false;
+        }
+        for (int i = 0; i < expected.Length; i++) {
+            if (actual[i] != expected[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static void CheckFinite(Vec3 value, string field) {
         if (!float.IsFinite(value.x) || !float.IsFinite(value.y) || !float.IsFinite(value.z)) {
             throw new InvalidOperationException($"Model 属性 {field} 含 NaN/Inf：({value.x}, {value.y}, {value.z})");

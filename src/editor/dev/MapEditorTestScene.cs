@@ -41,6 +41,7 @@ public partial class MapEditorTestScene : Node3D {
     public const string SelectEnv = "BUSDRIVER_EDITOR_SELECT";
     public const string V7Env = "BUSDRIVER_EDITOR_V7";
     public const string OpenPropertiesEnv = "BUSDRIVER_EDITOR_OPEN_PROPERTIES";
+    public const string OpenSignsEnv = "BUSDRIVER_EDITOR_OPEN_SIGNS";
 
     MapEditorController _controller = null!;
     EditorCamera _camera = null!;
@@ -93,6 +94,12 @@ public partial class MapEditorTestScene : Node3D {
         if (System.Environment.GetEnvironmentVariable(OpenPropertiesEnv) == "1") {
             bool opened = _controller.OpenPropertyEditor(out string propertyMessage);
             GD.Print($"[map-editor] capture open property window: {opened} ({propertyMessage})");
+        }
+
+        if (System.Environment.GetEnvironmentVariable(OpenSignsEnv) == "1") {
+            Button? editSigns = _controller.RoadEditor?.Window?.GetButton("Edit Signs");
+            editSigns?.EmitSignal(BaseButton.SignalName.Pressed);
+            GD.Print($"[map-editor] capture open signs dialog: {_controller.SignEditor?.IsOpen == true}");
         }
 
         string? capturePath = System.Environment.GetEnvironmentVariable(CaptureEnv);
@@ -404,10 +411,14 @@ public partial class MapEditorTestScene : Node3D {
                 "mover reappears exactly once at end A");
         }
 
-        // E5 placeholder: non-Model selections reuse the same window frame with a schema placeholder.
+        // E5 placeholder: selections that have no dedicated page (Model/Road/Prefab all have one)
+        // reuse the same window frame with a schema placeholder.
         uint nonModelOrigin = uint.MaxValue;
         for (uint i = 0; i < document.OriginCount; i++) {
-            if (document.GetOrigin(i) is { } candidate && candidate is not MbdFile.Model) {
+            if (document.GetOrigin(i) is { } candidate
+                && candidate is not MbdFile.Model
+                && candidate is not MbdFile.Road
+                && candidate is not MbdFile.Prefab) {
                 nonModelOrigin = i;
                 break;
             }
@@ -479,6 +490,10 @@ public partial class MapEditorTestScene : Node3D {
             Check(!_controller.TryGetSpawnedOriginNodeInfo(unloadedOrigin, out _, out _, out _),
                 "E5-patch: unloaded origin still has no Node3D mapping");
         }
+
+        // E6: bus1 has real Road/Prefab/Sign origins (test-default only has one Model), so the
+        // per-type property pages are exercised here while the bus1 document is still open.
+        RunPropertyPageChecks(document);
     }
 
     /// <summary>E3/E4a phase B: switch to test-default and run the editor/edit/save assertions.</summary>
@@ -1044,6 +1059,17 @@ public partial class MapEditorTestScene : Node3D {
         }
 
         RunLiveModelRebuildChecks(document);
+    }
+
+    /// <summary>
+    /// E6: the per-type property pages (Road Edge Properties / Prefab Edge / Signs) driven through the
+    /// same controller dispatch as the UI. Each helper owns its assertions and reports via <see cref="Check"/>.
+    /// </summary>
+    void RunPropertyPageChecks(IMapEditorDocument document) {
+        GD.Print("=== E6: Road/Prefab/Signs property pages ===");
+        RoadPropertyEditorChecks.Run(_controller, Check);
+        PrefabPropertyEditorChecks.Run(_controller, Check);
+        SignPropertyEditorChecks.Run(_controller, Check);
     }
 
     /// <summary>

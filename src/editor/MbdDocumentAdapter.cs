@@ -65,6 +65,22 @@ public sealed class MbdDocumentAdapter : IMapEditorDocument {
 
     public bool ApplyModelEdit(uint originIndex, ModelEdit edit) => _document.ApplyModelEdit(originIndex, edit);
 
+    public bool TryReadRoad(uint originIndex, out RoadSnapshot snapshot) =>
+        _document.TryReadRoad(originIndex, out snapshot);
+
+    public bool ApplyRoadEdit(uint originIndex, RoadEdit edit) => _document.ApplyRoadEdit(originIndex, edit);
+
+    public bool TryReadPrefab(uint originIndex, out PrefabSnapshot snapshot) =>
+        _document.TryReadPrefab(originIndex, out snapshot);
+
+    public bool ApplyPrefabEdit(uint originIndex, PrefabEdit edit) => _document.ApplyPrefabEdit(originIndex, edit);
+
+    public bool TryReadSigns(uint originIndex, out IReadOnlyList<SignSnapshot> signs) =>
+        _document.TryReadSigns(originIndex, out signs);
+
+    public bool ApplySignListEdit(uint originIndex, IReadOnlyList<SignEdit> signs) =>
+        _document.ApplySignListEdit(originIndex, signs);
+
     public Vec3 GetNodePosition(uint nodeIndex) =>
         nodeIndex < _document.NodeCount
             ? _document.Payload.nodes[nodeIndex].position

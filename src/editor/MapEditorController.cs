@@ -64,6 +64,22 @@ public partial class MapEditorController : Node3D {
     /// <summary>Floating Model/type property editor (E5).</summary>
     public ModelPropertyEditor? PropertyEditor => _propertyEditor;
 
+    /// <summary>Road Edge Properties page (original editor dialog).</summary>
+    public RoadPropertyEditor? RoadEditor => _roadEditor;
+
+    /// <summary>Prefab Edge Properties page (original editor dialog).</summary>
+    public PrefabPropertyEditor? PrefabEditor => _prefabEditor;
+
+    /// <summary>Signs Properties page, opened from the Road page's "Edit Signs".</summary>
+    public SignPropertyEditor? SignEditor => _signEditor;
+
+    /// <summary>True while any item-properties window (Model/Road/Prefab/Signs) is visible.</summary>
+    public bool AnyPropertyWindowOpen =>
+        _propertyEditor?.IsOpen == true
+        || _roadEditor?.IsOpen == true
+        || _prefabEditor?.IsOpen == true
+        || _signEditor?.IsOpen == true;
+
     /// <summary>Wireframe selection overlay (no centre marker; the official selected pin marks the point).</summary>
     public SelectionOverlay? Overlay => _overlay;
 
@@ -149,6 +165,9 @@ public partial class MapEditorController : Node3D {
     EditorPins? _pins;
     EditorHud? _bottomHud;
     ModelPropertyEditor? _propertyEditor;
+    RoadPropertyEditor? _roadEditor;
+    PrefabPropertyEditor? _prefabEditor;
+    SignPropertyEditor? _signEditor;
     float _lastPinHeight = -1f;
     Vector3? _lastPinCenter;
     float _lastPinRadius = -1f;
@@ -184,6 +203,14 @@ public partial class MapEditorController : Node3D {
 
         _propertyEditor = new ModelPropertyEditor(this);
         _propertyEditor.EnsureWindow(this);
+
+        _roadEditor = new RoadPropertyEditor(this);
+        _roadEditor.EnsureWindow(this);
+        _prefabEditor = new PrefabPropertyEditor(this);
+        _prefabEditor.EnsureWindow(this);
+        _signEditor = new SignPropertyEditor(this);
+        _signEditor.EnsureWindow(this);
+        _roadEditor.Signs = _signEditor;
 
         LoadWholeMap = System.Environment.GetEnvironmentVariable(LoadAllEnv) == "1";
         UpdateHud();
@@ -491,6 +518,9 @@ public partial class MapEditorController : Node3D {
         _pins?.SetSelected(null);
         RefreshSelectionVisual();
         _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _signEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         message = $"editor: selected origin {originIndex} ({origin.nodeType})" +
                   (SelectedNode is uint n ? $", node {n}" : ", no anchor node");
@@ -504,7 +534,7 @@ public partial class MapEditorController : Node3D {
         SelectedPin = null;
         _overlay?.Clear();
         _pins?.SetSelected(null);
-        _propertyEditor?.Cancel();
+        CancelPropertyEditor();
         UpdateHud();
     }
 
@@ -563,6 +593,9 @@ public partial class MapEditorController : Node3D {
         _pins?.SetSelected(pin);
         RefreshSelectionVisual();
         _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _signEditor?.RefreshForSelection(Document, SelectedOrigin);
 
         string nodeText = pin.NodeIndex == EditorPin.NoNode ? "" : $", node {pin.NodeIndex}";
         message = $"editor: selected {pin.Category} pin (origin {pin.OriginIndex}{nodeText})";
@@ -855,6 +888,9 @@ public partial class MapEditorController : Node3D {
 
             RefreshSelectionVisual();
             _propertyEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _roadEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _prefabEditor?.RefreshForSelection(Document, SelectedOrigin);
+        _signEditor?.RefreshForSelection(Document, SelectedOrigin);
         }
 
         UpdateHud();
@@ -1118,7 +1154,11 @@ public partial class MapEditorController : Node3D {
 
     // ------------------------------------------------------------------ property window (E5)
 
-    /// <summary>Opens the floating property window for the current selection (P detail click / double-click).</summary>
+    /// <summary>
+    /// Opens the floating property window for the current selection (P detail click / double-click).
+    /// The dialog is chosen by origin type: Road → Road Edge Properties (its "Edit Signs" opens
+    /// Signs Properties), Prefab → Prefab Edge Properties, Model → Model page, other → placeholder.
+    /// </summary>
     public bool OpenPropertyEditor(out string message) {
         message = "properties: select an origin first";
         if (Document == null || SelectedOrigin is not uint originIndex) {
@@ -1126,7 +1166,16 @@ public partial class MapEditorController : Node3D {
             return false;
         }
 
-        bool opened = _propertyEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        Origin? origin = Document.GetOrigin(originIndex);
+        bool opened;
+        if (origin is MbdFile.Road) {
+            opened = _roadEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else if (origin is MbdFile.Prefab) {
+            opened = _prefabEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        } else {
+            opened = _propertyEditor?.OpenForSelection(Document, originIndex, out message) == true;
+        }
+
         if (opened) {
             // The detail page is open; the next plain click must go back to normal select/drag.
             DetailMode = false;
@@ -1136,15 +1185,21 @@ public partial class MapEditorController : Node3D {
         return opened;
     }
 
-    /// <summary>Closes the property window without modifying the document (Esc/Cancel).</summary>
-    public bool CancelPropertyEditor() => _propertyEditor?.Cancel() == true;
+    /// <summary>Closes every open property window without modifying the document (Esc/Cancel).</summary>
+    public bool CancelPropertyEditor() {
+        bool any = _propertyEditor?.Cancel() == true;
+        any |= _roadEditor?.Cancel() == true;
+        any |= _prefabEditor?.Cancel() == true;
+        any |= _signEditor?.Cancel() == true;
+        return any;
+    }
 
     /// <summary>
     /// P toggles "detail mode": while armed, clicking a node selects it and opens its detail page.
     /// P again (or Esc, or opening the page) returns to normal select/drag editing.
     /// </summary>
     public bool ToggleDetailMode(out string message) {
-        if (_propertyEditor?.IsOpen == true) {
+        if (AnyPropertyWindowOpen) {
             CancelPropertyEditor();
             DetailMode = false;
             message = "editor: detail page closed, detail mode off";
@@ -1647,7 +1702,7 @@ public partial class MapEditorController : Node3D {
         bool shift = key.ShiftPressed;
         switch (key.Keycode) {
             case Key.Escape:
-                if (_propertyEditor?.IsOpen == true) {
+                if (AnyPropertyWindowOpen) {
                     CancelPropertyEditor();
                     DetailMode = false;
                     UpdateHud();

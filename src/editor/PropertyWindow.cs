@@ -152,6 +152,39 @@ public partial class PropertyWindow : Window {
     }
 
     /// <summary>
+    /// Replaces the whole button bar with a per-type action set (the original dialogs differ:
+    /// Road has OK / Use as defaults / Reset Stamps / Edit Signs / Cancel, Signs only Close).
+    /// </summary>
+    public void SetButtons(params (string Label, Action Action, bool Primary)[] buttons) {
+        if (_buttonBar == null) {
+            return;
+        }
+
+        foreach (Node child in _buttonBar.GetChildren()) {
+            _buttonBar.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        _buttons.Clear();
+        _primaryButtons.Clear();
+        foreach ((string label, Action action, bool primary) in buttons) {
+            AddButton(label, action, primary);
+        }
+    }
+
+    /// <summary>Restores the default OK / Use as Default / Cancel bar.</summary>
+    public void UseDefaultButtons() => SetButtons(
+        (OkLabel, () => OkPressed?.Invoke(), true),
+        (UseAsDefaultLabel, () => UseAsDefaultPressed?.Invoke(), false),
+        (CancelLabel, () => Cancelled?.Invoke(), false));
+
+    /// <summary>Adds one flat extra action button (Reset Stamps / Edit Signs / Close) to the bar.</summary>
+    public Button? AddActionButton(string label, Action action, bool primary = false) {
+        AddButton(label, action, primary);
+        return GetButton(label);
+    }
+
+    /// <summary>
     /// Gives the primary action (OK) a filled accent background and white/larger text, so it reads as
     /// the confirm action instead of looking identical to "Use as Default" / "Cancel".
     /// </summary>
@@ -208,17 +241,31 @@ public partial class PropertyWindow : Window {
     }
 
     /// <summary>
-    /// Sizes the window from the actual theme minimums of the schema rows (long model paths / three
-    /// float boxes per row can exceed the nominal dialog width). Deferred so containers have laid out.
+    /// Sizes the window from the actual schema content (the scroll container does not propagate its
+    /// children's minimum size, so the rows/status/button minimums are combined explicitly). Clamped to
+    /// the viewport so the embedded dialog always stays inside the game window.
     /// </summary>
     void FitToContent() {
         if (!Visible) {
             return;
         }
 
-        Vector2 minimum = GetContentsMinimumSize();
-        int width = Mathf.Clamp(Mathf.CeilToInt(minimum.X) + 36, 560, 1040);
-        int height = Mathf.Clamp(Mathf.CeilToInt(minimum.Y) + 36, 380, 960);
+        Vector2 rowsMinimum = _rows?.GetCombinedMinimumSize() ?? Vector2.Zero;
+        Vector2 buttonsMinimum = _buttonBar?.GetCombinedMinimumSize() ?? Vector2.Zero;
+        Vector2 statusMinimum = _status?.GetCombinedMinimumSize() ?? Vector2.Zero;
+        float contentWidth = Mathf.Max(rowsMinimum.X, Mathf.Max(buttonsMinimum.X, statusMinimum.X));
+        // column separation (2 × 8) + margins (2 × 12), with a little slack for the scrollbar/gutter.
+        float contentHeight = rowsMinimum.Y + statusMinimum.Y + buttonsMinimum.Y + 40f;
+
+        Vector2I viewport = GetTree()?.Root?.Size ?? new Vector2I(1280, 720);
+        if (viewport.X <= 0 || viewport.Y <= 0) {
+            viewport = new Vector2I(1280, 720);
+        }
+
+        int maxWidth = Mathf.Max(560, Mathf.FloorToInt(viewport.X * 0.92f));
+        int maxHeight = Mathf.Max(380, Mathf.FloorToInt(viewport.Y * 0.92f));
+        int width = Mathf.Clamp(Mathf.CeilToInt(contentWidth) + 56, 560, Mathf.Min(1680, maxWidth));
+        int height = Mathf.Clamp(Mathf.CeilToInt(contentHeight), 380, Mathf.Min(1000, maxHeight));
         var size = new Vector2I(width, height);
         if (Size != size) {
             Size = size;
@@ -243,8 +290,11 @@ public partial class PropertyWindow : Window {
     // ------------------------------------------------------------------ row builders
 
     /// <summary>Adds a row with three editable float boxes (Position/Rotation/Scale style, 5 decimals).</summary>
-    public LineEdit[] AddTripleRow(string label, IReadOnlyList<float> values, int decimals = 5) {
-        HBoxContainer row = NewRow(label);
+    public LineEdit[] AddTripleRow(string label, IReadOnlyList<float> values, int decimals = 5) =>
+        AddTripleRow(_rows!, label, values, decimals);
+
+    public LineEdit[] AddTripleRow(VBoxContainer parent, string label, IReadOnlyList<float> values, int decimals = 5) {
+        HBoxContainer row = NewRow(parent, label);
         var edits = new LineEdit[3];
         for (int i = 0; i < 3; i++) {
             var edit = new LineEdit {
@@ -261,8 +311,12 @@ public partial class PropertyWindow : Window {
     }
 
     /// <summary>Adds a dropdown row; <paramref name="options"/> are (display text, value) pairs.</summary>
-    public OptionButton AddComboRow(string label, IReadOnlyList<(string Text, int Value)> options, int selectedValue) {
-        HBoxContainer row = NewRow(label);
+    public OptionButton AddComboRow(string label, IReadOnlyList<(string Text, int Value)> options, int selectedValue) =>
+        AddComboRow(_rows!, label, options, selectedValue);
+
+    public OptionButton AddComboRow(VBoxContainer parent, string label, IReadOnlyList<(string Text, int Value)> options,
+        int selectedValue) {
+        HBoxContainer row = NewRow(parent, label);
         var combo = new OptionButton {
             Name = label.Replace(' ', '_').ToLowerInvariant(),
             CustomMinimumSize = new Vector2(320f, 28f),
@@ -280,8 +334,11 @@ public partial class PropertyWindow : Window {
     }
 
     /// <summary>Adds a read-only text row (placeholders / "not implemented" messages).</summary>
-    public Label AddTextRow(string label, string text) {
-        HBoxContainer row = NewRow(label);
+    public Label AddTextRow(string label, string text) => AddTextRow(_rows!, label, text);
+
+    /// <summary>Adds a read-only text row into a column/group (see <see cref="AddColumns"/>).</summary>
+    public Label AddTextRow(VBoxContainer parent, string label, string text) {
+        HBoxContainer row = NewRow(parent, label);
         var value = new Label {
             Name = label.Replace(' ', '_').ToLowerInvariant(),
             Text = text,
@@ -294,17 +351,177 @@ public partial class PropertyWindow : Window {
         return value;
     }
 
-    HBoxContainer NewRow(string label) {
+    // ------------------------------------------------------------------ extended row builders (Road/Prefab/Signs)
+
+    /// <summary>Adds a labelled checkbox row.</summary>
+    public CheckBox AddCheckRow(string label, bool value) => AddCheckRow(_rows!, label, value);
+
+    public CheckBox AddCheckRow(VBoxContainer parent, string label, bool value) {
+        HBoxContainer row = NewRow(parent, label);
+        var check = new CheckBox {
+            Name = label.Replace(' ', '_').ToLowerInvariant(),
+            ButtonPressed = value,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        row.AddChild(check);
+        return check;
+    }
+
+    /// <summary>
+    /// Adds a border-less grid of checkboxes (the original dialogs place 3–4 flags per row without
+    /// individual labels). The caller maps checkbox order → flag bits.
+    /// </summary>
+    public CheckBox[] AddCheckGrid(IReadOnlyList<(string Text, uint Value)> options, uint flags, int columns = 3) {
+        var checks = new CheckBox[options.Count];
+        int index = 0;
+        while (index < options.Count) {
+            var row = new HBoxContainer { Name = $"checkgrid_{_rowLabels.Count}" };
+            row.AddThemeConstantOverride("separation", 12);
+            for (int i = 0; i < columns && index < options.Count; i++, index++) {
+                var check = new CheckBox {
+                    Name = $"check_{index}",
+                    Text = options[index].Text,
+                    ButtonPressed = (flags & options[index].Value) != 0,
+                    SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                };
+                row.AddChild(check);
+                checks[index] = check;
+            }
+
+            _rows!.AddChild(row);
+        }
+
+        _rowLabels.Add("checkgrid");
+        return checks;
+    }
+
+    /// <summary>
+    /// Adds one radio group (exclusive checkboxes bound by a <see cref="ButtonGroup"/>).
+    /// Returns the boxes in option order; the caller maps index → value.
+    /// </summary>
+    public CheckBox[] AddRadioRow(string label, IReadOnlyList<(string Text, int Value)> options, int selectedValue) =>
+        AddRadioRow(_rows!, label, options, selectedValue);
+
+    public CheckBox[] AddRadioRow(VBoxContainer parent, string label, IReadOnlyList<(string Text, int Value)> options,
+        int selectedValue, bool vertical = false) {
+        HBoxContainer row = NewRow(parent, label);
+        row.AddThemeConstantOverride("separation", 10);
+        var group = new ButtonGroup();
+        var boxes = new CheckBox[options.Count];
+        for (int i = 0; i < options.Count; i++) {
+            var check = new CheckBox {
+                Name = $"{label.Replace(' ', '_').ToLowerInvariant()}_{i}",
+                Text = options[i].Text,
+                ButtonGroup = group,
+                ButtonPressed = options[i].Value == selectedValue,
+                SizeFlagsHorizontal = vertical ? Control.SizeFlags.Fill : Control.SizeFlags.ExpandFill,
+            };
+            row.AddChild(check);
+            boxes[i] = check;
+        }
+
+        return boxes;
+    }
+
+    /// <summary>Adds a single editable number row (float; <paramref name="decimals"/> controls display).</summary>
+    public LineEdit AddNumberRow(string label, float value, int decimals = 3) =>
+        AddNumberRow(_rows!, label, value, decimals);
+
+    public LineEdit AddNumberRow(VBoxContainer parent, string label, float value, int decimals = 3) {
+        HBoxContainer row = NewRow(parent, label);
+        var edit = new LineEdit {
+            Name = label.Replace(' ', '_').ToLowerInvariant(),
+            Text = value.ToString("F" + decimals, CultureInfo.InvariantCulture),
+            CustomMinimumSize = new Vector2(110f, 26f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        row.AddChild(edit);
+        return edit;
+    }
+
+    /// <summary>
+    /// Splits the remaining rows into labelled side-by-side columns (the Road dialog's Left/Right
+    /// groups). Rows are added to the returned containers with the container overloads.
+    /// </summary>
+    public VBoxContainer[] AddColumns(params string[] titles) {
+        var host = new HBoxContainer { Name = $"columns_{_rowLabels.Count}" };
+        host.AddThemeConstantOverride("separation", 16);
+        host.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _rows!.AddChild(host);
+        _rowLabels.Add("columns:" + string.Join("/", titles));
+
+        var columns = new VBoxContainer[titles.Length];
+        for (int i = 0; i < titles.Length; i++) {
+            var column = new VBoxContainer {
+                Name = $"column_{i}",
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            };
+            column.AddThemeConstantOverride("separation", 6);
+            if (!string.IsNullOrEmpty(titles[i])) {
+                var header = new Label { Text = titles[i] };
+                header.AddThemeFontSizeOverride("font_size", 14);
+                header.AddThemeColorOverride("font_color", new Color(0.85f, 0.9f, 1f));
+                column.AddChild(header);
+            }
+
+            host.AddChild(column);
+            columns[i] = column;
+        }
+
+        return columns;
+    }
+
+    /// <summary>
+    /// Adds a list pane (Signs dialog): label + <see cref="ItemList"/> + Add/Remove buttons.
+    /// The caller owns list selection and the button callbacks.
+    /// </summary>
+    public ItemList AddListPane(string label, IReadOnlyList<string> items, Action? onAdd, Action? onRemove) {
+        HBoxContainer row = NewRow(_rows!, label, 60f);
+        var list = new ItemList {
+            Name = label.Replace(' ', '_').ToLowerInvariant(),
+            CustomMinimumSize = new Vector2(180f, 180f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        foreach (string item in items) {
+            list.AddItem(item);
+        }
+
+        row.AddChild(list);
+
+        var side = new VBoxContainer { Name = "list_actions" };
+        side.AddThemeConstantOverride("separation", 6);
+        var add = new Button { Name = "btn_add", Text = "Add", CustomMinimumSize = new Vector2(92f, 28f) };
+        var remove = new Button { Name = "btn_remove", Text = "Remove", CustomMinimumSize = new Vector2(92f, 28f) };
+        if (onAdd != null) {
+            add.Pressed += onAdd;
+        }
+
+        if (onRemove != null) {
+            remove.Pressed += onRemove;
+        }
+
+        _buttons["Add"] = add;
+        _buttons["Remove"] = remove;
+        side.AddChild(add);
+        side.AddChild(remove);
+        row.AddChild(side);
+        return list;
+    }
+
+    HBoxContainer NewRow(string label) => NewRow(_rows!, label);
+
+    HBoxContainer NewRow(VBoxContainer parent, string label, float labelWidth = 120f) {
         var row = new HBoxContainer { Name = $"row_{_rowLabels.Count}" };
         row.AddThemeConstantOverride("separation", 8);
 
         var name = new Label {
             Text = label,
-            CustomMinimumSize = new Vector2(120f, 0f),
+            CustomMinimumSize = new Vector2(labelWidth, 0f),
             VerticalAlignment = VerticalAlignment.Center,
         };
         row.AddChild(name);
-        _rows!.AddChild(row);
+        parent.AddChild(row);
         _rowLabels.Add(label);
         return row;
     }
