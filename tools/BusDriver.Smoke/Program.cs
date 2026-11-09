@@ -90,6 +90,14 @@ internal static class Program {
             return ScsArchiveCommands.Run(args);
         }
 
+        if (args.Length > 0 && args[0] == "--vfs-mount-tests") {
+            return VfsMountTests.Run() == 0 ? 0 : 14;
+        }
+
+        if (args.Length > 0 && args[0] == "--base-info") {
+            return BaseMountCommands.Run(args);
+        }
+
 
         if (args.Length > 0 && args[0] == "--dump-highscores") {
             return HighScoreCommands.RunDumpHighScores(args);

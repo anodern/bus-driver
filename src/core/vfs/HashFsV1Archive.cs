@@ -97,7 +97,7 @@ public sealed class HashFsV1Archive : IVirtualFileSystem, IDisposable {
             throw new FileNotFoundException($"SCS archive not found: {ArchivePath}", ArchivePath);
         }
 
-        _handle = File.OpenHandle(ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        _handle = File.OpenHandle(ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         try {
             _length = RandomAccess.GetLength(_handle);
             if (_length < HeaderSize) {

@@ -7,14 +7,23 @@
 `GameDataMount.Resolve()` builds a `CompositeFs` with these layers (highest priority first):
 
 1. **Mods** — every `mods/*.scs` file (ZIP or HashFS v1 containers), sorted alphabetically with later names winning over earlier ones.
-2. **Base** — first match from:
-   - CLI / `GameBootstrap.BasePathOverride`
-   - `BUS_DRIVER_BASE` environment variable (directory or `.scs` file)
-   - `{executable}/base/`
-   - `{executable}/../base/` (Godot editor dev layout)
-   - `{executable}/../../base/`
-   - `{cwd}/base/`
-   - `{executable}/base.scs`
+2. **Base** — resolved from the first *location* that contains data. A location contributes up to two
+   layers: its `base/` directory (higher priority) and its `base.scs` archive (lower priority), so an
+   extracted or patched tree wins while the archive fills in everything the tree is missing.
+   The location comes from:
+   - CLI / `GameBootstrap.BasePathOverride`, if set;
+   - otherwise `BUS_DRIVER_BASE`, if set;
+   - otherwise the first of `{executable}/`, `{executable}/../`, `{executable}/../../`, `{cwd}/` that
+     has a `base/` directory and/or `base.scs` file.
+
+   Override/environment paths are interpreted as: a `.scs` file → that archive only; an install root
+   that contains `base/` or `base.scs` → both from that root; an extracted base directory → the
+   directory plus its sibling `<dir>.scs` when present. Unreadable archives are skipped and reported
+   through `MountResult.Warnings` instead of failing the mount.
+
+   The legacy Bus Driver (2007) install ships an **incomplete** `base/` next to its ZIP-based
+   `base.scs`; both are mounted, so files missing from the extracted tree (4,309 of 10,897 in the
+   shipped copy) still resolve from the archive.
 
 If nothing is found, a fallback empty `DirectoryFs` under `{executable}/base` is used and `ValidateBase()` fails with a clear message.
 
@@ -36,7 +45,7 @@ format, verification evidence and CLI tools.
 
 | Format | Support |
 |--------|---------|
-| ZIP-based `.scs` (`PK`) | Yes (`ScsZipArchiveFs` via `System.IO.Compression`) |
+| ZIP-based `.scs` (`PK`) | Yes (`ScsZipArchiveFs` via `System.IO.Compression`): Bus Driver (2007) legacy `base.scs` and pre-HashFS mods. Verified on the shipped archive (11,446 entries → 10,897 files, 549 dirs; store + deflate, CRC-valid) |
 | HashFS v1 (`SCS#` v1 + `CITY`) | Yes (`HashFsV1Archive`): Scania Truck Driving Simulator / pre-1.50 ETS2. Verified byte-exactly against `scs_extractor` (19,166 base files) |
 | HashFS v2 (`SCS#` v2, ETS2 ≥ 1.50) | No — extract with `scs_extractor` into `base/` for now; opening one throws `NotSupportedException` with that instruction |
 

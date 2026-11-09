@@ -77,20 +77,12 @@ public static class GamePaths {
     }
 
     static string ResolveBasePath() {
-        var env = Environment.GetEnvironmentVariable("BUS_DRIVER_BASE");
-        if (!string.IsNullOrWhiteSpace(env)) {
-            return _basePath = Normalize(env.Trim());
-        }
-
-        var candidates = new[] {
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "base")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "base")),
-            Path.Combine(Environment.CurrentDirectory, "base"),
-        };
-
-        foreach (var c in candidates) {
-            if (Directory.Exists(c)) {
-                return _basePath = Normalize(c);
+        foreach (var (directory, archive) in GameDataMount.EnumerateBaseLocations()) {
+            if (directory != null && Directory.Exists(directory)) {
+                return _basePath = Normalize(directory);
+            }
+            if (archive != null && File.Exists(archive)) {
+                return _basePath = Normalize(archive);
             }
         }
 

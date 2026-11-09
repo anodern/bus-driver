@@ -9,7 +9,8 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
 1. Install Godot 4.8 beta1 with .NET support and the .NET 10 SDK (matching `Godot.NET.Sdk/4.8.0-beta.1` in the main project). The game, Smoke, and MaterialCheck projects all target `net10.0`; .NET 8 compatibility is no longer maintained. New tools and core features should use .NET 10. Use `project.godot` and the project files as the version source of truth.
 2. Place game data in a `base/` folder (same layout as the original Bus Driver):
    - **Zero config:** copy `base/` next to the Godot project root or exported executable.
-   - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (directory or ZIP `.scs`).
+   - **Archive:** a `base.scs` next to (or instead of) `base/` is mounted too — ZIP (Bus Driver 2007) and HashFS v1 (Scania TDS / pre-1.50 ETS2) both work without unpacking. When both exist, `base/` wins per file and the archive fills the gaps.
+   - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (extracted directory, install root, or a `.scs` file).
    - **Editor:** set `BasePathOverride` on the `GameBootstrap` autoload.
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 

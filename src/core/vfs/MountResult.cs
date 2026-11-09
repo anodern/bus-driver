@@ -10,4 +10,10 @@ public sealed class MountResult {
     /// when no configuration overlay exists. It never replaces base game resources.
     /// </summary>
     public string? ConfigDirectory { get; init; }
+
+    /// <summary>
+    /// Non-fatal mount problems (for example an unreadable <c>mods/*.scs</c> or <c>base.scs</c>);
+    /// the remaining layers are still mounted.
+    /// </summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }

@@ -8,9 +8,22 @@ four bytes and dispatches:
 
 | First bytes | Container | Reader |
 |---|---|---|
-| `P` `K` | ZIP (pre-HashFS mods, many fan mods) | `ScsZipArchiveFs` (`System.IO.Compression`) |
+| `P` `K` | ZIP (Bus Driver 2007 `base.scs`, pre-HashFS mods) | `ScsZipArchiveFs` (`System.IO.Compression`) |
 | `S` `C` `S` `#` + version 1 + `CITY` | HashFS v1 (Scania TDS, pre-1.50 ETS2) | `HashFsV1Archive` |
 | `S` `C` `S` `#` + version 2 | HashFS v2 (ETS2 1.50+, GDeflate) | **not supported** — extract with `scs_extractor` |
+
+## Legacy ZIP `.scs` (Bus Driver 2007)
+
+The original Bus Driver ships its `base.scs` as a plain ZIP, so no HashFS parsing is involved:
+11,446 entries → 10,897 files + 549 directories, 303,904,943 B uncompressed, store 5,078 / deflate
+6,368 entries, standard CRC-32, no ZIP64 and no archive comment. `ScsZipArchiveFs` reads it as
+shipped — verified by a full extraction round-trip (10,897/10,897 files byte-identical, 0 read
+errors) and by mounting the real install.
+
+That install also ships a **partial** extracted `base/` tree (7,142 files); the archive carries
+4,309 files it lacks (3,076 under `effect/`, 708 under `vehicle/`, 304 under `font/`, …).
+`GameDataMount` mounts both layers of a location — `base/` above, `base.scs` below — so the
+incomplete tree no longer hides the archive. See [vfs.md](vfs.md#mount-order).
 
 ## Layout (HashFS v1)
 

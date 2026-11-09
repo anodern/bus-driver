@@ -17,7 +17,7 @@ public sealed class ScsZipArchiveFs : IVirtualFileSystem, System.IDisposable {
 
     public ScsZipArchiveFs(string archivePath) {
         ArchivePath = Path.GetFullPath(archivePath);
-        _fileStream = new FileStream(ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        _fileStream = new FileStream(ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         _archive = new ZipArchive(_fileStream, ZipArchiveMode.Read, leaveOpen: true);
         _entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in _archive.Entries) {
