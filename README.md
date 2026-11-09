@@ -13,7 +13,7 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
    - **Editor:** set `BasePathOverride` on the `GameBootstrap` autoload.
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
-See [docs/vfs.md](docs/vfs.md) for mount order, mod overlays, and `.scs` limitations.
+See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, and [docs/scs-hashfs.md](docs/scs-hashfs.md) for the HashFS v1 format and archive tools.
 
 The project has already been upgraded to Godot 4.8; use the 4.8 .NET editor and console executable for scene tests. Older 4.6.3 measurements in the material and performance reports are historical baselines, not 4.8 validation results.
 

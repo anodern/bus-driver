@@ -6,7 +6,7 @@
 
 `GameDataMount.Resolve()` builds a `CompositeFs` with these layers (highest priority first):
 
-1. **Mods** — every `mods/*.scs` file (ZIP-based `.scs` only in Phase 0), sorted alphabetically with later names winning over earlier ones.
+1. **Mods** — every `mods/*.scs` file (ZIP or HashFS v1 containers), sorted alphabetically with later names winning over earlier ones.
 2. **Base** — first match from:
    - CLI / `GameBootstrap.BasePathOverride`
    - `BUS_DRIVER_BASE` environment variable (directory or `.scs` file)
@@ -29,14 +29,16 @@ foreach (var path in GamePaths.Vfs.EnumerateFiles("def/camera", "*.sii")) { ... 
 
 Parsers in `src/core/fs/` use the internal `FsIO` helper, which delegates to `GamePaths.Vfs`.
 
-## `.scs` support (Phase 0)
+## `.scs` support
+
+`ScsArchiveFs` sniffs the container magic and dispatches; see [scs-hashfs.md](scs-hashfs.md) for the
+format, verification evidence and CLI tools.
 
 | Format | Support |
 |--------|---------|
-| ZIP-based `.scs` | Yes (`ScsArchiveFs` via `System.IO.Compression`) |
-| HashFS v1/v2 | No — extract with `scs_extractor` into `base/` until Phase 5 |
-
-Opening a HashFS archive throws `NotSupportedException` with instructions to extract first.
+| ZIP-based `.scs` (`PK`) | Yes (`ScsZipArchiveFs` via `System.IO.Compression`) |
+| HashFS v1 (`SCS#` v1 + `CITY`) | Yes (`HashFsV1Archive`): Scania Truck Driving Simulator / pre-1.50 ETS2. Verified byte-exactly against `scs_extractor` (19,166 base files) |
+| HashFS v2 (`SCS#` v2, ETS2 ≥ 1.50) | No — extract with `scs_extractor` into `base/` for now; opening one throws `NotSupportedException` with that instruction |
 
 ## Overrides
 
@@ -45,7 +47,7 @@ Opening a HashFS archive throws `NotSupportedException` with instructions to ext
 | Copy `base/` next to executable | Default zero-config workflow (M0) |
 | `BUS_DRIVER_BASE=E:\path\to\base` | Point at extracted data or a `.scs` file |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
-| `mods/*.scs` | Mod overlays (ZIP only in Phase 0) |
+| `mods/*.scs` | Mod overlays (ZIP or HashFS v1) |
 
 ## Smoke tests
 

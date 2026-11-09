@@ -82,6 +82,14 @@ internal static class Program {
         if (args.Length > 0 && args[0] == "--console-tests") {
             return ConsoleTests.RunStandalone() == 0 ? 0 : 11;
         }
+        if (args.Length > 0 && args[0] == "--scs-tests") {
+            return HashFsTests.Run() == 0 ? 0 : 13;
+        }
+
+        if (args.Length > 0 && args[0].StartsWith("--scs-", StringComparison.Ordinal)) {
+            return ScsArchiveCommands.Run(args);
+        }
+
 
         if (args.Length > 0 && args[0] == "--dump-highscores") {
             return HighScoreCommands.RunDumpHighScores(args);
@@ -209,7 +217,8 @@ internal static class Program {
             return smokeCode;
         }
 
-        int terrainUnit = TerrainRowLayoutTests.Run();
+        int terrainUnit = HashFsTests.Run();
+        terrainUnit |= TerrainRowLayoutTests.Run();
         terrainUnit |= TerrainTransitionTests.Run();
         terrainUnit |= TerrainNoiseProbe.Run();
         terrainUnit |= MissionPointLayoutTest.Run();

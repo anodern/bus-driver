@@ -1,113 +1,72 @@
-using System.IO.Compression;
-
 namespace BusDriver.Core.Vfs;
 
 /// <summary>
-/// Read-only ZIP-based .scs archive mount. HashFS archives are not supported in Phase 0.
+/// Read-only mount of an SCS <c>.scs</c> archive. Two container families are recognised from the
+/// magic bytes, exactly like the official tooling:
+/// <list type="bullet">
+/// <item><description><b>ZIP</b> (<c>PK</c>) — pre-HashFS archives, still what most mods ship.</description></item>
+/// <item><description><b>HashFS version 1</b> (<c>SCS#</c>, version 1, hash method <c>CITY</c>) — the
+/// container used by Scania Truck Driving Simulator and pre-1.50 ETS2, read by
+/// <see cref="HashFsV1Archive"/>. Version 2 (<c>SCS#</c> version 2, GDeflate) is not supported yet.</description></item>
+/// </list>
 /// </summary>
 public sealed class ScsArchiveFs : IVirtualFileSystem, IDisposable {
-    const string HashFsMessage =
-        "HashFS .scs format is not supported yet (Phase 5). " +
-        "Extract with scs_extractor into a base/ directory instead.";
+    const string UnsupportedMessage =
+        "Unsupported .scs container. Expected ZIP (\"PK\") or HashFS v1 (\"SCS#\" version 1 with CITY " +
+        "hash). HashFS v2 archives must be extracted with scs_extractor for now.";
 
-    readonly string _archivePath;
-    readonly FileStream _fileStream;
-    readonly ZipArchive _archive;
-    readonly Dictionary<string, ZipArchiveEntry> _entries;
+    readonly IVirtualFileSystem _inner;
 
-    public string ArchivePath => _archivePath;
+    public string ArchivePath { get; }
+
+    /// <summary><c>"zip"</c> or <c>"hashfs1"</c>, the detected container family.</summary>
+    public string Container { get; }
 
     public ScsArchiveFs(string archivePath) {
         if (string.IsNullOrWhiteSpace(archivePath)) {
             throw new ArgumentException("Archive path is required.", nameof(archivePath));
         }
 
-        _archivePath = Path.GetFullPath(archivePath);
-        if (!File.Exists(_archivePath)) {
-            throw new FileNotFoundException($"SCS archive not found: {_archivePath}");
+        ArchivePath = Path.GetFullPath(archivePath);
+        if (!File.Exists(ArchivePath)) {
+            throw new FileNotFoundException($"SCS archive not found: {ArchivePath}");
         }
 
-        if (!IsZipArchive(_archivePath)) {
-            throw new NotSupportedException(HashFsMessage);
-        }
-
-        _fileStream = new FileStream(_archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        _archive = new ZipArchive(_fileStream, ZipArchiveMode.Read, leaveOpen: true);
-        _entries = BuildEntryIndex(_archive);
-    }
-
-    public bool Exists(string gameRelativePath) {
-        var normalized = VfsPath.Normalize(gameRelativePath);
-        return _entries.ContainsKey(normalized);
-    }
-
-    public Stream OpenRead(string gameRelativePath) {
-        var normalized = VfsPath.Normalize(gameRelativePath);
-        if (!_entries.TryGetValue(normalized, out ZipArchiveEntry? entry)) {
-            throw new FileNotFoundException($"File not found in SCS archive: {normalized}", _archivePath);
-        }
-
-        var source = entry.Open();
-        var copy = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue));
-        source.CopyTo(copy);
-        source.Dispose();
-        copy.Position = 0;
-        return copy;
-    }
-
-    public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") {
-        var normalizedPrefix = VfsPath.Normalize(prefix);
-        var hasPrefix = normalizedPrefix.Length > 0;
-        var pattern = searchPattern == "*" ? null : searchPattern;
-
-        foreach (var path in _entries.Keys) {
-            if (hasPrefix && !path.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase)) {
-                continue;
+        Span<byte> magic = stackalloc byte[4];
+        using (var stream = new FileStream(ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            if (stream.Length < 4) {
+                throw new NotSupportedException($"{UnsupportedMessage} Archive: {ArchivePath}");
             }
-            if (pattern != null) {
-                var fileName = Path.GetFileName(path);
-                if (!MatchesSimplePattern(fileName, pattern)) {
-                    continue;
-                }
-            }
-            yield return path;
+            stream.ReadExactly(magic);
         }
+
+        if (magic[0] == (byte)'P' && magic[1] == (byte)'K') {
+            _inner = new ScsZipArchiveFs(ArchivePath);
+            Container = "zip";
+            return;
+        }
+
+        if (magic[0] == (byte)'S' && magic[1] == (byte)'C' && magic[2] == (byte)'S' && magic[3] == (byte)'#') {
+            _inner = new HashFsV1Archive(ArchivePath);
+            Container = "hashfs1";
+            return;
+        }
+
+        throw new NotSupportedException($"{UnsupportedMessage} Archive: {ArchivePath}");
     }
 
-    public void Dispose() {
-        _archive.Dispose();
-        _fileStream.Dispose();
-    }
+    /// <summary>The HashFS reader when this archive is HashFS v1; otherwise null.</summary>
+    public HashFsV1Archive? HashFs => _inner as HashFsV1Archive;
 
-    static bool IsZipArchive(string path) {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length < 4) {
-            return false;
-        }
-        Span<byte> header = stackalloc byte[4];
-        stream.ReadExactly(header);
-        return header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04;
-    }
+    /// <summary>The ZIP reader when this archive is a ZIP archive; otherwise null.</summary>
+    public ScsZipArchiveFs? Zip => _inner as ScsZipArchiveFs;
 
-    static Dictionary<string, ZipArchiveEntry> BuildEntryIndex(ZipArchive archive) {
-        var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in archive.Entries) {
-            if (string.IsNullOrEmpty(entry.Name)) {
-                continue;
-            }
-            var normalized = VfsPath.Normalize(entry.FullName);
-            entries[normalized] = entry;
-        }
-        return entries;
-    }
+    public bool Exists(string gameRelativePath) => _inner.Exists(gameRelativePath);
 
-    static bool MatchesSimplePattern(string fileName, string pattern) {
-        if (pattern == "*") {
-            return true;
-        }
-        if (pattern.StartsWith("*.", StringComparison.Ordinal)) {
-            return fileName.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase);
-        }
-        return string.Equals(fileName, pattern, StringComparison.OrdinalIgnoreCase);
-    }
+    public Stream OpenRead(string gameRelativePath) => _inner.OpenRead(gameRelativePath);
+
+    public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") =>
+        _inner.EnumerateFiles(prefix, searchPattern);
+
+    public void Dispose() => (_inner as IDisposable)?.Dispose();
 }

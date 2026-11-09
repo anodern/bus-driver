@@ -116,7 +116,6 @@
 
 ### 2.3 未实现
 
-- HashFS `.scs`（需 `scs_extractor` 解压至 `base/`，见 `vfs.md`）
 - PDD 逐车道/profile 网格与车道拓扑（现有 `PrefabMeshBuilder` 仅为 7 m 平条带 debug 实现，默认关闭；路口路面短期依赖 Prefab PMD）
 - 任务状态机：`bus_lane_mission_ctrl` 首版已实现（`RouteSession` + `RouteDriveController`，airport1 自检通过）；`prison_mission_ctrl` 数据管线与监狱线规则未实现；冲站、评级阈值映射、最终总分聚合未实现
 - 站点/乘客/评分运行时：首版已实现（`RouteSession` 先下后上/容量、`ScoreLedger` 已取证事件子集、准点分公式、里程奖励、`RouteDebriefing` 6 行结算）；未实现者：冲站、交通事件触发源、评级/结算 UI、上下客动画、6 秒到站演出与日照切换
@@ -348,7 +347,7 @@ public interface IVehicleInputSource {
 | 0.1 | `IVirtualFileSystem` 接口 | `src/core/vfs/` | ✅ |
 | 0.2 | `DirectoryFs` 实现 | 包装现有 `GamePaths` 行为 | ✅ |
 | 0.3 | `CompositeFs` 多层挂载 | mod 覆盖 base | ✅ |
-| 0.4 | `ScsArchiveFs` 骨架 | ZIP `.scs`；HashFS 留 Phase 5 | ✅ ZIP / ⏳ HashFS |
+| 0.4 | `ScsArchiveFs` | ZIP + HashFS v1 `.scs`（v2 仍留 Phase 5） | ✅ |
 | 0.5 | 改造所有资源入口 | `SiiNunit`, `MbdFile`, `Cache`, `DefReader` 走 VFS | ✅ |
 | 0.6 | 自动发现 | 游戏目录 `base/` 或 `base.scs`；`mods/*.scs` | ✅ |
 | 0.7 | 恢复 headless smoke | `dotnet run` 验证 prefab.def + MBD | ✅ |
@@ -513,7 +512,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 | # | 任务 |
 |---|------|
-| 5.1 | 完整 `ScsArchiveFs`（Zip/HashFS，对齐 SCS 工具链格式） |
+| 5.1 | `ScsArchiveFs` HashFS v2（GDeflate）支持；v1 已完成 |
 | 5.2 | `mods/` 目录扫描，挂载顺序与覆盖规则 |
 | 5.3 | 模组清单 UI（可选） |
 | 5.4 | Windows / Linux 导出验证 |
