@@ -74,6 +74,7 @@ packages/
 
 # JetBrains Rider
 .idea/
+.openidea/
 *.sln.iml
 
 # Visual Studio Code
@@ -108,6 +109,7 @@ sync.ffs_db
 
 base/*
 mod/
+out/
 addons/godot-git-plugin
 
 # 任务结果存档（原版格式验证完成前临时放在工程目录）

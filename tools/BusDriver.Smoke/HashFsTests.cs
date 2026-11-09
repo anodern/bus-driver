@@ -227,7 +227,7 @@ internal static class HashFsTests {
     /// Builds a small HashFS v1 archive: root dir listing (compressed) → hello.txt (zlib),
     /// empty.bin (raw, zero bytes), sub/data.bin (raw); sub directory listing (raw).
     /// </summary>
-    static byte[] BuildArchive(out List<(string Name, bool Directory, bool Compressed)> written, bool corruptCrc = false) {
+    internal static byte[] BuildArchive(out List<(string Name, bool Directory, bool Compressed)> written, bool corruptCrc = false) {
         var writtenList = new List<(string, bool, bool)>();
 
         byte[] hello = Encoding.UTF8.GetBytes("hello hashfs\n");

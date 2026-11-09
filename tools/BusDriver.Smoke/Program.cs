@@ -94,6 +94,14 @@ internal static class Program {
             return VfsMountTests.Run() == 0 ? 0 : 14;
         }
 
+        if (args.Length > 0 && args[0] == "--mods-tests") {
+            return ModMountTests.Run() == 0 ? 0 : 15;
+        }
+
+        if (args.Length > 0 && args[0] == "--mods-info") {
+            return BaseMountCommands.RunModsInfo(args);
+        }
+
         if (args.Length > 0 && args[0] == "--base-info") {
             return BaseMountCommands.Run(args);
         }

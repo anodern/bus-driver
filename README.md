@@ -12,6 +12,7 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
    - **Archive:** a `base.scs` next to (or instead of) `base/` is mounted too — ZIP (Bus Driver 2007) and HashFS v1 (Scania TDS / pre-1.50 ETS2) both work without unpacking. When both exist, `base/` wins per file and the archive fills the gaps.
    - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (extracted directory, install root, or a `.scs` file).
    - **Editor:** set `BasePathOverride` on the `GameBootstrap` autoload.
+   - **Mods:** drop folders, `.scs` (ZIP or HashFS v1) or `.zip` files into `mods/` next to the project/executable. Mods layer above base data; names are applied alphabetically, so later names win. Rename with a leading `.` or a `.disabled` suffix to switch a mod off. See [docs/vfs.md#mods](docs/vfs.md#mods).
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
 See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, and [docs/scs-hashfs.md](docs/scs-hashfs.md) for the HashFS v1 format and archive tools.

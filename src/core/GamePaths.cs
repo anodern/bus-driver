@@ -30,8 +30,14 @@ public static class GamePaths {
     /// </summary>
     public static string? ConfigPathOverride { get; set; }
 
-    public static void MountGameData(string? overridePath = null) {
-        var mount = GameDataMount.Resolve(overridePath);
+    /// <summary>
+    /// Mounts game data (mods → base directory → base archive → config overlay).
+    /// <paramref name="overridePath"/> selects the base location; <paramref name="modsOverride"/>
+    /// overrides mod discovery (otherwise <c>mods/</c> next to the executable/parent/cwd is scanned,
+    /// and <c>BUS_DRIVER_MODS</c> is honoured).
+    /// </summary>
+    public static void MountGameData(string? overridePath = null, string? modsOverride = null) {
+        var mount = GameDataMount.Resolve(overridePath, modsOverride);
         Vfs = mount.Vfs;
         BasePath = mount.PhysicalBasePath;
     }

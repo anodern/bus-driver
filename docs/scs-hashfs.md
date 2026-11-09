@@ -25,6 +25,23 @@ That install also ships a **partial** extracted `base/` tree (7,142 files); the 
 `GameDataMount` mounts both layers of a location — `base/` above, `base.scs` below — so the
 incomplete tree no longer hides the archive. See [vfs.md](vfs.md#mount-order).
 
+## `.scs` mods
+
+`mods/` accepts both container families (plus `.zip` and loose folders) and layers them above the base
+data; see [vfs.md#mods](vfs.md#mods). Era mods are handled as shipped:
+
+- **HashFS v1 `.scs` mods** (18 Wheels of Steel, Euro Truck Simulator 1, pre-1.50 ETS2): the name walk is
+  seeded with the known top-level roots and the archive stem, so mod archives whose root listing is
+  missing or empty (`core.scs`-style unlinked subtrees) still resolve. Entries with `crc = 0` skip the
+  CRC check — some third-party packers left the field empty — while size checks and the CRC of official
+  archives stay enforced.
+- **ZIP `.scs`/`.zip` mods**: read through `ScsZipArchiveFs`.
+- **Wrapper folders**: archives packed as `mymod/def/...` are mounted with the wrapper stripped (only
+  when every entry shares that one top folder and it contains a known data root); root-aligned archives
+  are mounted unchanged.
+- **Subtree/fragment mods** that only carry a `def/`, `model/`, … fragment are mounted as-is by the
+  same known-root seeding, so files resolve at their normal game-relative paths.
+
 ## Layout (HashFS v1)
 
 All integers little-endian; offsets are absolute file positions.

@@ -3,7 +3,7 @@ namespace BusDriver.Core.Vfs;
 /// <summary>
 /// Builds the composite game-data VFS. Layers are ordered highest-priority first:
 /// <list type="number">
-///   <item><c>mods/*.scs</c> archives (ZIP or HashFS v1)</item>
+///   <item>mods — every enabled entry of the <c>mods/</c> directory (loose folders and <c>.scs</c>/<c>.zip</c> archives)</item>
 ///   <item>base directory (<c>base/</c>) — extracted or patched files</item>
 ///   <item>base archive (<c>base.scs</c>) — legacy ZIP (Bus Driver 2007) or HashFS v1 (later SCS titles)</item>
 ///   <item>the project <c>config/</c> overlay</item>
@@ -12,11 +12,19 @@ namespace BusDriver.Core.Vfs;
 /// both are mounted so files missing from the extracted tree still resolve from the archive, while
 /// loose/patched files on disk keep winning over archived copies.
 /// </summary>
+/// <remarks>
+/// Mods use the same containers the era SCS titles accepted: HashFS v1 <c>.scs</c> archives (18 Wheels
+/// of Steel / Euro Truck Simulator 1 and later), legacy ZIP <c>.scs</c>/<c>.zip</c> archives, and
+/// extracted folders. Load order is deterministic — entries are compared by name (ordinal, case
+/// insensitive) and the alphabetically-later entry wins, matching the historical "last mod loaded wins"
+/// behaviour while staying reproducible. Entries whose name starts with <c>.</c> or ends with
+/// <c>.disabled</c>/<c>.off</c> are ignored, so a mod can be switched off by renaming it.
+/// </remarks>
 public static class GameDataMount {
     static MountResult? _lastResult;
 
-    public static MountResult Resolve(string? baseOverride = null) {
-        _lastResult = BuildMount(baseOverride);
+    public static MountResult Resolve(string? baseOverride = null, string? modsOverride = null) {
+        _lastResult = BuildMount(baseOverride, modsOverride);
         return _lastResult;
     }
 
@@ -64,18 +72,99 @@ public static class GameDataMount {
         }
     }
 
-    static MountResult BuildMount(string? baseOverride) {
+    /// <summary>
+    /// Discovers mountable mods, highest priority first. A <c>mods/</c> folder next to the executable,
+    /// next to its parent directory, and in the current working directory is scanned; all matches are
+    /// combined. <c>BUS_DRIVER_MODS</c> (or <paramref name="modsOverride"/>) replaces discovery with a
+    /// single directory. Folders, <c>.scs</c> and <c>.zip</c> files are accepted; other archive
+    /// containers (<c>.rar</c>, <c>.7z</c>, …) are reported as warnings instead of being ignored silently.
+    /// </summary>
+    public static ModScan EnumerateMods(string? modsOverride = null) {
+        var warnings = new List<string>();
+        var found = new List<ModLocation>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        bool explicitRoot = false;
+        IEnumerable<string> roots;
+        if (!string.IsNullOrWhiteSpace(modsOverride)) {
+            explicitRoot = true;
+            roots = new[] { modsOverride.Trim() };
+        } else {
+            string? env = Environment.GetEnvironmentVariable("BUS_DRIVER_MODS");
+            if (!string.IsNullOrWhiteSpace(env)) {
+                explicitRoot = true;
+                roots = new[] { env.Trim() };
+            } else {
+                roots = ModRoots();
+            }
+        }
+
+        foreach (string root in roots) {
+            string fullRoot;
+            try {
+                fullRoot = Path.GetFullPath(root);
+            } catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException) {
+                warnings.Add($"mods directory ignored ({exception.GetType().Name}: {exception.Message}): {root}");
+                continue;
+            }
+
+            if (!Directory.Exists(fullRoot)) {
+                if (explicitRoot) {
+                    warnings.Add($"mods directory not found: {fullRoot}");
+                }
+                continue;
+            }
+
+            foreach (string directory in Directory.GetDirectories(fullRoot)) {
+                if (!seen.Add(directory)) {
+                    continue;
+                }
+                if (IsDisabledEntry(Path.GetFileName(directory))) {
+                    continue;
+                }
+                found.Add(new ModLocation(directory, ModKind.Directory));
+            }
+
+            foreach (string file in Directory.GetFiles(fullRoot)) {
+                if (!seen.Add(file)) {
+                    continue;
+                }
+                string name = Path.GetFileName(file);
+                if (IsDisabledEntry(name)) {
+                    continue;
+                }
+
+                string extension = Path.GetExtension(file);
+                if (extension.Equals(".scs", StringComparison.OrdinalIgnoreCase) ||
+                    extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)) {
+                    found.Add(new ModLocation(file, ModKind.Archive));
+                } else if (IsForeignArchiveExtension(extension)) {
+                    warnings.Add($"unsupported mod archive (extract it, or repack as .scs/.zip): {file}");
+                }
+            }
+        }
+
+        // Deterministic load order: names ascending, then the list is reversed so the alphabetically
+        // last entry is mounted first (highest priority).
+        found.Sort(static (left, right) => {
+            int byName = StringComparer.OrdinalIgnoreCase.Compare(
+                Path.GetFileName(left.Path), Path.GetFileName(right.Path));
+            return byName != 0 ? byName : StringComparer.OrdinalIgnoreCase.Compare(left.Path, right.Path);
+        });
+        found.Reverse();
+
+        return new ModScan(found, warnings);
+    }
+
+    static MountResult BuildMount(string? baseOverride, string? modsOverride) {
         var layers = new List<IVirtualFileSystem>();
         var layerDescriptions = new List<string>();
         var warnings = new List<string>();
 
-        foreach (var modPath in DiscoverModArchives()) {
-            if (TryOpenArchive(modPath, out IVirtualFileSystem? modArchive, out string? error)) {
-                layers.Add(modArchive!);
-                layerDescriptions.Add($"mod: {modPath}");
-            } else {
-                warnings.Add($"mod archive ignored ({error}): {modPath}");
-            }
+        ModScan modScan = EnumerateMods(modsOverride);
+        warnings.AddRange(modScan.Warnings);
+        foreach (ModLocation mod in modScan.Mods) {
+            MountMod(mod, layers, layerDescriptions, warnings);
         }
 
         var baseLayers = ResolveBaseLayers(baseOverride, warnings);
@@ -109,7 +198,123 @@ public static class GameDataMount {
             LayerDescriptions = layerDescriptions,
             ConfigDirectory = configDirectory,
             Warnings = warnings,
+            Mods = modScan.Mods,
         };
+    }
+
+    static void MountMod(ModLocation mod, List<IVirtualFileSystem> layers,
+                         List<string> layerDescriptions, List<string> warnings) {
+        if (mod.Kind == ModKind.Directory) {
+            string root = ResolveModDirectory(mod.Path, warnings);
+            layers.Add(new DirectoryFs(root));
+            layerDescriptions.Add(string.Equals(root, mod.Path, StringComparison.OrdinalIgnoreCase)
+                ? $"mod dir: {mod.Path}"
+                : $"mod dir: {mod.Path} (root: {root})");
+            return;
+        }
+
+        if (!TryOpenArchive(mod.Path, out IVirtualFileSystem? archive, out string? error)) {
+            warnings.Add($"mod archive ignored ({error}): {mod.Path}");
+            return;
+        }
+
+        string container = archive is ScsArchiveFs scs ? scs.Container : "archive";
+        IVirtualFileSystem mounted = StripArchiveWrapper(archive!, out string? strippedRoot);
+        layers.Add(mounted);
+        layerDescriptions.Add(strippedRoot == null
+            ? $"mod {container}: {mod.Path}"
+            : $"mod {container} (wrapper '{strippedRoot}' stripped): {mod.Path}");
+    }
+
+    /// <summary>
+    /// Resolves the actual data root inside a mod folder: the folder itself, a nested <c>base/</c>
+    /// (mods packaged like a game install), or the single wrapper folder such mods are often zipped in.
+    /// </summary>
+    static string ResolveModDirectory(string path, List<string> warnings) {
+        // A mod packaged like a game install keeps the data in a nested base/ directory; prefer that
+        // over the generic "contains a known root" test, because 'base' itself is a known root name.
+        string nestedBase = Path.Combine(path, "base");
+        if (Directory.Exists(nestedBase) && ScsDataRoots.ContainsKnownRoot(nestedBase)) {
+            return nestedBase;
+        }
+
+        if (ScsDataRoots.ContainsKnownRoot(path)) {
+            return path;
+        }
+
+        try {
+            string[] children = Directory.GetDirectories(path);
+            int files = Directory.GetFiles(path).Length;
+
+            if (children.Length == 1 && files == 0) {
+                string child = children[0];
+                if (!ScsDataRoots.IsKnownTopLevelRoot(Path.GetFileName(child)) &&
+                    ScsDataRoots.ContainsKnownRoot(child)) {
+                    return child;
+                }
+            }
+
+            if (children.Length == 0 && files == 0) {
+                warnings.Add($"mod directory is empty: {path}");
+            }
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            warnings.Add($"mod directory unreadable ({exception.GetType().Name}: {exception.Message}): {path}");
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// Strips a single wrapper folder from an archive when every entry lives below
+    /// <c>&lt;wrapper&gt;/&lt;known data root&gt;/…</c> and the wrapper itself is not a data root.
+    /// Archives that already expose <c>def/</c>, <c>model/</c>… at the top, or that keep root-level
+    /// files, are mounted unchanged.
+    /// </summary>
+    static IVirtualFileSystem StripArchiveWrapper(IVirtualFileSystem archive, out string? strippedRoot) {
+        strippedRoot = null;
+
+        List<string> names;
+        try {
+            names = archive.EnumerateFiles("", "*").ToList();
+        } catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException) {
+            return archive;
+        }
+        if (names.Count == 0) {
+            return archive;
+        }
+
+        var tops = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in names) {
+            int slash = name.IndexOf('/');
+            if (slash <= 0) {
+                // A root-level file means the archive is already aligned at the data root.
+                return archive;
+            }
+            tops.Add(name[..slash]);
+        }
+        if (tops.Count != 1) {
+            return archive;
+        }
+
+        string wrapper = tops.First();
+        if (ScsDataRoots.IsKnownTopLevelRoot(wrapper)) {
+            return archive;
+        }
+
+        bool containsKnownRoot = false;
+        foreach (string name in names) {
+            string[] parts = name.Split('/');
+            if (parts.Length >= 3 && ScsDataRoots.IsKnownTopLevelRoot(parts[1])) {
+                containsKnownRoot = true;
+                break;
+            }
+        }
+        if (!containsKnownRoot) {
+            return archive;
+        }
+
+        strippedRoot = wrapper;
+        return new PrefixedFs(archive, wrapper);
     }
 
     static List<BaseLayer> ResolveBaseLayers(string? baseOverride, List<string> warnings) {
@@ -173,11 +378,30 @@ public static class GameDataMount {
         yield return (path, null);
     }
 
-    static bool LooksLikeBaseDataDirectory(string directory) {
-        return Directory.Exists(Path.Combine(directory, "def")) ||
-               Directory.Exists(Path.Combine(directory, "model")) ||
-               Directory.Exists(Path.Combine(directory, "automat")) ||
-               Directory.Exists(Path.Combine(directory, "material"));
+    static bool LooksLikeBaseDataDirectory(string directory) => ScsDataRoots.ContainsKnownRootExceptBase(directory);
+
+    static IEnumerable<string> ModRoots() {
+        yield return Path.Combine(AppContext.BaseDirectory, "mods");
+        yield return Path.Combine(AppContext.BaseDirectory, "..", "mods");
+        yield return Path.Combine(Environment.CurrentDirectory, "mods");
+    }
+
+    static bool IsDisabledEntry(string name) {
+        if (name.StartsWith('.')) {
+            return true;
+        }
+        return name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ||
+               name.EndsWith(".off", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool IsForeignArchiveExtension(string extension) {
+        return extension.Equals(".rar", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".7z", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".zipx", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".tar", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".gz", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".bz2", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".xz", StringComparison.OrdinalIgnoreCase);
     }
 
     static IEnumerable<string> DiscoveryRoots() {
@@ -232,29 +456,20 @@ public static class GameDataMount {
         return null;
     }
 
-    static IEnumerable<string> DiscoverModArchives() {
-        var modsDirs = new[] {
-            Path.Combine(AppContext.BaseDirectory, "mods"),
-            Path.Combine(AppContext.BaseDirectory, "..", "mods"),
-            Path.Combine(Environment.CurrentDirectory, "mods"),
-        };
-
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var modFiles = new List<string>();
-
-        foreach (var modsDir in modsDirs) {
-            var fullModsDir = Path.GetFullPath(modsDir);
-            if (!Directory.Exists(fullModsDir) || !seen.Add(fullModsDir)) {
-                continue;
-            }
-
-            modFiles.AddRange(Directory.GetFiles(fullModsDir, "*.scs"));
-        }
-
-        modFiles.Sort(StringComparer.OrdinalIgnoreCase);
-        modFiles.Reverse();
-        return modFiles;
-    }
-
     readonly record struct BaseLayer(IVirtualFileSystem Vfs, string PhysicalPath, string Description);
 }
+
+/// <summary>Container kind of one discovered mod.</summary>
+public enum ModKind {
+    /// <summary>Loose folder (optionally with a wrapper folder or a nested <c>base/</c>).</summary>
+    Directory,
+
+    /// <summary><c>.scs</c> (ZIP or HashFS v1) or <c>.zip</c> archive.</summary>
+    Archive,
+}
+
+/// <summary>One discovered mod, in deterministic load order (highest priority first in <see cref="ModScan.Mods"/>).</summary>
+public sealed record ModLocation(string Path, ModKind Kind);
+
+/// <summary>Result of <see cref="GameDataMount.EnumerateMods"/>; <see cref="Mods"/> are highest priority first.</summary>
+public sealed record ModScan(IReadOnlyList<ModLocation> Mods, IReadOnlyList<string> Warnings);

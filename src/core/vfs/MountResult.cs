@@ -11,6 +11,9 @@ public sealed class MountResult {
     /// </summary>
     public string? ConfigDirectory { get; init; }
 
+    /// <summary>Mods mounted into this VFS, highest priority first (empty when no mods were found).</summary>
+    public IReadOnlyList<ModLocation> Mods { get; init; } = Array.Empty<ModLocation>();
+
     /// <summary>
     /// Non-fatal mount problems (for example an unreadable <c>mods/*.scs</c> or <c>base.scs</c>);
     /// the remaining layers are still mounted.

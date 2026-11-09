@@ -46,10 +46,7 @@ public sealed class HashFsV1Archive : IVirtualFileSystem, IDisposable {
     const string Magic = "SCS#";
     const string CityHashMethod = "CITY";
 
-    static readonly string[] KnownTopLevelRoots = {
-        "def", "material", "model", "vehicle", "map", "ui", "sound", "automat", "locale", "base",
-        "system", "unit", "video", "effect", "font", "matlib", "prefab", "uilab",
-    };
+    static IReadOnlyList<string> KnownTopLevelRoots => ScsDataRoots.KnownTopLevelRoots;
 
     /// <summary>One 32-byte entry of the archive table.</summary>
     public readonly struct Entry {

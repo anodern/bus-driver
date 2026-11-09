@@ -6,7 +6,9 @@
 
 `GameDataMount.Resolve()` builds a `CompositeFs` with these layers (highest priority first):
 
-1. **Mods** — every `mods/*.scs` file (ZIP or HashFS v1 containers), sorted alphabetically with later names winning over earlier ones.
+1. **Mods** — every enabled entry of a `mods/` folder: loose directories plus `.scs`/`.zip` archives
+   (ZIP and HashFS v1 containers). Deterministic order — sorted alphabetically by name, later names win
+   over earlier ones. See [Mods](#mods).
 2. **Base** — resolved from the first *location* that contains data. A location contributes up to two
    layers: its `base/` directory (higher priority) and its `base.scs` archive (lower priority), so an
    extracted or patched tree wins while the archive fills in everything the tree is missing.
@@ -26,6 +28,33 @@
    shipped copy) still resolve from the archive.
 
 If nothing is found, a fallback empty `DirectoryFs` under `{executable}/base` is used and `ValidateBase()` fails with a clear message.
+
+## Mods
+
+Any number of mods may be dropped into a `mods/` folder; each becomes a high-priority layer above the
+base data. Discovery roots are `{executable}/mods/`, `{executable}/../mods/` and `{cwd}/mods/` (all
+matches are combined); `BUS_DRIVER_MODS=<dir>` or `GamePaths.MountGameData(base, modsDir)` replaces
+discovery with one directory. `GameDataMount.EnumerateMods()` exposes the scan result
+(`ModLocation.Path` / `ModLocation.Kind`) and `MountResult.Mods` / `MountResult.Warnings` report what
+was actually mounted.
+
+Accepted entries:
+
+| Entry | Handling |
+|-------|----------|
+| Folder with a data root (`def/`, `model/`, …) | Mounted as-is |
+| Folder packaged like an install (only `base/…`) | The nested `base/` becomes the mount root |
+| Folder with a single wrapper folder (`myinstall/def/…`) | The wrapper folder becomes the mount root |
+| `.scs` / `.zip` archive already aligned (`def/…` at top) | Mounted as-is |
+| `.scs` / `.zip` archive with a wrapper folder (`mymod/def/…`) | The wrapper is stripped when its only top-level folder contains a known data root |
+| Name starting with `.`, or ending in `.disabled` / `.off` | Ignored (mod can be switched off by renaming) |
+| `.rar`, `.7z`, `.tar`, … | Not mounted; reported in `MountResult.Warnings` |
+
+Load order is deterministic: entries are compared by name (ordinal, case-insensitive) and the
+alphabetically-later entry wins, matching the historical "last mod loaded wins" convention while
+staying reproducible. Container support covers what the era SCS titles accepted for mods: HashFS v1
+`.scs` (18 Wheels of Steel, Euro Truck Simulator 1 and later, unpacked by `HashFsV1Archive` including
+subtree archives without a root listing) and legacy ZIP `.scs`/`.zip`.
 
 ## API
 
@@ -56,7 +85,8 @@ format, verification evidence and CLI tools.
 | Copy `base/` next to executable | Default zero-config workflow (M0) |
 | `BUS_DRIVER_BASE=E:\path\to\base` | Point at extracted data or a `.scs` file |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
-| `mods/*.scs` | Mod overlays (ZIP or HashFS v1) |
+| `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1), `.zip` |
+| `BUS_DRIVER_MODS=E:\path\to\mods` | Replace mod discovery roots |
 
 ## Smoke tests
 
@@ -67,6 +97,12 @@ cd D:\Code\Godot\bus-driver
 dotnet run --project tools/BusDriver.Smoke
 # or with explicit base:
 dotnet run --project tools/BusDriver.Smoke -- "E:\path\to\base"
+
+# mod / mount diagnostics
+dotnet run --project tools/BusDriver.Smoke -- --mods-tests
+dotnet run --project tools/BusDriver.Smoke -- --mods-info [modsDir]
+dotnet run --project tools/BusDriver.Smoke -- --base-info [installRoot]
+dotnet run --project tools/BusDriver.Smoke -- --vfs-mount-tests
 ```
 
 **Godot:** run `scenes/dev/FsSmokeTest.tscn`. `GameBootstrap` autoload mounts VFS on startup.
