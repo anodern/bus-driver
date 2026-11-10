@@ -10,6 +10,8 @@ using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.Game;
 using BusDriver.Core.Vehicle.Powertrain;
+using BusDriver.Traffic;
+using BusDriver.Traffic.Dev.Map;
 using BusDriver.Vehicle;
 using BusDriver.World;
 using Godot;
@@ -28,6 +30,12 @@ namespace BusDriver.Game;
 /// <c>route &lt;mission&gt;</c> (<c>route list</c>) to load another line while the game is running:
 /// the scene reloads itself with the requested mission, which restarts the route session with a
 /// fresh spawn and score.</para>
+///
+/// <para><b>AI traffic</b>: the scene carries a <c>TrafficIntegration</c>
+/// (<see cref="TrafficMapAttachment"/>) node with <c>Enabled=true</c>: the lane graph is baked from the
+/// mission's own <see cref="RouteDefinition.MapPath"/> and cars spawn/despawn around the mission bus.
+/// <c>BUSDRIVER_TRAFFIC=0</c> restores the original empty-road behaviour, <c>BUSDRIVER_TRAFFIC_MAX</c>
+/// caps the fleet and <c>BUSDRIVER_TRAFFIC_NEAR=1</c> moves the spawn band close for debugging.</para>
 ///
 /// <para><b>Headless self-test</b>: set <c>BUSDRIVER_ROUTE_SELFTEST=1</c> and run the scene with
 /// <c>--headless --fixed-fps 60</c>. The scene teleports the bus through every route stop (speed 0,
@@ -98,6 +106,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     Camera3D? _stopCamera;
     int _stopCameraStopIndex = -1;
     readonly HashSet<uint> _servedStopIds = new();
+    /// <summary>Task-scene AI traffic mount point (scene node "TrafficIntegration"), if present.</summary>
+    TrafficMapAttachment? _traffic;
 
     public override async void _Ready() {
         try {
@@ -141,6 +151,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         GD.Print($"RouteDriveTest: mission '{_route.MissionId}' stops={_route.StopCount} " +
                  $"map='{_route.MapPath}' vehicle='{_route.VehicleSiiPath}' " +
                  $"timetable={( _route.TimetableAvailable ? "countdown" : "none")}");
+        SetUpTraffic();
         PrepareSelfTestEnergyEnvironment(selfTest);
 
         var mapRoot = new Node3D { Name = "MapRoot" };
@@ -299,6 +310,27 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (!string.IsNullOrWhiteSpace(switchTarget)) {
             _ = RunRouteSwitchSelfTestAsync(switchTarget.Trim());
         }
+    }
+
+    /// <summary>
+    /// Mission AI traffic: the scene carries a <see cref="TrafficMapAttachment"/> ("TrafficIntegration").
+    /// The lane graph is baked from the mission's own map (currently every mission route runs on
+    /// <c>bus1</c>, but the scene is data-driven and <c>base/map/</c> ships other maps), so the path is
+    /// handed over before the attachment's first attach pass (the route is assembled synchronously in
+    /// <see cref="ReadyAsync"/> before the first <c>await</c>). Missing node = mission simply runs
+    /// without traffic; <c>BUSDRIVER_TRAFFIC=0</c> keeps the attachment dormant.
+    /// </summary>
+    void SetUpTraffic() {
+        _traffic = GetNodeOrNull<TrafficMapAttachment>("TrafficIntegration");
+        if (_traffic is null) {
+            GD.Print("RouteDriveTest: no TrafficIntegration node; mission runs without AI traffic " +
+                     "(add one, or set BUSDRIVER_TRAFFIC=1 in a scene that has it)");
+            return;
+        }
+
+        _traffic.SetMapPath(_route.MapPath);
+        GD.Print($"RouteDriveTest: AI traffic map='{_route.MapPath}' (scene default; " +
+                 "BUSDRIVER_TRAFFIC=0 disables, BUSDRIVER_TRAFFIC_MAX caps vehicles)");
     }
 
     /// <summary>
@@ -1430,6 +1462,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         failures += CheckSpawnPose();
         failures += CheckNoDuplicateStopVisuals();
         failures += await CheckSpawnStabilityAsync();
+        failures += await CheckTrafficAsync();
 
         Node3D? initialTarget = await WaitForMapStopAsync(_route.Stops[1], 300);
         if (initialTarget == null) {
@@ -1947,6 +1980,85 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                  $"(unloadedFrames={unloadedFrames}, airborneFrames={airborneFrames}, " +
                  $"bodyY={minY:F3}..{_vehicle.GlobalPosition.Y:F3}, " +
                  $"grounded={_vehicle.GroundedWheelCount}/{wheelCount})");
+        return failures;
+    }
+
+    /// <summary>
+    /// AI traffic regression for the mission scene: the <c>TrafficIntegration</c> node must bake the
+    /// mission's own map (not the default bus1) and really spawn cars around the bus. Traffic disabled
+    /// through <c>BUSDRIVER_TRAFFIC=0</c> (or <c>BUSDRIVER_BENCH=1</c>) is skipped with a note, which
+    /// keeps the old "no traffic" baseline behaviour available for A/B runs.
+    /// </summary>
+    async Task<int> CheckTrafficAsync() {
+        if (_traffic is null) {
+            GD.PushError("RouteDriveTest self-test traffic: scene has no TrafficIntegration node");
+            return 1;
+        }
+
+        int frames = 0;
+        while (frames < 600 && !_traffic.IsAttached && !_traffic.IsDormant) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+        }
+        if (_traffic.IsDormant) {
+            GD.Print("RouteDriveTest self-test traffic: attachment dormant (BUSDRIVER_TRAFFIC=0 / " +
+                     "BUSDRIVER_BENCH=1); traffic assertions skipped");
+            return 0;
+        }
+
+        int failures = 0;
+        TrafficDirector? director = _traffic.Director;
+        if (director is null || !director.Initialized) {
+            GD.PushError($"RouteDriveTest self-test traffic: director not ready after {frames} frames " +
+                         $"(map='{_traffic.MapPath}')");
+            return 1;
+        }
+
+        if (!string.Equals(director.MapPath, _route.MapPath, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest self-test traffic: lane graph map '{director.MapPath}' does not " +
+                         $"match the mission map '{_route.MapPath}'");
+            failures++;
+        }
+        if (director.GraphLaneCount <= 0) {
+            GD.PushError($"RouteDriveTest self-test traffic: map '{_route.MapPath}' produced no usable lanes");
+            failures++;
+        }
+        if (director.PhysicsBridge is null) {
+            GD.PushError("RouteDriveTest self-test traffic: physics bridge missing (near AI cars would not collide)");
+            failures++;
+        }
+
+        float nearestLane = _traffic.MeasureNearestLaneDistance();
+        GD.Print($"RouteDriveTest self-test traffic: attached after {frames} frames map='{director.MapPath}' " +
+                 $"lanes={director.GraphLaneCount} build={director.GraphBuildMs:F1}ms " +
+                 $"signals={director.SignalPlanCount} nearestLane={nearestLane:F1}m");
+
+        frames = 0;
+        while (frames < 900 && director.SpawnedTotal == 0) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+        }
+        if (director.SpawnedTotal == 0) {
+            GD.PushError($"RouteDriveTest self-test traffic: no AI vehicle spawned within {frames} frames " +
+                         $"(spawnBand={director.SpawnMinDistance:F0}-{director.SpawnMaxDistance:F0}m " +
+                         $"nearestLane={nearestLane:F1}m lanes={director.GraphLaneCount} " +
+                         $"rejectsNoLane={director.SpawnPickNoLane} rejectsBand={director.SpawnPickBandFails} " +
+                         $"rejectsChunk={director.SpawnRejectsChunk})");
+            failures++;
+        } else if (director.VehicleCount <= 0) {
+            GD.PushError($"RouteDriveTest self-test traffic: spawnedTotal={director.SpawnedTotal} but live " +
+                         $"vehicles={director.VehicleCount}");
+            failures++;
+        } else if (director.PlayerPosition.DistanceTo(_vehicle.GlobalPosition) > 1f) {
+            GD.PushError($"RouteDriveTest self-test traffic: director player anchor " +
+                         $"{director.PlayerPosition} does not track the mission bus {_vehicle.GlobalPosition}");
+            failures++;
+        } else {
+            GD.Print($"RouteDriveTest self-test traffic: live={director.VehicleCount} " +
+                     $"spawned={director.SpawnedTotal} spawnLanes={director.SpawnLaneComponentSize} " +
+                     $"ticks={director.TickCount} player=bus");
+        }
+
         return failures;
     }
 

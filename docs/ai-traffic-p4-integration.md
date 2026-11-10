@@ -240,15 +240,19 @@ void Shutdown();                                     // 解绑事件、释放壳
 `TryGetVisualBases` 是朝向断言的入口：`rootBasis` 的 `-Z` 是世界前向，`bodyBasis` 的 **`-Z`** 才是"画出来的车头"
 （`ModelYawDegrees=0`，SCS 模型本身 -Z 前）。
 
-### 3.3 TrafficMapAttachment（MapDriveTest / MapTest 挂载点）
+### 3.3 TrafficMapAttachment（MapDriveTest / MapTest / RouteDriveTest 挂载点）
 
 - 是否启用由 `ResolveEnabled()` 决定：`BUSDRIVER_TRAFFIC` 非空则用环境变量，否则用场景里的 `Enabled`
-  （`scenes/dev/MapDriveTest.tscn` 与 `scenes/MapTest.tscn` 都设为 `true`，即两个调试场景默认带车流）；
-  `BUSDRIVER_BENCH=1` 时默认休眠。关闭时打印 `TrafficMapAttachment: dormant (...)` 并 `SetProcess(false)`。
-- 玩家载体：优先 `VehicleController`（MapDriveTest），没有则用**自由相机**当玩家（MapTest 的 FreeDebugCamera 场景，
+  （`scenes/dev/MapDriveTest.tscn`、`scenes/MapTest.tscn` 与 `scenes/dev/RouteDriveTest.tscn` 都设为 `true`，
+  即三个场景默认带车流）；`BUSDRIVER_BENCH=1` 时默认休眠。关闭时打印
+  `TrafficMapAttachment: dormant (...)` 并 `SetProcess(false)`。
+- `[Export] MapPath`（默认空 = Director 的 `/map/bus1.mbd`）：任务场景在装配线路后调用
+  `SetMapPath(_route.MapPath)`，车道图跟随任务数据里的地图。当前 42 条任务线路的数据都指向 `bus1`，
+  但 `base/map/` 还带 `as`/`c`/`nj` 等其它地图，接口保持数据驱动，换图线路无需改场景。
+- 玩家载体：优先 `VehicleController`（MapDriveTest / RouteDriveTest），没有则用**自由相机**当玩家（MapTest 的 FreeDebugCamera 场景，
   车流围绕相机生成/回收、相机飞到哪车流跟到哪）；区块管理器可选——有 `WorldChunkManager` 就接上就绪/保留门控，
   没有就跳过区块门控。打印
-  `TrafficMapAttachment: attached (lanes=... spawnBand=... nearestLane=...m player=vehicle|camera chunks=yes|none)`，
+  `TrafficMapAttachment: attached (map='...' lanes=... spawnBand=... nearestLane=...m player=vehicle|camera chunks=yes|none)`，
   之后每 2 s 打印 `Describe()`。
 - `nearestLane` 是玩家/相机到最近车道的 XZ 距离，用于诊断"为什么这个位置没有 AI 车"；MapDriveTest 默认出生点
   距最近车道 **111 m**（桥面高差），MapTest 的自由相机在原点约 **121 m**，车流在 170–220 m 生成带内，
@@ -305,7 +309,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 
 | 变量 | 作用 |
 |------|------|
-| `BUSDRIVER_TRAFFIC` | 覆盖场景开关：`0` 关闭、`1` 开启；未设置时用场景 `Enabled`（MapDriveTest 默认开） |
+| `BUSDRIVER_TRAFFIC` | 覆盖场景开关：`0` 关闭、`1` 开启；未设置时用场景 `Enabled`（MapDriveTest / MapTest / RouteDriveTest 默认开） |
 | `BUSDRIVER_TRAFFIC_MAX` | 车辆上限（覆盖 Director 默认 120） |
 | `BUSDRIVER_TRAFFIC_NEAR=1` | 调试：生成带 40–160 m、视距内不生成放宽到 20 m，车流立刻出现在视野里 |
 | `BUSDRIVER_TRAFFIC_TEST_GRAPH=real\|synthetic` | 集成测试用图（默认 real） |
@@ -326,7 +330,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
   --path . --headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn
 ```
 
-真实图、32 车、含 chunk manager。断言 **86 项**，覆盖：
+真实图、32 车、含 chunk manager。断言 **93 项**（2026-10-25 加入红绿灯计划/相位/灯杆后从 86 增至 93），覆盖：
 
 1. 真实图烘焙（lanes=5779/samples=317362）、`anchor chunks collision-ready`。
 2. 生成：`vehicles > 0`、`spawned >= 1`、渲染视觉数 == 车辆数、所有车位姿有限且在地图内。
@@ -355,7 +359,7 @@ RenderPool：`NearDistance=70`、`FarDistance=220`、`MaxFreePerModel=8`、`MaxE
 11. 收尾：`all vehicles despawned`、`LiveRigidBodyCount == 0`、`render pool empty`、
     `incident leases all released`、`chunk manager has no leftover retention`。
 
-实测输出（通过，2026-10-25 13:1x，轮位标记 + 轮辋朝外 + 车轮滚动；`checks=86`）：
+实测输出（通过，2026-10-25 13:1x，轮位标记 + 轮辋朝外 + 车轮滚动；当时 `checks=86`，红绿灯段加入后现为 93）：
 
 ```
 TrafficIntegrationTest: laneAlign spawn sampled=29 missingVisual=0
@@ -433,13 +437,48 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
   （稀疏路网下 `FindNearestLane` 经常返回 -1，实测 `pickDetail(noLane=...)` 是最大失败源），
   必须"沿玩家/锚点车道链的采样点 + 环带过滤 + 最多 64 次回退"才能稳定出生在真路上。
 
+### 6.3 RouteDriveTest 任务场景集成（2026-11-10）
+
+`scenes/dev/RouteDriveTest.tscn` 增加 `TrafficIntegration` 子节点（`Enabled=true`）。任务场景在
+`RouteAssembler.LoadRoute` 之后、第一个 `await` 之前调用 `SetUpTraffic()`，把 `RouteDefinition.MapPath`
+交给 attachment（`SetMapPath`），因此车道图始终来自任务自己的地图；`BUSDRIVER_TRAFFIC=0` 回到无车流基线，
+`BUSDRIVER_TRAFFIC_MAX` 限车数，`BUSDRIVER_TRAFFIC_NEAR=1` 用于近距调试。场景里没有该节点时任务照常运行
+（打印 `no TrafficIntegration node`）。
+
+`BUSDRIVER_ROUTE_SELFTEST=1` 的交通段（`CheckTrafficAsync`）：
+
+- 等 attach ≤600 帧；`IsDormant`（`BUSDRIVER_TRAFFIC=0`）时打印 skipped，不算失败；
+- 断言 Director 已初始化、`director.MapPath == _route.MapPath`、`GraphLaneCount > 0`、物理桥已建立，
+  并打印玩家到最近车道的距离（诊断"任务出生点有没有车流"）；
+- 900 帧内等到 `SpawnedTotal > 0`，断言 `VehicleCount > 0`、`PlayerPosition` 与任务巴士一致（≤1 m）。
+
+实测（2026-11-10，schoolbus2，headless）：
+
+```
+RouteDriveTest: AI traffic map='/map/bus1.mbd' (scene default; BUSDRIVER_TRAFFIC=0 disables, BUSDRIVER_TRAFFIC_MAX caps vehicles)
+TrafficDirector: signals plans=70 junctions=222
+TrafficDirector: init graph=5779 lanes samples=317362 build=132.6ms world=45.2ms assets=19 spawnLanes=1865 max=120
+TrafficMapAttachment: attached (map='/map/bus1.mbd' lanes=5779 ... nearestLane=23m player=vehicle chunks=yes)
+RouteDriveTest self-test traffic: attached after 0 frames map='/map/bus1.mbd' ... signals=70 nearestLane=23.0m
+RouteDriveTest self-test traffic: live=8 spawned=8 spawnLanes=1865 ticks=80 player=bus
+RouteDriveTest PASS
+```
+
+`airport1` 同样 PASS（`nearestLane=55.5m`、`live=8`）；`BUSDRIVER_TRAFFIC=0` 时打印 dormant/skipped 后 PASS。
+自检逐站传送会把巴士放到 AI 车旁，物理桥会拒绝该壳并打印
+`shell spawn pose not clear ... overlap with XMQ6127`——这是预期的自检噪声，不影响断言。
+
 ## 7. 门禁结果
 
 | 门禁 | 命令 | 结果 |
 |------|------|------|
 | 主工程构建 | `dotnet build "Bus Driver.csproj"` | 0 错误 |
 | Smoke 构建 | `dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj` | 0 错误 |
-| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=86**，exit 0 |
+| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=93**，exit 0 |
+| 任务场景交通（开） | `BUSDRIVER_ROUTE_SELFTEST=1` + `RouteDriveTest.tscn`（schoolbus2） | **PASS**，exit 0（traffic 段：attached 0 帧、lanes=5779、nearestLane=23 m、live=8） |
+| 任务场景交通（关） | 同上 + `BUSDRIVER_TRAFFIC=0` | **PASS**，exit 0（dormant + skipped） |
+| 任务场景换线 | `BUSDRIVER_ROUTE_SELFTEST_SWITCH=schoolbus3` | **PASS**，exit 0（重载后 attachment 重新 attach，nearestLane=38 m） |
+| 任务场景另一条线 | `BUSDRIVER_TRAFFIC=1 BUSDRIVER_ROUTE_MISSION=airport1 BUSDRIVER_ROUTE_SELFTEST=1` | **PASS**，exit 0（nearestLane=55.5 m、live=8） |
 | 区块桥接回归 | `scenes/dev/TrafficChunkBridgeTest.tscn` | PASS checks=37，exit 0（task-3 交付，未被本任务破坏） |
 | 资产库回归 | `scenes/dev/TrafficAssetTest.tscn` | PASS descriptors=19（轮位 19/19 来自 PMG wheel locator，LOD 自带轮子 18/19），exit 0 |
 | 地图流式回归 | `BUSDRIVER_MAP_STREAM_TEST=1` + MapDriveTest | PASS，exit 0 |
@@ -467,6 +506,11 @@ TrafficMapAttachment: director vehicles=9 active=9 incidents=0 spawned=38 retire
 10. **MapDriveTest 不是密度演示场景**：其巴士出生点距最近车道 111 m 且会驶离路网覆盖范围（见 §6.2）。
 11. **`LaneOccupants` 必须在所有回收路径释放**：`RequestRecycle`（立刻释放）与 `ReleaseCar(TrafficId)`
     （核 Retired 事件兜底）两条路径都要移除占用，否则 lane 会被永久标记为"已占"，生成配额全被拒绝。
+12. **任务评分还没有交通事件源**：`ScoreLedger` 已有 `TrafficViolation`（闯红灯 −200）/`TrafficRuleObeyed`
+    （绿灯 +30），但 `RouteDriveController` 尚未读取信号状态，所以任务里目前不会因 AI 交通/红灯加减分。
+13. **任务场景车流密度受出生点约束**：schoolbus2 出生点距最近车道 23 m、airport1 55 m，稳态约 8 辆；
+    这是 170–220 m 生成带 + 每 200 m ≤8 辆 + 每 lane ≤1 辆的人口政策（§4.1）决定的，调高
+    `BUSDRIVER_TRAFFIC_MAX` 不会显著变密。
 
 ## 9. 实现陷阱备忘
 

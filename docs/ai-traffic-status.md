@@ -1,6 +1,6 @@
 # AI 交通系统：状态板
 
-最后更新：2026-10-25（Lead，P0–P4 全部交付；MapDriveTest / MapTest 默认开启调试车流）。
+最后更新：2026-11-10（任务场景 `RouteDriveTest` 默认启用 AI 车流；MapDriveTest / MapTest 默认开启调试车流）。
 总体方案：`docs/ai-traffic-system-design.md`；勘误/契约：`docs/ai-traffic-impl-plan.md`（冲突以它为准）。
 **2026-10-25 用户实测 bug 已修复并提交**：AI 车头朝向（`e11ee8d`）、无信号路口无故停车（`4c99fa6` + `30ef554` + `cbe18c4`）、AI 车高模车轮（`54f3f27`）。根因、修复、数字与复盘命令见 `docs/ai-traffic-2026-10-25-fixes.md`。
 **2026-10-25 路口红绿灯**：prefab PDD 灯记录 + 相位组 → 信号周期（20/2/1 s）+ 灯杆渲染（on/off 灯头切换）已落地，见 `docs/ai-traffic-p4-signals.md`。
@@ -24,6 +24,7 @@
 | P4 人口政策标定 | ✅ 完成（cap 120/200/500 感知一致 → 推荐 120 / 170–220 m / 300 m / 650 m / cell 8） | `sim-core` / task-14 | `--directorpolicy` PASS；`docs/ai-traffic-p4-director-policy.md` |
 | P4 路口红绿灯 | ✅ 完成（prefab PDD 灯记录 + 每入口 `lightTime` 相位组 → 70 个信号计划 / 222 个信号路口 / 222 个灯头（**每 port 一灯，1:1**）；灯朝向按 PDD 的 yaw-only 四元数解码（不是朝向向量）；20 s 绿 / 2 s 黄 / 1 s 全红；模拟按相位组 Stop/Allow，场景灯杆按距离懒渲染 + on/off 灯头切换；**绿灯"停一下"已修**：同入口 movement 的前车不再被冲突表当成交叉冲突，实测绿灯冲突拒绝 42 741→0、grants +47%） | Lead / task-17 | `docs/ai-traffic-p4-signals.md`；`--traffic-graph-tests` 119 checks、`--traffic-sim-tests` 113/113、`TrafficIntegrationTest` 93 checks 全 PASS |
 | 2026-10-25 实测 bug 修复 | ✅ 完成（车头朝向；无信号路口停车：stopped 15.5/36.2/50.6% → 0.0/7.4/21.7%，视窗内 14.0–14.3% → 7.3–7.6%） | Lead | `docs/ai-traffic-2026-10-25-fixes.md`；全量门禁 PASS（见该文档 §4） |
+| 2026-11-10 任务场景接入 | ✅ 完成（`RouteDriveTest` 默认带车流；schoolbus2 / airport1 / 换线 schoolbus3 自检 PASS；`TrafficIntegrationTest` 93 checks、`MapStreamTest` 仍 PASS） | Lead | `docs/ai-traffic-p4-integration.md` §6.3 + 本文件决策日志 |
 
 ## 已验证的既定事实
 
@@ -111,3 +112,6 @@ dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj -c Release
 - 2026-10-25：**绿灯也"停一下"修复**：路口冲突表对角为真（movement 与自身冲突），`JunctionArbiter.ConflictsWithHolders` 把同入口 movement 的前车当成交叉冲突，后车必须等前车清空整个路口才拿 grant → 车队在绿灯下停—走—停—走。修复：同入口 movement 的 holder 不算冲突（同向跟随交给 leader/occupancy 与 exit-room），交叉/合流冲突不变。真实图 300 车 180 s 实测：绿灯冲突拒绝 42 741→0、grants 22 548→33 263（+47%）、平均速度 10.33→10.77 m/s；新增 `junction-same-movement-follow` 回归（同 movement 拒绝=0、后车最低速 7.8 m/s、零重叠）；sim 113/113、图 119、集成 93 checks 全 PASS。
 - 2026-10-25：**红绿灯朝向修正**：PDD Light 记录在 `pos(3f)` 之后是 **yaw-only 四元数** `(w,x,y,z)=(dir.x,dir.y,dir.z,uData0)`——`dir` 的 (x,z) 分量是半角的 cos/sin（0/±0.7071/±1 = 0/90/180/270°），不是朝向向量；exe 侧 `FUN_004bb270` 把 4 个 float 当四元数与 prefab 四元数相乘后传给 `FUN_004d2770`。灯面 = 模型 -Z 绕 `yaw=2*atan2(dir.z,dir.x)`。修正后 29 个带灯 prefab 的 93/93 个 signalised port 都有且仅有一盏灯（`dot(face,-approach)≈1`，远侧右角布置），用户反馈的灯没正对车道（旧实现把 (x,0,z) 当朝向，偏 45–90°）已修复；图测试 118、集成 93 checks 全 PASS。
 - 2026-10-25：**路口红绿灯数据在 prefab `.pdd` 里**（不在 SII/def 时序表里）：每个带灯 prefab 有 2–4 条 Light 记录（pos/dir/lightNum），每条入口 lane 曲线带 `lightTime` = 相位组 id（0/2/4 → 0/1/2）；同一 port 的入口 lane 组一致（29/29），所以图里"每 port = 一个 sim junction"天然对应"一个相位组"，**模拟核心无需改**，现有整路口 Stop/Allow 即红灯。周期常量在 exe `.data 0x6FD2AC`（20,2,20 / 20,2,20 / 15,2,18 → 绿 20 s / 黄 2 s / 下一组绿 20/18 s），全红 1 s 是项目默认。灯模型（city1.pmd）灯头是 on/off 双份 mesh（on_r/on_o/on_g + off_*），原版靠切可见性显示红黄绿，渲染照做；灯杆按 260 m 距离懒创建，灯头状态只在变化时写。
+- 2026-11-10：**任务场景默认接入 AI 交通**（用户要求「开启任务内 AI 交通，例如当前的 RouteDriveTest 没有启用交通流」）。`scenes/dev/RouteDriveTest.tscn` 加 `TrafficIntegration`（`Enabled=true`）；`TrafficMapAttachment` 新增 `MapPath` export + `SetMapPath`/`Director`/`IsAttached`/`IsDormant`/`MeasureNearestLaneDistance`；`RouteDriveTestScene.SetUpTraffic()` 在第一个 `await` 之前把 `RouteDefinition.MapPath` 交给 attachment——当前 42 条任务线路数据都指向 `bus1`，但接口保持数据驱动（`base/map/` 还有 as/c/nj 等图），换图线路不用改场景。`BUSDRIVER_TRAFFIC=0` 回无车流基线，`BUSDRIVER_TRAFFIC_MAX` 限车数，`BUSDRIVER_TRAFFIC_NEAR=1` 近距调试。
+- 2026-11-10：任务自检新增 traffic 段（`CheckTrafficAsync`）：attach ≤600 帧、`director.MapPath == _route.MapPath`、`GraphLaneCount > 0`、物理桥已建、900 帧内 `SpawnedTotal > 0`、`VehicleCount > 0`、`PlayerPosition` 与任务巴士 ≤1 m；`BUSDRIVER_TRAFFIC=0` 时打印 skipped 不算失败。实测 schoolbus2 `nearestLane=23 m` / `live=8`，airport1 `55.5 m` / `live=8`，`BUSDRIVER_ROUTE_SELFTEST_SWITCH=schoolbus3` PASS（重载后重新 attach，`nearestLane=38 m`）；`TrafficIntegrationTest` PASS 93 checks、`BUSDRIVER_MAP_STREAM_TEST=1` PASS。
+- 2026-11-10：任务评分仍不接交通事件——`ScoreLedger` 的 `TrafficViolation`/`TrafficRuleObeyed` 没有控制器事件源（需要 `RouteDriveController` 读 `TrafficSignalController` 的灯态并按帧判定通过/闯红灯），留作后续；本批只保证车流真实存在于任务里。

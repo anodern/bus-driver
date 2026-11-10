@@ -7,10 +7,16 @@ using Godot;
 namespace BusDriver.Traffic.Dev.Map;
 
 /// <summary>
-/// 驾驶/地图场景的 AI 交通挂载点，默认由场景里的 <see cref="Enabled"/> 决定
-/// （<c>scenes/dev/MapDriveTest.tscn</c> 与 <c>scenes/MapTest.tscn</c> 都设为 true，便于在编辑器里
-/// 直接调试车流）；环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
+/// 驾驶/地图/任务场景的 AI 交通挂载点，默认由场景里的 <see cref="Enabled"/> 决定
+/// （<c>scenes/dev/MapDriveTest.tscn</c>、<c>scenes/MapTest.tscn</c> 与
+/// <c>scenes/dev/RouteDriveTest.tscn</c> 都设为 true，便于在编辑器里直接调试车流）；
+/// 环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
 /// <c>1</c>/<c>true</c> 强制开启，便于无头回归临时关掉它。
+///
+/// <para>任务场景（<see cref="BusDriver.Game.RouteDriveTestScene"/>）在装配线路后调用
+/// <see cref="SetMapPath"/> 把 <c>RouteDefinition.MapPath</c> 传给本节点。当前 42 条任务线路的
+/// 数据都指向 <c>bus1</c>，但场景本身是数据驱动的，<c>base/map/</c> 里还有 <c>as</c>/<c>c</c>/<c>nj</c>
+/// 等其它地图：把车道图来源交给线路数据，改/新增线路指向别的图时车流才会落在正确路网上。</para>
 ///
 /// <para>启用后，等场景里的玩家载体（有 <see cref="VehicleController"/> 就用它，否则退化为
 /// 自由相机 <see cref="Camera3D"/>）就绪，再创建 <see cref="TrafficDirector"/>：
@@ -29,6 +35,14 @@ public partial class TrafficMapAttachment : Node {
     /// <c>BUSDRIVER_TRAFFIC</c> 非空时由它覆盖本值。
     /// </summary>
     [Export] public bool Enabled = false;
+
+    /// <summary>
+    /// 车道图来源地图（<c>MbdFile</c> VFS 路径）。空 = 用 <see cref="TrafficDirector.MapPath"/> 的默认值
+    /// （<c>/map/bus1.mbd</c>）。任务场景在 <c>RouteAssembler.LoadRoute</c> 之后调用
+    /// <see cref="SetMapPath"/> 写入 <c>RouteDefinition.MapPath</c>：当前线路数据都指向 bus1，
+    /// 但这样数据驱动地跟随线路地图，换图（或未来线路改图）时无需改场景。
+    /// </summary>
+    [Export] public string MapPath = "";
 
     /// <summary>等待玩家载体就绪的最大帧数（超时则打印错误并放弃）。</summary>
     [Export] public int SetupTimeoutFrames = 1200;
@@ -51,6 +65,23 @@ public partial class TrafficMapAttachment : Node {
     private int _frames;
     private float _logTimer;
     private bool _disabled;
+
+    /// <summary>已创建的交通导演（未 attach 前为 null）；任务自检用它断言车流真的在跑。</summary>
+    public TrafficDirector? Director => _director;
+
+    /// <summary>交通节点已初始化并接到玩家/区块管理器。</summary>
+    public bool IsAttached => _director is not null;
+
+    /// <summary>交通被场景/环境变量禁用（未 attach 且不会再 attach）。</summary>
+    public bool IsDormant => _disabled;
+
+    /// <summary>
+    /// 任务场景在装配线路后调用：指定车道图地图（空 = <see cref="TrafficDirector"/> 默认 bus1）。
+    /// 必须在 attachment 首次 attach 之前调用（线路加载在第一个 await 之前同步完成）。
+    /// </summary>
+    public void SetMapPath(string mapPath) {
+        MapPath = mapPath?.Trim() ?? "";
+    }
 
     public override void _Ready() {
         bool enabled = ResolveEnabled() == "1";
@@ -129,6 +160,9 @@ public partial class TrafficMapAttachment : Node {
             UseSyntheticGraph = false,
             SpawnPlayerObstacle = true,
         };
+        if (!string.IsNullOrWhiteSpace(MapPath)) {
+            director.MapPath = MapPath.Trim();
+        }
         bool closeSpawns = DebugCloseSpawns || OS.GetEnvironment("BUSDRIVER_TRAFFIC_NEAR").Trim() == "1";
         if (closeSpawns) {
             director.SpawnMinDistance = 40f;
@@ -154,7 +188,7 @@ public partial class TrafficMapAttachment : Node {
         float nearestLane = DescribeNearestLane(out int nearestLaneId, out Vector3 nearestLanePoint,
             out Vector3 nearestLaneForward);
         string mode = _vehicle is not null ? "vehicle" : "camera";
-        GD.Print($"TrafficMapAttachment: attached (lanes={director.GraphLaneCount} " +
+        GD.Print($"TrafficMapAttachment: attached (map='{director.MapPath}' lanes={director.GraphLaneCount} " +
                  $"graphBuild={director.GraphBuildMs:F1}ms worldBuild={director.WorldBuildMs:F1}ms " +
                  $"maxVehicles={director.MaxVehicles} spawnBand={director.SpawnMinDistance:F0}-" +
                  $"{director.SpawnMaxDistance:F0}m nearestLane={nearestLane:F0}m player={mode} " +
@@ -210,6 +244,9 @@ public partial class TrafficMapAttachment : Node {
         }
         return best;
     }
+
+    /// <summary>玩家/相机到最近车道的 XZ 距离（米）；-1 = 没有车道图或可用锚点（诊断/自检用）。</summary>
+    public float MeasureNearestLaneDistance() => DescribeNearestLane(out _, out _, out _);
 
     /// <summary>
     /// 调试用：把玩家从"路网外"（如 MapDriveTest 默认出生点距车道 111 m）挪到最近车道中心，
