@@ -103,6 +103,18 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     /// </summary>
     public const float OwnedContactFriction = 0.75f;
 
+    /// <summary>
+    /// 事故车视觉贴地探测：射线起点在壳刚体原点（世界 Y）上方该高度。
+    ///
+    /// <para>壳盒来自 PMC 车体碰撞（不含轮子），盒底比模型原点（轮平面）高一个"轮腔"。盒底落到路面后
+    /// 刚体原点会沉到路面下方这么多；渲染必须把模型抬回轮平面，否则轮胎陷进地面。起点取 0.8 m 可覆盖
+    /// 轮腔（0.16–0.45 m）+ 少量弹跳余量，又不会打到更上方的桥面/建筑。</para>
+    /// </summary>
+    public const float WreckGroundProbeUpMeters = 0.8f;
+
+    /// <summary>事故车视觉贴地探测：射线下探总长度（米，含 <see cref="WreckGroundProbeUpMeters"/>）。</summary>
+    public const float WreckGroundProbeDownMeters = 2.6f;
+
     /// <summary>抬升步数上限（20 × 1 cm = 20 cm；超过说明该处几何异常，宁可不生也不穿模）。</summary>
     public const int MaxSpawnLiftSteps = 20;
 
@@ -500,6 +512,28 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
         return "other";
     }
 
+    /// <summary>
+    /// 事故车视觉贴地探测：从壳刚体原点上方 <see cref="WreckGroundProbeUpMeters"/> 向下
+    /// <see cref="WreckGroundProbeDownMeters"/> 打一条 Road/Terrain 射线，返回命中地面高度。
+    ///
+    /// <para>只做查询、不改物理。用途见 <see cref="TrafficRenderPool.ApplyShellTransform(int, Transform3D, bool, float)"/>：
+    /// 事故车的壳盒（PMC 车体、不含轮子）落地后刚体原点沉到路面下方一个轮腔，渲染层按探测到的地面
+    /// 把模型连续抬回轮平面。探测失败（悬空/飞出地图）返回 false，调用方保持壳体位姿不变。</para>
+    /// </summary>
+    public bool TryProbeWreckGround(Vector3 shellOrigin, out float groundY) {
+        groundY = 0f;
+        PhysicsDirectSpaceState3D? space = GetWorld3D()?.DirectSpaceState;
+        if (space is null) {
+            return false;
+        }
+        if (!TryRaycastDown(space, shellOrigin + Vector3.Up * WreckGroundProbeUpMeters,
+                WreckGroundProbeDownMeters, out Vector3 point)) {
+            return false;
+        }
+        groundY = point.Y;
+        return true;
+    }
+
     private static bool TryRaycastDown(PhysicsDirectSpaceState3D space, Vector3 from, float distance,
                                        out Vector3 point) {
         point = default;
@@ -515,7 +549,7 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     }
 
     /// <summary>壳盒尺寸/中心（与 <see cref="SpawnShell"/> 使用同一套退化规则）。</summary>
-    private static void ResolveShellBox(TrafficModelInfo info, out Vector3 size, out Vector3 center) {
+    public static void ResolveShellBox(TrafficModelInfo info, out Vector3 size, out Vector3 center) {
         size = info.CollisionShellSize;
         if (size.X <= 0.05f || size.Y <= 0.05f || size.Z <= 0.05f) {
             size = info.BodySize;
@@ -635,10 +669,16 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
 
     internal void LogShellSignal(int shellId, Node body) {
         // 信号仅作诊断：P0 已证明"仅信号锁存"会损失首次冲量，生产路线禁止依赖它。
-        if (OS.IsDebugBuild()) {
-            GD.Print($"[TrafficPhysics] shell#{shellId} body_entered={body?.Name} " +
-                     "(diagnostic only; latch is done in _IntegrateForces)");
+        // 只打印每个壳的第一条信号：事故车翻滚/滑行时每接触一个新碰撞体都会触发 BodyEntered，
+        // 逐条打印会刷屏（一次碰撞几十行），而诊断价值只在"这个壳到底有没有收到信号"。
+        if (!OS.IsDebugBuild()) {
+            return;
         }
+        if (_shells.TryGetValue(shellId, out TrafficPhysicsShell? shell) && shell.BodyEnteredSignals > 1) {
+            return;
+        }
+        GD.Print($"[TrafficPhysics] shell#{shellId} body_entered={body?.Name} " +
+                 "(diagnostic only, first signal per shell; latch is done in _IntegrateForces)");
     }
 
     public override void _PhysicsProcess(double delta) {

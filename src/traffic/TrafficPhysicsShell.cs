@@ -63,6 +63,12 @@ public partial class TrafficPhysicsShell : RigidBody3D {
     /// <summary>被拒绝的命令次数（代次过期 + 已锁存）。</summary>
     public int RejectedCommands { get; internal set; }
 
+    /// <summary>
+    /// 收到的 <c>BodyEntered</c> 信号数（诊断用）。锁存只由 <see cref="_IntegrateForces"/> 的接触驱动，
+    /// 信号数量与锁存无关；这里计数只为让诊断日志每个壳只打印一次（翻滚/滑行时会有几十条）。
+    /// </summary>
+    public int BodyEnteredSignals { get; private set; }
+
     public float ShellMassKg { get; private set; }
     public Vector3 ShellHalfExtents { get; private set; }
 
@@ -161,6 +167,7 @@ public partial class TrafficPhysicsShell : RigidBody3D {
 
     private void OnBodyEntered(Node body) {
         // 仅用于诊断输出：锁存绝不能依赖这个信号（P0 §2 run3 的 15% 损失）。
+        BodyEnteredSignals++;
         Owner?.LogShellSignal(ShellId, body);
     }
 

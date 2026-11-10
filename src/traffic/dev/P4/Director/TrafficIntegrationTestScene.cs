@@ -369,6 +369,25 @@ public partial class TrafficIntegrationTestScene : Node3D {
             Check(false, "shell state unreadable after takeover");
         }
 
+        // 视觉贴地回归（投诉"碰撞后轮胎陷到地面以下"）：壳盒来自 PMC 车体、不含轮子，落地后刚体原点
+        // 沉到路面下方一个轮腔；Director 必须按探测到的地面把渲染模型抬回轮平面。翻车/悬空时壳原点
+        // 高于地面，抬升量为 0——那种姿态下不做"贴地"断言。
+        if (bridge.TryGetState(target, out TrafficShellState wreck) &&
+            _director.RenderPool?.GetVisualTransform(target) is { } wreckVisual) {
+            float upright = shell.GlobalBasis.Y.Normalized().Y;
+            if (TryRaycastGround(wreck.Position + Vector3.Up * 1.5f, out Vector3 ground, out _)) {
+                float visualToGround = wreckVisual.Origin.Y - ground.Y;
+                if (upright > 0.9f) {
+                    Check(Mathf.Abs(visualToGround) <= 0.25f,
+                        $"latched wreck visual sits on the road (visualY-groundY={visualToGround:F2} m, " +
+                        $"shellY={wreck.Position.Y:F2} groundY={ground.Y:F2} upright={upright:F2})");
+                } else {
+                    GD.Print("TrafficIntegrationTest: skip wreck grounding check " +
+                             $"(wreck tipped over, upright={upright:F2})");
+                }
+            }
+        }
+
         // 事故车保留租约：壳下方区块必须留在流式加载里，玩家/相机离开后也不能被卸载。
         if (_chunks is not null) {
             Check(_director.ActiveIncidentLeaseCount >= 1,

@@ -721,7 +721,46 @@ public partial class TrafficPhysicsBridgeTestScene : Node3D {
         Check("T10", "no-writes-after-latch", shell.WritesAfterLatch == 0,
             $"writesAfterLatch={shell.WritesAfterLatch} ownedAttempts={shell.OwnedCommandAttempts}");
 
+        // 视觉贴地回归（投诉"碰撞后轮胎陷到地面以下"）：壳盒来自 PMC 车体、不含轮子，盒底落到路面后
+        // 刚体原点会沉到路面下方一个轮腔；渲染池必须按探测到的地面把模型抬回轮平面（= 地面），
+        // 而不是跟着刚体原点一起沉进去。
+        CheckWreckVisualGrounding(bridge, shell);
+
         await CloseAsync(bridge, press, frictionGround);
+    }
+
+    /// <summary>
+    /// T10 的视觉贴地段：壳已被摩擦刹停、盒底贴在 groundY=0 上，所以刚体原点应在地面下方
+    /// <see cref="TrafficRenderPool.WheelClearance"/>（轮腔）；断言渲染池抬升后模型原点回到地面附近。
+    /// </summary>
+    private void CheckWreckVisualGrounding(TrafficPhysicsBridge bridge, TrafficPhysicsShell shell) {
+        const float groundY = 0f;   // T10 的 frictionGround 顶面
+        var pool = new TrafficRenderPool { BuildHighDetail = false, BuildLowDetail = false };
+        AddChild(pool);
+        pool.Configure(new[] { _info! });
+        pool.Acquire(10, _info!, new Transform3D(Basis.Identity, Vector3.Zero));
+
+        Vector3 origin = shell.GlobalPosition;
+        bool hasGround = bridge.TryProbeWreckGround(origin, out float probed);
+        Check("T10", "wreck-ground-probe", hasGround && Mathf.Abs(probed - groundY) < 0.15f,
+            $"probeHit={hasGround} groundY={probed:F3} (expected≈{groundY:F2})");
+
+        pool.ApplyShellTransform(10, new Transform3D(shell.GlobalBasis, origin),
+            hasGround, probed);
+        Transform3D visual = pool.GetVisualTransform(10)!.Value;
+        float clearance = TrafficRenderPool.WheelClearance(_info!);
+        float lift = TrafficRenderPool.ComputeWreckLift(_info!, origin.Y, probed);
+
+        Check("T10", "wreck-origin-sunk-below-road", origin.Y < groundY - 0.05f,
+            $"shellOriginY={origin.Y:F3} groundY={groundY:F2} cavity={clearance:F3} " +
+            "(壳盒落地后刚体原点沉到路面下方——这正是轮胎陷地的来源)");
+        Check("T10", "wreck-visual-lifted-to-wheel-plane", visual.Origin.Y > groundY - 0.15f,
+            $"visualY={visual.Origin.Y:F3} (修复前 = 刚体原点 {origin.Y:F3}，轮胎陷地)");
+        Check("T10", "wreck-lift-clamped-to-cavity", Mathf.Abs(lift - clearance) < 0.05f,
+            $"lift={lift:F3} cavity={clearance:F3} (贴地停放时抬升量应等于轮腔)");
+
+        pool.Release(10);
+        pool.QueueFree();
     }
 
     // ================================================================== helpers

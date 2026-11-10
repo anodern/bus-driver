@@ -774,8 +774,11 @@ public partial class TrafficDirector : Node3D {
             if (car.Incident) {
                 // 事故车：位姿由物理壳决定，Director 不下发命令。
                 if (_bridge is not null && _bridge.TryGetState(pose.Id, out TrafficShellState state)) {
+                    // 壳盒不含轮子，落地后刚体原点沉到路面下方一个轮腔；把探测到的地面交给渲染池，
+                    // 由它把模型连续抬回轮平面（否则轮胎/车体陷进地面）。
+                    bool hasGround = _bridge.TryProbeWreckGround(state.Position, out float groundY);
                     _renderPool?.ApplyShellTransform(pose.Id,
-                        new Transform3D(QuaternionToBasis(state.Rotation), state.Position));
+                        new Transform3D(QuaternionToBasis(state.Rotation), state.Position), hasGround, groundY);
                 }
                 if (distance > IncidentDespawnDistance) {
                     RequestRecycle(pose.Id, chunkUnload: false);

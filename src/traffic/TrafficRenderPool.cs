@@ -24,7 +24,9 @@ namespace BusDriver.Traffic;
 /// 避免停顿后瞬移。</para>
 ///
 /// <para><b>事故车</b>：锁存后位姿由物理壳决定，Director 调 <see cref="ApplyShellTransform"/> 直写，
-/// 本类不再插值（避免与 Jolt 结果抖动/撕裂）。</para>
+/// 本类不再插值（避免与 Jolt 结果抖动/撕裂）。壳盒来自 PMC 车体、不含轮子，落地后刚体原点比模型原点
+/// 低一个"轮腔"；Director 会传入探测到的地面高度，本类据此把模型抬回轮平面（见
+/// <see cref="ComputeWreckLift"/>），否则轮胎会陷进地面。</para>
 ///
 /// <para><b>车轮</b>：近档车体不含轮子，轮子按 <c>!desc.sii</c> 加载并挂到车辆空间标记点；
 /// 滚动是纯表现层的 θ = 位移/半径（见 <see cref="UpdateWheelSpin"/>），只对可见轮子计算。</para>
@@ -270,15 +272,55 @@ public partial class TrafficRenderPool : Node3D {
     }
 
     /// <summary>事故锁存后由物理壳位姿直写（不做插值）。</summary>
-    public void ApplyShellTransform(int serialId, Transform3D transform) {
+    /// <param name="serialId">车 id（与 Director 的 pose.Id 相同）。</param>
+    /// <param name="transform">物理壳刚体位姿。</param>
+    /// <param name="hasGround">是否探测到了壳体下方的地面高度（见
+    /// <see cref="TrafficPhysicsBridge.TryProbeWreckGround"/>）；false 时不做贴地补偿。</param>
+    /// <param name="groundY">壳体下方地面高度（世界 Y，米）。</param>
+    public void ApplyShellTransform(int serialId, Transform3D transform, bool hasGround = false,
+                                    float groundY = 0f) {
         if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
             return;
         }
         visual.DrivenByPhysics = true;
-        visual.Root.Transform = transform;
+        visual.Root.Transform = hasGround ? LiftWreckToWheelPlane(visual, transform, groundY) : transform;
         if (visual.Tier == Tier.Hidden) {
             SetTier(visual, Tier.Near);
         }
+    }
+
+    /// <summary>
+    /// 把"壳刚体原点"换算成"模型原点"：壳盒来自 PMC 车体（不含轮子），盒底比模型原点（轮平面）高
+    /// <see cref="WheelClearance"/>。壳盒落到路面后刚体原点会沉到路面下方这么多，若直接按刚体原点渲染，
+    /// 玩家看到的就是轮胎/车体陷进地面。
+    ///
+    /// <para>抬升量 = clamp(地面 Y − 刚体原点 Y, 0, 轮腔)：壳体还悬空或翻滚到原点高于地面时位移为 0，
+    /// 落地的过程里连续抬升到轮平面，所以不会在锁存瞬间跳一下。</para>
+    /// </summary>
+    private Transform3D LiftWreckToWheelPlane(CarVisual visual, Transform3D transform, float groundY) {
+        if (!_modelByName.TryGetValue(visual.ModelName, out TrafficModelInfo asset)) {
+            return transform;
+        }
+        float lift = ComputeWreckLift(asset, transform.Origin.Y, groundY);
+        if (lift <= 0f) {
+            return transform;
+        }
+        return new Transform3D(transform.Basis, transform.Origin + Vector3.Up * lift);
+    }
+
+    /// <summary>事故车视觉抬升量（米，沿世界 +Y）。纯函数，回归测试直接断言。</summary>
+    public static float ComputeWreckLift(TrafficModelInfo asset, float shellOriginY, float groundY) {
+        float clearance = WheelClearance(asset);
+        if (clearance <= 0f) {
+            return 0f;
+        }
+        return Mathf.Clamp(groundY - shellOriginY, 0f, clearance);
+    }
+
+    /// <summary>车体碰撞盒底到模型原点（轮平面）的高度，即"轮腔"（米）；退化盒同样走桥接的规则。</summary>
+    public static float WheelClearance(TrafficModelInfo asset) {
+        TrafficPhysicsBridge.ResolveShellBox(asset, out Vector3 size, out Vector3 center);
+        return Mathf.Max(0f, center.Y - size.Y * 0.5f);
     }
 
     public Vector3 GetVisualPosition(int serialId) {

@@ -151,7 +151,11 @@ WorldChunkManager ──ChunkBeforeUnload──┐
 - 节点按车款复用（空闲栈，`MaxFreePerModel=8`），`created/reused/released` 计数可在 `Describe()` 里看。
 - 双缓冲插值：`SyncPose` 记录上一 tick 与当前 tick 的位姿，`_Process` 按 `PoseAge / tickInterval` 做
   Position.Lerp + Quaternion.Slerp，并限制外推 ≤ `MaxExtrapolationSeconds`（0.15 s）。
-- 事故车（`ApplyShellTransform`）不做插值：直接用壳的物理变换（视觉跟随 Jolt）。
+- 事故车（`ApplyShellTransform`）不做插值：直接用壳的物理变换（视觉跟随 Jolt）。壳盒来自 PMC 车体、
+  不含轮子，盒底落地后刚体原点会沉到路面下方一个轮腔；Director 对事故车向下探测地面
+  （`TrafficPhysicsBridge.TryProbeWreckGround`）并把地面高度交给渲染池，渲染池按
+  `clamp(地面Y − 刚体原点Y, 0, 轮腔)` 把模型抬回轮平面（`TrafficRenderPool.ComputeWreckLift`），
+  否则轮胎/车体会陷进地面。翻身/悬空时抬升量为 0，所以不跳位。
 - **轮子**：高模（`<name>.pmd`）**只含车身、不含轮子**（最低顶点比原点高一个轮腔，实测 0.12–0.45 m），
   轮子是独立的 `/vehicle/wheel/<idx>/wheel.pmd`，由 `!desc.sii` 的 `wheel_f`/`wheel_r` 指定。
   `TrafficWheelVisuals` 按「轮模型 + 左右」缓存原型、每车 `Duplicate` 4 个（左前/右前/左后/右后）；
@@ -511,6 +515,9 @@ RouteDriveTest PASS
 13. **任务场景车流密度受出生点约束**：schoolbus2 出生点距最近车道 23 m、airport1 55 m，稳态约 8 辆；
     这是 170–220 m 生成带 + 每 200 m ≤8 辆 + 每 lane ≤1 辆的人口政策（§4.1）决定的，调高
     `BUSDRIVER_TRAFFIC_MAX` 不会显著变密。
+14. **事故车视觉贴地是竖直射线近似**：只从壳原点向下探 Road|Terrain、沿世界 +Y 抬最多一个轮腔
+    （见 §2.8），不做地形法线对齐，也不检测残骸是否压在另一辆事故车/道具顶上；坡面与台阶边缘误差上限
+    约一个轮腔，翻车姿态按 clamp 不抬升。
 
 ## 9. 实现陷阱备忘
 
