@@ -271,6 +271,16 @@ public partial class TrafficPhysicsShell : RigidBody3D {
         LatchLinearVelocity = velocity;
         CustomIntegrator = false;
         GravityScale = 1f;
+        // 锁存后同一 body/shape/mass 只换接触材质：运动学阶段的 friction=0 是必须的（位姿/速度每步
+        // 由外部写入，地面摩擦只会与写入互斗），但动力学阶段如果仍是 0，Jolt 合成摩擦 sqrt(0×1)=0、
+        // 阻尼也是 0，被撞飞的 AI 车会在地面上无限滑行（投诉：撞完在地面自由滑动）。换成生产摩擦，
+        // 让事故车像被撞歪的车体一样滑几米后被路面刹住/停稳。
+        PhysicsMaterialOverride = new PhysicsMaterial {
+            Friction = TrafficPhysicsBridge.OwnedContactFriction,
+            Bounce = 0f,
+        };
+        // 事故车停稳后允许 Jolt 休眠：避免残骸永久唤醒（残骸会保留到事故回收距离）持续耗物理步。
+        CanSleep = true;
 
         PendingIncident = new TrafficIncidentRequest(
             ShellId, Generation, VehicleName, LatchFrame, contacts,

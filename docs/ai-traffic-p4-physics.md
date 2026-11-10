@@ -11,9 +11,13 @@ P0 实测确认的唯一合法接管路线已在生产类里实现：**车道运
 一旦有接触立即锁存 `PhysicsOwned`、本帧起不再写任何位姿/速度、同时置 `CustomIntegrator=false`（同一 body/shape/mass/惯量，
 不重建不二次接管），并向 Director 派发 `TrafficIncidentRequest`。**
 
-无头回归 `TrafficPhysicsBridgeTest PASS`：**checks=55 failed=0**，exit 0，两次连续运行 55 行输出逐字相同；
+无头回归 `TrafficPhysicsBridgeTest PASS`：**checks=64 failed=0**，exit 0，两次连续运行 64 行输出逐字相同；
 20 km/h 正撞壳终速 `-5.2027 m/s`（与 P0 基线 `-5.2440` 差 0.8%、与完全非弹性理论 `-4.9383` 差 5.4%），
 动量守恒误差 `0.00%`，锁存后 61 次写命令全部被拒且 `WritesAfterLatch=0`。
+
+T10 覆盖事故车接触摩擦：车道运动学阶段的 friction=0 不能沿用（否则 Jolt 合成摩擦为 0、阻尼也为 0，被撞飞的
+AI 车会在地面**无限滑行**）；锁存时换 `OwnedContactFriction=0.75` 后，8 m/s 起滑 **3.90 m** 停住，
+停稳后可休眠。修复前同一用例 240 帧仍 8.00 m/s、滑 32 m（即投诉现象）。
 
 真实 `bus1.mbd` 审计 `TrafficPhysicsRealMapTest PASS`：**checks=36 failed=0**（task-10 的 30 条 + task-13 的
 出生/建筑/壳重叠 6 条），20 壳 1800 tick 巡游误锁存 0、出生穿透 0/20（修前 3/20）、20/20 车道出生位姿与建筑
@@ -148,7 +152,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 # 末行：TrafficPhysicsBridgeTest PASS / FAIL；退出码 0/1（GetTree().Quit）
 ```
 
-结果：**checks=55 failed=0，exit 0**；连续两次运行 `[TrafficPhysicsTest]` 输出逐字相同（固定 fps/位姿/无随机项）；
+结果：**checks=64 failed=0，exit 0**；连续两次运行 `[TrafficPhysicsTest]` 输出逐字相同（固定 fps/位姿/无随机项）；
 全程无 `ERROR:`/`SCRIPT ERROR:`，退出时无 `ObjectDB instances leaked`（对比 P0 场景的泄漏噪音）。
 
 ### 3.2 实测结果（关键数值）
@@ -167,6 +171,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 | T7 无限质量对照（非合格路线） | 检测器必须识别"玩家被无限质量墙挡回" | 壳 `|dv|=0.0043`、玩家 `|dv|=5.8745`（20 km/h 入射被几乎原速反号，vz→+0.3189）→ detector fired=True；对照 T2 正常有限质量：壳 `|dv|=5.20`、玩家 `|dv|=0.65` |
 | T8 回收 | 5 壳在位姿；回收后节点/容器归零；ID 失效 | 5 壳位置 `max|pos-commanded|=0.00000 m`（x=[0,6,12,18,24]）；一个壳先接管再统一回收；`rigidBodiesAfter=0 containerChildrenAfter=0 active=0 recycled=5 liveRigidBodyCount=0`，`GetPhase(80)=null` |
 | T9 连续两次锁存/重建 | 两次锁存均派发；重建后旧壳不共存、旧代次被拒 | 第一次 latch f=555（dispatch 555）；Despawn 后 `liveRigidBodyCount=0`、`GetShell(9)=null`；重建 gen2 后 `liveRigidBodyCount=1`、`oldShellValid=False`、`getShellBodyIsGen2=True`；第二次 latch f=562，`generations=[1,2]`、`dispatchFrames=[555,562]` |
+| T10 锁存后残骸被路面刹住（投诉回归） | 运动学阶段 friction=0；锁存后 friction>0.5、`CanSleep`；8 m/s 起滑后减速并停住，滑行距离有界；锁存后不再写入 | 锁存时 friction `0.000→0.750`、`canSleep=true`；锁存瞬间水平速度 8.00 m/s，90 帧后 0.00 m/s、240 帧后 0.00 m/s，XZ 滑行 **3.90 m**（合成 μ≈sqrt(0.75×1.0)=0.87，理论 8²/(2µg)=3.75 m）；`writesAfterLatch=0`。修复前同一用例：friction 0.000、240 帧仍 8.00 m/s、滑行 32.00 m（无限滑行） |
 | 收尾 | 场景结束无遗留刚体 | `RigidBody3D descendants at end = 0` |
 
 ### 3.3 本轮新确认的引擎行为（写实现时要记住）
@@ -184,7 +189,13 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 4. **地面接触过滤**：运动学阶段壳贴地出生必然与 road 层接触，若不区分会在出生当帧误锁存
    （P0 原型靠悬空 0.2 m 规避，生产不能靠它）。实现用 `IsGroundOnlyContact`：接触体层仅含
    road|terrain 时不算接管触发；锁存之后不再过滤（地面碰撞恢复）。
-5. `Node3D` 子节点顺序无关；`PhysicsMaterial Friction=0/Bounce=0` 保证纯法向冲量、便于末期速度对理论值。
+5. `Node3D` 子节点顺序无关；**测试场景的**地面用 `PhysicsMaterial Friction=0/Bounce=0` 保证纯法向冲量、便于末期速度对理论值。
+   **生产壳锁存后必须换回接触摩擦**（见下一条），两者不要混为一谈。
+6. **车道运动学阶段的 friction=0 不能在动力学阶段沿用**：锁存只关 `CustomIntegrator` 还不够。同一材质保持
+   friction=0 时，Jolt 合成摩擦 `sqrt(0×路面1.0)=0`，而壳的 `Linear/AngularDamp=0`、`CanSleep=false`，被撞飞的
+   事故车会以初速**无限滑行**（T10 修复前：8 m/s 经 240 帧仍 8.00 m/s、滑 32 m；玩家看到的就是"撞完之后车在地面自由滑动"）。
+   锁存时把同一 body 的材质换成 `TrafficPhysicsBridge.OwnedContactFriction=0.75` 并置 `CanSleep=true`：
+   合成 μ≈0.87，8 m/s 滑 3.90 m 停住；停稳后允许休眠，残骸不会永久唤醒耗物理步（残骸保留到事故回收距离）。
 
 ### 3.4 与 P0 基线差异的解释
 
@@ -205,8 +216,9 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
    `src/vehicle/**` 改动的协调点**，P0 报告已列；本任务按约束未改。
    *（task-7 验收时 lead 已在 `VehicleController.cs:170-176` 追加 `WorldPhysicsLayers.Traffic` 并复跑
    `VehicleDynamicsTest` 8/8 + 系统回归，此处保留原始记录。）*
-4. **接管后不由桥接模拟车辆动力学**：`CustomIntegrator=false` 后壳就是普通 Jolt 刚体（重力 + 摩擦 + 接触），
-   不做轮胎/悬架/发动机。事故车的"整车动力学"由 Director/AI 事故状态机决定（P0 §4 要求：由上层接管，桥接只交物理状态）。
+4. **接管后不由桥接模拟车辆动力学**：`CustomIntegrator=false` 后壳就是普通 Jolt 刚体（重力 + 摩擦 + 接触，
+   摩擦来自锁存时换上的 `OwnedContactFriction`、见 §3.3 第 6 条），不做轮胎/悬架/发动机。事故车的"整车动力学"
+   由 Director/AI 事故状态机决定（P0 §4 要求：由上层接管，桥接只交物理状态）。
 5. **回收时机**：`DespawnShell` 用 `QueueFree`，节点在本帧末释放；同帧重新 `SpawnShell` 同 id 是允许的
    （T5/T9 验证），但**同一帧**先 despawn 再 spawn 再查询 `LiveRigidBodyCount` 会看到 1（旧节点还没释放完）。
 6. **事件派发线程/顺序**：`ShellLatched` 在桥接 `_PhysicsProcess` 内同步派发；若 Director 的 `_PhysicsProcess`
@@ -215,7 +227,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 7. **`OwnedCommandAttempts` vs 桥接计数**：桥接拒绝（`RejectedOwnedCommandCount`）和壳内拒绝（`OwnedCommandAttempts`）
    都计数；`TryApplyPoseCommand` 走桥接路径时壳内计数也会 +1（两次计数同一次尝试），排查时不要相加。
 8. **性能**：每壳一个 `RigidBody3D`+`BoxShape3D`；未做远超视距的分帧创建（Director/Map 负责节流）。
-   本场景 5 壳 + 55 断言约 3 s（含 2 s 引擎启动）。
+   本场景 5 壳 + 64 断言约 3 s（含 2 s 引擎启动；T10 再加约 300 个物理帧，锁存后 240 帧观察残骸）。
 9. **出生位姿求解只覆盖单盒壳**（task-13）：`TryResolveSpawnPose`/`IsSpawnPoseClear` 只查 `CollisionShellSize`
    的单 BoxShape；多盒/LOD 碰撞体需扩展。只防"出生即重叠"，不防"路线把运动学壳开进建筑"（见 §7.2/§7.5）。
 
@@ -416,7 +428,7 @@ Director 可在 `SpawnShell` 前用它做最后一道检查（新壳位姿与既
 ```bash
 dotnet build "Bus Driver.csproj"     # 0 error
 EXE="D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-beta1_mono_win64_console.exe"
-"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn   # checks=55 failed=0
+"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn   # checks=64 failed=0
 "$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsRealMapTest.tscn  # checks=36 failed=0
 ```
 

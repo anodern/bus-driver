@@ -92,6 +92,17 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     /// <summary><see cref="TryResolveSpawnPose"/> 求解器余量补偿的抬升步长（米）。</summary>
     public const float SpawnLiftStepMeters = 0.01f;
 
+    /// <summary>
+    /// 物理接管后（<see cref="TrafficShellPhase.PhysicsOwned"/>）壳与路面的接触摩擦。
+    ///
+    /// <para>车道运动学阶段必须 friction=0：位姿/速度每步由外部快照写入，地面摩擦只会与写入互斗
+    /// （把壳拖慢/拱起），P0 平地上也是 friction=0。但同一 body 锁存成动力学体后，若材质仍是 0，
+    /// Jolt 合成摩擦 sqrt(0×路面1.0)=0、阻尼也仍是 0，被撞飞的 AI 车会在地面上**无限滑行**
+    /// （实测投诉"撞完在地面自由滑动"）。因此锁存瞬间把壳材质换成该值：Jolt 对路面默认摩擦 1.0
+    /// 取 sqrt 合成，有效 μ≈0.87，8 m/s 起滑约 3.9 m 停下，看起来像被撞歪的车体在路面摩擦。</para>
+    /// </summary>
+    public const float OwnedContactFriction = 0.75f;
+
     /// <summary>抬升步数上限（20 × 1 cm = 20 cm；超过说明该处几何异常，宁可不生也不穿模）。</summary>
     public const int MaxSpawnLiftSteps = 20;
 

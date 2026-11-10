@@ -100,6 +100,7 @@ public partial class TrafficPhysicsBridgeTestScene : Node3D {
         await TestT7_InfiniteMassDiagnosticAsync();
         await TestT8_RecycleAsync();
         await TestT9_TwoLatchesAsync();
+        await TestT10_LatchedWreckDeceleratesAsync();
 
         int rb = CountDescendants<RigidBody3D>(this);
         Check("world", "no-rigid-bodies-left", rb == 0, $"RigidBody3D descendants at end = {rb}");
@@ -622,6 +623,105 @@ public partial class TrafficPhysicsBridgeTestScene : Node3D {
             $"dispatch={string.Join(",", incidents.DispatchFrames)} incidentFrames={string.Join(",", incidents.Items.ConvertAll(i => i.Frame))} " +
             $"generations={string.Join(",", incidents.Items.ConvertAll(i => i.Generation))}");
         await CloseAsync(bridge, player2);
+    }
+
+    // ================================================================== T10
+
+    /// <summary>
+    /// T10 物理接管后的事故车必须被路面摩擦刹住：锁存瞬间要把壳的接触材质从"车道运动学零摩擦"
+    /// 换成生产摩擦（<see cref="TrafficPhysicsBridge.OwnedContactFriction"/>）。否则同一 body 在
+    /// <c>CustomIntegrator=false</c> 后既无地面摩擦（Jolt 合成 sqrt(0×1)=0）也无阻尼，被撞飞的 AI 车
+    /// 会在地面上一直滑到事故回收距离——玩家看到的就是"撞完之后车在地面自由滑动"。
+    ///
+    /// <para>本测试场景默认地面 friction=0（T2 要对动量/末期速度理论值），所以这里单独铺一块 friction=1
+    /// 的地面，并用"从上方轻压 3 cm"的测试玩家触发锁存：法向接触只产生竖直分离，几乎不改水平速度，
+    /// 这样量到的减速完全来自接管后的壳-地面摩擦。</para>
+    /// </summary>
+    private async Task TestT10_LatchedWreckDeceleratesAsync() {
+        TrafficPhysicsBridge bridge = NewBridge("Bridge_T10");
+        var frictionGround = new StaticBody3D {
+            Name = "FrictionGround",
+            CollisionLayer = WorldPhysicsLayers.Road,
+            CollisionMask = 0,
+            PhysicsMaterialOverride = new PhysicsMaterial { Friction = 1f, Bounce = 0f },
+        };
+        frictionGround.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(200f, 1f, 300f) } });
+        AddChild(frictionGround);
+        frictionGround.GlobalPosition = new Vector3(0f, -0.5f, 600f);   // 地面顶面 y=0，离开默认 friction=0 平地
+        await NextFrame();
+
+        Vector3 size = _info!.CollisionShellSize;
+        Vector3 center = _info.HasCollisionShell ? _info.CollisionShellCenter : Vector3.Zero;
+        const float speed = 8f;
+        float bodyY = 0.02f - (center.Y - size.Y * 0.5f);   // 壳盒底面离地 2 cm
+        Vector3 start = new(0f, bodyY, 500f);
+        TrafficPhysicsShell? shell = bridge.SpawnShell(10, 1, _info, new TrafficPoseSnapshot(
+            start, Quaternion.Identity, new Vector3(0f, 0f, speed), Vector3.Zero));
+        Check("T10", "shell-spawned", shell != null, shell == null ? "SpawnShell returned null" : "id=10 gen=1");
+        if (shell == null) {
+            await CloseAsync(bridge, frictionGround);
+            return;
+        }
+        float kinematicFriction = shell.PhysicsMaterialOverride?.Friction ?? -1f;
+        Check("T10", "kinematic-phase-frictionless", Mathf.Abs(kinematicFriction) < 1e-4f,
+            $"friction={kinematicFriction:F3} (车道运动学阶段必须是 0：位姿写入不能被地面摩擦拖住)");
+
+        float shellTopY = start.Y + center.Y + size.Y * 0.5f;
+        RigidBody3D press = CreatePlayer(
+            new Vector3(start.X, shellTopY + PlayerSize.Y * 0.5f - 0.03f, start.Z),
+            Vector3.Zero, gravity: 0f);
+        int waited = 0;
+        while (!shell.PhysicsOwned && waited < 60) {
+            bridge.TryApplyPoseCommand(10, 1, new TrafficPoseSnapshot(
+                start, Quaternion.Identity, new Vector3(0f, 0f, speed), Vector3.Zero));
+            await NextFrame();
+            waited++;
+        }
+        Check("T10", "latched-by-press", shell.PhysicsOwned,
+            $"owned={shell.PhysicsOwned} latchFrame={shell.LatchFrame} waited={waited} frames " +
+            $"contacts={shell.FirstContactCount} impulse={shell.FirstContactImpulse.Length():F1} N*s");
+        if (!shell.PhysicsOwned) {
+            await CloseAsync(bridge, press, frictionGround);
+            return;
+        }
+
+        await NextFrame();   // 等 ShellLatched 在锁存帧的 _PhysicsProcess 派发
+        press.QueueFree();
+        await NextFrame();
+        await NextFrame();
+
+        Vector3 latchPos = shell.GlobalPosition;
+        Vector3 v0 = shell.LinearVelocity;
+        float latchSpeed = new Vector2(v0.X, v0.Z).Length();
+        float ownedFriction = shell.PhysicsMaterialOverride?.Friction ?? -1f;
+        Check("T10", "owned-friction-restored", ownedFriction > 0.5f,
+            $"friction={ownedFriction:F3} (锁存后必须换成生产接触摩擦；路面默认 1.0，Jolt 合成≈sqrt(f))");
+
+        float speedAt90 = -1f;
+        for (int i = 0; i < 240; i++) {
+            await NextFrame();
+            if (i == 89) {
+                Vector3 v = shell.LinearVelocity;
+                speedAt90 = new Vector2(v.X, v.Z).Length();
+            }
+        }
+        Vector3 endV = shell.LinearVelocity;
+        float endSpeed = new Vector2(endV.X, endV.Z).Length();
+        float slid = new Vector2(shell.GlobalPosition.X - latchPos.X,
+                                 shell.GlobalPosition.Z - latchPos.Z).Length();
+
+        Check("T10", "speed-preserved-at-latch", latchSpeed > 2f,
+            $"horizontal speed at latch={latchSpeed:F2} m/s (target {speed:F1}; 法向轻压不应把车按停)");
+        Check("T10", "wreck-decelerates", speedAt90 >= 0f && speedAt90 < 2.5f,
+            $"horizontal speed after 90 frames={speedAt90:F2} m/s (8 m/s 起滑；零摩擦会保持 ≈8)");
+        Check("T10", "wreck-stops", endSpeed < 0.6f,
+            $"horizontal speed after 240 frames={endSpeed:F2} m/s");
+        Check("T10", "slide-distance-bounded", slid < 25f,
+            $"XZ slide from latch={slid:F2} m (8 m/s、合成摩擦≈0.87 时理论滑行≈3.9 m，翻滚余量放宽到 25)");
+        Check("T10", "no-writes-after-latch", shell.WritesAfterLatch == 0,
+            $"writesAfterLatch={shell.WritesAfterLatch} ownedAttempts={shell.OwnedCommandAttempts}");
+
+        await CloseAsync(bridge, press, frictionGround);
     }
 
     // ================================================================== helpers
