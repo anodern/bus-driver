@@ -1,0 +1,353 @@
+key,text
+game_name,Bus Driver
+i_backspace,Rücktaste
+i_bslash,Backslash
+i_caps,"Feststell-
+taste"
+i_darrow,Pfeil nach unten
+i_del,Entf
+i_end,Ende
+i_enter,Enter
+i_esc,Esc
+i_home,Pos1
+i_ins,Einfg
+i_jdown,Joy unten
+i_jleft,Joy links
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy rechts
+i_jup,Joy oben
+i_lalt,Alt links
+i_larrow,Pfeil nach links
+i_lctrl,Strg links
+i_lshift,Umschalt links
+i_mdown,Maus unten
+i_mleft,Maus links
+i_mouse,Maus
+i_mright,Maus rechts
+i_mup,Maus oben
+i_mwdown,Mausrad nach unten
+i_mwup,Mausrad nach oben
+i_numlck,Num-Taste
+i_numpd,NumPad
+i_pause,Pause
+i_pgdn,Bild ab
+i_pgup,Bild auf
+i_prtscr,Druck
+i_ralt,Alt rechts
+i_rarrow,Pfeil nach rechts
+i_rctrl,Strg rechts
+i_rshift,Umschalt rechts
+i_scrllck,Rollen
+i_slash,Schrägstrich
+i_space,Leertaste
+i_tab,Tab
+i_uarrow,Pfeil nach oben
+i_usrkey,Benutzer
+mm_movejoydesired_acc,"Bewegen Sie den Joystick / das Pedal so, wie Sie beschleunigen wollen"
+mm_movejoydesired_brake,"Bewegen Sie den Joystick / das Pedal so, wie Sie bremsen wollen"
+mm_movejoydesired_steer,"Bewegen Sie den Joystick / das Lenkrad so, wie Sie nach links lenken wollen"
+o_im_4wflasher,WARNBLINKER
+o_im_back_reverse,BREMSEN / RÜCKW.
+o_im_camera_toggle,KAMERA
+o_im_door,TÜREN
+o_im_horn,HUPE
+o_im_lblinker,LINKS BLINKEN
+o_im_left,LINKS LENKEN
+o_im_lmirror,LINKER SPIEGEL
+o_im_rblinker,RECHTS BLINKEN
+o_im_right,RECHTS LENKEN
+o_im_rmirror,RECHTER SPIEGEL
+o_im_screenshot,BILDSCHIRMFOTO
+o_im_throttle,GASGEBEN
+rt_airport1_brf,"Mit Linie 35 fahren meist Airport-Mitarbeiter. Es gibt zwei Stopps.
+
+Heute ist ein klarer, kalter Tag. Es liegt Schnee, manche Straßen sind eisglatt. Kommen Sie nicht ins Rutschen! Lieber etwas später, dafür aber sicher ankommen!"
+rt_airport1_tit,Linie 35 - Airport
+rt_airport2_brf,"Linie 71 verbindet den Airport und Terminal South, ein großes Bus-Terminal unweit des Super Sport Stadium am Rand der Old Town.
+
+Schnelle Spurwechsel im Tunnel sind rücksichtslos und gefährlich! Bleiben Sie in Ihrer Spur!"
+rt_airport2_tit,Linie 71 - South Shuttle
+rt_airport3_brf,"Der Ostteil der Stadt liegt in den Bergen, in der Nähe der Skigebiete. Linie 77 verkehrt zwischen den Haltestellen Fulwell und Airport.
+
+Busfahren auf eisglatter Straße erfordert viel Erfahrung, besonders auf engen Gebirgsstraßen."
+rt_airport3_tit,Linie 77 - Ski Resorts
+rt_city1_brf,"Linie 16 verbindet das nördliche und südliche Ende von Westside. 5 Haltestellen liegen zwischen Terminal West und Willesden. Ob Sie es wohl schaffen, alle pünktlich anzufahren?
+
+Vorsicht auf der vierspurigen Straße - setzen Sie rechtzeitig den Blinker!"
+rt_city1_tit,Linie 16 - Citylinie
+rt_city2_brf,"Linie 21 verbindet das Terminal West in der Westside mit der Ewell Central Station in der Old Town. Sie hält in allen nördlichen Vororten, auch am Buena Vista Yachting Club.
+
+Schalten Sie im Notfall die Warnblinkanlage ein, um andere Verkehrsteilnehmer zu warnen."
+rt_city2_tit,Linie 21 - Nordbogen
+rt_city3_brf,"Linie 42 führt mitten durch die Westside, wo die Angestellten in den Bürotürmen den Bus aus der Vogelperspektive bewundern können.
+
+Sie erhalten Bonuspunkte, wenn Sie eine Haltestelle perfekt anfahren."
+rt_city3_tit,Linie 42 - Wolkenkratzertour
+rt_city4_brf,Ein Tag wie aus dem Bilderbuch. Es ist Vormittag und die Sonne steigt immer höher in den wolkenlos blauen Himmel. Ein perfekter Tag für eine Runde durch den Business District.
+rt_city4_tit,Linie 66 - Wieder ein Arbeitstag
+rt_city5_brf,"Ein grauer, verregneter Nachmittag in der Stadt. Doch auch an solchen Tagen wollen Fahrgäste befördert werden.
+
+Auch wenn der Fahrplan eng ist - bewahren Sie Ruhe und fahren Sie auf der nassen Fahrbahn vorsichtig. Nur keine Hektik."
+rt_city5_tit,Linie 53 - Stadtverkehr
+rt_factory1_brf,"Linie 13 verkehrt im Industriegebiet nördlich des Bus-Terminals Grove Park. Dort befinden sich Fabriken, Docks und ein internationaler Hafen.
+
+Achten Sie auf die Passagiere - verärgerte Fahrgäste steigen früher aus."
+rt_factory1_tit,Linie 13 - Blaumann-Tour
+rt_factory2_brf,"Ein fantastisch klarer Tag. Eben ist die Sonne aufgegangen. Die Arbeiter müssen zur Arbeit, denn bald beginnt die Frühschicht. Sie verlassen sich dabei auf Sie und Ihre Fahrkünste.
+
+Ein guter Busfahrer bremst und beschleunigt sanft!"
+rt_factory2_tit,Linie 91 - Guter Morgen
+rt_factory3_brf,"Wer ins Mayday Hospital muss, nimmt Linie 55. Ein Endpunkt - Grove Park - befindet sich in der Innenstadt, der andere - Hounslow im Industriegebiet.
+
+Tief hängende Wolken und die Abendsonne zaubern einen feuerroten Himmel - in diesem Licht sehen sogar Fabrikschlote malerisch aus."
+rt_factory3_tit,Linie 55 - Innenstadt
+rt_factory4_brf,"Gucken Sie sich die Route auf der Karte an, klemmen Sie den Fahrplan ans Armaturenbrett und starten Sie den Motor Ihres blau-grün-lackierten Arbeitsplatzes. Die Passagiere warten schon!
+
+Nehmen Sie stets alle Fahrgäste mit - lassen Sie keinen an der Haltestelle stehen."
+rt_factory4_tit,Linie 57 - Rückgrat von Old Town
+rt_factory5_brf,"Wegen der starken Regenfälle sind weder die Baustelle noch das Sport Stadium, die entlang der Route von Linie 26 liegen, zu sehen. Was für ein Mistwetter!
+Können Sie sich den Perfekte Meile-Bonus sichern? Fahren Sie vorsichtig - bauen Sie keinen Unfall, legen Sie keine Vollbremsung ein und nutzen Sie Ihre Blinker!"
+rt_factory5_tit,Linie 26 - Blitz und Donner
+rt_factory6_brf,"Linie 67 verbindet das Industriegebiet und den Hafen. Es gibt schönere Arbeitsplätze - hier gibt es überall nur Schlote und Dunst, Rohre und Drähte.
+
+Seien Sie nett zu den müden Arbeitern, sie verdienen es, sicher nach Hause zu kommen."
+rt_factory6_tit,Linie 67 - Industriegebiet
+rt_history1_brf,"Linie 32 verkehrt im Zentrum der Old Town und fährt dort alle wichtigen Orte an. Start- und Endhaltestelle ist Westminster.
+
+Nutzen Sie die Busspuren, um Verkehrsbehinderungen zu vermeiden!"
+rt_history1_tit,Linie 32 - Westminster-Schleife
+rt_history2_brf,"Das Unternehmen SCS Transport schickt Doppeldecker-Busse für Touristen durch das Zentrum der Old Town. So auch Linie 89.
+
+Ein Doppeldecker-Bus ist höher als ein normaler Bus. Die Sicht ist manchmal eingeschränkt. Fahren Sie vorausschauend!"
+rt_history2_tit,Linie 89 - Halt um Halt
+rt_history3_brf,"Das Zentrum der Old Town versprüht bei Nacht einen besonderen Charme, vor allem vom Oberdeck eines Doppeldeckerbusses aus. Überall Neonlichter, beleuchtete Schaufenster und Leuchtreklamen.
+
+Ein Doppeldecker ist größer als andere Busse - also Vorsicht beim Abbiegen!"
+rt_history3_tit,Linie 29 - Nachttour
+rt_history4_brf,ERSETZEN SIE MICH
+rt_history4_tit,Stadtrundfahrt
+rt_history5_brf,"Eine sehr religiöse Fußballmannschaft ist zu Gast. Die Spieler möchten zum Gottesdienst in die Kirche. Auf dem Weg dorthin sollen Sie ihnen noch historische Sehenswürdigkeiten zeigen.
+
+Fahren Sie langsam, damit die Gäste Zeit zum Gucken haben, aber seien Sie pünktlich an der Kirche!"
+rt_history5_tit,Sonntagsgottesdienst
+rt_history6_brf,"Linie 59 fährt am Terminal South ab und von dort mitten durch die Old Town, vorbei an berühmten historischen Sehenswürdigkeiten. Normalerweise nutzen viele Leute das Angebot - Touristen ebenso wie kulturbegeisterte Einheimische, doch heute ... Heute ist das nicht der Fall. Es ist angenehm ruhig im Bus."
+rt_history6_tit,Linie 59 - Historische Tour
+rt_hotel1_brf,"Holen Sie die Teilnehmer der Wissenschaftskonferenz am Airport ab und bringen Sie sie zum Conference Center. Das Zentrum befindet sich im Central Business District - Sie müssen durch die Old Town fahren.
+
+Kommen Sie ohne Zwischenfälle ans Ziel?"
+rt_hotel1_tit,Airport / Conference Center
+rt_hotel2_brf,"Eine Gruppe VIPs muss vom Airport ins Hotel gebracht werden. Ein Business Traveler Hotel befindet sich am Rande der Old Town, das andere weiter in der City.
+
+Nicht vergessen, Elvis zu umrunden."
+rt_hotel2_tit,Business Traveler Hotel
+rt_hotel3_brf,"Ein ausländisches Olympia-Abfahrtski-Team ist zum Training in der Stadt. Bringen Sie sie vom Airport zum Vista Glacier Resort-Hotel. Die meiste Zeit werden Sie über schneebedeckte Straße fahren, geben Sie also Acht und kommen Sie nicht ins Rutschen.
+
+Fahren Sie langsam und vorsichtig."
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,Sie wurden als Busfahrer für eine Medizinkonferenz eingeteilt. Holen Sie eine Gruppe von Teilnehmern am Airport ab und bringen Sie sie zum Conference Center im Central Business District. Nach der Eröffnungsrede geht es zur Party in den lokalen Yacht Club.
+rt_long1_tit,Konferenzfahrer
+rt_long2_brf,"Diese Route ist wie eine Expedition zum Nordpol: Sie ist lang, führt Richtung Norden und erfordert einiges an fahrerischem Können.
+
+Holen Sie Touristen am Airport ab und bringen Sie sie in Ihre Hotels. Die Haltestellen befinden sich vor dem Vista Glacier Resort Hotel und dem Sunshine Hotel."
+rt_long2_tit,Von Süden nach Norden
+rt_long3_brf,"Es gibt Fahrer, die die 8-Minuten-Route von Linie 19 lieben - längeres ununterbrochenes Fahren und nur fünf Haltestellen.
+
+Bushaltestellen bei der City Hall sowie anderen offiziellen Stätten machen diese Route auch für Touristen interessant, die einen Blick auf die Gebäude werfen möchten."
+rt_long3_tit,Linie 19 - Eine tolle Stadt
+rt_long5_brf,ERSETZEN SIE MICH
+rt_long5_tit,ERSETZEN SIE MICH
+rt_long6_brf,SCS Transport hat eine Tour für die besten und fleißigsten Busfahrer organisiert. Sammeln Sie die Glücklichen in der ganzen Stadt ein und bringen Sie sie rechtzeitig vor dem Abflug am Abend zum Airport.
+rt_long6_tit,Urlaub!
+rt_prison1_brf,"Die Behörden haben Sie für einen besonderen Einsatz engagiert. Sie sollen 9 Strafgefangene vom City Jail zum Gericht bringen. Ein Helikopter sowie Polizei stehen bereit.
+
+Die Verkehrsregeln gelten heute für Sie nicht - Sie dürfen aber keinen Schaden anrichten."
+rt_prison1_tit,Im Namen der Gerechtigkeit
+rt_prison3_brf,"Ein Notfall - Sie sollen Strafgefangene in einem Gefängnisbus vom City Jail ins Mayday Hospital bringen. Ein Helikopter sowie Polizei stehen bereit.
+Die Verkehrsregeln gelten heute für Sie nicht - richten Sie aber keinen Schaden an! Passieren Sie die Kontrollpunkte so schnell wie möglich und unfallfrei."
+rt_prison3_tit,Krankenhausexpress
+rt_prison4_brf,"Sie müssen 10 gefährliche Strafgefangene vom Airport zum City Jail bringen. Die Häftlinge sind hohe Tiere in der Verbrecherwelt, deshalb erwartet man Befreiungsversuche. Bleiben Sie möglichst in Bewegung, um das Risiko zu minimieren, bauen Sie keinen Unfall und richten Sie nicht unnötig Schaden an. Reine Vorsichtsmaßnahme! Viel Glück!"
+rt_prison4_tit,Gefährliche Tour
+rt_schoolbus1_brf,"Viele Teenager aus den Sunshine Suburbs besuchen die Eastern High School. Sammeln Sie sie im Viertel auf und bringen Sie sie sicher über kurvenreiche Straßen zur Schule.
+
+Verlassen Sie eine Haltestelle erst zu der im Fahrplan genannten Zeit."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Ihre erste Aufgabe: Lernen Sie die Grundlagen des Busfahrens.
+
+Eine Schule veranstaltet einen Schwimmwettkampf im örtlichen Sport Center. Holen Sie alle Kinder ab und bringen Sie sie sicher ins Schwimmbad.
+
+Lernen Sie, zu lenken, achten Sie auf andere Fahrzeuge und auf die Kinder."
+rt_schoolbus2_tit,Ins kalte Wasser
+rt_schoolbus3_brf,"Alltagstrott am Morgen - Sie sind Schulbusfahrer der Old Town Bells School. In der morgendlichen Rush-Hour ist der Verkehr sehr dicht. Fahren Sie vorsichtig!
+
+Fahren Sie nicht zu früh von der Haltestelle los. Warten Sie, bis die Uhr Null erreicht und die Anzeige das Startsignal gibt."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Manche Kinder haben einen weiten Schulweg. Sie müssen sie in Old Town einsammeln und sie zur Western High School bringen. Die Schule befindet sich an der Grenze zum Central Business District.
+
+Die Route ist ziemlich lang und daher ideal, um viele Perfekte Meile-Boni zu sammeln."
+rt_schoolbus4_tit,Ein weiter Weg zur Schule
+rt_schoolbus5_brf,"Heute findet in der Old Town Bells School ein Konzert statt, bei dem Schüler aus der ganzen Stadt anwesend sein werden. Holen Sie die Kinder und ihre Lehrer in den Vororten ab und bringen Sie sie sicher ins Zentrum der Old Town.
+
+Fahren Sie im dichten Rush-Hour-Verkehr besonders vorsichtig!"
+rt_schoolbus5_tit,Großereignis
+rt_suburb1_brf,"Eine Busfahrt in einen sauberen, ruhigen Vorort an einem klaren Tag wie diesem kann ein wahres Vergnügen sein. Nur wenige Haltestellen, nette Fahrgäste, tolles Wetter und wenig Verkehr - der Traum aller Busfahrer.
+
+Fahren Sie nicht zu schnell und halten Sie sich an die Verkehrsregeln - so fahren Sie sicher!"
+rt_suburb1_tit,Linie 83 - Sunshine
+rt_suburb2_brf,"Nur alte Hasen wagen sich an die Linie 49. Die scheinbar harmlose Route im Sunshine Suburb hat es in sich: Kurvenreiche Tunnel, steile Gefälle - diese Route stellt hohe Anforderungen an den Fahrer.
+
+Widerstehen Sie der Versuchung, das Gaspedal durchzudrücken - Sie haben Leute im Bus!"
+rt_suburb2_tit,Linie 49 - Vorort-Schleife
+rt_suburb3_brf,"Die Sonnenuntergänge im Sunshine Suburb sind spektakulär, besonders im Herbst. Leider haben Sie keine Zeit, den herrlichen Anblick zu genießen - Sie fahren die Linie 68 und müssen Ihre Fahrgäste sicher ans Ziel bringen.
+Versuchen Sie nicht, Fahrgäste durch Hupen zum schnelleren Einsteigen zu bewegen. Das mögen sie nicht."
+rt_suburb3_tit,Linie 68 - Abend in Sunshine
+sys_no_graphics,"Tut uns leid, doch das Betriebssystem konnte kein Spielefenster öffnen. Im Handbuch finden Sie Lösungsstrategien für bekannte Probleme, mithilfe derer Sie die Kompatibilität des Spiels mit Ihrer Hardware erhöhen können."
+ui_aa_mode,ANTI-ALIASING
+ui_about,ÜBER
+ui_acc_axis,BESCHLEUNIGUNGSACHSE
+ui_acc_deadzone,GASPEDALSPIEL
+ui_accomplished,Aufgabe erfüllt
+ui_action,FUNKTION
+ui_anisotrop,ANISOTROPE FILTERUNG
+ui_anisotropy_high,HOCH
+ui_anisotropy_low,NIEDRIG
+ui_anisotropy_medium,MITTEL
+ui_anisotropy_off,AUS
+ui_apply,ÜBERNEHMEN
+ui_audio,AUDIO
+ui_back,ZURÜCK
+ui_bonus,BONUS
+ui_brake_axis,BREMSACHSE
+ui_brake_deadzone,BREMSPEDALSPIEL
+ui_cancel_confirm,"DIE
+AKTUELLE ROUTE
+WIRKLICH ABBRECHEN?"
+ui_controller,CONTROLLER
+ui_controls,STEUERUNG
+ui_cover_photo,Titelbild
+ui_created_by,Ein Produkt von
+ui_credits,Mitwirkende
+ui_default,Standard
+ui_defaults,Standardwerte
+ui_display,ANZEIGE
+ui_driving_bonus,Bonus: Fahren
+ui_driving_offence,FALSCHE RICHTUNG
+ui_driving_penalty,Strafe: Fahren
+ui_enter,ENTER
+ui_enter_to_apply,Zum Übernehmen Enter drücken
+ui_enter_to_assign,Zum Zuweisen einer Taste Enter drücken
+ui_esc,ESC
+ui_feedback_gain,FORCE FEEDBACK-STÄRKE
+ui_follow_chopper,FOLGEN SIE DEM HUBSCHRAUBER
+ui_follow_time_table,FAHRPLANABWEICHUNG
+ui_force_feedback,FORCE FEEDBACK
+ui_fullscreen,VOLLBILD
+ui_gfx_changed,"Grafikauflösung wurde geändert.
+Wollen Sie diese Einstellungen beibehalten?"
+ui_go_bus_stop,WEITER ZUR NAECHSTEN HALTESTELLE
+ui_go_message,LOS
+ui_grand_total,Gesamtpunktzahl
+ui_great_blinkers,GUTER BLINKEREINSATZ
+ui_great_blinkers_road,GUTER BLINKEREINSATZ
+ui_great_next_checkpoint,WEITER ZUM NAECHSTEN KONTROLLPUNKT
+ui_great_next_stop,GUTER HALT
+ui_great_next_stop_name,NAECHSTER HALT
+ui_green_light_bonus,GRUENE-WELLE-BONUS
+ui_high,HOCH
+ui_hint0,"Drücken Sie F1, um die Hilfe aufzurufen."
+ui_hint1,Blinken Sie beim Spurwechsel.
+ui_hint10,Die Sicherheit der Fahrgäste hat höchste Priorität.
+ui_hint11,Fahren Sie nicht zu früh los - halten Sie sich an den Fahrplan.
+ui_hint12,Ein guter Busfahrer hält sich an die Verkehrsregeln.
+ui_hint13,Fahrgäste sind Kunden!
+ui_hint14,Bus pünktlich = Fahrgäste zufrieden.
+ui_hint15,"Fahren Sie besonders umsichtig, wenn stehende Fahrgäste im Bus sind!"
+ui_hint2,"Blinken Sie, wenn Sie abbiegen."
+ui_hint3,Beachten Sie die Ampeln.
+ui_hint4,Halten Sie sich an Ihren Fahrplan.
+ui_hint5,Öffnen Sie die Türen nur an Haltestellen.
+ui_hint6,Scharfes Bremsen ist für die Fahrgäste unangenehm.
+ui_hint7,Bremsen Sie nicht zu stark - achten Sie auf die Bremsanzeige.
+ui_hint8,Sie sind nicht allein auf der Straße. Nehmen Sie Rücksicht!
+ui_hint9,Rechtsabbiegen mit dem Bus erfordert etwas Übung.
+ui_hud_brakes,Bremsen
+ui_hud_distance,Distanz
+ui_hud_in_bus,im Bus
+ui_hud_leaving,steig. aus
+ui_hud_score,Punkte
+ui_hud_sitting,sitzen
+ui_hud_standing,stehen
+ui_hud_total_score,Gesamt
+ui_hud_waiting,warten
+ui_intensive_braking,VOLLBREMSUNG - BEUNRUHIGTE PASSAGIERE
+ui_keyboard,Tastatur
+ui_keyboard_only,Nur Tastatur
+ui_loading,Lädt ...
+ui_low,NIEDRIG
+ui_medium,MITTEL
+ui_mile_without_any,EINE PERFEKTE MEILE
+ui_mile_without_crash,EINE MEILE UNFALLFREI
+ui_mile_without_offence,EINE MEILE VERKEHRSREGELN BEACHTET
+ui_mile_without_unhappy,EINE MEILE MIT GLUECKLICHEN PASSAGIEREN
+ui_mission_time,Bonus: Pünktlichkeit
+ui_music,MUSIK
+ui_music_volume,MUSIKLAUTSTÄRKE
+ui_na,N / A
+ui_no,NEIN
+ui_no_axis,Deaktiviert
+ui_obstacle_crash_high,UNFALL
+ui_obstacle_crash_low,KRATZER / BEULEN DURCH KOLLISION
+ui_obstacle_crash_medium,KOLLISION
+ui_obstacle_crash_small_object,SIE HABEN ETWAS GESTREIFT
+ui_off,AUS
+ui_on,EIN
+ui_open_door_penalty,TUEREN ABSEITS EINER HALTESTELLE GEOEFFNET
+ui_open_door_prefix,"TUEREN OEFFNEN MIT "
+ui_open_door_suffix,
+ui_options,OPTIONEN
+ui_or_word,ODER
+ui_passengers_enter_penalty,NOCH PASSAGIERE AN HALTESTELLE
+ui_passengers_leave_penalty,NOCH PASSAGIERE AN BORD
+ui_passengers_transported,Beförderte Fahrgäste
+ui_penalty,STRAFE
+ui_perfect_stop_bonus,BUS-EINPARKBONUS
+ui_play,SPIELEN
+ui_press_any_key,Weiter mit beliebiger Taste.
+ui_press_f1,"DRUECKEN SIE F1, UM DIE HILFE AUFZURUFEN"
+ui_press_key,Zur Funktionszuweisung Taste/Knopf drücken
+ui_primary,PRIMÄR
+ui_purchase,KAUFEN
+ui_quality_settings,QUALITÄT
+ui_quit,BEENDEN
+ui_quit_confirm,DAS SPIEL WIRKLICH BEENDEN?
+ui_red_light_offence,ROTE-AMPEL-STRAFE
+ui_reflection_detail,SPIEGELUNG
+ui_refresh_rate,BILDWIEDERHOLRATE
+ui_resolution,AUFLÖSUNG
+ui_retry,NOCHMAL
+ui_reverse_stereo,STEREO UMKEHREN
+ui_reverting_in,Zurücksetzen in
+ui_sec,Sekunden
+ui_secondary,SEKUNDÄR
+ui_select_axis,Zum Zuweisen einer Achse Enter drücken
+ui_sound,SOUNDEFFEKTE
+ui_sound_music,Sound und Musik
+ui_sound_volume,SOUNDLAUTSTÄRKE
+ui_steering_axis,LENKACHSE
+ui_steering_deadzone,LENKRADSPIEL
+ui_steering_nonlin,NICHT-LINEARE LENKUNG
+ui_steering_sens,LENKEMPFINDLICHKEIT
+ui_stop_message,STOP
+ui_texture_quality,TEXTURENQUALITÄT
+ui_tier_1,Stufe 1
+ui_tier_2,Stufe 2
+ui_tier_3,Stufe 3
+ui_tier_4,Stufe 4
+ui_tier_5,Stufe 5
+ui_tier_6,Stufe 6
+ui_use_blinkers,NICHT IN DER SPUR - BLINKER BENUTZEN
+ui_user,BENUTZERDEF.
+ui_vehicle_crash_high,UNFALL MIT AUTO
+ui_vehicle_crash_low,AUTO GESTREIFT
+ui_vehicle_crash_medium,KOLLISION MIT AUTO
+ui_yes,JA

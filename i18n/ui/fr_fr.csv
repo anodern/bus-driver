@@ -1,0 +1,342 @@
+key,text
+game_name,Bus Driver
+i_backspace,Retour arrière
+i_bslash,\
+i_caps,Verr Maj
+i_darrow,Flèche Bas
+i_del,Suppr
+i_end,Fin
+i_enter,Entrée
+i_esc,Échap
+i_home,Origine
+i_ins,Inser
+i_jdown,Joy bas
+i_jleft,Joy Gauche
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Droit
+i_jup,Joy Haut
+i_lalt,Alt Gauche
+i_larrow,Flèche Gauche
+i_lctrl,Ctrl Gauche
+i_lshift,Maj. Gauche
+i_mdown,Souris Bas
+i_mleft,Souris Gauche
+i_mouse,Souris
+i_mright,Souris Droit
+i_mup,Souris Haut
+i_mwdown,Souris Molette Bas
+i_mwup,Souris Molette Haut
+i_numlck,Verr. Num.
+i_numpd,Num.
+i_pause,Pause
+i_pgdn,Page Bas
+i_pgup,Page Haut
+i_prtscr,Impr. Écran
+i_ralt,Alt Droit
+i_rarrow,Flèche Droite
+i_rctrl,Ctrl Droit
+i_rshift,Maj. Droite
+i_scrllck,Arrêt Défil
+i_slash,/
+i_space,Espace
+i_tab,Tab
+i_uarrow,Flèche Haut
+i_usrkey,Touche Util.
+mm_movejoydesired_acc,Déplacez le joystick ou appuyez sur la pédale comme pour accélérer
+mm_movejoydesired_brake,Déplacez le joystick ou appuyez sur la pédale comme pour freiner
+mm_movejoydesired_steer,Déplacez le joystick ou tournez le volant dans la direction qui correspond au virage à gauche
+o_im_4wflasher,WARNING
+o_im_back_reverse,FREIN / MARCHE ARRIÈRE
+o_im_camera_toggle,CHANGER CAMÉRA
+o_im_door,PORTES
+o_im_horn,KLAXON
+o_im_lblinker,CLIGNOTANT GAUCHE
+o_im_left,BRAQUER À GAUCHE
+o_im_lmirror,RÉTRO GAUCHE
+o_im_rblinker,CLIGNOTANT DROIT
+o_im_right,BRAQUER À DROITE
+o_im_rmirror,RÉTRO DROIT
+o_im_screenshot,CAPTURE D'ÉCRAN
+o_im_throttle,ACCÉLÉRER
+rt_airport1_brf,"Le bus 35 est surtout emprunté par les employés de l'aéroport. Il y a deux arrêts sur ce trajet. Le temps est dégagé, mais froid. L'essentiel de la zone est couverte de neige, et certaines routes sont verglacées. Évitez le patinage - vos passagers préfèrent avoir un peu de retard plutôt qu'un accident !"
+rt_airport1_tit,Bus 35 - Vers l'aéroport
+rt_airport2_brf,"Le bus 71 relie l'aéroport et le terminal Sud, une grosse station de bus près du super stade de sport, aux abords de la Vieille Ville.
+
+Il est dangereux de changer brutalement de voie dans les tunnels - conduisez prudemment sur votre voie."
+rt_airport2_tit,Bus 71 - Navette terminal Sud
+rt_airport3_brf,"L'est de la ville se trouve à la montagne, à proximité de nombreuses stations de ski. Le bus 77 emmène ses passagers à travers la montagne, de la station de Fulwell et l'aéroport.
+
+La conduite sur verglas demande de l'expérience, particulièrement sur les routes étroites de montagne."
+rt_airport3_tit,Bus 77 - Stations de ski
+rt_city1_brf,"Le bus 16 relie les quartiers nord et sud de Westside. Il y a 5 arrêts entre le terminal Ouest et Willesden. Serez-vous à l'heure pour chacun d'entre eux ?
+Prenez garde en traversant la route à quatre voies - utilisez vos clignotants à l'avance, et laissez les autres conducteurs céder la place au bus."
+rt_city1_tit,Bus 16 - Navette urbaine
+rt_city2_brf,"Le bus 21 relie le terminal Ouest de Westside à la Station Centrale de Ewell dans la Vieille Ville. Il dessert toute la banlieue Nord, y compris le yacht club Buena Vista.
+
+En cas d'accident, allumez les warnings. Ceci indiquera aux autres conducteurs que votre bus est susceptible de réagir de manière inattendue."
+rt_city2_tit,Bus 21 - Parcours Nord
+rt_city3_brf,"Le bus 42 traverse le quartier de Westside, où les travailleurs peuvent l'admirer depuis leurs bureaux dans les grattes-ciel.
+
+Positionnez-vous parfaitement à chaque arrêt pour gagner des points bonus."
+rt_city3_tit,Bus 42 - Entre les grattes-ciel
+rt_city4_brf,"Quelle belle journée. Nous sommes le matin, le ciel est dégagé et le soleil poursuit son ascension sans aucun nuage pour le voiler. Les conditions rêvées pour un itinéraire en boucle dans le quartier des affaires de la ville."
+rt_city4_tit,"Bus 66 - Bus, boulot, dodo"
+rt_city5_brf,"Un après-midi sinistre et pluvieux en ville - mais cela ne vous dispense pas d'assurer votre service sur la ligne 53.
+
+Même si votre programme vous semble un peu serré, allez-y cool, et conduisez prudemment sur route mouillée. Nul besoin de se précipiter."
+rt_city5_tit,Bus 53 - Le tumulte de la ville
+rt_factory1_brf,"Cette section de la zone industrielle au nord de Grove Park est couverte par le bus 13. Elle comprend des usines, des docks, et un port international.
+
+Surveillez les icônes de vos passagers - si vous les perturbez, ils quitteront le bus en avance."
+rt_factory1_tit,Bus 13 - Transport d'ouvriers
+rt_factory2_brf,"C'est une belle journée qui commence - le ciel est dégagé et le soleil vient de se lever. La rotation du matin va commencer, et les travailleurs dépendent de votre habileté pour être à l'heure.
+Un freinage et une accélération maîtrisés sont des qualités essentielles chez un conducteur de bus. "
+rt_factory2_tit,Bus 91 - Bonjour les travailleurs !
+rt_factory3_brf,"Pour se rendre à l'hôpital Mayday, les gens prennent le bus 55. L'un de ses terminus - Grove Park - se trouve en centre-ville, L'autre - Hounslow dans la zone industrielle.
+Le soleil couchant, assorti d'une couverture nuageuse en basse altitude, produit un joli ciel orangé dont la lumière sublime le paysage, y compris les cheminées des usines. "
+rt_factory3_tit,Bus 55 - Centre-ville
+rt_factory4_brf,"Jetez un oeil sur la carte pour l'itinéraire, mettez les horaires bien en vue sur le tableau de bord, et démarrez le moteur de votre fidèle bus bleu-vert. Vos passagers vous attendent déjà au premier arrêt.
+Laissez toujours tous les passagers à l'arrêt monter à bord - ne laissez jamais personne sur le carreau."
+rt_factory4_tit,Bus 57 - À travers la Vieille Ville
+rt_factory5_brf,"S'il ne pleuvait pas, vous verriez un site de construction et un stade de sport le long de l'itinéraire du bus 26 - météo pourrie en perspective.
+Obtiendrez-vous le bonus Mile sans faute ? Soyez très prudent - aucune collision, ne freinez pas trop et ne changez pas de voie sans clignotant."
+rt_factory5_tit,Bus 26 - Peur du tonnerre ?
+rt_factory6_brf,"Le bus 67 relie la zone industrielle au port. Ce n'est pas l'environnement le plus agréable pour travailler - les cheminées crachent de la fumée, avec des câbles et des tubes à perte de vue.
+
+Soyez aimable avec les ouvriers fatigués, ils méritent de rentrer tranquillement chez eux."
+rt_factory6_tit,Bus 67 - Zone industrielle
+rt_history1_brf,"Le bus 32 dessert le centre de la Vieille Ville. Le parcours commence et se termine à la station de Westminster, et relie tous les lieux importants des environs en une large boucle.
+
+Tâchez d'emprunter les voies réservées aux bus, pour éviter les bouchons."
+rt_history1_tit,Bus 32 - Boucle de Westminster
+rt_history2_brf,"À l'attention des touristes, SCS Transport a mis en place des bus à deux étages pour desservir le centre de la Vieille Ville, comme le bus 89.
+
+Un bus à eux étages est plus haut qu'un bus normal - votre vision pourrait être partiellement obstruée. Prévoyez toujours chacune de vos manoeuvres à l'avance."
+rt_history2_tit,Bus 89 - Arrêt après arrêt
+rt_history3_brf,"De nuit, le coeur de la Vieille Ville n'est pas dénué de charme, a fortiori depuis l'étage supérieur d'un bus à deux niveaux. Des lumières chatoyantes font miroiter vitrines, affiches et enseignes aux alentours.
+
+Le bus à deux étages est plus massif que les autres modèles - prudence dans les virages."
+rt_history3_tit,Bus 29 - Service du centre-ville
+rt_history4_brf,REMPLACEZ-MOI
+rt_history4_tit,Tourisme
+rt_history5_brf,"Vous transportez une équipe de foot très croyante, que vous devrez amener à l'église pour la messe du dimanche. En chemin, ils souhaitent également découvrir les quartiers historiques de la ville.
+
+Conduisez lentement, afin que vos passagers puissent profiter de la vue, mais attention - vous devez arriver à l'heure pour la messe !"
+rt_history5_tit,La messe du dimanche
+rt_history6_brf,"Le bus 59 démarre au terminal Sud, et traverse le centre de la Vieille Ville, au milieu des plus célèbres sites historiques. En temps normal, la ligne est très fréquentée par les touristes et les habitants avides de culture, mais aujourd'hui... est une exception, idéale pour un voyage agréable et détendu."
+rt_history6_tit,Bus 59 - Circuit historique
+rt_hotel1_brf,"Vous devez embarquer les conférenciers scientifiques à l'aéroport, et les conduire jusqu'au centre de conférences. Le centre se situe dans le quartier central des affaires - vous devrez traverser la Vieille Ville.
+
+Saurez-vous les transporter sans encombre ?"
+rt_hotel1_tit,De l'aéroport au centre de conférences
+rt_hotel2_brf,"Un groupe de VIP doit être transporté de l'aéroport jusqu'à leur hôtel. Le premier hôtel des affaires se trouve en périphérie de la Vieille Ville, et le second hôtel des affaires se situe à l'intérieur de la ville.
+
+N'oubliez pas de tourner à droite devant Elvis."
+rt_hotel2_tit,L'hôtel des affaires
+rt_hotel3_brf,"Une équipe olympique étrangère de ski descente visite notre ville pour s'entraîner. Transportez-les de l'aéroport à l'hôtel du pic glacé. La majorité du trajet se déroulera sur une autoroute enneigée, donc méfiez-vous des dérapages et patinages inattendus.
+
+Conduisez prudemment, et sans précipitation."
+rt_hotel3_tit,L'hôtel du pic glacé
+rt_long1_brf,"Vous voilà chauffeur de bus pour une conférence médicale. Embarquez un groupe de conférenciers à l'aéroport et transportez-les jusqu'au centre de conférences dans le quartier central des affaires. Après le discours d'ouverture, vous les amènerez à une fête, qui se tiendra au yacht club local."
+rt_long1_tit,Chauffeur de conférence
+rt_long2_brf,"Ce trajet ressemble à une expédition au pôle Nord, et nécessite les talents d'un chauffeur de bus expérimenté.
+
+Embarquez les touristes à l'aéroport, et transportez-les jusqu'à leurs hôtels. Les arrêts se trouvent en face de l'hôtel du pic glacé, et de l'hôtel Soleil."
+rt_long2_tit,Du sud au nord
+rt_long3_brf,"Certains chauffeurs apprécient vraiment le trajet de 8 minutes du bus 19 - avec de longs segments de conduite ininterrompue, et seulement cinq arrêts sur le chemin.
+Les arrêts près de la mairie et d'autres organismes officiels attirent toujours quelques touristes, qui viennent jeter un oeil aux bâtiments. "
+rt_long3_tit,Bus 19 - Une grande ville
+rt_long5_brf,REMPLACEZ-MOI
+rt_long5_tit,REMPLACEZ-MOI
+rt_long6_brf,"SCS Transport organise un voyage pour ses chauffeurs les plus doués et travailleurs. Ramassez les heureux élus à travers toute la ville, et conduisez-les sans encombre à l'aéroport pour prendre leur avion."
+rt_long6_tit,En vacances
+rt_prison1_brf,"Les autorités vous ont demandé un service un peu particulier. Vous devez transporter un gang de 9 criminels de la prison au tribunal. Vous serez accompagné par un hélicoptère de surveillance, et des patrouilles mobiles qui surveillent l'itinéraire.
+Le code de la route ne s'applique pas à vous cette fois - mais vous ne devez blesser personne."
+rt_prison1_tit,Justice pour tous
+rt_prison3_brf,"Mission d'urgence - prenez un bus de la prison pour transporter un groupe de dangereux criminels de la prison à l'hôpital Mayday. Un hélicoptère et des patrouilles ont été alertés.
+
+ Le code de la route ne s'applique pas - mais ne blessez personne ! Traversez les points de contrôle le plus vite possible, sans collisions."
+rt_prison3_tit,Express pour l'hôpital
+rt_prison4_brf,"Vous devez transporter un groupe de 10 dangereux prisonniers de l'aéroport jusqu'à la prison. Il s'agit de caïds du monde criminel, c'est pourquoi une tentative d'évasion doit être envisagée. Pour minimiser les risques, tâchez de rester le plus mobile possible, sans causer de collision ni créer de désordre inutile. Ce n'est qu'une précaution. Bonne chance ! "
+rt_prison4_tit,Transport dangereux
+rt_schoolbus1_brf,"De nombreux ados du quartier Soleil sont scolarisés au lycée du secteur Est. Embarquez-les, puis conduisez-les prudemment sur une route tortueuse jusqu'à l'entrée de l'établissement.
+
+Ne quittez aucun arrêt avant l'horaire prévu."
+rt_schoolbus1_tit,Lycée du secteur Est
+rt_schoolbus2_brf,"Votre première tâche - apprendre les bases de la conduite d'un bus.
+
+Une école a organisé une compétition de natation à la salle de sport locale. Embarquez les enfants, et acheminez-les jusqu'à la piscine.
+Apprenez à manier le volant, faites attention aux autres véhicules et aux enfants."
+rt_schoolbus2_tit,Apprendre à nager
+rt_schoolbus3_brf,"Une autre routine matinale - vous voilà chauffeur de bus pour l'école des vieilles cloches. La circulation est parfois très dense le matin, soyez donc prudent.
+
+Ne quittez jamais un arrêt en avance, attendez toujours la fin du compte à rebours et le signal du départ."
+rt_schoolbus3_tit,L'école des vieilles cloches
+rt_schoolbus4_brf,"Certains enfants habitent très loin de leur école. Vous devez les ramasser dans la Vieille Ville, et les conduire jusqu'au lycée du secteur Ouest. L'établissement se situe en bordure du quartier central des affaires.
+Ce trajet est assez long, et offre donc une excellente occasion de remporter des bonus Mile sans faute."
+rt_schoolbus4_tit,Transport scolaire longue distance
+rt_schoolbus5_brf,"Aujourd'hui a lieu un concert à l'école des vieilles cloches, auquel des écoliers venus de toute la ville vont assister. Ramassez garçons et filles - ainsi que leurs profs - dans les faubourgs, et amenez-les sains et saufs jusqu'au centre de la Vieille Ville.
+Soyez prudent, la circulation est dense à cette heure."
+rt_schoolbus5_tit,Un gros événement
+rt_suburb1_brf,"Conduire un bus dans un mignon petit quartier pendant une journée ensoleillée peut être un vrai plaisir. Peu d'arrêts, des passagers agréables, une météo idéale, et peu de circulation - un vrai paradis.
+
+Ne visez pas le record de vitesse, mais suivez les règles. Mieux vaut prévenir que guérir."
+rt_suburb1_tit,Bus 83 - Quartier Soleil
+rt_suburb2_brf,"Seuls les chauffeurs expérimentés osent s'aventurer sur la ligne 49. Cet itinéraire au coeur du quartier Soleil est riche en passages délicats, et en manoeuvres difficiles. Tunnels tortueux, pentes raides, on y trouve de tout.
+
+Résistez à la tentation d'enfoncer l'accélérateur - il y a de vrais passagers à bord."
+rt_suburb2_tit,Bus 49 - Une boucle en banlieue
+rt_suburb3_brf,"Les fins de soirées au quartier Soleil sont magnifiques, tout particulièrement durant l'automne. Vous n'aurez cependant pas le temps d'en profiter : vous conduisez le bus 68 et vous avez une mission à accomplir.
+Ne klaxonnez pas les passagers aux arrêts pour les faire monter plus vite, ils risqueraient de mal le prendre."
+rt_suburb3_tit,Bus 68 - Crépuscule au quartier Soleil
+sys_no_graphics,"Nous sommes désolés, mais votre système d'exploitation n'a pas pu afficher la fenêtre de jeu. Veuillez consulter le manuel afin de trouver des solutions pour améliorer la compatibilité du jeu avec votre matériel."
+ui_aa_mode,MODE DE LISSAGE
+ui_about,À PROPOS
+ui_acc_axis,AXE D'ACCÉLÉRATION
+ui_acc_deadzone,POINT MORT DE L'AXE D'ACCÉLÉRATION
+ui_accomplished,Devoir accompli
+ui_action,FONCTION
+ui_anisotrop,FILTRE ANISOTROPIQUE
+ui_anisotropy_high,HAUT
+ui_anisotropy_low,BAS
+ui_anisotropy_medium,MOYEN
+ui_anisotropy_off,DÉSACTIVÉ
+ui_apply,APPLIQUER
+ui_audio,AUDIO
+ui_back,RETOUR
+ui_bonus,BONUS
+ui_brake_axis,AXE DE FREINAGE
+ui_brake_deadzone,POINT MORT DE L'AXE DE FREINAGE
+ui_cancel_confirm,"ETES-VOUS SUR DE
+VOULOIR ANNULER VOTRE
+ITINERAIRE ACTUEL ?"
+ui_controller,MANETTE
+ui_controls,CONTRÔLES
+ui_cover_photo,Photo de couverture
+ui_created_by,Créé par
+ui_credits,Crédits
+ui_default,Par défaut
+ui_defaults,Réglages par défaut
+ui_display,AFFICHAGE
+ui_driving_bonus,Bonus de conduite
+ui_driving_offence,MAUVAISE DIRECTION
+ui_driving_penalty,Pénalité de conduite
+ui_enter,ENTRÉE
+ui_enter_to_apply,Appuyez sur Entrée pour appliquer les changements
+ui_enter_to_assign,Appuyez sur Entrée pour assigner une touche
+ui_esc,ÉCHAP
+ui_feedback_gain,GAIN DU RETOUR DE FORCE
+ui_follow_chopper,SUIVEZ L-HELICOPTERE
+ui_follow_time_table,HORAIRES NON RESPECTES
+ui_force_feedback,RETOUR DE FORCE
+ui_fullscreen,PLEIN ÉCRAN
+ui_gfx_changed,"La résolution d'affichage a changé.
+Voulez-vous conserver ces réglages ?"
+ui_go_bus_stop,CONTINUEZ JUSQU-AU PROCHAIN ARRET
+ui_go_message,GO
+ui_grand_total,Score total
+ui_great_blinkers,BON USAGE DU CLIGNOTANT
+ui_great_blinkers_road,BON USAGE DU CLIGNOTANT
+ui_great_next_checkpoint,CONTINUEZ JUSQU-AU PROCHAIN POINT DE CONTROLE
+ui_great_next_stop,BEL ARRET
+ui_great_next_stop_name,PROCHAIN ARRET
+ui_green_light_bonus,BONUS FEU VERT
+ui_high,HAUT
+ui_hint0,Appuyez sur F1 pour obtenir de l'aide.
+ui_hint1,Utilisez le clignotant quand vous changez de voie.
+ui_hint10,La sécurité de vos passagers est votre plus haute priorité.
+ui_hint11,Ne quittez jamais un arrêt de bus trop tôt - respectez les horaires.
+ui_hint12,Un bon chauffeur de bus respecte le code de la route.
+ui_hint13,Vos passagers sont vos clients.
+ui_hint14,Bus à l'heure = passagers satisfaits.
+ui_hint15,Conduisez particulièrement prudemment avec des passagers debout à bord.
+ui_hint2,Utilisez le clignotant quand vous tournez à un croisement.
+ui_hint3,Respectez les feux de circulation.
+ui_hint4,Respectez les horaires de votre parcours.
+ui_hint5,Ne vous arrêtez et n'ouvrez la porte qu'aux emplacements indiqués.
+ui_hint6,Freiner brutalement dérange les passagers.
+ui_hint7,Évitez les freinages trop brutaux - surveillez l'indicateur de freinage.
+ui_hint8,"Vous n'êtes pas seul sur la route, prenez garde aux autres véhicules."
+ui_hint9,Il faut de l'entraînement pour réaliser un bon virage avec un bus.
+ui_hud_brakes,freins
+ui_hud_distance,distance
+ui_hud_in_bus,à bord
+ui_hud_leaving,descente
+ui_hud_score,points
+ui_hud_sitting,assis
+ui_hud_standing,debout
+ui_hud_total_score,score total
+ui_hud_waiting,attente
+ui_intensive_braking,SURFREINAGE - PASSAGERS PERTURBES
+ui_keyboard,Clavier
+ui_keyboard_only,Clavier seul
+ui_loading,Chargement...
+ui_low,BAS
+ui_medium,MOYEN
+ui_mile_without_any,UN MILE SANS FAUTE
+ui_mile_without_crash,AUCUN ACCIDENT SUR UN MILE
+ui_mile_without_offence,REGLES RESPECTEES
+ui_mile_without_unhappy,PASSAGERS SATISFAITS PENDANT UN MILE
+ui_mission_time,Bonus de ponctualité
+ui_music,MUSIQUE
+ui_music_volume,VOLUME DE LA MUSIQUE
+ui_na,N/D
+ui_no,NON
+ui_no_axis,Désactivé
+ui_obstacle_crash_high,CRASH
+ui_obstacle_crash_low,ERAFLURES ET BEIGNES SUITE A UNE COLLISION
+ui_obstacle_crash_medium,COLLISION
+ui_obstacle_crash_small_object,VOUS AVEZ HEURTE QUELQUE CHOSE
+ui_off,DÉSACTIVÉ
+ui_on,ACTIVÉ
+ui_open_door_penalty,OUVERTURE DES PORTES HORS ARRET
+ui_open_door_prefix,"OUVRIR LES PORTES - AVEC "
+ui_open_door_suffix,
+ui_options,OPTIONS
+ui_or_word,OU
+ui_passengers_enter_penalty,PASSAGERS DEPOSES
+ui_passengers_leave_penalty,PASSAGERS RESTANTS A BORD
+ui_passengers_transported,Passagers transportés
+ui_penalty,PENALITE
+ui_perfect_stop_bonus,BONUS DE POSITIONNEMENT DU BUS
+ui_play,JOUER
+ui_press_any_key,Appuyez sur une touche pour continuer.
+ui_press_f1,APPUYEZ SUR F1 A TOUT MOMENT POUR OBTENIR DE L-AIDE
+ui_press_key,Appuyez sur le bouton désiré
+ui_primary,"   PRIMAIRE"
+ui_purchase,ACHETER
+ui_quality_settings,RÉGLAGES DE QUALITÉ
+ui_quit,QUITTER
+ui_quit_confirm,ETES-VOUS SUR DE VOULOIR QUITTER ?
+ui_red_light_offence,PENALITE FEU ROUGE
+ui_reflection_detail,DÉTAIL DES REFLETS
+ui_refresh_rate,TAUX DE RAFRAÎCHISSEMENT
+ui_resolution,RÉSOLUTION
+ui_retry,RETENTER
+ui_reverse_stereo,INVERSER LA STÉRÉO
+ui_reverting_in,Rétablissement dans
+ui_sec,secondes
+ui_secondary," SECONDAIRE"
+ui_select_axis,Appuyez sur Entrée pour assigner un nouvel axe
+ui_sound,EFFETS SONORES
+ui_sound_music,Son et musique
+ui_sound_volume,VOLUME SONORE
+ui_steering_axis,AXE DE BRAQUAGE
+ui_steering_deadzone,POINT MORT DE BRAQUAGE
+ui_steering_nonlin,NON-LINÉARITÉ DU BRAQUAGE
+ui_steering_sens,SENSIBILITÉ DE BRAQUAGE
+ui_stop_message,STOP
+ui_texture_quality,QUALITÉ DES TEXTURES
+ui_tier_1,Niveau 1
+ui_tier_2,Niveau 2
+ui_tier_3,Niveau 3
+ui_tier_4,Niveau 4
+ui_tier_5,Niveau 5
+ui_tier_6,Niveau 6
+ui_use_blinkers,DEPASSEMENT DE LIGNE - UTILISEZ LE CLIGNOTANT
+ui_user,UTILISATEUR
+ui_vehicle_crash_high,COLLISION AVEC UNE VOITURE
+ui_vehicle_crash_low,VOUS AVEZ HEURTE UNE VOITURE
+ui_vehicle_crash_medium,COLLISION
+ui_yes,OUI

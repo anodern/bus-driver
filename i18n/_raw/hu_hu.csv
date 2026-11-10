@@ -1,0 +1,495 @@
+key,text
+game_name,Bus Driver
+mm_movejoydesired_acc,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre gyorsítani szeretnél"
+mm_movejoydesired_brake,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre fékezni szeretnél"
+mm_movejoydesired_steer,"Mozgasd a játékvezérlőt vagy forgasd el a kormányt abba az irányba, amerre balra kanyarodni szeretnél"
+o_im_4wflasher,VÉSZVILLOGÓ
+o_im_back_reverse,FÉKEZÉS / HÁTRAMENET
+o_im_door,AJTÓK
+o_im_horn,KÜRT
+o_im_lblinker,BAL IRÁNYJELZŐ
+o_im_left,KORMÁNY BALRA
+o_im_lmirror,BAL TÜKÖR
+o_im_rblinker,JOBB IRÁNYJELZŐ
+o_im_right,KORMÁNY JOBBRA
+o_im_rmirror,JOBB TÜKÖR
+o_im_screenshot,KÉPLOPÁS
+o_im_throttle,GÁZADÁS
+rt_airport1_brf,"A 35-ös buszt leginkább a \rrepülőtér\0 alkalmazottai veszik igénybe. A járatnak két megállója van.<br>Ma tiszta ám hideg idő van. A legtöbb útszakasz havas, és néhol jégbordás. Vigyázz, nehogy megcsússz - utasaid inkább késnek, minthogy balesetet szenvedjenek!"
+rt_airport1_tit,35-ös busz - Repülőtéri járat
+rt_airport2_brf,"A 71-es busz a \rrepülőteret\0 és a \rdéli terminált\0 köti össze, egy a \rSzuper Sport Stadion\0 közelében található nagyobb buszpályaudvarral, az \rÓváros\0 szélén.<br><br>Az alagutakban történő sűrű sávváltás veszélyes - vezess óvatosan a sávodban."
+rt_airport2_tit,71-es busz - Déli összekötő
+rt_airport3_brf,"A város keleti része a hegyekben fekszik, közelében számos síparadicsom található. A 77-es Busz a hegyek között közlekedik utasokat szállítva, a \rFulwell\0 buszállomás és a \rRepülőtér\0 között.<br>A jeges utakon való buszvezetés gyakorlatot igényel, különösen a meredek hegyi utakon."
+rt_airport3_tit,77-es busz - A síparadicsomba
+rt_city1_brf,"A 16-os busz a \rWestside\0 északi és déli részét köti össze. A \rNyugati Terminál\0 és \rWillesden\0 között 5 megálló van, oda tudsz érni időben mindhez? Különösen figyelj a négysávos út keresztezésekor - használd az irányjelzőket jó előre, így tudatva a többi sofőrrel, hogy engedjék át buszodat."
+rt_city1_tit,16-os busz - Városi összekötő
+rt_city2_brf,"A 21-es busz a \rWestside\0 nyugati terminálját köti össze a Ewell központi állomással az \rÓvárosban\0. Lefedi az északi külvárost, ahol a \rBuena Vista Yachting Club\0 is található.<br>Baleset esetén kapcsold be a vészvillogót, ezzel jelezve a többi sofőrnek, hogy buszod váratlanul viselkedhet."
+rt_city2_tit,21-es busz - Északi gyűjtő
+rt_city3_brf,"A 42-es busz a \rWestside\0 negyeden halad keresztül, ahol a felhőkarcolókban dolgozók veszik igénybe főként.<br><br>Jutalompontok eléréséhez igyekezz a lehető legjobban beállni a megállókba."
+rt_city3_tit,42-es busz - Felhőkarcolók között
+rt_factory1_brf,"A \rGrove Park\0 buszállomástól északra terülő ipari kerületet a 13-as busz látja el. Itt gyárak, rakodó-partok és nemzetközi kikötők találhatóak.<br><br>Figyelj az utas ikonokra - ha elégedetlenek, hamarabb leszállnak a buszról."
+rt_factory1_tit,13-as busz - Gyárimunkás szállítás
+rt_factory2_brf,"Szép napnak ígérkezik - az ég tiszta, a nap éppen most kelt fel. A reggeli járat korán indul, hogy a dolgozókat munkahelyükre szállítsa. Számítanak profizmusodra és buszvezetési képességeidre.<br>A finom fékezés és gyorsítás a jó sofőr egyik jellemzöje."
+rt_factory2_tit,91-es busz - Jó reggelt dolgozók!
+rt_factory3_brf,"Amikor az embereknek a \rMayday Kórházba\0 kell menniük, akkor az 55-ös busszal mennek. Az egyik végállomás - \rGrove Park\0 - a belvárosban, a másik - \rHounslow\0 - az ipari negyedben található. Az esti napsütésben az alacsony felhők gyönyörű vörös színben tündökölnek - még a gyárkémények is szépek ebben a fényben."
+rt_factory3_tit,55-ös busz - Belváros
+rt_factory4_brf,"Ellenőrizd az útirányt, tedd ki a menetrendet a műszerfalra, és indítsd kedvenc kék-zöld buszod motorját! Az utasaid már a megállóban várakoznak.<br><br>Mindig vegyél fel minden utast a megállóból, soha ne hagyj senkit hátra!"
+rt_factory4_tit,57-es busz - Az óváros gerince
+rt_factory5_brf,"A 26-os busz vonalán láthatnál egy építési területet és a \rSport Stadiont\0, ha nem esne az eső - sajnos ma rossz idő van.<br><br>Meg tudod szerezni a \rHibátlan mérföld\0 bónuszt? Légy nagyon óvatos - soha ne ütközz, és ne válts sávot előzetes irányjelzés nélkül."
+rt_factory5_tit,26-os busz - Félsz a villámoktól?
+rt_factory6_brf,"A 67-es busz az ipari kerületet köti össze a városi kikötővel. Nem ez a legszebb munkakörnyezet - kémények és füst, csövek és kábelek mindenfelé.<br><br>Légy kedves a fáradt gyári munkásokhoz, megérdemlik a biztonságos hazautat."
+rt_factory6_tit,67-es busz - Ipari kerület
+rt_history1_brf,"A 32-es busz az \rÓváros\0 központjában jár. Az útvonal a \rWestminester\0 buszállomásnál kezdődik, és ott is végződik. Az összes fontosabb közeli helyet köti össze egy nagy hurokkal.<br>Próbáld a buszsávot használni, hogy elkerüld a forgalmat."
+rt_history1_tit,32-es busz - Westminster körjárat
+rt_history2_brf,"A turisták miatt az \rSCS Transport\0 emeletes buszokat állított fogalomba az \rÓváros\0, központjában. Ilyen a 89-es járat is.<br>Az emeletes busz magasabb, mint a szokásos buszok - lehet, hogy nem fogsz mindent látni emiatt. Mindig tervezd meg előre, hogy mit fogsz tenni vezetés közben."
+rt_history2_tit,89-es busz - Városnézés
+rt_history3_brf,"Az \rÓváros\0 központja különösen magávalragadó éjjel, főleg egy emeletes busz tetejéről. Fényes lámpák, csillogó kirakatok, hirdetőtáblák és neonfények vannak mindenfelé.<br><br>Az emeletes buszok nagyobbak, mint más buszok - légy óvatos kanyarodáskor."
+rt_history3_tit,29-es busz - Városközpont járat
+rt_hotel1_brf,"Vedd fel a tudományos konferencia résztvevőit a \rrepülőtéren\0, és vidd őket a konferencia központba! A központ a \rbelső üzleti kerületben\0 található - át kell menned az \rÓvároson\0.<br><br>El tudod vinni őket simán?"
+rt_hotel1_tit,A repülőtérről a konferencia központba
+rt_hotel2_brf,"VIP látogatók egy csoportját kell a \rrepülőtérről\0 a szállodájukba vinned. Az egyik \rBusiness Traveler Hotel\0 az \rÓváros\0 szélén található, a másik \rBusiness Traveler\0 beljebb a városban.<br><br>Ne felejts jobbra kanyarodni Elvis-nél!"
+rt_hotel2_tit,Üzleti utazók szállodája
+rt_hotel3_brf,"Egy külföldi sílesikló olimpiai csapat látogat városunkba edzőtáborozni. Vedd fel őket a \rrepülőtéren\0 és vidd el a \rVista Glacier Resort\0 hotelbe! Az út legnagyobb része hóval fedett autópálya, ezért vigyázz, hogy ne sodródj ki, vagy ne csússz meg!<br>Vezess biztonságosan, ne rohanj!"
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,"Egy orvosi konferencia buszsofőrének jelöltek ki. Vegyél fel egy látogató csoportot a  \rrepülőtéren\0, és vidd el őket a konferencia központba, amely a \rbelső üzleti kerületben\0 található. A nyitóbeszéd után fogadásra mennek, amelyre a rendezők a helyi \rYacht Club-ot\0 bérelték ki."
+rt_long1_tit,Konferencia sofőr
+rt_long2_brf,"Ez az út szinte olyan, mint egy északi sarki expedíció. Hosszú, északi és képzett tapasztalt buszsofőrt igényel.<br>Vegyél fel turistákat a \rrepülőtéri\0 buszállomáson, és szállítsd el őket a hoteljeikbe! A buszmegállók a \rVista Glacier Resort Hotel\0 és a \rSunshine Hotel\0 előtt vannak."
+rt_long2_tit,Délről északra
+rt_long3_brf,"Némelyik sofőr igen kedveli a 19-es busz 8 perces járatát - hosszú megszakítások nélküli vezetés, mindössze öt buszmegállóval.<br><br>A \rVárosháza\0 és más hivatalos szerv közelében található megállókban mindig van néhány turista, akik csak az épületeket akarják látni."
+rt_long3_tit,19-es busz - Egy kis nagyváros
+rt_prison1_brf,"A városi hatóságok különleges szolgálatot bíztak rád. 9 bűnözőt kell a \rvárosi börtönből\0 a bíróságra vinni. Egy helikopter fog kísérni, és az útvonalat a földi erők biztosítják.<br>A közlekedési szabályok ezúttal nem vonatkoznak rád - azonban minden károkozást kerülnöd kell."
+rt_prison1_tit,Igazság mindenek felett
+rt_prison3_brf,"Egy vészfeladat - egy veszélyes bűnözőkkel teli börtönbuszt kell a \rvárosi börtönből\0 a \rMayday kórházba\0 vinni. A kísérőhelikopter és a földi erők már készek.A közlekedési szabályok ezúttal nem vonatkoznak rád - csak ne okozz kárt! Haladj át az ellenőrzőpontokon amilyen gyorsan csak lehet, de ütközés nélkül."
+rt_prison3_tit,Kórházi gyorsjárat
+rt_schoolbus1_brf,"Sok tizenéves a \rSunshine külvárosból\0 a \rKeleti Középiskolába\0 jár. Vedd fel őket, és óvatosan vezess a kanyargós úton az iskola bejáratához!<br><br>Egyetlen megállót se hagyj el a menetrendben jelzettnél korábban!"
+rt_schoolbus1_tit,Északi középiskola
+rt_schoolbus2_brf,"Első feladatod - tanuld meg a buszvezetés alapjait!<br>Az iskola úszóversenyt rendez a helyi \rSportközpontban\0. Vedd fel az összes gyereket, és biztonságosan vidd el őket az uszodához.<br>Tanuld meg a kormányzást, figyelj más járművekre, és vigyázz a gyerekekre!"
+rt_schoolbus2_tit,Tanuljunk úszni
+rt_schoolbus3_brf,"Egy újabb reggeli rutin - az \rÓvárosi Bells iskola\0 buszára szerződtél. A forgalom elég nagy lehet a reggeli csúcsban, legyél nagyon óvatos!<br><br>Soha ne indulj korán a megállóból, mindig várd meg, amíg az óra nullára ér, és a kijelző azt jelzi, hogy mehetsz!"
+rt_schoolbus3_tit,Óvárosi Bells iskola
+rt_schoolbus4_brf,"Néhány gyerek nagyon messze lakik az iskolájától. Az \rÓvárosban\0 kell felvenned őket, és a \rNyugati Középiskolába\0 kell elvinned őket. Az iskola a \rbelső üzleti kerület\0 határán található.<br><br>Ez a vonal elég hosszú, így jó lehetőség sok \rHibátalan Mérföld\0 bónusz megszerzésére."
+rt_schoolbus4_tit,Hosszútávú iskolajárat
+rt_suburb1_brf,"A rendezett, csendes külvárosban való buszvezetés szép időben valóságos élvezet. Kevés megálló, kedves utasok, jó idő, és mérsékelt forgalom - a buszsofőrök kedvence.<br>Ne próbáld legyőzni az időt, koncentrálj a szabályokra inkább - jobb a biztonság, mint később sajnálkozni."
+rt_suburb1_tit,83-as busz - Napsütéses külváros
+rt_suburb2_brf,"Csak a tapasztalt sofőrök merik elvállani a 49-es busz vezetését. A látszólag ártatlan vonal a \rSunshine külvárosban\0 tele van trükkös résszel és nehéz helyzettel, kanyargó alagutakkal és meredek lejtőkkel.<br>Próbálj meg ellenállni a gázadási kényszernek - valódi emberek utaznak a buszodon."
+rt_suburb2_tit,49-es busz - Külvárosi körjárat
+rt_suburb3_brf,"\rSunshine külvárosában\0 különösen gyönyörűek az őszi naplementék. A látványt nem fogod tudni csodálni - a 68-as buszt vezeted, és a feladatod az utasok biztonságos utaztatása.<br>Ne dudálj a megállóban lévő utasokra, hogy igyekezzenek a beszállással, mert ez rosszul esik nekik."
+rt_suburb3_tit,68-as busz - Naplemente a külvárosban
+sys_no_graphics,"Sajnos az operációs rendszernek nem sikerült ablakba renderelni a játék grafikáját. Kérjük, a játék kézikönyvéből tájékozódjon arról, hogy hogyan lehet a játék teljesítményét javítani a számítógépén."
+ui_about,KÉSZÍTŐK
+ui_acc_axis,GYORSÍTÁS TENGELY
+ui_acc_deadzone,GYORSÍTÁS TENGELY HOLTJÁTÉK
+ui_accomplished,A feladat végrehajtva
+ui_action,FUNKCIÓ
+ui_anisotrop,ANIZOTRÓP SZŰRÉS
+ui_anisotropy_high,MAGAS
+ui_anisotropy_low,ALACSONY
+ui_anisotropy_medium,KÖZEPES
+ui_anisotropy_off,KI
+ui_apply,ALKALMAZ
+ui_audio,HANGOK
+ui_back,VISSZA
+ui_bonus,BONUSZ
+ui_brake_axis,FÉKEZÉS TENGELY
+ui_brake_deadzone,FÉKEZÉS TENGELY HOLTJÁTÉK
+ui_bus_stop0,Purley
+ui_bus_stop05,Sutton
+ui_bus_stop07,Carshalton
+ui_bus_stop09,Barnet
+ui_bus_stop1,Purley
+ui_bus_stop10,Ickenham
+ui_bus_stop100,Lewisham
+ui_bus_stop101,Sanderstead
+ui_bus_stop102,Sanderstead
+ui_bus_stop11,Yeading
+ui_bus_stop110,Arkley
+ui_bus_stop111,Fulwell Station
+ui_bus_stop112,Potters Bar
+ui_bus_stop113,Norwood Hill
+ui_bus_stop115,Windmill Bridge
+ui_bus_stop116,Thornton Heath
+ui_bus_stop117,Hook
+ui_bus_stop118,Anderson Way
+ui_bus_stop12,Osidge
+ui_bus_stop120,Garage North
+ui_bus_stop121,Ewell Central
+ui_bus_stop122,Ewell Central
+ui_bus_stop123,Garage North
+ui_bus_stop124,Old Bexley
+ui_bus_stop125,Ponders End
+ui_bus_stop126,Deptford
+ui_bus_stop127,Elephant
+ui_bus_stop128,Downtown
+ui_bus_stop129,Barking
+ui_bus_stop13,Totteridge
+ui_bus_stop130,Barking
+ui_bus_stop131,Brixton
+ui_bus_stop132,Stockwell
+ui_bus_stop133,Barnes
+ui_bus_stop134,Victoria
+ui_bus_stop135,Victoria
+ui_bus_stop136,Philip Lane
+ui_bus_stop137,Phillip Lane
+ui_bus_stop138,Manor House
+ui_bus_stop139,Islington
+ui_bus_stop14,Totteridge
+ui_bus_stop140,Holborn
+ui_bus_stop141,Waterloo
+ui_bus_stop142,Aldwych
+ui_bus_stop143,Hatton Cross
+ui_bus_stop144,Feltham
+ui_bus_stop145,Terminal South
+ui_bus_stop146,Terminal South
+ui_bus_stop147,Dalston
+ui_bus_stop148,Dalston
+ui_bus_stop149,Canonbury
+ui_bus_stop15,Friern Barnet
+ui_bus_stop150,Canonbury
+ui_bus_stop151,Kilburn
+ui_bus_stop152,Kilburn
+ui_bus_stop153,Lisson Grove
+ui_bus_stop154,Putney
+ui_bus_stop155,Hanwell
+ui_bus_stop156,Alperton
+ui_bus_stop157,Alperton
+ui_bus_stop158,Buena Vista
+ui_bus_stop159,Putney
+ui_bus_stop16,Wallington
+ui_bus_stop160,Lisson Grove
+ui_bus_stop161,Buena Vista
+ui_bus_stop162,Willesden
+ui_bus_stop163,Kensal Rise
+ui_bus_stop165,Dorking
+ui_bus_stop166,Leatherhead
+ui_bus_stop167,Lambeth
+ui_bus_stop168,Eastern High School
+ui_bus_stop169,Camberwell
+ui_bus_stop17,Surrey
+ui_bus_stop170,Romford
+ui_bus_stop171,Rose Lane
+ui_bus_stop172,Rose Lane
+ui_bus_stop173,Neasden
+ui_bus_stop174,Alperton
+ui_bus_stop175,Perivale
+ui_bus_stop176,Castlebar Hill
+ui_bus_stop177,Hotel Business Traveler
+ui_bus_stop178,Mitcham
+ui_bus_stop179,Tooting
+ui_bus_stop18,Surrey
+ui_bus_stop180,Tooting
+ui_bus_stop182,Supersport North
+ui_bus_stop183,Chingford
+ui_bus_stop184,Barnaby
+ui_bus_stop185,Barnes
+ui_bus_stop186,Garage Wealdstone
+ui_bus_stop187,Old Town Bells School
+ui_bus_stop188,Penge
+ui_bus_stop189,Debden
+ui_bus_stop19,Whitton
+ui_bus_stop192,Loughton
+ui_bus_stop193,Vista Glacier
+ui_bus_stop194,Eltham
+ui_bus_stop195,Kryll Road
+ui_bus_stop196,Bexleyheath
+ui_bus_stop197,Acton
+ui_bus_stop198,Debden
+ui_bus_stop199,Heston
+ui_bus_stop20,Twickenham
+ui_bus_stop200,Lampton
+ui_bus_stop202,Acton
+ui_bus_stop203,Rimsley Intl. Airport
+ui_bus_stop204,Malden Manor
+ui_bus_stop205,Hounslow
+ui_bus_stop206,Tolworth
+ui_bus_stop208,Green Dragon Lane
+ui_bus_stop209,Harlesden
+ui_bus_stop21,Fulwell Station
+ui_bus_stop210,Cockfosters
+ui_bus_stop211,Harlesden
+ui_bus_stop212,Shepiston Lane
+ui_bus_stop213,Mayday Hospital
+ui_bus_stop214,Shepiston Lane
+ui_bus_stop215,Apex Corner
+ui_bus_stop217,Stonebridge Park
+ui_bus_stop22,Teddington
+ui_bus_stop23,Ilford
+ui_bus_stop24,Art Museum West
+ui_bus_stop25,Art Museum West
+ui_bus_stop26,Beckton
+ui_bus_stop27,Cyprus
+ui_bus_stop28,Custom House
+ui_bus_stop29,Stratford
+ui_bus_stop3,Hammersmith
+ui_bus_stop30,Hale End
+ui_bus_stop31,Gallows Corner
+ui_bus_stop33,Grove Park
+ui_bus_stop34,Grove Park
+ui_bus_stop35,Grove Park
+ui_bus_stop36,Grove Park
+ui_bus_stop37,Grove Park
+ui_bus_stop38,Grove Park
+ui_bus_stop39,Old Bexley
+ui_bus_stop4,Mayday Hospital
+ui_bus_stop40,Blendon
+ui_bus_stop406,Rimsley Intl. Airport
+ui_bus_stop407,Fulwell Station
+ui_bus_stop408,Leyton
+ui_bus_stop409,Stratford
+ui_bus_stop41,Barkingside
+ui_bus_stop410,Ewell Central
+ui_bus_stop411,Grove Park
+ui_bus_stop412,Norwood Hill
+ui_bus_stop413,Warwick
+ui_bus_stop414,Erith
+ui_bus_stop415,Slade Green
+ui_bus_stop416,Barnes Cray
+ui_bus_stop417,Crayford
+ui_bus_stop418,Dartford
+ui_bus_stop419,Danebury Avenue
+ui_bus_stop42,Chigwell
+ui_bus_stop420,Roehampton
+ui_bus_stop421,West Brompton
+ui_bus_stop422,Whyteleafe
+ui_bus_stop423,Coulsdon
+ui_bus_stop424,Rickman Hill
+ui_bus_stop425,Marble Arch
+ui_bus_stop426,Beddington
+ui_bus_stop427,Roundshaw
+ui_bus_stop428,Wallington
+ui_bus_stop429,Pampisford Road
+ui_bus_stop43,Berrylands
+ui_bus_stop430,Shepiston Lane
+ui_bus_stop431,Golders Green
+ui_bus_stop432,St. Andrew's Road
+ui_bus_stop433,Crossway
+ui_bus_stop434,Bluewater
+ui_bus_stop435,Sport Center
+ui_bus_stop439,Rimsley Intl. Airport
+ui_bus_stop44,Western High School
+ui_bus_stop45,Western High School
+ui_bus_stop456,Mayday Hospital
+ui_bus_stop459,Central Business Traveler
+ui_bus_stop46,Coney Hall
+ui_bus_stop461,Walmont Park
+ui_bus_stop464,Supersport North
+ui_bus_stop47,Keston Mark
+ui_bus_stop476,Jefferson Lane
+ui_bus_stop48,Mortlake
+ui_bus_stop481,Ewell Central
+ui_bus_stop484,Coney Hall
+ui_bus_stop49,Mortlake Bridge
+ui_bus_stop492,Sanderstead
+ui_bus_stop496,Sanderstead
+ui_bus_stop497,Rimsley Intl. Airport
+ui_bus_stop499,Hotel Business Traveler
+ui_bus_stop50,Catford
+ui_bus_stop505,Rimsley Intl. Airport
+ui_bus_stop506,Conference Center
+ui_bus_stop51,Art Museum
+ui_bus_stop515,Sunshine Hotel
+ui_bus_stop518,City Hall
+ui_bus_stop519,Obelisk Square
+ui_bus_stop52,Eltham
+ui_bus_stop520,Arkley
+ui_bus_stop53,Chingford Mount
+ui_bus_stop533,Westminster
+ui_bus_stop539,Rimsley Intl. Airport
+ui_bus_stop54,Ardleigh Field
+ui_bus_stop543,Biggin Hill
+ui_bus_stop544,Terminal West
+ui_bus_stop545,Ewell Central
+ui_bus_stop546,Westminster
+ui_bus_stop548,Purley
+ui_bus_stop549,Barking - Downtown
+ui_bus_stop55,Mitcham
+ui_bus_stop550,Western High School
+ui_bus_stop551,Mortlake
+ui_bus_stop552,Barkingside
+ui_bus_stop553,Mayday Hospital
+ui_bus_stop554,Shepiston Lane
+ui_bus_stop555,West Drayton
+ui_bus_stop557,Vulcan Way
+ui_bus_stop558,Totteridge
+ui_bus_stop56,Selsdon Vale
+ui_bus_stop560,Terminal West
+ui_bus_stop561,Terminal West
+ui_bus_stop562,Ewell Central
+ui_bus_stop563,Ewell Central
+ui_bus_stop565,Sanderstead
+ui_bus_stop57,Forestdale
+ui_bus_stop58,Selsdon Vale
+ui_bus_stop59,Cheverly
+ui_bus_stop60,East Rainham
+ui_bus_stop61,Mawney
+ui_bus_stop618,Sunshine Suburb Garages
+ui_bus_stop62,Mawney
+ui_bus_stop620,Tour Stop - City Monument
+ui_bus_stop621,Tour Stop - Hackson Tower
+ui_bus_stop622,City Court
+ui_bus_stop623,Stale
+ui_bus_stop624,White House
+ui_bus_stop625,City Jail
+ui_bus_stop626,City Jail
+ui_bus_stop627,Hotel Business Traveler
+ui_bus_stop63,Havering Park
+ui_bus_stop64,Collier Row
+ui_bus_stop642,Kid running late
+ui_bus_stop65,Chase Cross
+ui_bus_stop66,Upminster
+ui_bus_stop67,Cranham
+ui_bus_stop68,Windmill Bridge
+ui_bus_stop69,Croyon
+ui_bus_stop7,Hayes
+ui_bus_stop70,West Molesey
+ui_bus_stop71,West Molesey
+ui_bus_stop72,Terminal West
+ui_bus_stop73,Terminal West
+ui_bus_stop74,Terminal West
+ui_bus_stop75,Terminal West
+ui_bus_stop76,Bromley
+ui_bus_stop78,Mottingham
+ui_bus_stop79,Chislehurst
+ui_bus_stop8,Hillingdon
+ui_bus_stop80,Brentford
+ui_bus_stop81,Hounslow
+ui_bus_stop82,Feltham
+ui_bus_stop83,Whetstone
+ui_bus_stop84,Kilburn
+ui_bus_stop85,Grove Park
+ui_bus_stop86,Riddlesdown
+ui_bus_stop87,Riddlesdown
+ui_bus_stop88,Winchmore Hill
+ui_bus_stop89,Winchmore Hill
+ui_bus_stop90,Enfield
+ui_bus_stop91,Heston
+ui_bus_stop97,Westminster
+ui_bus_stop98,Westminster
+ui_bus_stop99,Lewisham
+ui_cancel_confirm,BIZTOSAN MEG AKAROD<br>SZAKITANI AZ AKTUALIS<br>UTAT?
+ui_controller,VEZÉRLŐ
+ui_controls,VEZÉRLÉS
+ui_cover_photo,Borító fotó
+ui_created_by,Készítette
+ui_credits,Készítők listája
+ui_default,Alapértelmezett
+ui_defaults,Alapértékek
+ui_display,MEGJELENÍTÉS
+ui_driving_bonus,Vezetés bónusz
+ui_driving_offence,ROSSZ IRANY
+ui_driving_penalty,Vezetés büntetés
+ui_enter,ENTER
+ui_enter_to_apply,Nyomd le az Enter-t a változások érvényesítéséhez
+ui_enter_to_assign,Nyomd le az Enter-t egy új gomb beállításához
+ui_esc,ESC
+ui_feedback_gain,ERŐVISSZACSATOLÁS ERŐSÍTÉSE
+ui_follow_chopper,KOVESD A HELIKOPTERT
+ui_follow_time_table,A MENETREND NINCS BETARTVA
+ui_force_feedback,ERÖVISSZACSATOLÁS
+ui_fullscreen,TELJES KÉPERNYŐ
+ui_gfx_changed,A grafikai felbontás megváltozott.<br>Szeretnéd megtartani ezeket a beállításokat?
+ui_go_bus_stop,HALADJ TOVABB A KOVETKEZO MEGALLOHOZ
+ui_go_message,MENJ
+ui_grand_total,Összes pont
+ui_great_blinkers,TOKELETES IRANYJELZOHASZNALAT
+ui_great_blinkers_road,REMEK IRANYJELZOHASZNALAT
+ui_great_next_checkpoint,HALADJ TOVABB A KOVETKEZO ELLENORZOPONTHOZ
+ui_great_next_stop,UGYES MEGALLAS
+ui_great_next_stop_name,KOVETKEZO MEGALLO
+ui_green_light_bonus,ZOLD LAMPA BONUSZ
+ui_high,MAGAS
+ui_hint0,Segítségért nyomd le az F1 gombot!
+ui_hint1,Sávváltáskor használd az irányjelzőt!
+ui_hint10,Az utasok biztonsága az elsődleges.
+ui_hint11,Soha ne indulj korábban egy megállóból - tartsd a menetrendet!
+ui_hint12,Egy jó buszvezető betartja a közlekedési szabályokat.
+ui_hint13,Az utasok az ügyfeleid.
+ui_hint14,Pontos busz = elégedett utasok.
+ui_hint15,"Vezess különösen óvatosan akkor, amikor álló utasok is tartózkodnak a buszon."
+ui_hint2,Kereszteződésben való kanyarodáskor használd az irányjelzőt!
+ui_hint3,Figyelj a közlekedési lámpákra a kereszteződésekben!
+ui_hint4,Tartsd be az útvonal menetrendjét!
+ui_hint5,Csak a kijelölt helyeken nyisd ki az ajtókat!
+ui_hint6,Az intenzív fékezések miatt rosszul érzik magukat az utasok.
+ui_hint7,Kerüld a vészfékezést - figyeld a fékintenzitás mérőt!
+ui_hint8,"Nem egyedül vagy az utakon, figyelj a  többi járműre is!"
+ui_hint9,A busszal való jobbrakanyarodás gyakorlást igényel.
+ui_hud_brakes,fék
+ui_hud_distance,táv
+ui_hud_in_bus,a buszon
+ui_hud_leaving,leszálló
+ui_hud_score,pont
+ui_hud_sitting,ül
+ui_hud_standing,áll
+ui_hud_total_score,összpont
+ui_hud_waiting,várakozik
+ui_intensive_braking,TULFEKEZES - AGGODO UTASOK
+ui_keyboard,Billentyűzet
+ui_keyboard_only,Csak billentyűzet
+ui_loading,Betöltés ...
+ui_low,ALACSONY
+ui_medium,KÖZEPES
+ui_mile_without_any,EGY HIBATLAN MERFOLD
+ui_mile_without_crash,BALESETMENTES KOZELEKEDES EGY MERFOLD OTA
+ui_mile_without_offence,KOZLEKEDESI SZABALYOK BETARTASA EGY MERFOLDON AT
+ui_mile_without_unhappy,AZ UTASOK MAR EGY MERFOLD OTA JOKEDVUEK
+ui_mission_time,Idő bónusz
+ui_music,ZENE
+ui_music_volume,ZENE HANGEREJE
+ui_na,N / A
+ui_no,NEM
+ui_no_axis,Használaton kívül
+ui_obstacle_crash_high,BALESET
+ui_obstacle_crash_low,KOCCANAS - HORZSOLASOK ES ZUZODASOK
+ui_obstacle_crash_medium,KARAMBOL
+ui_obstacle_crash_small_object,ELUTOTTEL VALAMIT
+ui_off,KI
+ui_on,BE
+ui_open_door_penalty,BUSZMEGALLON KIVULI AJTONYITAS
+ui_open_door_prefix,"AJTONYITAS - HASZNALD AZ "
+ui_open_door_suffix,
+ui_options,BEÁLLÍTÁSOK
+ui_or_word,VAGY A
+ui_passengers_enter_penalty,UTAS MARADT A MEGALLOBAN
+ui_passengers_leave_penalty,UTAS MARADT A BUSZON
+ui_passengers_transported,Elszállított utasok
+ui_penalty,BUNTETES
+ui_perfect_stop_bonus,BUSZMEGALLAS BONUSZ
+ui_play,INDÍTÁS
+ui_press_any_key,Nyomj meg egy gombot a folytatáshoz!
+ui_press_f1,SEGITSEGERT NYOMD LE AZ F1 GOMBOT
+ui_press_key,"Nyomj meg egy billentyűt vagy gombot, amivel ezt a funkciót használni szeretnéd"
+ui_primary," ELSŐDLEGES"
+ui_purchase,VÁSÁRLÁS
+ui_quality_settings,MINŐSÉGI BEÁLLÍTÁSOK
+ui_quit,KILÉPÉS
+ui_quit_confirm,BIZTOSAN KI SZERETNEL LEPNI?
+ui_red_light_offence,PIROS LAMPA BUNTETES
+ui_reflection_detail,TÜKRÖZŐDÉS RÉSZLETEI
+ui_refresh_rate,FRISSÍTÉSI RÁTA
+ui_resolution,FELBONTÁS
+ui_retry,ÚJRA
+ui_reverse_stereo,STEREO MEGFORDÍTÁSA
+ui_reverting_in,Viszaállítás
+ui_sec,másodperc múlva.
+ui_secondary," MÁSODLAGOS"
+ui_select_axis,Az új tengely megadásához nyomj Enter-t!
+ui_sound,HANGHATÁSOK
+ui_sound_music,Hangok és zene
+ui_sound_volume,HANGOK HANGEREJE
+ui_steering_axis,KORMÁNY TENGELY
+ui_steering_deadzone,KORMÁNY TENGELY HOLTJÁTÉK
+ui_steering_nonlin,KORMÁNYZÁS NEM-LINEARITÁSA
+ui_steering_sens,KORMÁNYZÁS ÉRZÉKENYSÉGE
+ui_stop_message,STOP
+ui_texture_quality,TEXTÚRA MINŐSÉG
+ui_tier_1,1. szint
+ui_tier_2,2. szint
+ui_tier_3,3. szint
+ui_tier_4,4. szint
+ui_tier_5,5. szint
+ui_use_blinkers,SAVELHAGYAS - HASZNALJ IRANYJELZOT
+ui_user,SAJÁT
+ui_vehicle_crash_high,BELEMENTEL EGY AUTOBA
+ui_vehicle_crash_low,KOCCANTAL EGY AUTOVAL
+ui_vehicle_crash_medium,UTKOZTEL EGY AUTOVAL
+ui_yes,IGEN

@@ -1,0 +1,620 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using BusDriver.Core;
+using BusDriver.Core.I18n;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// Smoke commands for the M0 i18n pipeline (docs/ui-development-plan.md §4.6):
+/// <c>--ui-i18n-extract [outDir]</c> extracts the original <c>local.def</c> translations into the
+/// project CSV format, and <c>--i18n-tests [dir]</c> validates the checked-in CSV set plus the
+/// core i18n APIs (CSV round-trip, fallback chain, <c>@@token@@</c> resolution, UTF-8 and
+/// placeholder rules).
+/// </summary>
+internal static class I18nCommands {
+    static readonly Regex s_placeholder = new(@"\{(\d+)\}", RegexOptions.Compiled);
+    static readonly Regex s_legacyPlaceholder = new(@"%(\d+)", RegexOptions.Compiled);
+    static readonly Regex s_inlineTokenRef = new("@@([^@\r\n]+)@@", RegexOptions.Compiled);
+
+    /// <summary>Look/colour tokens resolved by UiPalette (local_common.def), not by the CSV catalog.</summary>
+    static readonly HashSet<string> s_lookTokens = new(StringComparer.OrdinalIgnoreCase) {
+        "encoding",
+        "hud_front_clr",
+        "hud_barrel_clr",
+        "hud_emo_clr",
+        "hud_back_clr",
+        "hud_font_clr",
+        "hud_barrel_font_clr",
+        "hud_bar_clr",
+        "hud_progress_clr",
+        "menu_clr",
+        "menu_font_clr",
+        "menu_but_clr_n",
+        "menu_but_clr_n2",
+        "menu_but_clr_s",
+    };
+
+    /// <summary>Unique UI keys per locale expected from the shipped Bus Driver data (docs/ui-development-plan.md §4.1).</summary>
+    static readonly Dictionary<string, int> s_expectedUiKeys = new(StringComparer.Ordinal) {
+        ["en_us"] = 285,
+        ["cs_cz"] = 221,
+        ["de_de"] = 285,
+        ["en_gb"] = 266,
+        ["es_es"] = 285,
+        ["fr_fr"] = 285,
+        ["hu_hu"] = 221,
+        ["it_it"] = 285,
+        ["nl_nl"] = 285,
+        ["pl_pl"] = 221,
+        ["ru_ru"] = 221,
+        ["zh_cn"] = 288,
+    };
+
+    /// <summary>Unique bus stop keys per locale (9 locales inherit the en_us extdefs file).</summary>
+    static readonly Dictionary<string, int> s_expectedBusStopKeys = new(StringComparer.Ordinal) {
+        ["en_us"] = 273,
+        ["cs_cz"] = 273,
+        ["de_de"] = 273,
+        // en_gb ships its own local_bus_stop.def (260 keys) but its local.def extdefs the
+        // en_us one, so the game actually shows 273 bus-stop strings for en_gb as well.
+        ["en_gb"] = 273,
+        ["es_es"] = 273,
+        ["fr_fr"] = 273,
+        ["hu_hu"] = 273,
+        ["it_it"] = 273,
+        ["nl_nl"] = 273,
+        ["pl_pl"] = 273,
+        ["ru_ru"] = 273,
+        ["zh_cn"] = 271,
+    };
+
+    // ---------------------------------------------------------------- extract
+
+    public static int RunExtract(string outDirectory) {
+        string root = Path.GetFullPath(string.IsNullOrWhiteSpace(outDirectory) ? "i18n" : outDirectory);
+        try {
+            GamePaths.MountGameData();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"[i18n] mount failed: {ex.Message}");
+            return 1;
+        }
+
+        if (!GamePaths.ValidateBase(out string baseError)) {
+            Console.Error.WriteLine($"[i18n] base not mounted ({baseError}); provide base/ or BUS_DRIVER_BASE.");
+            return 1;
+        }
+
+        string uiDirectory = Path.Combine(root, "ui");
+        string busStopDirectory = Path.Combine(root, "bus_stops");
+        string rawDirectory = Path.Combine(root, "_raw");
+        string reportDirectory = Path.Combine(root, "_reports");
+        Directory.CreateDirectory(uiDirectory);
+        Directory.CreateDirectory(busStopDirectory);
+        Directory.CreateDirectory(rawDirectory);
+        Directory.CreateDirectory(reportDirectory);
+
+        var warnings = new List<string>();
+        var extracted = new Dictionary<string, LocaleStrings>(StringComparer.Ordinal);
+        bool extractOk = true;
+        foreach (string locale in UiLocales.All) {
+            if (!SiiLocalizationReader.IsAvailable(locale)) {
+                warnings.Add($"{locale}: script/{locale}/local.def not found in base data");
+                extractOk = false;
+                continue;
+            }
+
+            LocaleStrings strings;
+            try {
+                strings = SiiLocalizationReader.Read(locale);
+            } catch (Exception ex) {
+                warnings.Add($"{locale}: read failed: {ex.Message}");
+                extractOk = false;
+                continue;
+            }
+
+            extracted[locale] = strings;
+            WriteCsv(Path.Combine(uiDirectory, locale + ".csv"), strings.Ui, plainText: true);
+            WriteCsv(Path.Combine(busStopDirectory, locale + ".csv"), strings.BusStops, plainText: true);
+
+            var raw = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in strings.Ui) {
+                raw[pair.Key] = pair.Value;
+            }
+
+            foreach (var pair in strings.BusStops) {
+                raw[pair.Key] = pair.Value;
+            }
+
+            WriteCsv(Path.Combine(rawDirectory, locale + ".csv"), raw, plainText: false);
+            foreach (string warning in strings.Warnings) {
+                warnings.Add($"{locale}: {warning}");
+            }
+
+            Console.WriteLine($"[i18n] {locale} ui={strings.UiKeyCount} bus_stops={strings.BusStopKeyCount} " +
+                              $"duplicates={strings.DuplicateOverrides} encoding={strings.DeclaredEncoding} (decoded {strings.DecodedWith})");
+        }
+
+        // Round-trip the written CSVs into a catalog: coverage is measured from the checked-in
+        // product, not from the parser's internal dictionaries.
+        var catalog = new LocalizationCatalog();
+        var loadWarnings = new List<string>();
+        foreach (string locale in UiLocales.All) {
+            string uiFile = Path.Combine(uiDirectory, locale + ".csv");
+            if (File.Exists(uiFile)) {
+                if (I18nCsv.TryReadFile(uiFile, out string uiText, out string? uiError)) {
+                    catalog.LoadCsvText(locale, uiText, loadWarnings);
+                } else {
+                    warnings.Add($"{locale}: written ui CSV unreadable: {uiError}");
+                }
+            }
+
+            string busFile = Path.Combine(busStopDirectory, locale + ".csv");
+            if (File.Exists(busFile)) {
+                if (I18nCsv.TryReadFile(busFile, out string busText, out string? busError)) {
+                    catalog.LoadCsvText(locale, busText, loadWarnings);
+                } else {
+                    warnings.Add($"{locale}: written bus_stops CSV unreadable: {busError}");
+                }
+            }
+        }
+
+        warnings.AddRange(loadWarnings);
+
+        var tokenFiles = new List<string>();
+        var tokenRefs = new List<string>();
+        if (baseMounted()) {
+            tokenRefs = CollectTokenReferences(out tokenFiles);
+        }
+
+        string coverage = BuildCoverageReport(root, catalog, extracted, tokenRefs, tokenFiles, warnings);
+        File.WriteAllText(Path.Combine(reportDirectory, "coverage.txt"), coverage, new UTF8Encoding(false));
+
+        Console.WriteLine($"[i18n] wrote {root} (ui, bus_stops, _raw, _reports/coverage.txt)");
+        extracted.TryGetValue(UiLocales.Default, out var enUsStrings);
+        Console.WriteLine($"[i18n] locales={extracted.Count} en_us_ui={enUsStrings?.UiKeyCount ?? 0} " +
+                          $"en_us_bus_stops={enUsStrings?.BusStopKeyCount ?? 0} " +
+                          $"token_refs={tokenRefs.Count} warnings={warnings.Count}");
+        foreach (string warning in warnings.Take(30)) {
+            Console.WriteLine($"[i18n] warning: {warning}");
+        }
+
+        if (warnings.Count > 30) {
+            Console.WriteLine($"[i18n] warning: … {warnings.Count - 30} more warnings in _reports/coverage.txt");
+        }
+
+        return extractOk ? 0 : 1;
+    }
+
+    static bool baseMounted() {
+        try {
+            return GamePaths.ValidateBase(out _);
+        } catch {
+            return false;
+        }
+    }
+
+    static void WriteCsv(string path, IReadOnlyDictionary<string, string> values, bool plainText) {
+        var rows = new List<I18nCsvRow>(values.Count);
+        foreach (var pair in values) {
+            rows.Add(new I18nCsvRow(pair.Key, plainText ? SiiLocalizationReader.ToPlainText(pair.Value) : pair.Value));
+        }
+
+        I18nCsv.WriteFile(path, rows);
+    }
+
+    static string BuildCoverageReport(
+        string root,
+        LocalizationCatalog catalog,
+        IReadOnlyDictionary<string, LocaleStrings> extracted,
+        IReadOnlyList<string> tokenReferences,
+        IReadOnlyList<string> tokenFiles,
+        IReadOnlyList<string> warnings) {
+        var report = new StringBuilder();
+        report.AppendLine("# Bus Driver i18n coverage");
+        report.AppendLine($"# generated by: dotnet run --project tools/BusDriver.Smoke -- --ui-i18n-extract {Path.GetFileName(root.TrimEnd('/', '\\'))}");
+        report.AppendLine($"# output: {root}");
+        report.AppendLine($"# base: {GamePaths.BasePath}");
+        report.AppendLine($"# locales: {catalog.LocaleCount}");
+        report.AppendLine();
+
+        report.AppendLine("## key counts");
+        foreach (string locale in UiLocales.All) {
+            extracted.TryGetValue(locale, out var strings);
+            report.AppendLine($"{locale,-6} ui={strings?.UiKeyCount ?? 0,4} bus_stops={strings?.BusStopKeyCount ?? 0,4} " +
+                              $"duplicates={strings?.DuplicateOverrides ?? 0} " +
+                              $"encoding={strings?.DeclaredEncoding ?? "?"} decoded={strings?.DecodedWith ?? "?"}");
+        }
+
+        report.AppendLine();
+        report.AppendLine("## missing keys vs en_us (ui)");
+        extracted.TryGetValue(UiLocales.Default, out var enUs);
+        var enUsUiKeys = new HashSet<string>(enUs?.Ui.Keys ?? Array.Empty<string>(), StringComparer.Ordinal);
+        foreach (string locale in UiLocales.All) {
+            if (locale == UiLocales.Default) {
+                continue;
+            }
+
+            extracted.TryGetValue(locale, out var strings);
+            var localeKeys = new HashSet<string>(strings?.Ui.Keys ?? Array.Empty<string>(), StringComparer.Ordinal);
+            var missing = enUsUiKeys.Where(key => !localeKeys.Contains(key)).OrderBy(key => key, StringComparer.Ordinal).ToList();
+            report.AppendLine($"{locale}: {missing.Count} missing");
+            foreach (string key in missing) {
+                report.AppendLine($"  {key}");
+            }
+        }
+
+        report.AppendLine();
+        report.AppendLine("## missing keys vs en_us (bus_stops)");
+        var enUsBusKeys = new HashSet<string>(enUs?.BusStops.Keys ?? Array.Empty<string>(), StringComparer.Ordinal);
+        foreach (string locale in UiLocales.All) {
+            if (locale == UiLocales.Default) {
+                continue;
+            }
+
+            extracted.TryGetValue(locale, out var strings);
+            var localeKeys = new HashSet<string>(strings?.BusStops.Keys ?? Array.Empty<string>(), StringComparer.Ordinal);
+            var missing = enUsBusKeys.Where(key => !localeKeys.Contains(key)).OrderBy(key => key, StringComparer.Ordinal).ToList();
+            report.AppendLine($"{locale}: {missing.Count} missing");
+            foreach (string key in missing) {
+                report.AppendLine($"  {key}");
+            }
+        }
+
+        report.AppendLine();
+        report.AppendLine("## extraction warnings");
+        if (warnings.Count == 0) {
+            report.AppendLine("(none)");
+        } else {
+            foreach (string warning in warnings) {
+                report.AppendLine(warning);
+            }
+        }
+
+        report.AppendLine();
+        report.AppendLine("## inline @@token@@ coverage (base/ui/*.sii)");
+        report.AppendLine($"files={tokenFiles.Count} refs={tokenReferences.Count}");
+        var resolved = new List<string>();
+        var look = new List<string>();
+        var missingKeys = new List<string>();
+        foreach (string token in tokenReferences) {
+            if (catalog.TryResolveToken(UiLocales.Default, token, out _)) {
+                resolved.Add(token);
+            } else if (s_lookTokens.Contains(token)) {
+                look.Add(token);
+            } else {
+                missingKeys.Add(token);
+            }
+        }
+
+        report.AppendLine($"resolved_keys={resolved.Count}: {string.Join(", ", resolved)}");
+        report.AppendLine($"look_tokens={look.Count}: {string.Join(", ", look)}");
+        report.AppendLine($"referenced_but_missing={missingKeys.Count}: {string.Join(", ", missingKeys)}");
+
+        return report.ToString();
+    }
+
+    static List<string> CollectTokenReferences(out List<string> files) {
+        var tokens = new SortedSet<string>(StringComparer.Ordinal);
+        files = new List<string>();
+        if (!baseMounted()) {
+            return new List<string>();
+        }
+
+        IEnumerable<string> uiFiles;
+        try {
+            uiFiles = GamePaths.Vfs.EnumerateFiles("ui", "*.sii").ToList();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"[i18n] cannot enumerate base/ui: {ex.Message}");
+            return new List<string>();
+        }
+
+        foreach (string path in uiFiles) {
+            string text;
+            try {
+                using var stream = GamePaths.Vfs.OpenRead(path);
+                using var reader = new StreamReader(stream, new UTF8Encoding(false, false), detectEncodingFromByteOrderMarks: true);
+                text = reader.ReadToEnd();
+            } catch (Exception ex) {
+                Console.Error.WriteLine($"[i18n] cannot read {path}: {ex.Message}");
+                continue;
+            }
+
+            files.Add(path);
+            foreach (Match match in s_inlineTokenRef.Matches(text)) {
+                tokens.Add(match.Groups[1].Value);
+            }
+        }
+
+        return tokens.ToList();
+    }
+
+    // ------------------------------------------------------------------ tests
+
+    public static int RunTests(string directory) {
+        string root = Path.GetFullPath(string.IsNullOrWhiteSpace(directory) ? "i18n" : directory);
+        string uiDirectory = Path.Combine(root, "ui");
+        string busStopDirectory = Path.Combine(root, "bus_stops");
+
+        int checks = 0;
+        var failures = new List<string>();
+        void Check(string name, bool condition, string? detail = null) {
+            checks++;
+            if (!condition) {
+                failures.Add(detail == null ? name : $"{name}: {detail}");
+            }
+        }
+
+        Console.WriteLine($"[i18n-test] directory={root}");
+
+        // --- files: existence, UTF-8, header, parseability
+        var uiTexts = new Dictionary<string, string>(StringComparer.Ordinal);
+        var busTexts = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string locale in UiLocales.All) {
+            string uiFile = Path.Combine(uiDirectory, locale + ".csv");
+            string busFile = Path.Combine(busStopDirectory, locale + ".csv");
+
+            Check($"{locale}: ui CSV exists", File.Exists(uiFile), uiFile);
+            Check($"{locale}: bus_stops CSV exists", File.Exists(busFile), busFile);
+
+            bool uiUtf8 = I18nCsv.TryReadFile(uiFile, out string uiText, out string? uiError);
+            Check($"{locale}: ui CSV is UTF-8 without BOM", uiUtf8 && !HasBom(uiFile), uiError ?? "BOM present");
+            if (uiUtf8) {
+                uiTexts[locale] = uiText;
+                Check($"{locale}: ui CSV header", FirstLine(uiText) == I18nCsv.HeaderLine, FirstLine(uiText));
+                var rows = I18nCsv.Parse(uiText);
+                Check($"{locale}: ui CSV parses to rows", rows.Count > 0, $"rows={rows.Count}");
+            }
+
+            bool busUtf8 = I18nCsv.TryReadFile(busFile, out string busText, out string? busError);
+            Check($"{locale}: bus_stops CSV is UTF-8 without BOM", busUtf8 && !HasBom(busFile), busError ?? "BOM present");
+            if (busUtf8) {
+                busTexts[locale] = busText;
+                Check($"{locale}: bus_stops CSV header", FirstLine(busText) == I18nCsv.HeaderLine, FirstLine(busText));
+            }
+        }
+
+        // --- catalog
+        var catalog = new LocalizationCatalog();
+        var warnings = new List<string>();
+        foreach (var pair in uiTexts) {
+            catalog.LoadCsvText(pair.Key, pair.Value, warnings);
+        }
+
+        foreach (var pair in busTexts) {
+            catalog.LoadCsvText(pair.Key, pair.Value, warnings);
+        }
+
+        Check("catalog has 12 locales", catalog.LocaleCount == UiLocales.All.Count, $"count={catalog.LocaleCount}");
+        Check("catalog en_us has keys", catalog.KeyCount("en_us") >= 500, $"count={catalog.KeyCount("en_us")}");
+
+        // --- expected key counts (ui and bus stop extracted independently with a PowerShell parse)
+        foreach (string locale in UiLocales.All) {
+            int expectedUi = s_expectedUiKeys[locale];
+            int actualUi = CountKeys(uiTexts, locale);
+            Check($"{locale}: ui key count = {expectedUi}", actualUi == expectedUi, $"actual={actualUi}");
+
+            int expectedBus = s_expectedBusStopKeys[locale];
+            int actualBus = CountKeys(busTexts, locale);
+            Check($"{locale}: bus_stops key count = {expectedBus}", actualBus == expectedBus, $"actual={actualBus}");
+        }
+
+        // --- placeholder parity and legacy %N leftovers
+        var enUsPlaceholders = PlaceholderSets(uiTexts, "en_us");
+        foreach (string locale in UiLocales.All) {
+            if (locale == UiLocales.Default) {
+                continue;
+            }
+
+            var localePlaceholders = PlaceholderSets(uiTexts, locale);
+            bool parity = localePlaceholders.All(pair =>
+                !enUsPlaceholders.TryGetValue(pair.Key, out var expected) || expected.SetEquals(pair.Value));
+            Check($"{locale}: {{N}} placeholder sets match en_us", parity,
+                $"{localePlaceholders.Count} keys checked");
+
+            bool legacy = uiTexts.TryGetValue(locale, out string text) && HasLegacyPlaceholder(text);
+            Check($"{locale}: no %N placeholders left", !legacy);
+        }
+
+        // ui_open_door_suffix is intentionally "" in 11 locales (the options menu pastes the
+        // door suffix together at runtime); zh_cn instead ships the junk debug key ssssppp empty.
+        var allowedEmptyKeys = new HashSet<string>(StringComparer.Ordinal) { "ui_open_door_suffix", "ssssppp" };
+        var emptyKeys = new HashSet<string>(StringComparer.Ordinal);
+        int emptyValues = 0;
+        foreach (var pair in uiTexts) {
+            foreach (var row in I18nCsv.Parse(pair.Value)) {
+                if (row.Text.Length != 0) {
+                    continue;
+                }
+
+                emptyValues++;
+                emptyKeys.Add(row.Key);
+            }
+        }
+
+        Check("only intentional empty UI values", emptyKeys.All(allowedEmptyKeys.Contains) && emptyValues <= 12,
+            $"empty={emptyValues} keys={string.Join(",", emptyKeys)}");
+
+        // --- language sanity (decode proof for legacy encodings)
+        string zhQuit = catalog.Get("zh_cn", "ui_quit");
+        Check("zh_cn ui_quit decodes to Chinese text", ContainsCjk(zhQuit) && !zhQuit.Contains("<font", StringComparison.Ordinal), $"'{zhQuit}'");
+        Check("de_de contains non-ASCII text", uiTexts.TryGetValue("de_de", out string deText) && deText.Any(ch => ch > 0x7F));
+        Check("ru_ru contains Cyrillic text", uiTexts.TryGetValue("ru_ru", out string ruText) &&
+              ruText.Any(ch => ch >= '\u0400' && ch <= '\u04FF'));
+        Check("zh_cn contains CJK text", uiTexts.TryGetValue("zh_cn", out string zhText) &&
+              zhText.Any(ch => ch >= '\u4E00' && ch <= '\u9FFF'));
+
+        // --- lookup and fallback chain
+        Check("exact locale lookup", catalog.TryGet("en_us", "ui_back", out string enBack) && enBack.Length != 0, enBack);
+        Check("missing key falls back to en_us", catalog.Get("cs_cz", "__i18n_missing_key__", null) == "__i18n_missing_key__");
+        Check("fallback text used when key missing", catalog.Get("cs_cz", "__i18n_missing_key__", "FB") == "FB");
+        Check("unknown locale falls back to en_us", catalog.Get("xx_yy", "ui_back") == catalog.Get("en_us", "ui_back"));
+
+        // --- inline @@token@@ resolution
+        string resolved = catalog.ResolveInlineTokens("en_us", "a @@ui_back@@ b");
+        Check("@@token@@ exact match resolved", resolved == $"a {enBack} b", resolved);
+        string caseInsensitive = catalog.ResolveInlineTokens("en_us", "@@UI_BACK@@");
+        Check("@@token@@ case-insensitive match resolved", caseInsensitive == enBack, caseInsensitive);
+        Check("unknown @@token@@ preserved", catalog.ResolveInlineTokens("en_us", "x @@no_such_token@@ y") == "x @@no_such_token@@ y");
+        Check("plain text untouched by token resolver", catalog.ResolveInlineTokens("en_us", "no tokens") == "no tokens");
+        Check("locale-specific token resolution", catalog.ResolveInlineTokens("zh_cn", "@@ui_back@@") == catalog.Get("zh_cn", "ui_back"));
+
+        // --- CSV round-trip
+        var probeRows = new List<I18nCsvRow> {
+            new("ui_test_comma", "a,b"),
+            new("ui_test_quote", "say \"hi\""),
+            new("ui_test_newline", "line1\nline2"),
+            new("ui_test_unicode", "中文 Ünïcode"),
+            new("ui_test_spaces", "  padded  "),
+        };
+        string formatted = I18nCsv.Format(probeRows);
+        var reparsed = I18nCsv.Parse(formatted);
+        var reparsedByKey = reparsed.ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
+        Check("CSV round-trip preserves every row",
+            probeRows.All(row => reparsedByKey.TryGetValue(row.Key, out string text) && text == row.Text));
+        Check("CSV writer emits key,text header", formatted.StartsWith(I18nCsv.HeaderLine + "\n", StringComparison.Ordinal));
+        Check("CSV writer sorts keys ordinally",
+            reparsed.Select(row => row.Key).SequenceEqual(reparsed.Select(row => row.Key).OrderBy(key => key, StringComparer.Ordinal)));
+
+        string reportDirectory = Path.Combine(root, "_reports");
+        Directory.CreateDirectory(reportDirectory);
+        string invalidUtf8 = Path.Combine(reportDirectory, "_tmp_invalid_utf8.csv");
+        File.WriteAllBytes(invalidUtf8, new byte[] { 0x6B, 0x65, 0x79, 0x2C, 0x74, 0x65, 0x78, 0x74, 0x0A, 0x61, 0x2C, 0xFF, 0xFE, 0x0A });
+        Check("invalid UTF-8 rejected by strict reader",
+            !I18nCsv.TryReadFile(invalidUtf8, out _, out string? invalidError) && invalidError == "not valid UTF-8", invalidError);
+        File.Delete(invalidUtf8);
+
+        string bomFile = Path.Combine(reportDirectory, "_tmp_bom.csv");
+        File.WriteAllBytes(bomFile, new byte[] { 0xEF, 0xBB, 0xBF }.Concat(Encoding.UTF8.GetBytes("key,text\nui_x,y\n")).ToArray());
+        bool bomParsed = I18nCsv.TryReadFile(bomFile, out string bomText, out _) && I18nCsv.HasUtf8Bom(File.ReadAllBytes(bomFile));
+        Check("BOM tolerated on read (but not written)", bomParsed && I18nCsv.Parse(bomText).Count == 1);
+        File.Delete(bomFile);
+
+        // --- UiLocales
+        Check("UiLocales.All has 12 entries", UiLocales.All.Count == 12, $"count={UiLocales.All.Count}");
+        Check("UiLocales en_us first", UiLocales.All[0] == UiLocales.Default);
+        Check("UiLocales.IsSupported accepts all 12", UiLocales.All.All(UiLocales.IsSupported));
+        Check("UiLocales.DisplayName covers all 12", UiLocales.All.All(locale => UiLocales.DisplayName(locale).Length > 0));
+        Check("UiLocales.ToGodotLocale(zh_cn) = zh_CN", UiLocales.ToGodotLocale("zh_cn") == "zh_CN");
+
+        // --- validator
+        List<string> tokenRefs = new();
+        bool baseAvailable = false;
+        try {
+            GamePaths.MountGameData();
+            baseAvailable = GamePaths.ValidateBase(out _);
+            if (baseAvailable) {
+                tokenRefs = CollectTokenReferences(out _);
+            }
+        } catch (Exception ex) {
+            Console.WriteLine($"[i18n-test] base not mounted, skipping token checks: {ex.Message}");
+        }
+
+        var report = I18nValidator.ValidateDirectory(root, baseAvailable ? tokenRefs : null);
+        Check("validator: no errors", !report.HasErrors,
+            string.Join("; ", report.Issues.Where(issue => issue.Severity == I18nIssueSeverity.Error).Take(5)));
+        Check("validator: 12 ui files", report.UiFileCount == 12, $"count={report.UiFileCount}");
+        Check("validator: 12 bus_stops files", report.BusStopFileCount == 12, $"count={report.BusStopFileCount}");
+        if (baseAvailable) {
+            Check("base/ui token references found", tokenRefs.Count >= 40, $"refs={tokenRefs.Count}");
+            // The shipped base/ui/*.sii reference 8 keys that the retail local.def files never
+            // define (options-menu labels). They are real coverage gaps, not causes for failure:
+            // any *new* unresolved token still fails this check.
+            var knownBaseGaps = new HashSet<string>(StringComparer.Ordinal) {
+                "ui_clock", "ui_language", "ui_language_name", "ui_menu_color",
+                "ui_nav_map", "ui_speedomu", "ui_transmission", "ui_view_dist",
+            };
+            Check("base/ui @@token@@ references resolve or are known base gaps",
+                report.UnresolvedTokenReferences.All(knownBaseGaps.Contains),
+                string.Join(", ", report.UnresolvedTokenReferences.Where(token => !knownBaseGaps.Contains(token))));
+        } else {
+            Console.WriteLine("[i18n-test] note: base data unavailable, validator ran without token references");
+        }
+
+        Console.WriteLine($"[i18n-test] validator: errors={report.ErrorCount} warnings={report.WarningCount} " +
+                          $"ui_files={report.UiFileCount} bus_files={report.BusStopFileCount} " +
+                          $"unresolved_tokens={report.UnresolvedTokenReferences.Count}");
+        if (report.WarningCount != 0) {
+            Console.WriteLine($"[i18n-test] warnings (first 5): {string.Join(" | ", report.Issues.Where(issue => issue.Severity == I18nIssueSeverity.Warning).Take(5).Select(issue => issue.ToString()))}");
+        }
+
+        if (failures.Count == 0) {
+            Console.WriteLine($"I18nTest PASS ({checks} checks)");
+            return 0;
+        }
+
+        Console.Error.WriteLine($"I18nTest FAIL: {failures.Count} of {checks} checks failed");
+        foreach (string failure in failures.Take(40)) {
+            Console.Error.WriteLine($"[i18n-test] FAIL {failure}");
+        }
+
+        if (failures.Count > 40) {
+            Console.Error.WriteLine($"[i18n-test] … {failures.Count - 40} more failures");
+        }
+
+        return 1;
+    }
+
+    static bool HasBom(string path) {
+        try {
+            return File.Exists(path) && I18nCsv.HasUtf8Bom(File.ReadAllBytes(path));
+        } catch {
+            return false;
+        }
+    }
+
+    static string FirstLine(string text) {
+        int index = text.IndexOf('\n');
+        return (index < 0 ? text : text[..index]).TrimEnd('\r');
+    }
+
+    static int CountKeys(IReadOnlyDictionary<string, string> texts, string locale) {
+        return texts.TryGetValue(locale, out string text) ? I18nCsv.Parse(text).Count : -1;
+    }
+
+    static Dictionary<string, HashSet<string>> PlaceholderSets(IReadOnlyDictionary<string, string> texts, string locale) {
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        if (!texts.TryGetValue(locale, out string text)) {
+            return result;
+        }
+
+        foreach (var row in I18nCsv.Parse(text)) {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match match in s_placeholder.Matches(row.Text)) {
+                set.Add(match.Groups[1].Value);
+            }
+
+            result[row.Key] = set;
+        }
+
+        return result;
+    }
+
+    static bool HasLegacyPlaceholder(string text) {
+        foreach (var row in I18nCsv.Parse(text)) {
+            if (s_legacyPlaceholder.IsMatch(row.Text)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    static bool ContainsCjk(string? text) {
+        if (string.IsNullOrEmpty(text)) {
+            return false;
+        }
+
+        foreach (char ch in text) {
+            if (ch >= '\u4E00' && ch <= '\u9FFF') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

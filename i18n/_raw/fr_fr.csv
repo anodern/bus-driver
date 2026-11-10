@@ -1,0 +1,559 @@
+key,text
+game_name,Bus Driver
+i_backspace,Retour arrière
+i_bslash,\
+i_caps,Verr Maj
+i_darrow,Flèche Bas
+i_del,Suppr
+i_end,Fin
+i_enter,Entrée
+i_esc,Échap
+i_home,Origine
+i_ins,Inser
+i_jdown,Joy bas
+i_jleft,Joy Gauche
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Droit
+i_jup,Joy Haut
+i_lalt,Alt Gauche
+i_larrow,Flèche Gauche
+i_lctrl,Ctrl Gauche
+i_lshift,Maj. Gauche
+i_mdown,Souris Bas
+i_mleft,Souris Gauche
+i_mouse,Souris
+i_mright,Souris Droit
+i_mup,Souris Haut
+i_mwdown,Souris Molette Bas
+i_mwup,Souris Molette Haut
+i_numlck,Verr. Num.
+i_numpd,Num.
+i_pause,Pause
+i_pgdn,Page Bas
+i_pgup,Page Haut
+i_prtscr,Impr. Écran
+i_ralt,Alt Droit
+i_rarrow,Flèche Droite
+i_rctrl,Ctrl Droit
+i_rshift,Maj. Droite
+i_scrllck,Arrêt Défil
+i_slash,/
+i_space,Espace
+i_tab,Tab
+i_uarrow,Flèche Haut
+i_usrkey,Touche Util.
+mm_movejoydesired_acc,Déplacez le joystick ou appuyez sur la pédale comme pour accélérer
+mm_movejoydesired_brake,Déplacez le joystick ou appuyez sur la pédale comme pour freiner
+mm_movejoydesired_steer,Déplacez le joystick ou tournez le volant dans la direction qui correspond au virage à gauche
+o_im_4wflasher,WARNING
+o_im_back_reverse,FREIN / MARCHE ARRIÈRE
+o_im_camera_toggle,CHANGER CAMÉRA
+o_im_door,PORTES
+o_im_horn,KLAXON
+o_im_lblinker,CLIGNOTANT GAUCHE
+o_im_left,BRAQUER À GAUCHE
+o_im_lmirror,RÉTRO GAUCHE
+o_im_rblinker,CLIGNOTANT DROIT
+o_im_right,BRAQUER À DROITE
+o_im_rmirror,RÉTRO DROIT
+o_im_screenshot,CAPTURE D'ÉCRAN
+o_im_throttle,ACCÉLÉRER
+rt_airport1_brf,"Le bus 35 est surtout emprunté par les employés de l'\raéroport\0. Il y a deux arrêts sur ce trajet. Le temps est dégagé, mais froid. L'essentiel de la zone est couverte de neige, et certaines routes sont verglacées. Évitez le patinage - vos passagers préfèrent avoir un peu de retard plutôt qu'un accident !"
+rt_airport1_tit,Bus 35 - Vers l'aéroport
+rt_airport2_brf,"Le bus 71 relie \rl'aéroport\0 et le \rterminal Sud\0, une grosse station de bus près du \rsuper stade de sport\0, aux abords de la \rVieille Ville\0.<br><br>Il est dangereux de changer brutalement de voie dans les tunnels - conduisez prudemment sur votre voie."
+rt_airport2_tit,Bus 71 - Navette terminal Sud
+rt_airport3_brf,"L'est de la ville se trouve à la montagne, à proximité de nombreuses stations de ski. Le bus 77 emmène ses passagers à travers la montagne, de la station de \rFulwell\0 et l'\raéroport\0.<br><br>La conduite sur verglas demande de l'expérience, particulièrement sur les routes étroites de montagne."
+rt_airport3_tit,Bus 77 - Stations de ski
+rt_city1_brf,"Le bus 16 relie les quartiers nord et sud de \rWestside\0. Il y a 5 arrêts entre le \rterminal Ouest\0 et \rWillesden\0. Serez-vous à l'heure pour chacun d'entre eux ?<br>Prenez garde en traversant la route à quatre voies - utilisez vos clignotants à l'avance, et laissez les autres conducteurs céder la place au bus."
+rt_city1_tit,Bus 16 - Navette urbaine
+rt_city2_brf,"Le bus 21 relie le terminal Ouest de \rWestside\0 à la Station Centrale de Ewell dans la \rVieille Ville\0. Il dessert toute la banlieue Nord, y compris le \ryacht club Buena Vista\0.<br><br>En cas d'accident, allumez les warnings. Ceci indiquera aux autres conducteurs que votre bus est susceptible de réagir de manière inattendue."
+rt_city2_tit,Bus 21 - Parcours Nord
+rt_city3_brf,"Le bus 42 traverse le quartier de \rWestside\0, où les travailleurs peuvent l'admirer depuis leurs bureaux dans les grattes-ciel.<br><br>Positionnez-vous parfaitement à chaque arrêt pour gagner des points bonus."
+rt_city3_tit,Bus 42 - Entre les grattes-ciel
+rt_city4_brf,"Quelle belle journée. Nous sommes le matin, le ciel est dégagé et le soleil poursuit son ascension sans aucun nuage pour le voiler. Les conditions rêvées pour un itinéraire en boucle dans le \rquartier des affaires\0 de la ville."
+rt_city4_tit,"Bus 66 - Bus, boulot, dodo"
+rt_city5_brf,"Un après-midi sinistre et pluvieux en ville - mais cela ne vous dispense pas d'assurer votre service sur la ligne 53.<br><br>Même si votre programme vous semble un peu serré, allez-y cool, et conduisez prudemment sur route mouillée. Nul besoin de se précipiter."
+rt_city5_tit,Bus 53 - Le tumulte de la ville
+rt_factory1_brf,"Cette section de la zone industrielle au nord de \rGrove Park\0 est couverte par le bus 13. Elle comprend des usines, des docks, et un port international.<br><br>Surveillez les icônes de vos passagers - si vous les perturbez, ils quitteront le bus en avance."
+rt_factory1_tit,Bus 13 - Transport d'ouvriers
+rt_factory2_brf,"C'est une belle journée qui commence - le ciel est dégagé et le soleil vient de se lever. La rotation du matin va commencer, et les travailleurs dépendent de votre habileté pour être à l'heure.<br>Un freinage et une accélération maîtrisés sont des qualités essentielles chez un conducteur de bus. "
+rt_factory2_tit,Bus 91 - Bonjour les travailleurs !
+rt_factory3_brf,"Pour se rendre à l'\rhôpital Mayday\0, les gens prennent le bus 55. L'un de ses terminus - \rGrove Park\0 - se trouve en centre-ville, L'autre - \rHounslow\0 dans la zone industrielle.<br>Le soleil couchant, assorti d'une couverture nuageuse en basse altitude, produit un joli ciel orangé dont la lumière sublime le paysage, y compris les cheminées des usines. "
+rt_factory3_tit,Bus 55 - Centre-ville
+rt_factory4_brf,"Jetez un oeil sur la carte pour l'itinéraire, mettez les horaires bien en vue sur le tableau de bord, et démarrez le moteur de votre fidèle bus bleu-vert. Vos passagers vous attendent déjà au premier arrêt.<br>Laissez toujours tous les passagers à l'arrêt monter à bord - ne laissez jamais personne sur le carreau."
+rt_factory4_tit,Bus 57 - À travers la Vieille Ville
+rt_factory5_brf,"S'il ne pleuvait pas, vous verriez un site de construction et un \rstade de sport\0 le long de l'itinéraire du bus 26 - météo pourrie en perspective.<br>Obtiendrez-vous le bonus \rMile sans faute\0 ? Soyez très prudent - aucune collision, ne freinez pas trop et ne changez pas de voie sans clignotant."
+rt_factory5_tit,Bus 26 - Peur du tonnerre ?
+rt_factory6_brf,"Le bus 67 relie la zone industrielle au port. Ce n'est pas l'environnement le plus agréable pour travailler - les cheminées crachent de la fumée, avec des câbles et des tubes à perte de vue.<br><br>Soyez aimable avec les ouvriers fatigués, ils méritent de rentrer tranquillement chez eux."
+rt_factory6_tit,Bus 67 - Zone industrielle
+rt_history1_brf,"Le bus 32 dessert le centre de la \rVieille Ville\0. Le parcours commence et se termine à la station de \rWestminster\0, et relie tous les lieux importants des environs en une large boucle.<br><br>Tâchez d'emprunter les voies réservées aux bus, pour éviter les bouchons."
+rt_history1_tit,Bus 32 - Boucle de Westminster
+rt_history2_brf,"À l'attention des touristes, \rSCS Transport\0 a mis en place des bus à deux étages pour desservir le centre de la \rVieille Ville\0, comme le bus 89.<br><br>Un bus à eux étages est plus haut qu'un bus normal - votre vision pourrait être partiellement obstruée. Prévoyez toujours chacune de vos manoeuvres à l'avance."
+rt_history2_tit,Bus 89 - Arrêt après arrêt
+rt_history3_brf,"De nuit, le coeur de la \rVieille Ville\0 n'est pas dénué de charme, a fortiori depuis l'étage supérieur d'un bus à deux niveaux. Des lumières chatoyantes font miroiter vitrines, affiches et enseignes aux alentours.<br><br>Le bus à deux étages est plus massif que les autres modèles - prudence dans les virages."
+rt_history3_tit,Bus 29 - Service du centre-ville
+rt_history4_brf,REMPLACEZ-MOI
+rt_history4_tit,Tourisme
+rt_history5_brf,"Vous transportez une équipe de foot très croyante, que vous devrez amener à l'église pour la messe du dimanche. En chemin, ils souhaitent également découvrir les quartiers historiques de la ville.<br><br>Conduisez lentement, afin que vos passagers puissent profiter de la vue, mais attention - vous devez arriver à l'heure pour la messe !"
+rt_history5_tit,La messe du dimanche
+rt_history6_brf,"Le bus 59 démarre au \rterminal Sud\0, et traverse le centre de la \rVieille Ville\0, au milieu des plus célèbres sites historiques. En temps normal, la ligne est très fréquentée par les touristes et les habitants avides de culture, mais aujourd'hui... est une exception, idéale pour un voyage agréable et détendu."
+rt_history6_tit,Bus 59 - Circuit historique
+rt_hotel1_brf,"Vous devez embarquer les conférenciers scientifiques à l'\raéroport\0, et les conduire jusqu'au centre de conférences. Le centre se situe dans le \rquartier central des affaires\0 - vous devrez traverser la \rVieille Ville\0.<br><br>Saurez-vous les transporter sans encombre ?"
+rt_hotel1_tit,De l'aéroport au centre de conférences
+rt_hotel2_brf,"Un groupe de VIP doit être transporté de l'\raéroport\0 jusqu'à leur hôtel. Le premier \rhôtel des affaires\0 se trouve en périphérie de la \rVieille Ville\0, et le second \rhôtel des affaires\0 se situe à l'intérieur de la ville.<br><br>N'oubliez pas de tourner à droite devant Elvis."
+rt_hotel2_tit,L'hôtel des affaires
+rt_hotel3_brf,"Une équipe olympique étrangère de ski descente visite notre ville pour s'entraîner. Transportez-les de l'\raéroport\0 à l'\rhôtel du pic glacé\0. La majorité du trajet se déroulera sur une autoroute enneigée, donc méfiez-vous des dérapages et patinages inattendus.<br><br>Conduisez prudemment, et sans précipitation."
+rt_hotel3_tit,L'hôtel du pic glacé
+rt_long1_brf,"Vous voilà chauffeur de bus pour une conférence médicale. Embarquez un groupe de conférenciers à l'\raéroport\0 et transportez-les jusqu'au centre de conférences dans le \rquartier central des affaires\0. Après le discours d'ouverture, vous les amènerez à une fête, qui se tiendra au \ryacht club\0 local."
+rt_long1_tit,Chauffeur de conférence
+rt_long2_brf,"Ce trajet ressemble à une expédition au pôle Nord, et nécessite les talents d'un chauffeur de bus expérimenté.<br><br>Embarquez les touristes à l'\raéroport\0, et transportez-les jusqu'à leurs hôtels. Les arrêts se trouvent en face de l'\rhôtel du pic glacé\0, et de l'\rhôtel Soleil\0."
+rt_long2_tit,Du sud au nord
+rt_long3_brf,"Certains chauffeurs apprécient vraiment le trajet de 8 minutes du bus 19 - avec de longs segments de conduite ininterrompue, et seulement cinq arrêts sur le chemin.<br>Les arrêts près de la \rmairie\0 et d'autres organismes officiels attirent toujours quelques touristes, qui viennent jeter un oeil aux bâtiments. "
+rt_long3_tit,Bus 19 - Une grande ville
+rt_long5_brf,REMPLACEZ-MOI
+rt_long5_tit,REMPLACEZ-MOI
+rt_long6_brf,"\rSCS Transport\0 organise un voyage pour ses chauffeurs les plus doués et travailleurs. Ramassez les heureux élus à travers toute la ville, et conduisez-les sans encombre à l'\raéroport\0 pour prendre leur avion."
+rt_long6_tit,En vacances
+rt_prison1_brf,"Les autorités vous ont demandé un service un peu particulier. Vous devez transporter un gang de 9 criminels de la \rprison\0 au tribunal. Vous serez accompagné par un hélicoptère de surveillance, et des patrouilles mobiles qui surveillent l'itinéraire.<br>Le code de la route ne s'applique pas à vous cette fois - mais vous ne devez blesser personne."
+rt_prison1_tit,Justice pour tous
+rt_prison3_brf,"Mission d'urgence - prenez un bus de la prison pour transporter un groupe de dangereux criminels de la \rprison\0 à l'\rhôpital Mayday\0. Un hélicoptère et des patrouilles ont été alertés.<br><br> Le code de la route ne s'applique pas - mais ne blessez personne ! Traversez les points de contrôle le plus vite possible, sans collisions."
+rt_prison3_tit,Express pour l'hôpital
+rt_prison4_brf,"Vous devez transporter un groupe de 10 dangereux prisonniers de l'\raéroport\0 jusqu'à la \rprison\0. Il s'agit de caïds du monde criminel, c'est pourquoi une tentative d'évasion doit être envisagée. Pour minimiser les risques, tâchez de rester le plus mobile possible, sans causer de collision ni créer de désordre inutile. Ce n'est qu'une précaution. Bonne chance ! "
+rt_prison4_tit,Transport dangereux
+rt_schoolbus1_brf,"De nombreux ados du \rquartier Soleil\0 sont scolarisés au \rlycée du secteur Est\0. Embarquez-les, puis conduisez-les prudemment sur une route tortueuse jusqu'à l'entrée de l'établissement.<br><br>Ne quittez aucun arrêt avant l'horaire prévu."
+rt_schoolbus1_tit,Lycée du secteur Est
+rt_schoolbus2_brf,"Votre première tâche - apprendre les bases de la conduite d'un bus.<br><br>Une école a organisé une compétition de natation à la \rsalle de sport\0 locale. Embarquez les enfants, et acheminez-les jusqu'à la piscine.<br>Apprenez à manier le volant, faites attention aux autres véhicules et aux enfants."
+rt_schoolbus2_tit,Apprendre à nager
+rt_schoolbus3_brf,"Une autre routine matinale - vous voilà chauffeur de bus pour l'\récole des vieilles cloches\0. La circulation est parfois très dense le matin, soyez donc prudent.<br><br>Ne quittez jamais un arrêt en avance, attendez toujours la fin du compte à rebours et le signal du départ."
+rt_schoolbus3_tit,L'école des vieilles cloches
+rt_schoolbus4_brf,"Certains enfants habitent très loin de leur école. Vous devez les ramasser dans la \rVieille Ville\0, et les conduire jusqu'au \rlycée du secteur Ouest\0. L'établissement se situe en bordure du \rquartier central des affaires\0.<br>Ce trajet est assez long, et offre donc une excellente occasion de remporter des bonus \rMile sans faute\0."
+rt_schoolbus4_tit,Transport scolaire longue distance
+rt_schoolbus5_brf,"Aujourd'hui a lieu un concert à l'\récole des vieilles cloches\0, auquel des écoliers venus de toute la ville vont assister. Ramassez garçons et filles - ainsi que leurs profs - dans les faubourgs, et amenez-les sains et saufs jusqu'au centre de la \rVieille Ville\0.<br>Soyez prudent, la circulation est dense à cette heure."
+rt_schoolbus5_tit,Un gros événement
+rt_suburb1_brf,"Conduire un bus dans un mignon petit quartier pendant une journée ensoleillée peut être un vrai plaisir. Peu d'arrêts, des passagers agréables, une météo idéale, et peu de circulation - un vrai paradis.<br><br>Ne visez pas le record de vitesse, mais suivez les règles. Mieux vaut prévenir que guérir."
+rt_suburb1_tit,Bus 83 - Quartier Soleil
+rt_suburb2_brf,"Seuls les chauffeurs expérimentés osent s'aventurer sur la ligne 49. Cet itinéraire au coeur du \rquartier Soleil\0 est riche en passages délicats, et en manoeuvres difficiles. Tunnels tortueux, pentes raides, on y trouve de tout.<br><br>Résistez à la tentation d'enfoncer l'accélérateur - il y a de vrais passagers à bord."
+rt_suburb2_tit,Bus 49 - Une boucle en banlieue
+rt_suburb3_brf,"Les fins de soirées au \rquartier Soleil\0 sont magnifiques, tout particulièrement durant l'automne. Vous n'aurez cependant pas le temps d'en profiter : vous conduisez le bus 68 et vous avez une mission à accomplir.<br>Ne klaxonnez pas les passagers aux arrêts pour les faire monter plus vite, ils risqueraient de mal le prendre."
+rt_suburb3_tit,Bus 68 - Crépuscule au quartier Soleil
+sys_no_graphics,"Nous sommes désolés, mais votre système d'exploitation n'a pas pu afficher la fenêtre de jeu. Veuillez consulter le manuel afin de trouver des solutions pour améliorer la compatibilité du jeu avec votre matériel."
+ui_aa_mode,MODE DE LISSAGE
+ui_about,À PROPOS
+ui_acc_axis,AXE D'ACCÉLÉRATION
+ui_acc_deadzone,POINT MORT DE L'AXE D'ACCÉLÉRATION
+ui_accomplished,Devoir accompli
+ui_action,FONCTION
+ui_anisotrop,FILTRE ANISOTROPIQUE
+ui_anisotropy_high,HAUT
+ui_anisotropy_low,BAS
+ui_anisotropy_medium,MOYEN
+ui_anisotropy_off,DÉSACTIVÉ
+ui_apply,APPLIQUER
+ui_audio,AUDIO
+ui_back,RETOUR
+ui_bonus,BONUS
+ui_brake_axis,AXE DE FREINAGE
+ui_brake_deadzone,POINT MORT DE L'AXE DE FREINAGE
+ui_bus_stop0,Purley
+ui_bus_stop05,Sutton
+ui_bus_stop07,Carshalton
+ui_bus_stop09,Barnet
+ui_bus_stop1,Purley
+ui_bus_stop10,Ickenham
+ui_bus_stop100,Lewisham
+ui_bus_stop101,Sanderstead
+ui_bus_stop102,Sanderstead
+ui_bus_stop11,Yeading
+ui_bus_stop110,Arkley
+ui_bus_stop111,Fulwell Station
+ui_bus_stop112,Potters Bar
+ui_bus_stop113,Norwood Hill
+ui_bus_stop115,Windmill Bridge
+ui_bus_stop116,Thornton Heath
+ui_bus_stop117,Hook
+ui_bus_stop118,Anderson Way
+ui_bus_stop12,Osidge
+ui_bus_stop120,Garage North
+ui_bus_stop121,Ewell Central
+ui_bus_stop122,Ewell Central
+ui_bus_stop123,Garage North
+ui_bus_stop124,Old Bexley
+ui_bus_stop125,Ponders End
+ui_bus_stop126,Deptford
+ui_bus_stop127,Elephant
+ui_bus_stop128,Downtown
+ui_bus_stop129,Barking
+ui_bus_stop13,Totteridge
+ui_bus_stop130,Barking
+ui_bus_stop131,Brixton
+ui_bus_stop132,Stockwell
+ui_bus_stop133,Barnes
+ui_bus_stop134,Victoria
+ui_bus_stop135,Victoria
+ui_bus_stop136,Philip Lane
+ui_bus_stop137,Phillip Lane
+ui_bus_stop138,Manor House
+ui_bus_stop139,Islington
+ui_bus_stop14,Totteridge
+ui_bus_stop140,Holborn
+ui_bus_stop141,Waterloo
+ui_bus_stop142,Aldwych
+ui_bus_stop143,Hatton Cross
+ui_bus_stop144,Feltham
+ui_bus_stop145,Terminal South
+ui_bus_stop146,Terminal South
+ui_bus_stop147,Dalston
+ui_bus_stop148,Dalston
+ui_bus_stop149,Canonbury
+ui_bus_stop15,Friern Barnet
+ui_bus_stop150,Canonbury
+ui_bus_stop151,Kilburn
+ui_bus_stop152,Kilburn
+ui_bus_stop153,Lisson Grove
+ui_bus_stop154,Putney
+ui_bus_stop155,Hanwell
+ui_bus_stop156,Alperton
+ui_bus_stop157,Alperton
+ui_bus_stop158,Buena Vista
+ui_bus_stop159,Putney
+ui_bus_stop16,Wallington
+ui_bus_stop160,Lisson Grove
+ui_bus_stop161,Buena Vista
+ui_bus_stop162,Willesden
+ui_bus_stop163,Kensal Rise
+ui_bus_stop165,Dorking
+ui_bus_stop166,Leatherhead
+ui_bus_stop167,Lambeth
+ui_bus_stop168,Eastern High School
+ui_bus_stop169,Camberwell
+ui_bus_stop17,Surrey
+ui_bus_stop170,Romford
+ui_bus_stop171,Rose Lane
+ui_bus_stop172,Rose Lane
+ui_bus_stop173,Neasden
+ui_bus_stop174,Alperton
+ui_bus_stop175,Perivale
+ui_bus_stop176,Castlebar Hill
+ui_bus_stop177,Hotel Business Traveler
+ui_bus_stop178,Mitcham
+ui_bus_stop179,Tooting
+ui_bus_stop18,Surrey
+ui_bus_stop180,Tooting
+ui_bus_stop182,Supersport North
+ui_bus_stop183,Chingford
+ui_bus_stop184,Barnaby
+ui_bus_stop185,Barnes
+ui_bus_stop186,Garage Wealdstone
+ui_bus_stop187,Old Town Bells School
+ui_bus_stop188,Penge
+ui_bus_stop189,Debden
+ui_bus_stop19,Whitton
+ui_bus_stop192,Loughton
+ui_bus_stop193,Vista Glacier
+ui_bus_stop194,Eltham
+ui_bus_stop195,Kryll Road
+ui_bus_stop196,Bexleyheath
+ui_bus_stop197,Acton
+ui_bus_stop198,Debden
+ui_bus_stop199,Heston
+ui_bus_stop20,Twickenham
+ui_bus_stop200,Lampton
+ui_bus_stop202,Acton
+ui_bus_stop203,Rimsley Intl. Airport
+ui_bus_stop204,Malden Manor
+ui_bus_stop205,Hounslow
+ui_bus_stop206,Tolworth
+ui_bus_stop208,Green Dragon Lane
+ui_bus_stop209,Harlesden
+ui_bus_stop21,Fulwell Station
+ui_bus_stop210,Cockfosters
+ui_bus_stop211,Harlesden
+ui_bus_stop212,Shepiston Lane
+ui_bus_stop213,Mayday Hospital
+ui_bus_stop214,Shepiston Lane
+ui_bus_stop215,Apex Corner
+ui_bus_stop217,Stonebridge Park
+ui_bus_stop22,Teddington
+ui_bus_stop23,Ilford
+ui_bus_stop24,Art Museum West
+ui_bus_stop25,Art Museum West
+ui_bus_stop26,Beckton
+ui_bus_stop27,Cyprus
+ui_bus_stop28,Custom House
+ui_bus_stop29,Stratford
+ui_bus_stop3,Hammersmith
+ui_bus_stop30,Hale End
+ui_bus_stop31,Gallows Corner
+ui_bus_stop33,Grove Park
+ui_bus_stop34,Grove Park
+ui_bus_stop35,Grove Park
+ui_bus_stop36,Grove Park
+ui_bus_stop37,Grove Park
+ui_bus_stop38,Grove Park
+ui_bus_stop39,Old Bexley
+ui_bus_stop4,Mayday Hospital
+ui_bus_stop40,Blendon
+ui_bus_stop406,Rimsley Intl. Airport
+ui_bus_stop407,Fulwell Station
+ui_bus_stop408,Leyton
+ui_bus_stop409,Stratford
+ui_bus_stop41,Barkingside
+ui_bus_stop410,Ewell Central
+ui_bus_stop411,Grove Park
+ui_bus_stop412,Norwood Hill
+ui_bus_stop413,Warwick
+ui_bus_stop414,Erith
+ui_bus_stop415,Slade Green
+ui_bus_stop416,Barnes Cray
+ui_bus_stop417,Crayford
+ui_bus_stop418,Dartford
+ui_bus_stop419,Danebury Avenue
+ui_bus_stop42,Chigwell
+ui_bus_stop420,Roehampton
+ui_bus_stop421,West Brompton
+ui_bus_stop422,Whyteleafe
+ui_bus_stop423,Coulsdon
+ui_bus_stop424,Rickman Hill
+ui_bus_stop425,Marble Arch
+ui_bus_stop426,Beddington
+ui_bus_stop427,Roundshaw
+ui_bus_stop428,Wallington
+ui_bus_stop429,Pampisford Road
+ui_bus_stop43,Berrylands
+ui_bus_stop430,Shepiston Lane
+ui_bus_stop431,Golders Green
+ui_bus_stop432,St. Andrew's Road
+ui_bus_stop433,Crossway
+ui_bus_stop434,Bluewater
+ui_bus_stop435,Sport Center
+ui_bus_stop439,Rimsley Intl. Airport
+ui_bus_stop44,Western High School
+ui_bus_stop45,Western High School
+ui_bus_stop456,Mayday Hospital
+ui_bus_stop459,Central Business Traveler
+ui_bus_stop46,Coney Hall
+ui_bus_stop461,Walmont Park
+ui_bus_stop464,Supersport North
+ui_bus_stop47,Keston Mark
+ui_bus_stop476,Jefferson Lane
+ui_bus_stop48,Mortlake
+ui_bus_stop481,Ewell Central
+ui_bus_stop484,Coney Hall
+ui_bus_stop49,Mortlake Bridge
+ui_bus_stop492,Sanderstead
+ui_bus_stop496,Sanderstead
+ui_bus_stop497,Rimsley Intl. Airport
+ui_bus_stop499,Hotel Business Traveler
+ui_bus_stop50,Catford
+ui_bus_stop505,Rimsley Intl. Airport
+ui_bus_stop506,Conference Center
+ui_bus_stop51,Art Museum
+ui_bus_stop515,Sunshine Hotel
+ui_bus_stop518,City Hall
+ui_bus_stop519,Obelisk Square
+ui_bus_stop52,Eltham
+ui_bus_stop520,Arkley
+ui_bus_stop53,Chingford Mount
+ui_bus_stop533,Westminster
+ui_bus_stop539,Rimsley Intl. Airport
+ui_bus_stop54,Ardleigh Field
+ui_bus_stop543,Biggin Hill
+ui_bus_stop544,Terminal West
+ui_bus_stop545,Ewell Central
+ui_bus_stop546,Westminster
+ui_bus_stop548,Purley
+ui_bus_stop549,Barking - Downtown
+ui_bus_stop55,Mitcham
+ui_bus_stop550,Western High School
+ui_bus_stop551,Mortlake
+ui_bus_stop552,Barkingside
+ui_bus_stop553,Mayday Hospital
+ui_bus_stop554,Shepiston Lane
+ui_bus_stop555,West Drayton
+ui_bus_stop557,Vulcan Way
+ui_bus_stop558,Totteridge
+ui_bus_stop56,Selsdon Vale
+ui_bus_stop560,Terminal West
+ui_bus_stop561,Terminal West
+ui_bus_stop562,Ewell Central
+ui_bus_stop563,Ewell Central
+ui_bus_stop565,Sanderstead
+ui_bus_stop57,Forestdale
+ui_bus_stop58,Selsdon Vale
+ui_bus_stop59,Cheverly
+ui_bus_stop60,East Rainham
+ui_bus_stop61,Mawney
+ui_bus_stop618,Sunshine Suburb Garages
+ui_bus_stop62,Mawney
+ui_bus_stop620,Tour Stop - City Monument
+ui_bus_stop621,Tour Stop - Hackson Tower
+ui_bus_stop622,City Court
+ui_bus_stop623,Stale
+ui_bus_stop624,White House
+ui_bus_stop625,City Jail
+ui_bus_stop626,City Jail
+ui_bus_stop627,Hotel Business Traveler
+ui_bus_stop63,Havering Park
+ui_bus_stop64,Collier Row
+ui_bus_stop642,Kid running late
+ui_bus_stop65,Chase Cross
+ui_bus_stop66,Upminster
+ui_bus_stop67,Cranham
+ui_bus_stop68,Windmill Bridge
+ui_bus_stop69,Croyon
+ui_bus_stop7,Hayes
+ui_bus_stop70,West Molesey
+ui_bus_stop71,West Molesey
+ui_bus_stop72,Terminal West
+ui_bus_stop73,Terminal West
+ui_bus_stop74,Terminal West
+ui_bus_stop75,Terminal West
+ui_bus_stop76,Bromley
+ui_bus_stop78,Mottingham
+ui_bus_stop79,Chislehurst
+ui_bus_stop8,Hillingdon
+ui_bus_stop80,Brentford
+ui_bus_stop81,Hounslow
+ui_bus_stop82,Feltham
+ui_bus_stop83,Whetstone
+ui_bus_stop84,Kilburn
+ui_bus_stop85,Grove Park
+ui_bus_stop86,Riddlesdown
+ui_bus_stop87,Riddlesdown
+ui_bus_stop88,Winchmore Hill
+ui_bus_stop89,Winchmore Hill
+ui_bus_stop90,Enfield
+ui_bus_stop91,Heston
+ui_bus_stop97,Westminster
+ui_bus_stop98,Westminster
+ui_bus_stop99,Lewisham
+ui_cancel_confirm,ETES-VOUS SUR DE<br>VOULOIR ANNULER VOTRE<br>ITINERAIRE ACTUEL ?
+ui_controller,MANETTE
+ui_controls,CONTRÔLES
+ui_cover_photo,Photo de couverture
+ui_created_by,Créé par
+ui_credits,Crédits
+ui_default,Par défaut
+ui_defaults,Réglages par défaut
+ui_display,AFFICHAGE
+ui_driving_bonus,Bonus de conduite
+ui_driving_offence,MAUVAISE DIRECTION
+ui_driving_penalty,Pénalité de conduite
+ui_enter,ENTRÉE
+ui_enter_to_apply,Appuyez sur Entrée pour appliquer les changements
+ui_enter_to_assign,Appuyez sur Entrée pour assigner une touche
+ui_esc,ÉCHAP
+ui_feedback_gain,GAIN DU RETOUR DE FORCE
+ui_follow_chopper,SUIVEZ L-HELICOPTERE
+ui_follow_time_table,HORAIRES NON RESPECTES
+ui_force_feedback,RETOUR DE FORCE
+ui_fullscreen,PLEIN ÉCRAN
+ui_gfx_changed,La résolution d'affichage a changé.<br>Voulez-vous conserver ces réglages ?
+ui_go_bus_stop,CONTINUEZ JUSQU-AU PROCHAIN ARRET
+ui_go_message,GO
+ui_grand_total,Score total
+ui_great_blinkers,BON USAGE DU CLIGNOTANT
+ui_great_blinkers_road,BON USAGE DU CLIGNOTANT
+ui_great_next_checkpoint,CONTINUEZ JUSQU-AU PROCHAIN POINT DE CONTROLE
+ui_great_next_stop,BEL ARRET
+ui_great_next_stop_name,PROCHAIN ARRET
+ui_green_light_bonus,BONUS FEU VERT
+ui_high,HAUT
+ui_hint0,Appuyez sur F1 pour obtenir de l'aide.
+ui_hint1,Utilisez le clignotant quand vous changez de voie.
+ui_hint10,La sécurité de vos passagers est votre plus haute priorité.
+ui_hint11,Ne quittez jamais un arrêt de bus trop tôt - respectez les horaires.
+ui_hint12,Un bon chauffeur de bus respecte le code de la route.
+ui_hint13,Vos passagers sont vos clients.
+ui_hint14,Bus à l'heure = passagers satisfaits.
+ui_hint15,Conduisez particulièrement prudemment avec des passagers debout à bord.
+ui_hint2,Utilisez le clignotant quand vous tournez à un croisement.
+ui_hint3,Respectez les feux de circulation.
+ui_hint4,Respectez les horaires de votre parcours.
+ui_hint5,Ne vous arrêtez et n'ouvrez la porte qu'aux emplacements indiqués.
+ui_hint6,Freiner brutalement dérange les passagers.
+ui_hint7,Évitez les freinages trop brutaux - surveillez l'indicateur de freinage.
+ui_hint8,"Vous n'êtes pas seul sur la route, prenez garde aux autres véhicules."
+ui_hint9,Il faut de l'entraînement pour réaliser un bon virage avec un bus.
+ui_hud_brakes,freins
+ui_hud_distance,distance
+ui_hud_in_bus,à bord
+ui_hud_leaving,descente
+ui_hud_score,points
+ui_hud_sitting,assis
+ui_hud_standing,debout
+ui_hud_total_score,score total
+ui_hud_waiting,attente
+ui_intensive_braking,SURFREINAGE - PASSAGERS PERTURBES
+ui_keyboard,Clavier
+ui_keyboard_only,Clavier seul
+ui_loading,Chargement...
+ui_low,BAS
+ui_medium,MOYEN
+ui_mile_without_any,UN MILE SANS FAUTE
+ui_mile_without_crash,AUCUN ACCIDENT SUR UN MILE
+ui_mile_without_offence,REGLES RESPECTEES
+ui_mile_without_unhappy,PASSAGERS SATISFAITS PENDANT UN MILE
+ui_mission_time,Bonus de ponctualité
+ui_music,MUSIQUE
+ui_music_volume,VOLUME DE LA MUSIQUE
+ui_na,N/D
+ui_no,NON
+ui_no_axis,Désactivé
+ui_obstacle_crash_high,CRASH
+ui_obstacle_crash_low,ERAFLURES ET BEIGNES SUITE A UNE COLLISION
+ui_obstacle_crash_medium,COLLISION
+ui_obstacle_crash_small_object,VOUS AVEZ HEURTE QUELQUE CHOSE
+ui_off,DÉSACTIVÉ
+ui_on,ACTIVÉ
+ui_open_door_penalty,OUVERTURE DES PORTES HORS ARRET
+ui_open_door_prefix,"OUVRIR LES PORTES - AVEC "
+ui_open_door_suffix,
+ui_options,OPTIONS
+ui_or_word,OU
+ui_passengers_enter_penalty,PASSAGERS DEPOSES
+ui_passengers_leave_penalty,PASSAGERS RESTANTS A BORD
+ui_passengers_transported,Passagers transportés
+ui_penalty,PENALITE
+ui_perfect_stop_bonus,BONUS DE POSITIONNEMENT DU BUS
+ui_play,JOUER
+ui_press_any_key,Appuyez sur une touche pour continuer.
+ui_press_f1,APPUYEZ SUR F1 A TOUT MOMENT POUR OBTENIR DE L-AIDE
+ui_press_key,Appuyez sur le bouton désiré
+ui_primary,"   PRIMAIRE"
+ui_purchase,ACHETER
+ui_quality_settings,RÉGLAGES DE QUALITÉ
+ui_quit,QUITTER
+ui_quit_confirm,ETES-VOUS SUR DE VOULOIR QUITTER ?
+ui_red_light_offence,PENALITE FEU ROUGE
+ui_reflection_detail,DÉTAIL DES REFLETS
+ui_refresh_rate,TAUX DE RAFRAÎCHISSEMENT
+ui_resolution,RÉSOLUTION
+ui_retry,RETENTER
+ui_reverse_stereo,INVERSER LA STÉRÉO
+ui_reverting_in,Rétablissement dans
+ui_sec,secondes
+ui_secondary," SECONDAIRE"
+ui_select_axis,Appuyez sur Entrée pour assigner un nouvel axe
+ui_sound,EFFETS SONORES
+ui_sound_music,Son et musique
+ui_sound_volume,VOLUME SONORE
+ui_steering_axis,AXE DE BRAQUAGE
+ui_steering_deadzone,POINT MORT DE BRAQUAGE
+ui_steering_nonlin,NON-LINÉARITÉ DU BRAQUAGE
+ui_steering_sens,SENSIBILITÉ DE BRAQUAGE
+ui_stop_message,STOP
+ui_texture_quality,QUALITÉ DES TEXTURES
+ui_tier_1,Niveau 1
+ui_tier_2,Niveau 2
+ui_tier_3,Niveau 3
+ui_tier_4,Niveau 4
+ui_tier_5,Niveau 5
+ui_tier_6,Niveau 6
+ui_use_blinkers,DEPASSEMENT DE LIGNE - UTILISEZ LE CLIGNOTANT
+ui_user,UTILISATEUR
+ui_vehicle_crash_high,COLLISION AVEC UNE VOITURE
+ui_vehicle_crash_low,VOUS AVEZ HEURTE UNE VOITURE
+ui_vehicle_crash_medium,COLLISION
+ui_yes,OUI

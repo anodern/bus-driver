@@ -1,0 +1,495 @@
+key,text
+game_name,Bus Driver
+mm_movejoydesired_acc,Wychyl joystick lub naciśnij pedał
+mm_movejoydesired_brake,Wychyl joystick lub naciśnij pedał
+mm_movejoydesired_steer,Wychyl joystick lub obróć kierownicę
+o_im_4wflasher,ŚWIATŁA AWARYJNE
+o_im_back_reverse,HAMULEC
+o_im_door,DRZWI
+o_im_horn,KLAKSON
+o_im_lblinker,LEWY KIERUNKOWSKAZ
+o_im_left,SKRĘT W LEWO
+o_im_lmirror,LEWE LUSTERKO
+o_im_rblinker,PRAWY KIERUNKOWSKAZ
+o_im_right,SKRĘT W PRAWO
+o_im_rmirror,PRAWE LUSTERKO
+o_im_screenshot,ZAPIS EKRANU
+o_im_throttle,GAZ
+rt_airport1_brf,"Ta linia jest używana głównie przez pracowni- ków \rlotniska\0. Na trasie są dwa przystanki.<br><br>Dziś jest bezchmurnie, ale zimno. Większość okolicy pokryta jest śniegiem, a część ulic lodem. Uważaj, by nie wpaść w poślizg - pasażerowie wolą się trochę spóźnić niż wziąć udział w wypadku!"
+rt_airport1_tit,Linia 35 - na lotnisko
+rt_airport2_brf,"Linia 71 łączy przystanki \rAirport\0 i \rTerminal South\0 - duży dworzec autobusowy obok przy \rsuperstadionie sportowym\0, na skraju \rStarówki\0.<br><br>Nagłe zmiany pasa w tunelu są nierozsądne i niebezpieczne - jedź ostrożnie swoim pasem."
+rt_airport2_tit,Linia 71 - południowy wahadłowiec
+rt_airport3_brf,"Wschodnia część miasta sięga gór, w których znajduje się wiele ośrodków narciarskich. Linia 77 biegnie przez góry, przewożąc pasażerów między dworcem autobusowym \rFulwell\0 a przystankiem \rAirport\0.<br><br>Jazda autobusem po oblodzonych wąskich drogach wymaga doświadczenia."
+rt_airport3_tit,Linia 77 - ośrodki narciarskie
+rt_city1_brf,Linia 16 łączy północną i południową część \rWestside\0. Między \rTerminal West\0 a \rWillesden\0 znajduje się 5 przystanków - czy uda ci się dotrzeć do każdego o czasie?<br><br>Zachowaj szczególną ostrożność przy przejeździe przez czteropasmówkę i włączaj kierunkowskazy z wyprzedzeniem.
+rt_city1_tit,Linia 16 - miejski łącznik
+rt_city2_brf,"Linia 21 łączy Terminal West w \rWestside\0 z dworcem Ewell Central na \rStarówce\0. Obejmuje całe północne przedmieście, włącznie z \rBuena Vista Yachting Club\0.<br><br>W razie wypadku włącz światła awaryjne, aby powiadomić innych kierowców, że autobus może reagować w sposób nieoczekiwany."
+rt_city2_tit,Linia 21 - północny łuk
+rt_city3_brf,"Linia 42 przebiega przez centrum dzielnicy \rWestside\0, którą pracownicy mogą podziwiać ze swych biur na wysokich piętrach.<br><br>Zatrzymaj się w idealnym miejscu na każdym przystanku, a otrzymasz premię."
+rt_city3_tit,Linia 42 - między wysokościowcami
+rt_factory1_brf,"Dzielnica przemysłowa na północ od dworca autobusowego \rGrove Park\0 jest obsługiwana przez linię 13. Znajdują się tam fabryki, doki i port międzynarodowy.<br><br>Obserwuj ikony pasażerów - jeśli ich zdenerwujesz, wysiądą wcześniej."
+rt_factory1_tit,Linia 13 - przewóz pracowników
+rt_factory2_brf,"Dzień zapowiada się pięknie - niebo jest bezchmurne, Słońce właśnie wstało. Wkrótce zaczyna się poranna zmiana i robotnicy muszą dojechać do swych zakładów pracy. Polegają na twoim profesjonalizmie i umiejętnościach.<br><br>Łagodne hamowanie i gładkie przyspieszanie to znaki firmowe dobrego kierowcy."
+rt_factory2_tit,"Linia 91 - dzień dobry, ludzie pracy!"
+rt_factory3_brf,"Gdy ludzie muszą odwiedzić \rszpital Mayday\0, jadą linią 55. Jeden z przystanków końcowych - \rGrove Park\0 - znajduje się w śródmieściu, drugi - \rHounslow\0 - w dzielnicy przemysłowej.<br><br>Niski pułap chmur i wieczorne światło sprawiają, że na tle czerwonego nieba nawet kominy wyglądają pięknie."
+rt_factory3_tit,Linia 55 - śródmieście
+rt_factory4_brf,"Sprawdź trasę na mapie, umieść rozkład jazdy na swojej desce rozdzielczej i uruchom silnik swego wiernego autokaru. Pasażerowie już czekają na ciebie na pierwszym przystanku.<br><br>Zawsze wpuszczaj wszystkich czekających - nigdy nikogo nie zostawiaj."
+rt_factory4_tit,Linia 57 - kręgosłup Starówki
+rt_factory5_brf,"Gdyby nie deszcz, wzdłuż trasy autobusu nr 26 można by zobaczyć plac budowy i \rstadion sportowy\0. Dziś jednak pogoda jest paskudna.<br><br>Czy uda ci się zdobyć premię \ridealnej mili\0? Bądź bardzo ostrożny - unikaj kolizji i nadmiernego hamowania oraz zmiany pasów bez migaczy."
+rt_factory5_tit,Linia 26 - boisz się burzy?
+rt_factory6_brf,"Linia 67 łączy dzielnicę przemysłową z miejskim portem. Nie jest to przyjemna okolica - wszędzie fabryczne kominy, dymy, rury i przewody.<br><br>Potraktuj robotników delikatnie, zasługują na bezpieczny dowóz do domów."
+rt_factory6_tit,Linia 67 - dzielnica przemysłowa
+rt_history1_brf,"Linia 32 obejmuje centrum \rStarówki\0. Trasa rozpoczyna się i kończy na dworcu autobusowym  \rWestminester\0. Łączy wszystkie ważne miejsce w okolicy w jedną wielką pętlę.<br><br>Aby uniknąć intensywnego ruchu, staraj się trzymać pasów przeznaczonych tylko dla autobusów."
+rt_history1_tit,Linia 32 - pętla Westminster
+rt_history2_brf,"Firma \rSCS Transport\0, obsługująca turystów, kieruje piętrusy na trasy w centrum \rStarówki\0, takie jak linia 89.<br><br>Piętrus jest wyższy od zwykłego autobusu - będziesz mieć częściowo zasłonięty widok. Zawsze planuj z wyprzedzeniem swoje kolejne manewry."
+rt_history2_tit,Linia 89 - przystanek za przystankiem
+rt_history3_brf,"Centrum \rStarówki\0 ma w nocy szczególny urok, zwłaszcza obserwowane z górnego pokładu piętrusa. Jasne światła, lśniące wystawy, reklamy i neony są wszędzie.<br><br>Piętrus jest większy od innych autobusów - uważaj na zakrętach."
+rt_history3_tit,Linia 29 - obsługa śródmieścia
+rt_hotel1_brf,Zabierz uczestników konferencji z \rlotniska\0 i dostarcz ich do centrum konferencyjnego. Ośrodek ten znajduje się w dzielnicy \rCentral Business\0 - musisz przejechać przez \rStarówkę\0.<br><br>Czy uda ci się przewieźć gości bez przeszkód?
+rt_hotel1_tit,Z lotniska do centrum konferencyjnego
+rt_hotel2_brf,"Grupa Bardzo Ważnych Gości ma zostać przewieziona z \rlotniska\0 do hoteli. Niejaki \rBusiness Traveler Hotel\0 znajduje się na skraju \rStarówki\0, drugi obiekt \rBusiness Traveler\0 znajduje się bardziej w śródmieściu.<br><br>Nie zapomnij objechać Elvisa."
+rt_hotel2_tit,Hotel dla biznesmenów
+rt_hotel3_brf,"Zagraniczna olimpijska ekipa narciarzy-zjazdowców przybyła do naszego miasta w celach treningowych. Przewieź ich z \rlotniska\0 do hotelu \rVista Glacier Resort\0. Większość trasy to ośnieżona autostrada, więc uważaj na znoszenie i niespodziewane poślizgi.<br><br>Jedź bezpiecznie, nie spiesz się."
+rt_hotel3_tit,Hotel Vista Glacier Resort
+rt_long1_brf,Przydzielono cię jako kierowcę do pewnej konferencji medycznej. Zabierz grupę uczestników z  \rlotniska\0 i dostarcz ich do centrum konferencyjnego w dzielnicy \rCentral Business\0. Po oficjalnym otwarciu uczestnicy udadzą się na bankiet w wynajętym przez organizatorów \rjachtklubie\0.
+rt_long1_tit,Kierowca konferencyjny
+rt_long2_brf,"Ta trasa to niemal wyprawa na biegun północny. Długa, na północ i wymaga doświadczonego kierowcy.<br><br>Zabierz turystów z dworca autobusowego na \rlotnisku\0 i przewieź ich do hoteli. Przystanki są wyznaczone pod \rVista Glacier Resort Hotel\0 i \rSunshine Hotel\0."
+rt_long2_tit,Z południa na północ
+rt_long3_brf,"Niektórzy kierowcy uwielbiają 8-minutową trasę linii 19 - długie odcinki nieprzerwanej jazdy i tylko pięć przystanków.<br><br>Znajdują się one pod \rratuszem\0 i innymi ważnymi obiektami, dzięki czemu zawsze kilku turystów pragnie udać się na tę przejażdżkę."
+rt_long3_tit,Linia 19 - też mi wielkie miasto
+rt_prison1_brf,"Władze zleciły ci usługę specjalną. Masz przewieźć bandę 9 gangsterów z \rmiejskiego więzienia\0 do sądu. Będzie ci towarzyszyć helikopter policyjny, a na trasie spotkasz też kilka patroli drogowych.<br><br>Tym razem przepisy cię nie dotyczą - nie możesz jednak spowodować żadnych szkód."
+rt_prison1_tit,Sprawiedliwość dla wszystkich
+rt_prison3_brf,"Misja ratunkowa - przewieź grupę niebezpiecznych przestępców z \rmiejskiego więzienia\0 do \rszpitala Mayday\0. Przygotowane są patrole drogowe i helikopter policyjny.<br><br>Przepisy cię nie dotyczą, ale nie spowoduj żadnych szkód! Jedź przez punkty kontrolne jak najszybciej, bez kolizji."
+rt_prison3_tit,Ekspres szpitalny
+rt_schoolbus1_brf,Wielu nastolatków z dzielnicy \rSunshine Suburbs\0 chodzi do liceum \rEastern High School\0. Pozabieraj ich z całej dzielnicy i ostrożnie dowieź krętą drogą do szkoły.<br><br>Nie odjeżdżaj z żadnego przystanku przed rozkładem.
+rt_schoolbus1_tit,Liceum Eastern
+rt_schoolbus2_brf,"Twoim pierwszym zadaniem jest opanowanie podstaw prowadzenia autobusu.<br><br>Jedna ze szkół zorganizowała zawody pływackie w miejscowym \rSport Center\0. Zabierz wszystkie dzieciaki i dostarcz je bezpiecznie na basen.<br>Uważaj na inne pojazdy, a przede wszystkim na dzieci."
+rt_schoolbus2_tit,Nauka pływania
+rt_schoolbus3_brf,"Kolejna rutyna - siadasz za kierownicą autobusu szkolnego z \rOld Town Bells School\0. W porannych godzinach szczytu ruch może być gęsty, więc uważaj.<br><br>Nigdy nie odjeżdżaj z przystanku za wcześnie, zawsze czekaj, aż zegar odliczy do zera i zobaczysz komunikat, że możesz jechać."
+rt_schoolbus3_tit,Szkoła na Starówce
+rt_schoolbus4_brf,"Niektóre dzieciaki mają naprawdę daleko do szkoły. Musisz pozabierać uczniów z całej \rStarówki\0 i przywieźć ich do liceum \rWestern High School\0. Szkoła ta znajduje się na granicy \rCentral Business District\0.<br><br>Jest to dość długa trasa, dająca wiele okazji do zdobycia premii \ridealnej mili\0."
+rt_schoolbus4_tit,Długodystansowy przewóz uczniów
+rt_suburb1_brf,Prowadzenie autobusu przez spokojne przedmieście w pogodny dzień może być prawdziwą przyjemnością. Nieliczne przystanki i niewielki ruch - raj dla kierowcy autobusu.<br><br>Nie próbuj bić rekordów szybkości - skup się na przestrzeganiu przepisów. Ostrożność jest lepsza od mandatu.
+rt_suburb1_tit,Linia 83 - Słoneczne Przedmieście
+rt_suburb2_brf,Tylko weterani kierownicy mogą obsługiwać linię nr 49. Pozornie niewinna trasa przez \rSunshine Suburb\0 obfituje w podstępne sytuacje i miejsca wymagające trudnych manewrów.<br><br>Musisz oprzeć się pokusie naciśnięcia gazu do dechy - masz w swoim autobusie ludzi.
+rt_suburb2_tit,Linia 49 - podmiejska pętla
+rt_suburb3_brf,"Późne wieczory w dzielnicy \rSunshine Suburb\0 są piękne zwłaszcza jesienią. Nie będziesz jednak mieć za dużo czasu na podziwianie widoków - prowadzisz autobus nr 68.<br><br>Nie trąb na ludzi na przystankach, by się rozstąpili - to uwłacza ich godności."
+rt_suburb3_tit,Linia 68 - zachód słońca na przedmieściach
+sys_no_graphics,"Niestety system operacyjny nie zdołał udostępnić okna, w którym można generować grafikę gry. Prosimy o zapoznanie się z instrukcją obsługi gry w celu znalezienia sposobu zwiększenia zgodności gry z danym sprzętem."
+ui_about,INFO
+ui_acc_axis,OŚ PRZYSPIESZENIA
+ui_acc_deadzone,MARTWA STREFA
+ui_accomplished,Zadanie wykonane
+ui_action,AKCJA
+ui_anisotrop,FILTROWANIE ANIZOTROPOWE
+ui_anisotropy_high,WYSOKIE
+ui_anisotropy_low,NISKIE
+ui_anisotropy_medium,ŚREDNIE
+ui_anisotropy_off,BRAK
+ui_apply,ZASTOSUJ
+ui_audio,DŹWIĘK
+ui_back,WSTECZ
+ui_bonus,PREMIA
+ui_brake_axis,OŚ HAMOWANIA
+ui_brake_deadzone,MARTWA STREFA
+ui_bus_stop0,Purley
+ui_bus_stop05,Sutton
+ui_bus_stop07,Carshalton
+ui_bus_stop09,Barnet
+ui_bus_stop1,Purley
+ui_bus_stop10,Ickenham
+ui_bus_stop100,Lewisham
+ui_bus_stop101,Sanderstead
+ui_bus_stop102,Sanderstead
+ui_bus_stop11,Yeading
+ui_bus_stop110,Arkley
+ui_bus_stop111,Fulwell Station
+ui_bus_stop112,Potters Bar
+ui_bus_stop113,Norwood Hill
+ui_bus_stop115,Windmill Bridge
+ui_bus_stop116,Thornton Heath
+ui_bus_stop117,Hook
+ui_bus_stop118,Anderson Way
+ui_bus_stop12,Osidge
+ui_bus_stop120,Garage North
+ui_bus_stop121,Ewell Central
+ui_bus_stop122,Ewell Central
+ui_bus_stop123,Garage North
+ui_bus_stop124,Old Bexley
+ui_bus_stop125,Ponders End
+ui_bus_stop126,Deptford
+ui_bus_stop127,Elephant
+ui_bus_stop128,Downtown
+ui_bus_stop129,Barking
+ui_bus_stop13,Totteridge
+ui_bus_stop130,Barking
+ui_bus_stop131,Brixton
+ui_bus_stop132,Stockwell
+ui_bus_stop133,Barnes
+ui_bus_stop134,Victoria
+ui_bus_stop135,Victoria
+ui_bus_stop136,Philip Lane
+ui_bus_stop137,Phillip Lane
+ui_bus_stop138,Manor House
+ui_bus_stop139,Islington
+ui_bus_stop14,Totteridge
+ui_bus_stop140,Holborn
+ui_bus_stop141,Waterloo
+ui_bus_stop142,Aldwych
+ui_bus_stop143,Hatton Cross
+ui_bus_stop144,Feltham
+ui_bus_stop145,Terminal South
+ui_bus_stop146,Terminal South
+ui_bus_stop147,Dalston
+ui_bus_stop148,Dalston
+ui_bus_stop149,Canonbury
+ui_bus_stop15,Friern Barnet
+ui_bus_stop150,Canonbury
+ui_bus_stop151,Kilburn
+ui_bus_stop152,Kilburn
+ui_bus_stop153,Lisson Grove
+ui_bus_stop154,Putney
+ui_bus_stop155,Hanwell
+ui_bus_stop156,Alperton
+ui_bus_stop157,Alperton
+ui_bus_stop158,Buena Vista
+ui_bus_stop159,Putney
+ui_bus_stop16,Wallington
+ui_bus_stop160,Lisson Grove
+ui_bus_stop161,Buena Vista
+ui_bus_stop162,Willesden
+ui_bus_stop163,Kensal Rise
+ui_bus_stop165,Dorking
+ui_bus_stop166,Leatherhead
+ui_bus_stop167,Lambeth
+ui_bus_stop168,Eastern High School
+ui_bus_stop169,Camberwell
+ui_bus_stop17,Surrey
+ui_bus_stop170,Romford
+ui_bus_stop171,Rose Lane
+ui_bus_stop172,Rose Lane
+ui_bus_stop173,Neasden
+ui_bus_stop174,Alperton
+ui_bus_stop175,Perivale
+ui_bus_stop176,Castlebar Hill
+ui_bus_stop177,Hotel Business Traveler
+ui_bus_stop178,Mitcham
+ui_bus_stop179,Tooting
+ui_bus_stop18,Surrey
+ui_bus_stop180,Tooting
+ui_bus_stop182,Supersport North
+ui_bus_stop183,Chingford
+ui_bus_stop184,Barnaby
+ui_bus_stop185,Barnes
+ui_bus_stop186,Garage Wealdstone
+ui_bus_stop187,Old Town Bells School
+ui_bus_stop188,Penge
+ui_bus_stop189,Debden
+ui_bus_stop19,Whitton
+ui_bus_stop192,Loughton
+ui_bus_stop193,Vista Glacier
+ui_bus_stop194,Eltham
+ui_bus_stop195,Kryll Road
+ui_bus_stop196,Bexleyheath
+ui_bus_stop197,Acton
+ui_bus_stop198,Debden
+ui_bus_stop199,Heston
+ui_bus_stop20,Twickenham
+ui_bus_stop200,Lampton
+ui_bus_stop202,Acton
+ui_bus_stop203,Rimsley Intl. Airport
+ui_bus_stop204,Malden Manor
+ui_bus_stop205,Hounslow
+ui_bus_stop206,Tolworth
+ui_bus_stop208,Green Dragon Lane
+ui_bus_stop209,Harlesden
+ui_bus_stop21,Fulwell Station
+ui_bus_stop210,Cockfosters
+ui_bus_stop211,Harlesden
+ui_bus_stop212,Shepiston Lane
+ui_bus_stop213,Mayday Hospital
+ui_bus_stop214,Shepiston Lane
+ui_bus_stop215,Apex Corner
+ui_bus_stop217,Stonebridge Park
+ui_bus_stop22,Teddington
+ui_bus_stop23,Ilford
+ui_bus_stop24,Art Museum West
+ui_bus_stop25,Art Museum West
+ui_bus_stop26,Beckton
+ui_bus_stop27,Cyprus
+ui_bus_stop28,Custom House
+ui_bus_stop29,Stratford
+ui_bus_stop3,Hammersmith
+ui_bus_stop30,Hale End
+ui_bus_stop31,Gallows Corner
+ui_bus_stop33,Grove Park
+ui_bus_stop34,Grove Park
+ui_bus_stop35,Grove Park
+ui_bus_stop36,Grove Park
+ui_bus_stop37,Grove Park
+ui_bus_stop38,Grove Park
+ui_bus_stop39,Old Bexley
+ui_bus_stop4,Mayday Hospital
+ui_bus_stop40,Blendon
+ui_bus_stop406,Rimsley Intl. Airport
+ui_bus_stop407,Fulwell Station
+ui_bus_stop408,Leyton
+ui_bus_stop409,Stratford
+ui_bus_stop41,Barkingside
+ui_bus_stop410,Ewell Central
+ui_bus_stop411,Grove Park
+ui_bus_stop412,Norwood Hill
+ui_bus_stop413,Warwick
+ui_bus_stop414,Erith
+ui_bus_stop415,Slade Green
+ui_bus_stop416,Barnes Cray
+ui_bus_stop417,Crayford
+ui_bus_stop418,Dartford
+ui_bus_stop419,Danebury Avenue
+ui_bus_stop42,Chigwell
+ui_bus_stop420,Roehampton
+ui_bus_stop421,West Brompton
+ui_bus_stop422,Whyteleafe
+ui_bus_stop423,Coulsdon
+ui_bus_stop424,Rickman Hill
+ui_bus_stop425,Marble Arch
+ui_bus_stop426,Beddington
+ui_bus_stop427,Roundshaw
+ui_bus_stop428,Wallington
+ui_bus_stop429,Pampisford Road
+ui_bus_stop43,Berrylands
+ui_bus_stop430,Shepiston Lane
+ui_bus_stop431,Golders Green
+ui_bus_stop432,St. Andrew's Road
+ui_bus_stop433,Crossway
+ui_bus_stop434,Bluewater
+ui_bus_stop435,Sport Center
+ui_bus_stop439,Rimsley Intl. Airport
+ui_bus_stop44,Western High School
+ui_bus_stop45,Western High School
+ui_bus_stop456,Mayday Hospital
+ui_bus_stop459,Central Business Traveler
+ui_bus_stop46,Coney Hall
+ui_bus_stop461,Walmont Park
+ui_bus_stop464,Supersport North
+ui_bus_stop47,Keston Mark
+ui_bus_stop476,Jefferson Lane
+ui_bus_stop48,Mortlake
+ui_bus_stop481,Ewell Central
+ui_bus_stop484,Coney Hall
+ui_bus_stop49,Mortlake Bridge
+ui_bus_stop492,Sanderstead
+ui_bus_stop496,Sanderstead
+ui_bus_stop497,Rimsley Intl. Airport
+ui_bus_stop499,Hotel Business Traveler
+ui_bus_stop50,Catford
+ui_bus_stop505,Rimsley Intl. Airport
+ui_bus_stop506,Conference Center
+ui_bus_stop51,Art Museum
+ui_bus_stop515,Sunshine Hotel
+ui_bus_stop518,City Hall
+ui_bus_stop519,Obelisk Square
+ui_bus_stop52,Eltham
+ui_bus_stop520,Arkley
+ui_bus_stop53,Chingford Mount
+ui_bus_stop533,Westminster
+ui_bus_stop539,Rimsley Intl. Airport
+ui_bus_stop54,Ardleigh Field
+ui_bus_stop543,Biggin Hill
+ui_bus_stop544,Terminal West
+ui_bus_stop545,Ewell Central
+ui_bus_stop546,Westminster
+ui_bus_stop548,Purley
+ui_bus_stop549,Barking - Downtown
+ui_bus_stop55,Mitcham
+ui_bus_stop550,Western High School
+ui_bus_stop551,Mortlake
+ui_bus_stop552,Barkingside
+ui_bus_stop553,Mayday Hospital
+ui_bus_stop554,Shepiston Lane
+ui_bus_stop555,West Drayton
+ui_bus_stop557,Vulcan Way
+ui_bus_stop558,Totteridge
+ui_bus_stop56,Selsdon Vale
+ui_bus_stop560,Terminal West
+ui_bus_stop561,Terminal West
+ui_bus_stop562,Ewell Central
+ui_bus_stop563,Ewell Central
+ui_bus_stop565,Sanderstead
+ui_bus_stop57,Forestdale
+ui_bus_stop58,Selsdon Vale
+ui_bus_stop59,Cheverly
+ui_bus_stop60,East Rainham
+ui_bus_stop61,Mawney
+ui_bus_stop618,Sunshine Suburb Garages
+ui_bus_stop62,Mawney
+ui_bus_stop620,Tour Stop - City Monument
+ui_bus_stop621,Tour Stop - Hackson Tower
+ui_bus_stop622,City Court
+ui_bus_stop623,Stale
+ui_bus_stop624,White House
+ui_bus_stop625,City Jail
+ui_bus_stop626,City Jail
+ui_bus_stop627,Hotel Business Traveler
+ui_bus_stop63,Havering Park
+ui_bus_stop64,Collier Row
+ui_bus_stop642,Kid running late
+ui_bus_stop65,Chase Cross
+ui_bus_stop66,Upminster
+ui_bus_stop67,Cranham
+ui_bus_stop68,Windmill Bridge
+ui_bus_stop69,Croyon
+ui_bus_stop7,Hayes
+ui_bus_stop70,West Molesey
+ui_bus_stop71,West Molesey
+ui_bus_stop72,Terminal West
+ui_bus_stop73,Terminal West
+ui_bus_stop74,Terminal West
+ui_bus_stop75,Terminal West
+ui_bus_stop76,Bromley
+ui_bus_stop78,Mottingham
+ui_bus_stop79,Chislehurst
+ui_bus_stop8,Hillingdon
+ui_bus_stop80,Brentford
+ui_bus_stop81,Hounslow
+ui_bus_stop82,Feltham
+ui_bus_stop83,Whetstone
+ui_bus_stop84,Kilburn
+ui_bus_stop85,Grove Park
+ui_bus_stop86,Riddlesdown
+ui_bus_stop87,Riddlesdown
+ui_bus_stop88,Winchmore Hill
+ui_bus_stop89,Winchmore Hill
+ui_bus_stop90,Enfield
+ui_bus_stop91,Heston
+ui_bus_stop97,Westminster
+ui_bus_stop98,Westminster
+ui_bus_stop99,Lewisham
+ui_cancel_confirm,NA PEWNO PRZERYWASZ<br>AKTUALNE ZADANIE?
+ui_controller,KONTROLER
+ui_controls,STEROWANIE
+ui_cover_photo,Zdjęcie na okładce
+ui_created_by,Twórcy gry
+ui_credits,Twórcy
+ui_default,Domyślne
+ui_defaults,Wartości domyślne
+ui_display,GRAFIKA
+ui_driving_bonus,Premia za jazdę
+ui_driving_offence,NIE JEDZIESZ PO TRASIE
+ui_driving_penalty,Kara za jazdę
+ui_enter,ENTER
+ui_enter_to_apply,"Naciśnij Enter, by zastosować zmianę"
+ui_enter_to_assign,"Naciśnij Enter, by przypisać klawisz"
+ui_esc,ESC
+ui_feedback_gain,SIŁA WSTRZĄSÓW
+ui_follow_chopper,ZA HELIKOPTEREM
+ui_follow_time_table,NIEPUNKTUALNY ODJAZD
+ui_force_feedback,ODWZOROWANIE WSTRZĄSÓW
+ui_fullscreen,PEŁNY EKRAN
+ui_gfx_changed,Rozdzielczość grafiki została zmieniona.<br>Czy chcesz zachować te ustawienia?
+ui_go_bus_stop,NA KOLEJNY PRZYSTANEK
+ui_go_message,JEDZ
+ui_grand_total,Suma punktów
+ui_great_blinkers,DOBRY KIERUNKWOSKAZ
+ui_great_blinkers_road,DOBRY KIERUNKWOSKAZ
+ui_great_next_checkpoint,DO KOLEJNEGO PUNKTU KONTROLNEGO
+ui_great_next_stop,DOBRY PRZYSTANEK
+ui_great_next_stop_name,KOLEJNY PRZYSTANEK
+ui_green_light_bonus,PREMIA ZA ZIELONE
+ui_high,WYSOKA
+ui_hint0,W celu uzyskania pomocy naciśnij F1.
+ui_hint1,Używaj kierunkowskazów przy zmianie pasa.
+ui_hint10,Najważniejsze jest bezpieczeństwo pasażerów.
+ui_hint11,Nie odjeżdżaj z przystanku zbyt wcześnie.
+ui_hint12,Przestrzegaj przepisów drogowych.
+ui_hint13,Pasażerowie są twoimi klientami.
+ui_hint14,Autobus o czasie = zadowoleni pasażerowie.
+ui_hint15,"Jedź szczególnie ostrożnie, gdy pasażerowie stoją."
+ui_hint2,Używaj kierunkowskazów na skrzyżowaniach.
+ui_hint3,Stosuj się do sygnalizacji świetlnej.
+ui_hint4,Pilnuj rozkładu jazdy dla swojej trasy.
+ui_hint5,Otwieraj drzwi tylko we wskazanych miejscach.
+ui_hint6,Gwałtowne hamowanie zmniejsza komfort jazdy.
+ui_hint7,Uważaj na wskaźnik siły hamowania.
+ui_hint8,Nie jesteś sam na drodze.
+ui_hint9,Wykonywanie autobusem zakrętu w wymaga praktyki.
+ui_hud_brakes,hamowanie
+ui_hud_distance,odległość
+ui_hud_in_bus,osób
+ui_hud_leaving,wysiada
+ui_hud_score,pkt.
+ui_hud_sitting,siedzący
+ui_hud_standing,stojący
+ui_hud_total_score,wynik
+ui_hud_waiting,czekający
+ui_intensive_braking,ZBYT SILNE HAMOWANIE
+ui_keyboard,Klawiatura
+ui_keyboard_only,Tylko klawiatura
+ui_loading,Wczytywanie...
+ui_low,NISKA
+ui_medium,ŚREDNIA
+ui_mile_without_any,IDEALNA MILA
+ui_mile_without_crash,MILA BEZ WYPADKU
+ui_mile_without_offence,MILA ZGODNIE Z PRZEPISAMI
+ui_mile_without_unhappy,MILA KOMFORTOWEJ JAZDY
+ui_mission_time,Punktualność
+ui_music,MUZYKA
+ui_music_volume,GŁOŚNOŚĆ MUZYKI
+ui_na,brak
+ui_no,NIE
+ui_no_axis,Brak
+ui_obstacle_crash_high,ZDERZENIE
+ui_obstacle_crash_low,LEKKA KOLIZJA
+ui_obstacle_crash_medium,KOLIZJA
+ui_obstacle_crash_small_object,KOLIZJA Z OBIEKTEM
+ui_off,NIE
+ui_on,TAK
+ui_open_door_penalty,OTWARCIE DRZWI Z DALA OD PRZYSTANKU
+ui_open_door_prefix,"OTWARCIE DRZWI - KLAWISZ "
+ui_open_door_suffix,
+ui_options,OPCJE
+ui_or_word,LUB
+ui_passengers_enter_penalty,LUDZIE ZOSTALI NA PRZYSTANKU
+ui_passengers_leave_penalty,LUDZIE ZOSTALI W AUTOBUSIE
+ui_passengers_transported,Pasażerowie
+ui_penalty,KARA
+ui_perfect_stop_bonus,IDEALNE USTAWIENIE AUTOBUSU
+ui_play,GRA
+ui_press_any_key,Naciśnij dowolny klawisz...
+ui_press_f1,POMOC - KLAWISZ F1
+ui_press_key,Naciśnij wybrany klawisz lub przycisk
+ui_primary,"   GŁÓWNY"
+ui_purchase,ZAKUP
+ui_quality_settings,USTAWIENIA JAKOŚCI
+ui_quit,WYJŚCIE
+ui_quit_confirm,KONIEC GRY?
+ui_red_light_offence,KARA ZA CZERWONE
+ui_reflection_detail,JAKOŚĆ ODBIĆ
+ui_refresh_rate,ODŚWIEŻANIE
+ui_resolution,ROZDZIELCZOŚĆ
+ui_retry,PONOWNIE
+ui_reverse_stereo,ODWRÓĆ STEREO
+ui_reverting_in,Cofnięcie zmian za
+ui_sec,sekund
+ui_secondary,DODATKOWY
+ui_select_axis,"Naciśnij Enter, by przypisać oś"
+ui_sound,EFEKTY DŹWIĘKOWE
+ui_sound_music,Dźwięk i muzyka
+ui_sound_volume,GŁOŚNOŚĆ EFEKTÓW
+ui_steering_axis,OŚ STEROWANIA
+ui_steering_deadzone,MARTWA STREFA
+ui_steering_nonlin,NIELINIOWE
+ui_steering_sens,CZUŁOŚĆ
+ui_stop_message,STOP
+ui_texture_quality,JAKOŚĆ TEKSTUR
+ui_tier_1,Etap 1
+ui_tier_2,Etap 2
+ui_tier_3,Etap 3
+ui_tier_4,Etap 4
+ui_tier_5,Etap 5
+ui_use_blinkers,PRZEKROCZENIE PASA BEZ KIERUNKOWSKAZU
+ui_user,UŻYTKOWNIKA
+ui_vehicle_crash_high,ZDERZENIE Z INNYM SAMOCHODEM
+ui_vehicle_crash_low,LEKKA KOLIZJA Z INNYM SAMOCHODEM
+ui_vehicle_crash_medium,KOLIZJA Z INNYM SAMOCHODEM
+ui_yes,TAK

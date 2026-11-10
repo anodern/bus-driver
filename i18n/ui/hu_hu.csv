@@ -1,0 +1,265 @@
+key,text
+game_name,Bus Driver
+mm_movejoydesired_acc,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre gyorsítani szeretnél"
+mm_movejoydesired_brake,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre fékezni szeretnél"
+mm_movejoydesired_steer,"Mozgasd a játékvezérlőt vagy forgasd el a kormányt abba az irányba, amerre balra kanyarodni szeretnél"
+o_im_4wflasher,VÉSZVILLOGÓ
+o_im_back_reverse,FÉKEZÉS / HÁTRAMENET
+o_im_door,AJTÓK
+o_im_horn,KÜRT
+o_im_lblinker,BAL IRÁNYJELZŐ
+o_im_left,KORMÁNY BALRA
+o_im_lmirror,BAL TÜKÖR
+o_im_rblinker,JOBB IRÁNYJELZŐ
+o_im_right,KORMÁNY JOBBRA
+o_im_rmirror,JOBB TÜKÖR
+o_im_screenshot,KÉPLOPÁS
+o_im_throttle,GÁZADÁS
+rt_airport1_brf,"A 35-ös buszt leginkább a repülőtér alkalmazottai veszik igénybe. A járatnak két megállója van.
+Ma tiszta ám hideg idő van. A legtöbb útszakasz havas, és néhol jégbordás. Vigyázz, nehogy megcsússz - utasaid inkább késnek, minthogy balesetet szenvedjenek!"
+rt_airport1_tit,35-ös busz - Repülőtéri járat
+rt_airport2_brf,"A 71-es busz a repülőteret és a déli terminált köti össze, egy a Szuper Sport Stadion közelében található nagyobb buszpályaudvarral, az Óváros szélén.
+
+Az alagutakban történő sűrű sávváltás veszélyes - vezess óvatosan a sávodban."
+rt_airport2_tit,71-es busz - Déli összekötő
+rt_airport3_brf,"A város keleti része a hegyekben fekszik, közelében számos síparadicsom található. A 77-es Busz a hegyek között közlekedik utasokat szállítva, a Fulwell buszállomás és a Repülőtér között.
+A jeges utakon való buszvezetés gyakorlatot igényel, különösen a meredek hegyi utakon."
+rt_airport3_tit,77-es busz - A síparadicsomba
+rt_city1_brf,"A 16-os busz a Westside északi és déli részét köti össze. A Nyugati Terminál és Willesden között 5 megálló van, oda tudsz érni időben mindhez? Különösen figyelj a négysávos út keresztezésekor - használd az irányjelzőket jó előre, így tudatva a többi sofőrrel, hogy engedjék át buszodat."
+rt_city1_tit,16-os busz - Városi összekötő
+rt_city2_brf,"A 21-es busz a Westside nyugati terminálját köti össze a Ewell központi állomással az Óvárosban. Lefedi az északi külvárost, ahol a Buena Vista Yachting Club is található.
+Baleset esetén kapcsold be a vészvillogót, ezzel jelezve a többi sofőrnek, hogy buszod váratlanul viselkedhet."
+rt_city2_tit,21-es busz - Északi gyűjtő
+rt_city3_brf,"A 42-es busz a Westside negyeden halad keresztül, ahol a felhőkarcolókban dolgozók veszik igénybe főként.
+
+Jutalompontok eléréséhez igyekezz a lehető legjobban beállni a megállókba."
+rt_city3_tit,42-es busz - Felhőkarcolók között
+rt_factory1_brf,"A Grove Park buszállomástól északra terülő ipari kerületet a 13-as busz látja el. Itt gyárak, rakodó-partok és nemzetközi kikötők találhatóak.
+
+Figyelj az utas ikonokra - ha elégedetlenek, hamarabb leszállnak a buszról."
+rt_factory1_tit,13-as busz - Gyárimunkás szállítás
+rt_factory2_brf,"Szép napnak ígérkezik - az ég tiszta, a nap éppen most kelt fel. A reggeli járat korán indul, hogy a dolgozókat munkahelyükre szállítsa. Számítanak profizmusodra és buszvezetési képességeidre.
+A finom fékezés és gyorsítás a jó sofőr egyik jellemzöje."
+rt_factory2_tit,91-es busz - Jó reggelt dolgozók!
+rt_factory3_brf,"Amikor az embereknek a Mayday Kórházba kell menniük, akkor az 55-ös busszal mennek. Az egyik végállomás - Grove Park - a belvárosban, a másik - Hounslow - az ipari negyedben található. Az esti napsütésben az alacsony felhők gyönyörű vörös színben tündökölnek - még a gyárkémények is szépek ebben a fényben."
+rt_factory3_tit,55-ös busz - Belváros
+rt_factory4_brf,"Ellenőrizd az útirányt, tedd ki a menetrendet a műszerfalra, és indítsd kedvenc kék-zöld buszod motorját! Az utasaid már a megállóban várakoznak.
+
+Mindig vegyél fel minden utast a megállóból, soha ne hagyj senkit hátra!"
+rt_factory4_tit,57-es busz - Az óváros gerince
+rt_factory5_brf,"A 26-os busz vonalán láthatnál egy építési területet és a Sport Stadiont, ha nem esne az eső - sajnos ma rossz idő van.
+
+Meg tudod szerezni a Hibátlan mérföld bónuszt? Légy nagyon óvatos - soha ne ütközz, és ne válts sávot előzetes irányjelzés nélkül."
+rt_factory5_tit,26-os busz - Félsz a villámoktól?
+rt_factory6_brf,"A 67-es busz az ipari kerületet köti össze a városi kikötővel. Nem ez a legszebb munkakörnyezet - kémények és füst, csövek és kábelek mindenfelé.
+
+Légy kedves a fáradt gyári munkásokhoz, megérdemlik a biztonságos hazautat."
+rt_factory6_tit,67-es busz - Ipari kerület
+rt_history1_brf,"A 32-es busz az Óváros központjában jár. Az útvonal a Westminester buszállomásnál kezdődik, és ott is végződik. Az összes fontosabb közeli helyet köti össze egy nagy hurokkal.
+Próbáld a buszsávot használni, hogy elkerüld a forgalmat."
+rt_history1_tit,32-es busz - Westminster körjárat
+rt_history2_brf,"A turisták miatt az SCS Transport emeletes buszokat állított fogalomba az Óváros, központjában. Ilyen a 89-es járat is.
+Az emeletes busz magasabb, mint a szokásos buszok - lehet, hogy nem fogsz mindent látni emiatt. Mindig tervezd meg előre, hogy mit fogsz tenni vezetés közben."
+rt_history2_tit,89-es busz - Városnézés
+rt_history3_brf,"Az Óváros központja különösen magávalragadó éjjel, főleg egy emeletes busz tetejéről. Fényes lámpák, csillogó kirakatok, hirdetőtáblák és neonfények vannak mindenfelé.
+
+Az emeletes buszok nagyobbak, mint más buszok - légy óvatos kanyarodáskor."
+rt_history3_tit,29-es busz - Városközpont járat
+rt_hotel1_brf,"Vedd fel a tudományos konferencia résztvevőit a repülőtéren, és vidd őket a konferencia központba! A központ a belső üzleti kerületben található - át kell menned az Óvároson.
+
+El tudod vinni őket simán?"
+rt_hotel1_tit,A repülőtérről a konferencia központba
+rt_hotel2_brf,"VIP látogatók egy csoportját kell a repülőtérről a szállodájukba vinned. Az egyik Business Traveler Hotel az Óváros szélén található, a másik Business Traveler beljebb a városban.
+
+Ne felejts jobbra kanyarodni Elvis-nél!"
+rt_hotel2_tit,Üzleti utazók szállodája
+rt_hotel3_brf,"Egy külföldi sílesikló olimpiai csapat látogat városunkba edzőtáborozni. Vedd fel őket a repülőtéren és vidd el a Vista Glacier Resort hotelbe! Az út legnagyobb része hóval fedett autópálya, ezért vigyázz, hogy ne sodródj ki, vagy ne csússz meg!
+Vezess biztonságosan, ne rohanj!"
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,"Egy orvosi konferencia buszsofőrének jelöltek ki. Vegyél fel egy látogató csoportot a  repülőtéren, és vidd el őket a konferencia központba, amely a belső üzleti kerületben található. A nyitóbeszéd után fogadásra mennek, amelyre a rendezők a helyi Yacht Club-ot bérelték ki."
+rt_long1_tit,Konferencia sofőr
+rt_long2_brf,"Ez az út szinte olyan, mint egy északi sarki expedíció. Hosszú, északi és képzett tapasztalt buszsofőrt igényel.
+Vegyél fel turistákat a repülőtéri buszállomáson, és szállítsd el őket a hoteljeikbe! A buszmegállók a Vista Glacier Resort Hotel és a Sunshine Hotel előtt vannak."
+rt_long2_tit,Délről északra
+rt_long3_brf,"Némelyik sofőr igen kedveli a 19-es busz 8 perces járatát - hosszú megszakítások nélküli vezetés, mindössze öt buszmegállóval.
+
+A Városháza és más hivatalos szerv közelében található megállókban mindig van néhány turista, akik csak az épületeket akarják látni."
+rt_long3_tit,19-es busz - Egy kis nagyváros
+rt_prison1_brf,"A városi hatóságok különleges szolgálatot bíztak rád. 9 bűnözőt kell a városi börtönből a bíróságra vinni. Egy helikopter fog kísérni, és az útvonalat a földi erők biztosítják.
+A közlekedési szabályok ezúttal nem vonatkoznak rád - azonban minden károkozást kerülnöd kell."
+rt_prison1_tit,Igazság mindenek felett
+rt_prison3_brf,"Egy vészfeladat - egy veszélyes bűnözőkkel teli börtönbuszt kell a városi börtönből a Mayday kórházba vinni. A kísérőhelikopter és a földi erők már készek.A közlekedési szabályok ezúttal nem vonatkoznak rád - csak ne okozz kárt! Haladj át az ellenőrzőpontokon amilyen gyorsan csak lehet, de ütközés nélkül."
+rt_prison3_tit,Kórházi gyorsjárat
+rt_schoolbus1_brf,"Sok tizenéves a Sunshine külvárosból a Keleti Középiskolába jár. Vedd fel őket, és óvatosan vezess a kanyargós úton az iskola bejáratához!
+
+Egyetlen megállót se hagyj el a menetrendben jelzettnél korábban!"
+rt_schoolbus1_tit,Északi középiskola
+rt_schoolbus2_brf,"Első feladatod - tanuld meg a buszvezetés alapjait!
+Az iskola úszóversenyt rendez a helyi Sportközpontban. Vedd fel az összes gyereket, és biztonságosan vidd el őket az uszodához.
+Tanuld meg a kormányzást, figyelj más járművekre, és vigyázz a gyerekekre!"
+rt_schoolbus2_tit,Tanuljunk úszni
+rt_schoolbus3_brf,"Egy újabb reggeli rutin - az Óvárosi Bells iskola buszára szerződtél. A forgalom elég nagy lehet a reggeli csúcsban, legyél nagyon óvatos!
+
+Soha ne indulj korán a megállóból, mindig várd meg, amíg az óra nullára ér, és a kijelző azt jelzi, hogy mehetsz!"
+rt_schoolbus3_tit,Óvárosi Bells iskola
+rt_schoolbus4_brf,"Néhány gyerek nagyon messze lakik az iskolájától. Az Óvárosban kell felvenned őket, és a Nyugati Középiskolába kell elvinned őket. Az iskola a belső üzleti kerület határán található.
+
+Ez a vonal elég hosszú, így jó lehetőség sok Hibátalan Mérföld bónusz megszerzésére."
+rt_schoolbus4_tit,Hosszútávú iskolajárat
+rt_suburb1_brf,"A rendezett, csendes külvárosban való buszvezetés szép időben valóságos élvezet. Kevés megálló, kedves utasok, jó idő, és mérsékelt forgalom - a buszsofőrök kedvence.
+Ne próbáld legyőzni az időt, koncentrálj a szabályokra inkább - jobb a biztonság, mint később sajnálkozni."
+rt_suburb1_tit,83-as busz - Napsütéses külváros
+rt_suburb2_brf,"Csak a tapasztalt sofőrök merik elvállani a 49-es busz vezetését. A látszólag ártatlan vonal a Sunshine külvárosban tele van trükkös résszel és nehéz helyzettel, kanyargó alagutakkal és meredek lejtőkkel.
+Próbálj meg ellenállni a gázadási kényszernek - valódi emberek utaznak a buszodon."
+rt_suburb2_tit,49-es busz - Külvárosi körjárat
+rt_suburb3_brf,"Sunshine külvárosában különösen gyönyörűek az őszi naplementék. A látványt nem fogod tudni csodálni - a 68-as buszt vezeted, és a feladatod az utasok biztonságos utaztatása.
+Ne dudálj a megállóban lévő utasokra, hogy igyekezzenek a beszállással, mert ez rosszul esik nekik."
+rt_suburb3_tit,68-as busz - Naplemente a külvárosban
+sys_no_graphics,"Sajnos az operációs rendszernek nem sikerült ablakba renderelni a játék grafikáját. Kérjük, a játék kézikönyvéből tájékozódjon arról, hogy hogyan lehet a játék teljesítményét javítani a számítógépén."
+ui_about,KÉSZÍTŐK
+ui_acc_axis,GYORSÍTÁS TENGELY
+ui_acc_deadzone,GYORSÍTÁS TENGELY HOLTJÁTÉK
+ui_accomplished,A feladat végrehajtva
+ui_action,FUNKCIÓ
+ui_anisotrop,ANIZOTRÓP SZŰRÉS
+ui_anisotropy_high,MAGAS
+ui_anisotropy_low,ALACSONY
+ui_anisotropy_medium,KÖZEPES
+ui_anisotropy_off,KI
+ui_apply,ALKALMAZ
+ui_audio,HANGOK
+ui_back,VISSZA
+ui_bonus,BONUSZ
+ui_brake_axis,FÉKEZÉS TENGELY
+ui_brake_deadzone,FÉKEZÉS TENGELY HOLTJÁTÉK
+ui_cancel_confirm,"BIZTOSAN MEG AKAROD
+SZAKITANI AZ AKTUALIS
+UTAT?"
+ui_controller,VEZÉRLŐ
+ui_controls,VEZÉRLÉS
+ui_cover_photo,Borító fotó
+ui_created_by,Készítette
+ui_credits,Készítők listája
+ui_default,Alapértelmezett
+ui_defaults,Alapértékek
+ui_display,MEGJELENÍTÉS
+ui_driving_bonus,Vezetés bónusz
+ui_driving_offence,ROSSZ IRANY
+ui_driving_penalty,Vezetés büntetés
+ui_enter,ENTER
+ui_enter_to_apply,Nyomd le az Enter-t a változások érvényesítéséhez
+ui_enter_to_assign,Nyomd le az Enter-t egy új gomb beállításához
+ui_esc,ESC
+ui_feedback_gain,ERŐVISSZACSATOLÁS ERŐSÍTÉSE
+ui_follow_chopper,KOVESD A HELIKOPTERT
+ui_follow_time_table,A MENETREND NINCS BETARTVA
+ui_force_feedback,ERÖVISSZACSATOLÁS
+ui_fullscreen,TELJES KÉPERNYŐ
+ui_gfx_changed,"A grafikai felbontás megváltozott.
+Szeretnéd megtartani ezeket a beállításokat?"
+ui_go_bus_stop,HALADJ TOVABB A KOVETKEZO MEGALLOHOZ
+ui_go_message,MENJ
+ui_grand_total,Összes pont
+ui_great_blinkers,TOKELETES IRANYJELZOHASZNALAT
+ui_great_blinkers_road,REMEK IRANYJELZOHASZNALAT
+ui_great_next_checkpoint,HALADJ TOVABB A KOVETKEZO ELLENORZOPONTHOZ
+ui_great_next_stop,UGYES MEGALLAS
+ui_great_next_stop_name,KOVETKEZO MEGALLO
+ui_green_light_bonus,ZOLD LAMPA BONUSZ
+ui_high,MAGAS
+ui_hint0,Segítségért nyomd le az F1 gombot!
+ui_hint1,Sávváltáskor használd az irányjelzőt!
+ui_hint10,Az utasok biztonsága az elsődleges.
+ui_hint11,Soha ne indulj korábban egy megállóból - tartsd a menetrendet!
+ui_hint12,Egy jó buszvezető betartja a közlekedési szabályokat.
+ui_hint13,Az utasok az ügyfeleid.
+ui_hint14,Pontos busz = elégedett utasok.
+ui_hint15,"Vezess különösen óvatosan akkor, amikor álló utasok is tartózkodnak a buszon."
+ui_hint2,Kereszteződésben való kanyarodáskor használd az irányjelzőt!
+ui_hint3,Figyelj a közlekedési lámpákra a kereszteződésekben!
+ui_hint4,Tartsd be az útvonal menetrendjét!
+ui_hint5,Csak a kijelölt helyeken nyisd ki az ajtókat!
+ui_hint6,Az intenzív fékezések miatt rosszul érzik magukat az utasok.
+ui_hint7,Kerüld a vészfékezést - figyeld a fékintenzitás mérőt!
+ui_hint8,"Nem egyedül vagy az utakon, figyelj a  többi járműre is!"
+ui_hint9,A busszal való jobbrakanyarodás gyakorlást igényel.
+ui_hud_brakes,fék
+ui_hud_distance,táv
+ui_hud_in_bus,a buszon
+ui_hud_leaving,leszálló
+ui_hud_score,pont
+ui_hud_sitting,ül
+ui_hud_standing,áll
+ui_hud_total_score,összpont
+ui_hud_waiting,várakozik
+ui_intensive_braking,TULFEKEZES - AGGODO UTASOK
+ui_keyboard,Billentyűzet
+ui_keyboard_only,Csak billentyűzet
+ui_loading,Betöltés ...
+ui_low,ALACSONY
+ui_medium,KÖZEPES
+ui_mile_without_any,EGY HIBATLAN MERFOLD
+ui_mile_without_crash,BALESETMENTES KOZELEKEDES EGY MERFOLD OTA
+ui_mile_without_offence,KOZLEKEDESI SZABALYOK BETARTASA EGY MERFOLDON AT
+ui_mile_without_unhappy,AZ UTASOK MAR EGY MERFOLD OTA JOKEDVUEK
+ui_mission_time,Idő bónusz
+ui_music,ZENE
+ui_music_volume,ZENE HANGEREJE
+ui_na,N / A
+ui_no,NEM
+ui_no_axis,Használaton kívül
+ui_obstacle_crash_high,BALESET
+ui_obstacle_crash_low,KOCCANAS - HORZSOLASOK ES ZUZODASOK
+ui_obstacle_crash_medium,KARAMBOL
+ui_obstacle_crash_small_object,ELUTOTTEL VALAMIT
+ui_off,KI
+ui_on,BE
+ui_open_door_penalty,BUSZMEGALLON KIVULI AJTONYITAS
+ui_open_door_prefix,"AJTONYITAS - HASZNALD AZ "
+ui_open_door_suffix,
+ui_options,BEÁLLÍTÁSOK
+ui_or_word,VAGY A
+ui_passengers_enter_penalty,UTAS MARADT A MEGALLOBAN
+ui_passengers_leave_penalty,UTAS MARADT A BUSZON
+ui_passengers_transported,Elszállított utasok
+ui_penalty,BUNTETES
+ui_perfect_stop_bonus,BUSZMEGALLAS BONUSZ
+ui_play,INDÍTÁS
+ui_press_any_key,Nyomj meg egy gombot a folytatáshoz!
+ui_press_f1,SEGITSEGERT NYOMD LE AZ F1 GOMBOT
+ui_press_key,"Nyomj meg egy billentyűt vagy gombot, amivel ezt a funkciót használni szeretnéd"
+ui_primary," ELSŐDLEGES"
+ui_purchase,VÁSÁRLÁS
+ui_quality_settings,MINŐSÉGI BEÁLLÍTÁSOK
+ui_quit,KILÉPÉS
+ui_quit_confirm,BIZTOSAN KI SZERETNEL LEPNI?
+ui_red_light_offence,PIROS LAMPA BUNTETES
+ui_reflection_detail,TÜKRÖZŐDÉS RÉSZLETEI
+ui_refresh_rate,FRISSÍTÉSI RÁTA
+ui_resolution,FELBONTÁS
+ui_retry,ÚJRA
+ui_reverse_stereo,STEREO MEGFORDÍTÁSA
+ui_reverting_in,Viszaállítás
+ui_sec,másodperc múlva.
+ui_secondary," MÁSODLAGOS"
+ui_select_axis,Az új tengely megadásához nyomj Enter-t!
+ui_sound,HANGHATÁSOK
+ui_sound_music,Hangok és zene
+ui_sound_volume,HANGOK HANGEREJE
+ui_steering_axis,KORMÁNY TENGELY
+ui_steering_deadzone,KORMÁNY TENGELY HOLTJÁTÉK
+ui_steering_nonlin,KORMÁNYZÁS NEM-LINEARITÁSA
+ui_steering_sens,KORMÁNYZÁS ÉRZÉKENYSÉGE
+ui_stop_message,STOP
+ui_texture_quality,TEXTÚRA MINŐSÉG
+ui_tier_1,1. szint
+ui_tier_2,2. szint
+ui_tier_3,3. szint
+ui_tier_4,4. szint
+ui_tier_5,5. szint
+ui_use_blinkers,SAVELHAGYAS - HASZNALJ IRANYJELZOT
+ui_user,SAJÁT
+ui_vehicle_crash_high,BELEMENTEL EGY AUTOBA
+ui_vehicle_crash_low,KOCCANTAL EGY AUTOVAL
+ui_vehicle_crash_medium,UTKOZTEL EGY AUTOVAL
+ui_yes,IGEN

@@ -228,6 +228,14 @@ internal static class Program {
             return TrafficGraphCommands.Run(args);
         }
 
+        if (args.Length > 0 && args[0] == "--ui-i18n-extract") {
+            return I18nCommands.RunExtract(args.Length > 1 ? args[1] : "i18n");
+        }
+
+        if (args.Length > 0 && args[0] == "--i18n-tests") {
+            return I18nCommands.RunTests(args.Length > 1 ? args[1] : "i18n");
+        }
+
         int smokeCode = FsSmokeRunner.Run(args);
         if (smokeCode != 0) {
             return smokeCode;

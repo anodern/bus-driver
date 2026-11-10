@@ -1,0 +1,355 @@
+key,text
+game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,Slash
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
+mm_movejoydesired_acc,Move the joystick or push the pedal in a way you would like to accelerate
+mm_movejoydesired_brake,Move the joystick or push the pedal in a way you would like to brake
+mm_movejoydesired_steer,Move the joystick or turn the wheel in the direction you would like to use to turn left
+o_im_4wflasher,4 WAY FLASHER
+o_im_back_reverse,BRAKE / REVERSE
+o_im_camera_toggle,CAMERA TOGGLE
+o_im_door,DOORS
+o_im_horn,HORN
+o_im_lblinker,LEFT BLINKER
+o_im_left,STEERING LEFT
+o_im_lmirror,LEFT MIRROR
+o_im_rblinker,RIGHT BLINKER
+o_im_right,STEERING RIGHT
+o_im_rmirror,RIGHT MIRROR
+o_im_screenshot,SCREENSHOT
+o_im_throttle,THROTTLE
+rt_airport1_brf,"Bus 35 is used mostly by Airport employees. There are two stops along this route.
+
+Today's weather is clear but cold. Most of the area is covered with snow, and there is ice on some of the roads. Take care to avoid skidding - your passengers would prefer to be a little late than involved in an accident!"
+rt_airport1_tit,Bus 35 - Towards Airport
+rt_airport2_brf,"Bus 71 connects Airport and Terminal South, a large bus station near the Super Sport Stadium, on the edge of Old Town.
+
+Rapidly changing lanes in tunnels is inconsiderate and dangerous - drive carefully in your lane."
+rt_airport2_tit,Bus 71 - South Shuttle
+rt_airport3_brf,"The East of the city sits in the mountains, with many nearby ski resorts. Bus 77 passes through the mountains, carrying passengers between Fulwell bus station and the Airport.
+
+Driving a bus on icy roads requires experience, especially on narrow roads in the mountains."
+rt_airport3_tit,Bus 77 - Ski Resorts
+rt_city1_brf,"Bus 16 connects the North and South edges of Westside. There are 5 bus stops between Terminal West and Willesden, will you be on time for every one of them?
+
+Take extra care when crossing the four-lane road - use your signal lights in advance, and let other drivers make way for your bus."
+rt_city1_tit,Bus 16 - City Connector
+rt_city2_brf,"Bus 21 connects Terminal West in the Westside with Ewell Central station in Old Town. It covers all the northern suburbs, including Buena Vista Yachting Club.
+
+In case of an accident, turn on the four way flasher. This way you indicate to other drivers that your bus may react unexpectedly."
+rt_city2_tit,Bus 21 - Northern Arc
+rt_city3_brf,"Bus 42 goes through the center of the Westside quarter, where workers can admire it from their skyscraper offices.
+
+Stop in perfect position at each bus stop for bonus points."
+rt_city3_tit,Bus 42 - Between Skyscrapers
+rt_city4_brf,"Here comes a beautiful day. It's morning, the sky is clear and the sun climbs higher and higher without a cloud to overshadow it. A perfect day for a loop ride through the city's Business District."
+rt_city4_tit,Bus 66 - Another Day At Work
+rt_city5_brf,"Gloomy, rainy afternoon in the city - even on such days you have to carry on with your duty as a driver of bus 53.
+
+Even if you might find your time schedule a bit tight, take it easy and drive carefully on the wet roads. There is no real need to rush."
+rt_city5_tit,Bus 53 - City Hustle
+rt_factory1_brf,"The part of the industrial district north of the Grove Park bus station is covered by Bus 13. There are factories, docks, and an international harbor.
+
+Watch the passenger icons - if you upset your passengers, they will leave the bus early."
+rt_factory1_tit,Bus 13 - Factory Workers Transport
+rt_factory2_brf,"It is going to be a beautiful day - the sky is clear and the sun has just risen. The morning shift starts soon, and workers need to be taken to their places of work. They rely on your professionalism and bus-driving skills.
+
+Sensitive braking and smooth acceleration are essential traits of a good driver."
+rt_factory2_tit,Bus 91 - Good Morning Workers!
+rt_factory3_brf,"When people need to visit Mayday Hospital, they go by bus 55. One terminus - Grove Park - is in the inner town, the other one - Hounslow - is located in the industrial district.
+
+A combination of low cloud and evening sunlight has produced a beautiful red sky - even factory chimneys look nice in this light."
+rt_factory3_tit,Bus 55 - Inner Town
+rt_factory4_brf,"Check the map for directions, put the printed timetable on your dashboard, and start the engine of your trusty blue-green bus. Your passengers are already waiting at the first bus-stop.
+
+Always let all passengers on a bus-stop enter your bus - never leave anyone behind."
+rt_factory4_tit,Bus 57 - The backbone of Old Town
+rt_factory5_brf,"Normally along the route of Bus 26, you would see a construction site and Sport Stadium, if only it were not raining - you will face bad weather today.
+
+Can you get the Perfect Mile bonus? Be extra careful - never crash, and don't overbrake or cross lanes without signalling first."
+rt_factory5_tit,Bus 26 - Afraid of Thunder?
+rt_factory6_brf,"Bus 67 connects the industrial district and the city harbor. This is not the nicest environment to work in - there are chimneys and fumes, and tubes and wires everywhere in sight.
+
+Be gentle to the tired factory workers, they deserve safe transport to their homes."
+rt_factory6_tit,Bus 67 - Industrial District
+rt_history1_brf,"Bus 32 covers the center of Old Town. The route starts and ends at Westminester bus station, and connects all the important nearby locations in one big loop.
+
+Try to use lanes reserved for buses, to avoid dense traffic."
+rt_history1_tit,Bus 32 - Westminster Loop
+rt_history2_brf,"As a service for tourists, SCS Transport assigns double-decker buses on routes in the center of Old Town, like bus 89.
+
+A double-decker bus is taller than an ordinary bus - you may experience a partially blocked view. Always plan in advance what you will do during driving."
+rt_history2_tit,Bus 89 - Stop by Stop
+rt_history3_brf,"The center of Old Town has a certain charm during the night, especially seen from the top deck of a double-decker bus. There are bright lamps, shining shop displays, billboards, and neon lights all around.
+
+The double-decker is bigger than other buses - be careful when turning."
+rt_history3_tit,Bus 29 - Town Center Service
+rt_history4_brf,REPLACE ME
+rt_history4_tit,Sightseeing
+rt_history5_brf,"A visiting soccer team is very religious. They want you to drive them to the church for Sunday service. They also asked you to show them the historical parts of the city on the way.
+
+Drive slowly, so your passengers could enjoy the view, but don't forget - you still have to make it to the church service!"
+rt_history5_tit,Sunday Service
+rt_history6_brf,"Bus 59 starts at Terminal South and goes through the center of Old Town, visiting the most popular historical sights. Normally, there would be a lot of people - tourists and locals eager to learn more about their culture, but today... Today is an exception, which makes it perfect for a quiet, pleasant ride."
+rt_history6_tit,Bus 59 - History Trail
+rt_hotel1_brf,"Pick up the scientific conference attendees at the Airport, and drive them to the Conference Center. The Center is located in the Central Business District - you will have to drive through Old Town.
+
+Can you transport them without a hitch?"
+rt_hotel1_tit,Airport to Conference Center
+rt_hotel2_brf,"A group of VIP visitors need to be transported from the Airport to their hotel. One Business Traveler Hotel is located on the edge of Old Town, the second Business Traveler franchise is further inside the city.
+
+Don't forget to turn right around Elvis."
+rt_hotel2_tit,Business Traveler Hotel
+rt_hotel3_brf,"A foreign downhill-skiing Olympic Team is visiting our city for training. Transport them from the Airport to the Vista Glacier Resort Hotel. The majority of the route is a snow-covered highway, so beware of drifting and unexpected sliding.
+
+Drive safely, and do not rush."
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,"You were assigned as a bus driver for a medical conference. Pick up a group of attendees at the Airport and transport them to the Conference Center in the Central Business District. After the opening speech, they will go for a party, for which the organizers loaned the local Yacht Club."
+rt_long1_tit,Conference Driver
+rt_long2_brf,"This route is almost like a North Pole expedition. Lengthy, north-bound, and requiring of a skilled veteran bus-driver.
+
+Pick up tourists at the Airport's bus station, and transport them to their hotels. The bus-stops are in front of the Vista Glacier Resort Hotel and the Sunshine Hotel."
+rt_long2_tit,From South to North
+rt_long3_brf,"Some drivers really like the 8 minute route of Bus 19 - it involves long sections of uninterrupted driving, with only five bus-stops along the way.
+
+Bus-stops near City Hall and other official organizations ensure there are always a few tourists, taking a ride to look at the buildings."
+rt_long3_tit,Bus 19 - Some Great City
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,SCS Transport is organizing a tour for its best and most hard-working bus drivers. Pick the lucky ones up from all over the city and drive them safely to the Airport for their evening flight.
+rt_long6_tit,Vacation
+rt_prison1_brf,"State authorities asked you for a special service. You have to transport a gang of 9 criminals from City Jail to the courtroom. You will be accompanied by a guard helicopter, and there are on-road patrols checking the route.
+
+The traffic rules do not apply to you and your bus here - but you must not cause any harm."
+rt_prison1_tit,Justice for All
+rt_prison3_brf,"An emergency duty - take a jail bus to transport a group of dangerous criminals from City Jail to Mayday Hospital. A guarding helicopter and on-road patrols are prepared.
+
+Traffic rules do not apply to you - just do not cause any harm! Drive through the checkpoints as fast as possible, without crashes."
+rt_prison3_tit,Hospital Express
+rt_prison4_brf,"You have to transport a group of 10 dangerous prisoners from the Airport to the City Jail. The prisoners have been leading figures in the criminal world and thus attempts to break them free might be expected. To minimize the risks try to keep moving as much as possible, without crashing and causing an unnecessary havoc. It's just a precaution. Good luck!"
+rt_prison4_tit,Dangerous Transport
+rt_schoolbus1_brf,"Many teenagers from Sunshine Suburbs attend Eastern High School. Pick them up all around the quarter, and carefully drive down through the twisting road to the school entrance.
+
+Do not leave any bus-stop earlier than the timetable allows."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Your first task - learn the basics of bus driving.
+
+A school has organized a swimming contest in the local Sport Center. Pick up all the kids and transport them safely towards the pool.
+
+Learn the steering, watch out for other vehicles, and take care of the children."
+rt_schoolbus2_tit,Learn To Swim
+rt_schoolbus3_brf,"Another morning routine - you took the job of driving a schoolbus for Old Town Bells School. Traffic can be pretty dense in the morning rush, so be careful.
+
+Never leave a bus-stop early, always wait until the clock reaches zero and the panel indicates you are free to drive on."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Some kids go a very long way to their school. You must pick them up throughout Old Town, and drive them to the Western High School. The school is on the border of the Central Business District.
+
+This route is quite long and is a great opportunity to gain many Perfect Mile bonuses."
+rt_schoolbus4_tit,Long-Distance School-Transport
+rt_schoolbus5_brf,"Today there is a concert in Old Town Bells School, which kids from all over the city will attend to. Pick up boys and girls - along with their teachers - from the suburbs and travel them safely to the centre of Old Town.
+
+Be careful, city traffic might be dense at this hour."
+rt_schoolbus5_tit,Big Event
+rt_suburb1_brf,"Driving a bus in a tidy, quiet suburb on a clear day can be quite a pleasure. Few stops, pleasant passengers, great weather, and mild traffic - a bus driver's heaven.
+
+Do not try to beat the time, concentrate on following the rules instead - better safe than sorry."
+rt_suburb1_tit,Bus 83 - Sunshine Suburb
+rt_suburb2_brf,"Only veteran drivers dare to serve on bus number 49. The seemingly innocent route in Sunshine Suburb is full of tricky moments and hard-to-manoeuvre situations. Twisted tunnels, steep inclines, this route has it all.
+
+Resist the temptation to push the throttle hard - there are real people inside your bus."
+rt_suburb2_tit,Bus 49 - Suburban Loop-line
+rt_suburb3_brf,"Late evenings in Sunshine Suburb are beautiful, especially at sunset during autumn. You won't have time to enjoy the view though - you drive Bus 68, and your job is to transport passengers safely.
+
+Do not honk at people on bus stops to speed their entry, it will offend them."
+rt_suburb3_tit,Bus 68 - Sunset in Sunshine Suburb
+sys_no_graphics,"We are sorry, but the operating system failed to provide the window to render the game graphics in. Please consult the game manual for known workarounds that might improve the game's compatibility with your hardware."
+ui_aa_mode,ANTIALIASING MODE
+ui_about,ABOUT
+ui_acc_axis,ACCELERATION AXIS
+ui_acc_deadzone,ACCELERATION AXIS DEADZONE
+ui_accomplished,Duty Accomplished
+ui_action,FUNCTION
+ui_anisotrop,ANISOTROPIC FILTERING
+ui_anisotropy_high,HIGH
+ui_anisotropy_low,LOW
+ui_anisotropy_medium,MEDIUM
+ui_anisotropy_off,OFF
+ui_apply,APPLY
+ui_audio,AUDIO
+ui_back,BACK
+ui_bonus,BONUS
+ui_brake_axis,BRAKE AXIS
+ui_brake_deadzone,BRAKE AXIS DEADZONE
+ui_cancel_confirm,"ARE YOU SURE YOU
+WANT TO CANCEL CURRENT
+ROUTE?"
+ui_controller,CONTROLLER
+ui_controls,CONTROLS
+ui_cover_photo,Cover Photo
+ui_created_by,Created by
+ui_credits,Credits
+ui_default,Default
+ui_defaults,Default Values
+ui_display,DISPLAY
+ui_driving_bonus,Driving Bonus
+ui_driving_offence,WRONG WAY
+ui_driving_penalty,Driving Penalty
+ui_enter,ENTER
+ui_enter_to_apply,Press Enter to apply the change
+ui_enter_to_assign,Press Enter to assign a new key or button
+ui_esc,ESC
+ui_feedback_gain,FORCE FEEDBACK GAIN
+ui_follow_chopper,FOLLOW THE HELICOPTER
+ui_follow_time_table,TIMETABLE NOT FOLLOWED
+ui_force_feedback,FORCE FEEDBACK
+ui_fullscreen,FULLSCREEN
+ui_gfx_changed,"Graphics resolution has been changed.
+Do you want to keep these settings?"
+ui_go_bus_stop,CONTINUE TO NEXT BUS-STOP
+ui_go_message,GO
+ui_grand_total,Total Score
+ui_great_blinkers,PROPER BLINKER USAGE
+ui_great_blinkers_road,PROPER BLINKER USAGE
+ui_great_next_checkpoint,CONTINUE TO NEXT CHECKPOINT
+ui_great_next_stop,NICE STOP
+ui_great_next_stop_name,NEXT STOP
+ui_green_light_bonus,GREEN LIGHT BONUS
+ui_high,HIGH
+ui_hint0,Press F1 at any time to get help.
+ui_hint1,Use turn signals when changing lanes.
+ui_hint10,The safety of your passengers is your highest priority.
+ui_hint11,Never leave a bus-stop early - follow the timetable.
+ui_hint12,A good bus driver obeys traffic rules.
+ui_hint13,Your passengers are your customers.
+ui_hint14,Bus on time = satisfied passengers.
+ui_hint15,Be sure to drive especially carefully with standing passengers on board.
+ui_hint2,Use turn signals when turning on junctions.
+ui_hint3,Obey traffic lights at junctions.
+ui_hint4,Follow the timetable of your route.
+ui_hint5,Stop and open the door only at indicated locations.
+ui_hint6,Intensive braking causes discomfort to your passangers.
+ui_hint7,Avoid braking spikes - check the braking intensity meter.
+ui_hint8,"You are not alone on the road, watch out for other vehicles."
+ui_hint9,Taking right turns with a bus requires practice.
+ui_hud_brakes,brakes
+ui_hud_distance,distance
+ui_hud_in_bus,in bus
+ui_hud_leaving,leaving
+ui_hud_score,points
+ui_hud_sitting,sitting
+ui_hud_standing,standing
+ui_hud_total_score,total score
+ui_hud_waiting,waiting
+ui_intensive_braking,OVERBRAKING - DISTRESSED PASSENGERS
+ui_keyboard,Keyboard
+ui_keyboard_only,Keyboard only
+ui_loading,Loading ...
+ui_low,LOW
+ui_medium,MEDIUM
+ui_mile_without_any,A PERFECT MILE
+ui_mile_without_crash,NO ACCIDENT FOR A MILE
+ui_mile_without_offence,FOLLOWED TRAFFIC RULES FOR A MILE
+ui_mile_without_unhappy,PASSENGERS HAPPY FOR A MILE
+ui_mission_time,On-Time Bonus
+ui_music,MUSIC
+ui_music_volume,MUSIC VOLUME
+ui_na,N / A
+ui_no,NO
+ui_no_axis,Disabled
+ui_obstacle_crash_high,CRASH
+ui_obstacle_crash_low,COLLISION SCRATCHES AND DENTS
+ui_obstacle_crash_medium,COLLISION
+ui_obstacle_crash_small_object,YOU HIT SOMETHING
+ui_off,OFF
+ui_on,ON
+ui_open_door_penalty,OPENING DOORS AWAY FROM BUS-STOP
+ui_open_door_prefix,"OPEN DOORS - USE "
+ui_open_door_suffix,
+ui_options,OPTIONS
+ui_or_word,OR
+ui_passengers_enter_penalty,PASSANGERS LEFT AT BUS-STOP
+ui_passengers_leave_penalty,PASSANGERS LEFT ON BOARD
+ui_passengers_transported,Passengers Transported
+ui_penalty,PENALTY
+ui_perfect_stop_bonus,BUS POSITIONING BONUS
+ui_play,PLAY
+ui_press_any_key,Press any key to continue.
+ui_press_f1,PRESS F1 AT ANY TIME TO GET HELP
+ui_press_key,Press a key or button to use for this function
+ui_primary,"   PRIMARY"
+ui_purchase,PURCHASE
+ui_quality_settings,QUALITY SETTINGS
+ui_quit,QUIT
+ui_quit_confirm,ARE YOU SURE YOU WANT TO QUIT?
+ui_red_light_offence,RED LIGHT PENALTY
+ui_reflection_detail,REFLECTION DETAIL
+ui_refresh_rate,REFRESH RATE
+ui_resolution,RESOLUTION
+ui_retry,RETRY
+ui_reverse_stereo,REVERSE STEREO
+ui_reverting_in,Reverting in
+ui_sec,seconds
+ui_secondary," SECONDARY"
+ui_select_axis,Press Enter to assign new axis
+ui_sound,SOUND EFFECTS
+ui_sound_music,Sound and Music
+ui_sound_volume,SOUND VOLUME
+ui_steering_axis,STEERING AXIS
+ui_steering_deadzone,STEERING AXIS DEADZONE
+ui_steering_nonlin,STEERING NON-LINEARITY
+ui_steering_sens,STEERING SENSITIVITY
+ui_stop_message,STOP
+ui_texture_quality,TEXTURE QUALITY
+ui_tier_1,Tier 1
+ui_tier_2,Tier 2
+ui_tier_3,Tier 3
+ui_tier_4,Tier 4
+ui_tier_5,Tier 5
+ui_tier_6,Tier 6
+ui_use_blinkers,OUT OF LANE - USE BLINKERS
+ui_user,USER
+ui_vehicle_crash_high,CRASHED INTO CAR
+ui_vehicle_crash_low,YOU HIT A CAR
+ui_vehicle_crash_medium,CAR COLLISION
+ui_yes,YES

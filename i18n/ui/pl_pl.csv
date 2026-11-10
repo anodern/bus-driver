@@ -1,0 +1,283 @@
+key,text
+game_name,Bus Driver
+mm_movejoydesired_acc,Wychyl joystick lub naciśnij pedał
+mm_movejoydesired_brake,Wychyl joystick lub naciśnij pedał
+mm_movejoydesired_steer,Wychyl joystick lub obróć kierownicę
+o_im_4wflasher,ŚWIATŁA AWARYJNE
+o_im_back_reverse,HAMULEC
+o_im_door,DRZWI
+o_im_horn,KLAKSON
+o_im_lblinker,LEWY KIERUNKOWSKAZ
+o_im_left,SKRĘT W LEWO
+o_im_lmirror,LEWE LUSTERKO
+o_im_rblinker,PRAWY KIERUNKOWSKAZ
+o_im_right,SKRĘT W PRAWO
+o_im_rmirror,PRAWE LUSTERKO
+o_im_screenshot,ZAPIS EKRANU
+o_im_throttle,GAZ
+rt_airport1_brf,"Ta linia jest używana głównie przez pracowni- ków lotniska. Na trasie są dwa przystanki.
+
+Dziś jest bezchmurnie, ale zimno. Większość okolicy pokryta jest śniegiem, a część ulic lodem. Uważaj, by nie wpaść w poślizg - pasażerowie wolą się trochę spóźnić niż wziąć udział w wypadku!"
+rt_airport1_tit,Linia 35 - na lotnisko
+rt_airport2_brf,"Linia 71 łączy przystanki Airport i Terminal South - duży dworzec autobusowy obok przy superstadionie sportowym, na skraju Starówki.
+
+Nagłe zmiany pasa w tunelu są nierozsądne i niebezpieczne - jedź ostrożnie swoim pasem."
+rt_airport2_tit,Linia 71 - południowy wahadłowiec
+rt_airport3_brf,"Wschodnia część miasta sięga gór, w których znajduje się wiele ośrodków narciarskich. Linia 77 biegnie przez góry, przewożąc pasażerów między dworcem autobusowym Fulwell a przystankiem Airport.
+
+Jazda autobusem po oblodzonych wąskich drogach wymaga doświadczenia."
+rt_airport3_tit,Linia 77 - ośrodki narciarskie
+rt_city1_brf,"Linia 16 łączy północną i południową część Westside. Między Terminal West a Willesden znajduje się 5 przystanków - czy uda ci się dotrzeć do każdego o czasie?
+
+Zachowaj szczególną ostrożność przy przejeździe przez czteropasmówkę i włączaj kierunkowskazy z wyprzedzeniem."
+rt_city1_tit,Linia 16 - miejski łącznik
+rt_city2_brf,"Linia 21 łączy Terminal West w Westside z dworcem Ewell Central na Starówce. Obejmuje całe północne przedmieście, włącznie z Buena Vista Yachting Club.
+
+W razie wypadku włącz światła awaryjne, aby powiadomić innych kierowców, że autobus może reagować w sposób nieoczekiwany."
+rt_city2_tit,Linia 21 - północny łuk
+rt_city3_brf,"Linia 42 przebiega przez centrum dzielnicy Westside, którą pracownicy mogą podziwiać ze swych biur na wysokich piętrach.
+
+Zatrzymaj się w idealnym miejscu na każdym przystanku, a otrzymasz premię."
+rt_city3_tit,Linia 42 - między wysokościowcami
+rt_factory1_brf,"Dzielnica przemysłowa na północ od dworca autobusowego Grove Park jest obsługiwana przez linię 13. Znajdują się tam fabryki, doki i port międzynarodowy.
+
+Obserwuj ikony pasażerów - jeśli ich zdenerwujesz, wysiądą wcześniej."
+rt_factory1_tit,Linia 13 - przewóz pracowników
+rt_factory2_brf,"Dzień zapowiada się pięknie - niebo jest bezchmurne, Słońce właśnie wstało. Wkrótce zaczyna się poranna zmiana i robotnicy muszą dojechać do swych zakładów pracy. Polegają na twoim profesjonalizmie i umiejętnościach.
+
+Łagodne hamowanie i gładkie przyspieszanie to znaki firmowe dobrego kierowcy."
+rt_factory2_tit,"Linia 91 - dzień dobry, ludzie pracy!"
+rt_factory3_brf,"Gdy ludzie muszą odwiedzić szpital Mayday, jadą linią 55. Jeden z przystanków końcowych - Grove Park - znajduje się w śródmieściu, drugi - Hounslow - w dzielnicy przemysłowej.
+
+Niski pułap chmur i wieczorne światło sprawiają, że na tle czerwonego nieba nawet kominy wyglądają pięknie."
+rt_factory3_tit,Linia 55 - śródmieście
+rt_factory4_brf,"Sprawdź trasę na mapie, umieść rozkład jazdy na swojej desce rozdzielczej i uruchom silnik swego wiernego autokaru. Pasażerowie już czekają na ciebie na pierwszym przystanku.
+
+Zawsze wpuszczaj wszystkich czekających - nigdy nikogo nie zostawiaj."
+rt_factory4_tit,Linia 57 - kręgosłup Starówki
+rt_factory5_brf,"Gdyby nie deszcz, wzdłuż trasy autobusu nr 26 można by zobaczyć plac budowy i stadion sportowy. Dziś jednak pogoda jest paskudna.
+
+Czy uda ci się zdobyć premię idealnej mili? Bądź bardzo ostrożny - unikaj kolizji i nadmiernego hamowania oraz zmiany pasów bez migaczy."
+rt_factory5_tit,Linia 26 - boisz się burzy?
+rt_factory6_brf,"Linia 67 łączy dzielnicę przemysłową z miejskim portem. Nie jest to przyjemna okolica - wszędzie fabryczne kominy, dymy, rury i przewody.
+
+Potraktuj robotników delikatnie, zasługują na bezpieczny dowóz do domów."
+rt_factory6_tit,Linia 67 - dzielnica przemysłowa
+rt_history1_brf,"Linia 32 obejmuje centrum Starówki. Trasa rozpoczyna się i kończy na dworcu autobusowym  Westminester. Łączy wszystkie ważne miejsce w okolicy w jedną wielką pętlę.
+
+Aby uniknąć intensywnego ruchu, staraj się trzymać pasów przeznaczonych tylko dla autobusów."
+rt_history1_tit,Linia 32 - pętla Westminster
+rt_history2_brf,"Firma SCS Transport, obsługująca turystów, kieruje piętrusy na trasy w centrum Starówki, takie jak linia 89.
+
+Piętrus jest wyższy od zwykłego autobusu - będziesz mieć częściowo zasłonięty widok. Zawsze planuj z wyprzedzeniem swoje kolejne manewry."
+rt_history2_tit,Linia 89 - przystanek za przystankiem
+rt_history3_brf,"Centrum Starówki ma w nocy szczególny urok, zwłaszcza obserwowane z górnego pokładu piętrusa. Jasne światła, lśniące wystawy, reklamy i neony są wszędzie.
+
+Piętrus jest większy od innych autobusów - uważaj na zakrętach."
+rt_history3_tit,Linia 29 - obsługa śródmieścia
+rt_hotel1_brf,"Zabierz uczestników konferencji z lotniska i dostarcz ich do centrum konferencyjnego. Ośrodek ten znajduje się w dzielnicy Central Business - musisz przejechać przez Starówkę.
+
+Czy uda ci się przewieźć gości bez przeszkód?"
+rt_hotel1_tit,Z lotniska do centrum konferencyjnego
+rt_hotel2_brf,"Grupa Bardzo Ważnych Gości ma zostać przewieziona z lotniska do hoteli. Niejaki Business Traveler Hotel znajduje się na skraju Starówki, drugi obiekt Business Traveler znajduje się bardziej w śródmieściu.
+
+Nie zapomnij objechać Elvisa."
+rt_hotel2_tit,Hotel dla biznesmenów
+rt_hotel3_brf,"Zagraniczna olimpijska ekipa narciarzy-zjazdowców przybyła do naszego miasta w celach treningowych. Przewieź ich z lotniska do hotelu Vista Glacier Resort. Większość trasy to ośnieżona autostrada, więc uważaj na znoszenie i niespodziewane poślizgi.
+
+Jedź bezpiecznie, nie spiesz się."
+rt_hotel3_tit,Hotel Vista Glacier Resort
+rt_long1_brf,Przydzielono cię jako kierowcę do pewnej konferencji medycznej. Zabierz grupę uczestników z  lotniska i dostarcz ich do centrum konferencyjnego w dzielnicy Central Business. Po oficjalnym otwarciu uczestnicy udadzą się na bankiet w wynajętym przez organizatorów jachtklubie.
+rt_long1_tit,Kierowca konferencyjny
+rt_long2_brf,"Ta trasa to niemal wyprawa na biegun północny. Długa, na północ i wymaga doświadczonego kierowcy.
+
+Zabierz turystów z dworca autobusowego na lotnisku i przewieź ich do hoteli. Przystanki są wyznaczone pod Vista Glacier Resort Hotel i Sunshine Hotel."
+rt_long2_tit,Z południa na północ
+rt_long3_brf,"Niektórzy kierowcy uwielbiają 8-minutową trasę linii 19 - długie odcinki nieprzerwanej jazdy i tylko pięć przystanków.
+
+Znajdują się one pod ratuszem i innymi ważnymi obiektami, dzięki czemu zawsze kilku turystów pragnie udać się na tę przejażdżkę."
+rt_long3_tit,Linia 19 - też mi wielkie miasto
+rt_prison1_brf,"Władze zleciły ci usługę specjalną. Masz przewieźć bandę 9 gangsterów z miejskiego więzienia do sądu. Będzie ci towarzyszyć helikopter policyjny, a na trasie spotkasz też kilka patroli drogowych.
+
+Tym razem przepisy cię nie dotyczą - nie możesz jednak spowodować żadnych szkód."
+rt_prison1_tit,Sprawiedliwość dla wszystkich
+rt_prison3_brf,"Misja ratunkowa - przewieź grupę niebezpiecznych przestępców z miejskiego więzienia do szpitala Mayday. Przygotowane są patrole drogowe i helikopter policyjny.
+
+Przepisy cię nie dotyczą, ale nie spowoduj żadnych szkód! Jedź przez punkty kontrolne jak najszybciej, bez kolizji."
+rt_prison3_tit,Ekspres szpitalny
+rt_schoolbus1_brf,"Wielu nastolatków z dzielnicy Sunshine Suburbs chodzi do liceum Eastern High School. Pozabieraj ich z całej dzielnicy i ostrożnie dowieź krętą drogą do szkoły.
+
+Nie odjeżdżaj z żadnego przystanku przed rozkładem."
+rt_schoolbus1_tit,Liceum Eastern
+rt_schoolbus2_brf,"Twoim pierwszym zadaniem jest opanowanie podstaw prowadzenia autobusu.
+
+Jedna ze szkół zorganizowała zawody pływackie w miejscowym Sport Center. Zabierz wszystkie dzieciaki i dostarcz je bezpiecznie na basen.
+Uważaj na inne pojazdy, a przede wszystkim na dzieci."
+rt_schoolbus2_tit,Nauka pływania
+rt_schoolbus3_brf,"Kolejna rutyna - siadasz za kierownicą autobusu szkolnego z Old Town Bells School. W porannych godzinach szczytu ruch może być gęsty, więc uważaj.
+
+Nigdy nie odjeżdżaj z przystanku za wcześnie, zawsze czekaj, aż zegar odliczy do zera i zobaczysz komunikat, że możesz jechać."
+rt_schoolbus3_tit,Szkoła na Starówce
+rt_schoolbus4_brf,"Niektóre dzieciaki mają naprawdę daleko do szkoły. Musisz pozabierać uczniów z całej Starówki i przywieźć ich do liceum Western High School. Szkoła ta znajduje się na granicy Central Business District.
+
+Jest to dość długa trasa, dająca wiele okazji do zdobycia premii idealnej mili."
+rt_schoolbus4_tit,Długodystansowy przewóz uczniów
+rt_suburb1_brf,"Prowadzenie autobusu przez spokojne przedmieście w pogodny dzień może być prawdziwą przyjemnością. Nieliczne przystanki i niewielki ruch - raj dla kierowcy autobusu.
+
+Nie próbuj bić rekordów szybkości - skup się na przestrzeganiu przepisów. Ostrożność jest lepsza od mandatu."
+rt_suburb1_tit,Linia 83 - Słoneczne Przedmieście
+rt_suburb2_brf,"Tylko weterani kierownicy mogą obsługiwać linię nr 49. Pozornie niewinna trasa przez Sunshine Suburb obfituje w podstępne sytuacje i miejsca wymagające trudnych manewrów.
+
+Musisz oprzeć się pokusie naciśnięcia gazu do dechy - masz w swoim autobusie ludzi."
+rt_suburb2_tit,Linia 49 - podmiejska pętla
+rt_suburb3_brf,"Późne wieczory w dzielnicy Sunshine Suburb są piękne zwłaszcza jesienią. Nie będziesz jednak mieć za dużo czasu na podziwianie widoków - prowadzisz autobus nr 68.
+
+Nie trąb na ludzi na przystankach, by się rozstąpili - to uwłacza ich godności."
+rt_suburb3_tit,Linia 68 - zachód słońca na przedmieściach
+sys_no_graphics,"Niestety system operacyjny nie zdołał udostępnić okna, w którym można generować grafikę gry. Prosimy o zapoznanie się z instrukcją obsługi gry w celu znalezienia sposobu zwiększenia zgodności gry z danym sprzętem."
+ui_about,INFO
+ui_acc_axis,OŚ PRZYSPIESZENIA
+ui_acc_deadzone,MARTWA STREFA
+ui_accomplished,Zadanie wykonane
+ui_action,AKCJA
+ui_anisotrop,FILTROWANIE ANIZOTROPOWE
+ui_anisotropy_high,WYSOKIE
+ui_anisotropy_low,NISKIE
+ui_anisotropy_medium,ŚREDNIE
+ui_anisotropy_off,BRAK
+ui_apply,ZASTOSUJ
+ui_audio,DŹWIĘK
+ui_back,WSTECZ
+ui_bonus,PREMIA
+ui_brake_axis,OŚ HAMOWANIA
+ui_brake_deadzone,MARTWA STREFA
+ui_cancel_confirm,"NA PEWNO PRZERYWASZ
+AKTUALNE ZADANIE?"
+ui_controller,KONTROLER
+ui_controls,STEROWANIE
+ui_cover_photo,Zdjęcie na okładce
+ui_created_by,Twórcy gry
+ui_credits,Twórcy
+ui_default,Domyślne
+ui_defaults,Wartości domyślne
+ui_display,GRAFIKA
+ui_driving_bonus,Premia za jazdę
+ui_driving_offence,NIE JEDZIESZ PO TRASIE
+ui_driving_penalty,Kara za jazdę
+ui_enter,ENTER
+ui_enter_to_apply,"Naciśnij Enter, by zastosować zmianę"
+ui_enter_to_assign,"Naciśnij Enter, by przypisać klawisz"
+ui_esc,ESC
+ui_feedback_gain,SIŁA WSTRZĄSÓW
+ui_follow_chopper,ZA HELIKOPTEREM
+ui_follow_time_table,NIEPUNKTUALNY ODJAZD
+ui_force_feedback,ODWZOROWANIE WSTRZĄSÓW
+ui_fullscreen,PEŁNY EKRAN
+ui_gfx_changed,"Rozdzielczość grafiki została zmieniona.
+Czy chcesz zachować te ustawienia?"
+ui_go_bus_stop,NA KOLEJNY PRZYSTANEK
+ui_go_message,JEDZ
+ui_grand_total,Suma punktów
+ui_great_blinkers,DOBRY KIERUNKWOSKAZ
+ui_great_blinkers_road,DOBRY KIERUNKWOSKAZ
+ui_great_next_checkpoint,DO KOLEJNEGO PUNKTU KONTROLNEGO
+ui_great_next_stop,DOBRY PRZYSTANEK
+ui_great_next_stop_name,KOLEJNY PRZYSTANEK
+ui_green_light_bonus,PREMIA ZA ZIELONE
+ui_high,WYSOKA
+ui_hint0,W celu uzyskania pomocy naciśnij F1.
+ui_hint1,Używaj kierunkowskazów przy zmianie pasa.
+ui_hint10,Najważniejsze jest bezpieczeństwo pasażerów.
+ui_hint11,Nie odjeżdżaj z przystanku zbyt wcześnie.
+ui_hint12,Przestrzegaj przepisów drogowych.
+ui_hint13,Pasażerowie są twoimi klientami.
+ui_hint14,Autobus o czasie = zadowoleni pasażerowie.
+ui_hint15,"Jedź szczególnie ostrożnie, gdy pasażerowie stoją."
+ui_hint2,Używaj kierunkowskazów na skrzyżowaniach.
+ui_hint3,Stosuj się do sygnalizacji świetlnej.
+ui_hint4,Pilnuj rozkładu jazdy dla swojej trasy.
+ui_hint5,Otwieraj drzwi tylko we wskazanych miejscach.
+ui_hint6,Gwałtowne hamowanie zmniejsza komfort jazdy.
+ui_hint7,Uważaj na wskaźnik siły hamowania.
+ui_hint8,Nie jesteś sam na drodze.
+ui_hint9,Wykonywanie autobusem zakrętu w wymaga praktyki.
+ui_hud_brakes,hamowanie
+ui_hud_distance,odległość
+ui_hud_in_bus,osób
+ui_hud_leaving,wysiada
+ui_hud_score,pkt.
+ui_hud_sitting,siedzący
+ui_hud_standing,stojący
+ui_hud_total_score,wynik
+ui_hud_waiting,czekający
+ui_intensive_braking,ZBYT SILNE HAMOWANIE
+ui_keyboard,Klawiatura
+ui_keyboard_only,Tylko klawiatura
+ui_loading,Wczytywanie...
+ui_low,NISKA
+ui_medium,ŚREDNIA
+ui_mile_without_any,IDEALNA MILA
+ui_mile_without_crash,MILA BEZ WYPADKU
+ui_mile_without_offence,MILA ZGODNIE Z PRZEPISAMI
+ui_mile_without_unhappy,MILA KOMFORTOWEJ JAZDY
+ui_mission_time,Punktualność
+ui_music,MUZYKA
+ui_music_volume,GŁOŚNOŚĆ MUZYKI
+ui_na,brak
+ui_no,NIE
+ui_no_axis,Brak
+ui_obstacle_crash_high,ZDERZENIE
+ui_obstacle_crash_low,LEKKA KOLIZJA
+ui_obstacle_crash_medium,KOLIZJA
+ui_obstacle_crash_small_object,KOLIZJA Z OBIEKTEM
+ui_off,NIE
+ui_on,TAK
+ui_open_door_penalty,OTWARCIE DRZWI Z DALA OD PRZYSTANKU
+ui_open_door_prefix,"OTWARCIE DRZWI - KLAWISZ "
+ui_open_door_suffix,
+ui_options,OPCJE
+ui_or_word,LUB
+ui_passengers_enter_penalty,LUDZIE ZOSTALI NA PRZYSTANKU
+ui_passengers_leave_penalty,LUDZIE ZOSTALI W AUTOBUSIE
+ui_passengers_transported,Pasażerowie
+ui_penalty,KARA
+ui_perfect_stop_bonus,IDEALNE USTAWIENIE AUTOBUSU
+ui_play,GRA
+ui_press_any_key,Naciśnij dowolny klawisz...
+ui_press_f1,POMOC - KLAWISZ F1
+ui_press_key,Naciśnij wybrany klawisz lub przycisk
+ui_primary,"   GŁÓWNY"
+ui_purchase,ZAKUP
+ui_quality_settings,USTAWIENIA JAKOŚCI
+ui_quit,WYJŚCIE
+ui_quit_confirm,KONIEC GRY?
+ui_red_light_offence,KARA ZA CZERWONE
+ui_reflection_detail,JAKOŚĆ ODBIĆ
+ui_refresh_rate,ODŚWIEŻANIE
+ui_resolution,ROZDZIELCZOŚĆ
+ui_retry,PONOWNIE
+ui_reverse_stereo,ODWRÓĆ STEREO
+ui_reverting_in,Cofnięcie zmian za
+ui_sec,sekund
+ui_secondary,DODATKOWY
+ui_select_axis,"Naciśnij Enter, by przypisać oś"
+ui_sound,EFEKTY DŹWIĘKOWE
+ui_sound_music,Dźwięk i muzyka
+ui_sound_volume,GŁOŚNOŚĆ EFEKTÓW
+ui_steering_axis,OŚ STEROWANIA
+ui_steering_deadzone,MARTWA STREFA
+ui_steering_nonlin,NIELINIOWE
+ui_steering_sens,CZUŁOŚĆ
+ui_stop_message,STOP
+ui_texture_quality,JAKOŚĆ TEKSTUR
+ui_tier_1,Etap 1
+ui_tier_2,Etap 2
+ui_tier_3,Etap 3
+ui_tier_4,Etap 4
+ui_tier_5,Etap 5
+ui_use_blinkers,PRZEKROCZENIE PASA BEZ KIERUNKOWSKAZU
+ui_user,UŻYTKOWNIKA
+ui_vehicle_crash_high,ZDERZENIE Z INNYM SAMOCHODEM
+ui_vehicle_crash_low,LEKKA KOLIZJA Z INNYM SAMOCHODEM
+ui_vehicle_crash_medium,KOLIZJA Z INNYM SAMOCHODEM
+ui_yes,TAK

@@ -1,0 +1,495 @@
+key,text
+game_name,Bus Driver
+mm_movejoydesired_acc,"Pohněte joystickem nebo stiskněte pedál, kterým chcete ovládat plyn"
+mm_movejoydesired_brake,"Pohněte joystickem nebo stiskněte pedál, kterým chcete ovládat brzdu"
+mm_movejoydesired_steer,Pohněte joystickem nebo otočte volant doleva
+o_im_4wflasher,VÝSTRAŽNÝ BLINKR
+o_im_back_reverse,BRZDA / COUVÁNÍ
+o_im_door,DVEŘE
+o_im_horn,KLAKSON
+o_im_lblinker,LEVÝ BLINKR
+o_im_left,VOLANT VLEVO
+o_im_lmirror,LEVÉ ZRCÁTKO
+o_im_rblinker,PRAVÝ BLINKR
+o_im_right,VOLANT VPRAVO
+o_im_rmirror,PRAVÉ ZRCÁTKO
+o_im_screenshot,OBRÁZEK
+o_im_throttle,PLYN
+rt_airport1_brf,"Linka 35 je nejčastěji využívána zaměstnanci letiště. Cestou k \rRimsley Intl. Airport\0 zastavíte na dvou zastávkách.<br><br>Obloha je dnes čistá, ale počasí mrazivé. Okolí letiště je pod sněhem, po ceste nejspíš narazíte na led na silnici. Věnujte pozornost řízení, vyhněte se smykům."
+rt_airport1_tit,Bus 35 - K letišti
+rt_airport2_brf,"Bus 71 spojuje letiště - \rAirport\0 - a \rTerminal South\0, velkou autobusovou stanici blízko stadionu \rSuper Sport Stadium\0<br><br>Rychle střídat pruhy v tunelech je bezohledné a nebezpečné - držte se svého pruhu."
+rt_airport2_tit,Bus 71 - Jižní linka
+rt_airport3_brf,"Východní část města hraničí s horami s mnoha lyžařskými středisky. Linka 77 projíždí horami a převáží pasažéry mezi autobusovým nádražím \rFulwell\0 a stanicí \rAirport\0.<br><br>Řízení autobusu na namrzlé vozovce vyžaduje zkušenost, zvlášť na úzkých cestách v horách."
+rt_airport3_tit,Bus 77 - Lyžařská střediska
+rt_city1_brf,"Bus 16 spojuje severní a jižní část čtvrti \rWestside\0. Z nádraží \rTerminal West\0 do \rWillesden\0 je 5 zastávek, zvládnete být na každé včas?<br><br>Buďte zvláště pozorní při jízdě na vozovce se čtyřmi pruhy - používejte blinkry s dostatečným předstihem, aby ostatní řidiči měli čas uvolnit autobusu dráhu."
+rt_city1_tit,Bus 16 - Klíčový spoj
+rt_city2_brf,"Linka 21 spojuje \rTerminal West\0 ve \rWestside\0 s nádražím \rEwell Central station\0. Projíždí všemi příměstskými oblastmi na severu, včetně \rBuena Vista Yachting Club\0.<br><br>V případě nehody zapněte výstražná světla (všechny blinkry). Ostatní řidiči tak rozpoznají že vaše vozidlo je potenciálně nebezpečné."
+rt_city2_tit,Bus 21 - Severní oblouk
+rt_city3_brf,"Mnozí úředníci z kanceláří ve vysokých patrech věžáků ve čtvrti \rWestside\0 obdivují eleganci, s níž se autobusy na lince číslo 42 proplétají obchodní čtvrtí.<br><br>Za přesné zastavení v naznačené pozici zastávky dostanete body navíc."
+rt_city3_tit,Bus 42 - Mezi mrakodrapy
+rt_factory1_brf,"Sektor průmyslové čtvrti na sever od nádraží \rGrove Park\0 je obsluhován linkou 13. Jsou zde továrny, doky a mezinárodní přístav.<br><br>Sledujte ikonky pasažérů - pokud nešetrnou jizdou vylekáte cestující, opustí autobus přečasně."
+rt_factory1_tit,Bus 13 - Průmyslová oblast
+rt_factory2_brf,"Dnes bude krásný den - slunce právě vyšlo a obloha je čistá. Brzy začne ranní směna, a je třeba přepravit dělníky do práce. Spoléhají na vaši profesionalitu a schopnost zvládnout autobus.<br><br>Šetrné brždění a plynulé zrychlování jsou základní vlastnosti dobrého řidiče."
+rt_factory2_tit,Bus 91 - Dobré ráno dělníci!
+rt_factory3_brf,"K návštěvám nemocnice \rMayday Hospital\0 lidé používají linku 55. Její konečná - \rGrove Park\0 - je v centru, druhá konečná - \rHounslow\0 - se nachází v průmyslové čtvrti.<br><br>Kombinace nízkých mraků a slunce nad obzorem tvoří nádhernou podvečerní oblohu - dokonce i komíny továren vypadají proti nebi nádherně."
+rt_factory3_tit,Bus 55 - Vnitřní město
+rt_factory4_brf,"Nastudujte si mapu trasy, na palubní desku si dejte zastávkový jízdní řád, a nastartujte motor vašeho spolehlivého autobusu. Vaši cestující už čekají na první zastávce.<br><br>Vždy hleďte na to dát na zastávce čas nastoupit všem pasažérům, nenechte nikoho za sebou."
+rt_factory4_tit,Bus 57 - Páteř starého města
+rt_factory5_brf,"Kdyby dnes tak moc nepršelo, mohli byste vidět podél trasy autobusu číslo 26 rozlehlé staveniště i stadión \rSport Stadium\0. Ale dnes se budete potýkat s opravdu špatným počasím.<br><br>Dokážete získat bonus \rbezchybné míle\0? Stačí jezdit opatrně, nebourat, rozumně brzdit a správně používat blinkry."
+rt_factory5_tit,Bus 26 - Bojíte se bouřky?
+rt_factory6_brf,"Linka 67 spojuje průmyslovou oblast města s přístavem. Není to právě vzhledná oblast - všude jsou komíny, dým a výpary, trubky a dráty kam se jen člověk podívá.<br><br>Zacházejte s cestujícími šetrně, zaslouží si po práci bezpečnou cestu domů."
+rt_factory6_tit,Bus 67 - Průmyslová čtvrť
+rt_history1_brf,"Linka 32 obsluhuje centrum čtvrti \rOld Town\0. Linka začíná a končí na nádraží \rWestminester\0, a projíždí všechna důležitá místa v oblasti jednou velkou smyčkou.<br><br>Snažte se využít pruhy rezervované pro autobusy, vyhnete se tak popojíždění v husté dopravě."
+rt_history1_tit,Bus 32 - Westminsterský okruh
+rt_history2_brf,Jako zajímavou službu turistům nabízí \rSCS Transport\0 použití dvoupatrových autobusů k projíždkám centrem \rOld Town\0 linkou 89.<br><br>Double-decker je vyšší než normální autobus - pozor na špatný výhled zpoza autobusu. Vždy během řízení plánujte své následné kroky s předstihem.
+rt_history2_tit,Bus 89 - Zastávka k zastávce
+rt_history3_brf,"Centrum čtvrti \rOld Town\0 vyzařuje v noci jistou magii, vzláště viděno z horní paluby dvoupatrového autobusu. Všude svítí lampy, výlohy obchodů, billboardy a neonová světla.<br><br>Double-decker je větší než normální autobusy - dejte si pozor především při zatáčení."
+rt_history3_tit,Bus 29 - Noční vyjížďka
+rt_hotel1_brf,"Vyzvedněte návštěvníky vědecké konference na zastávce \rAirport\0, a dopravte je bezpečně do Konferenčního centra. Centrum se nachází v městské části \rCentral Business District\0 - musíte projet přes \rOld Town\0.<br><br>Dovezete je bez jediného škobrtnutí?"
+rt_hotel1_tit,Z letiště na konferenci
+rt_hotel2_brf,"Je třeba přepravit skupina VIP návštěvníků z letiště do jejich hotelů. Jeden \rBusiness Traveler Hotel\0 se nachází na hranici čtvrti \rOld Town\0, druhý hotel tohoto řetězce je více uvnitř města.<br><br>Nezapomeňte zabočit doprava u Elvise."
+rt_hotel2_tit,Hotel pro obchodní cestující
+rt_hotel3_brf,"Do našeho města přiletěl trénovat zahraniční sjezdařský tým, připravovat se na Olympiádu. Přepravte je z lětiště do hotelu \rVista Glacier Resort\0. Většinu cesty pojedete po zasněžené dálnici, proto si dejte pozor při řízení.<br><br>Jeďte opatrně, není kam spěchat."
+rt_hotel3_tit,Hotel Vista Glacier Resort
+rt_long1_brf,"Byl jste přiřazen jako řidič na pomoc při velké lékařské konferenci. Vyzvedněte skupinu návštěvníků na letišti a převezte je do Konferenčního centra v \rCentral Business District\0. Po zahajovací řeči přejedou účastníci konference na slavnostní party, pro kterou si pořadatelé pronajali \rYacht Club\0."
+rt_long1_tit,Velká konference
+rt_long2_brf,"Tato trasa je skoro jako výprava na severní pól. Je dlouhá, směřuje k severu, a vyžaduje zkušeného řidiče.<br><br>Vyzvedněte turisty na zastávce \rAirport\0 a převezte je do jejich vzdálených hotelů. Zastávky jsou před hotely \rVista Glacier Resort Hotel\0 a \rSunshine Hotel\0."
+rt_long2_tit,Z jihu na sever
+rt_long3_brf,Hodně řidičů dává přednost 8 minut dlouhé lince 19. Jsou na ní dlouhé úseky nepřerušované jízdy a pouze pět zastávek na cestě.<br><br>Autobusy směřující k \rCity Hall\0 a dalším významným městským budovám a dávají turistům šanci prohlédnout si všechny pamětihodnosti města.
+rt_long3_tit,Bus 19 - Napříč velkým městem
+rt_prison1_brf,Státní orgány požádaly o speciální službu. Potřebují přézt gang devíti podezřelých z městského vězení k soudu. Budete doprovázení policejní helikoptérou a podél cesty budou patrolovat strážní vozidla.<br><br>Na dopravní předpisy není třeba brát velký ohled - ale nezpůsobte závažnou nehodu!
+rt_prison1_tit,Spravedlnost pro všechny
+rt_prison3_brf,"Stav nouze ve vězení; převezte urychleně skupinu nebezpečných vězňů do nemocnice \rMayday Hospital\0. Helikoptéra a policejní vozy podél cesty dohlédnou na bezpečný převoz.<br><br>Dopravní předpisy můžete ignorovat, klíčová je rychlost převozu. Ale nezpůsobte žádnou havárii a projeďte rychle kontrolními stanovišti."
+rt_prison3_tit,Nemocniční rychlík
+rt_schoolbus1_brf,"Mnoho starších dětí z oblasti \rSunshine Suburbs\0 navštěvuje gymnázium \rEastern High School\0. Naberte je všechny při průjezdu čtvrtí, and pak pozorně projeďte zatáčkami se klikatící cestou k vjezdu do školy.<br><br>Neopouštějte zástávku dříve než povoluje jízdní řád."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"První úloha - naučte se základy řízení autobusu.<br><br>Předměstská škola organizuje plavecký závod v místním bazénu \rSport Center\0. Naberte skupinky dětí a bezpečně je dovezte k bazénu.<br><br>Vyzkoušejte si ovládání, dávejte pozor na převážené děti i okolní vozidla."
+rt_schoolbus2_tit,Hozen do vody
+rt_schoolbus3_brf,"Další ranní rutina - přijal jste práci řidiče školního autobusu pro \rOld Town Bells School\0. Doprava v ranní špičce může pěkně zhoustnoust, takže buďte opatrní.<br><br>Nikdy nevyjíždějte ze zastávky předčasně, vždy čekejte až čas doběhne na nulu a panel ukáže, že je čas vyjet."
+rt_schoolbus3_tit,Škola Old Town Bells
+rt_schoolbus4_brf,Někdo to má do školy opravdu daleko. Váš úkol je vyzvednout děti v oblasti \rOld Town\0 a dovézt je bezpečně do \rWestern High School\0. Škola je na okraji \rCentral Business District\0.<br><br>Tato cesta je poměrně dlouhá a je to výborná příležitost vysloužit si hodně bonusů \rBezchybná míle\0.
+rt_schoolbus4_tit,Dlouhá cesta do školy
+rt_suburb1_brf,"Být řidičem na předměstské lince, v klidném prostředí a za hezkého počasí je příjemné. Jen pár zastávek, milí cestující, jasné nebe, slabý provoz - co víc si přát?<br><br>Nepokoušejte se být na konečné co nejdřív, raději volte komfort a bezpečí vašich cestujících."
+rt_suburb1_tit,Bus 83 - Předměstí Sunshine Suburb
+rt_suburb2_brf,"Na linku 49 si troufnou jen řidiči veteráni. Tato zdánlivě nevinná linka ve čtvrti \rSunshine Suburb\0 je plná záludných momentů a situací vyžadujících složité manévrování. Tunely plné zatáček, prudká stoupání - tato linka má vše.<br><br>Pozor na pokušení šlapat silně na pedál - v autobuse za sebou máte citlivý náklad!"
+rt_suburb2_tit,Bus 49 - Příměstská smyčka
+rt_suburb3_brf,"Podvečer ve čtvrti \rSunshine Suburb\0 je nádherný, zvláště západ slunce na podzim. Teď ale nebude moc času to kochat se výhledem - řídíte autobus 68, a je třeba věnovat se řízení.<br><br>Netrubte příliš na cestující při nastupování abyste je přiměli zrychlit nastupování, rozzlobíte je."
+rt_suburb3_tit,Bus 68 - Západ slunce na předměstí
+sys_no_graphics,"Je nám líto, ale operační systém nevytvořil okno, které by hra mohla používat. Prostudujte si manuál hry, získáte nápovědu, jak hru spustit na vašem počítači."
+ui_about,AUTOŘI
+ui_acc_axis,OSA PLYNU
+ui_acc_deadzone,NEUTRÁLNÍ ZÓNA PLYNU
+ui_accomplished,Úkol splněn
+ui_action,AKCE
+ui_anisotrop,ANISOTROPNÍ FILTR
+ui_anisotropy_high,VYSOKÉ
+ui_anisotropy_low,NÍZKÉ
+ui_anisotropy_medium,STŘEDNÍ
+ui_anisotropy_off,VYPNUTO
+ui_apply,POUŽIJ
+ui_audio,ZVUK
+ui_back,ZPĚT
+ui_bonus,BONUS
+ui_brake_axis,OSA BRZDY
+ui_brake_deadzone,NEUTRÁLNÍ ZÓNA BRZDY
+ui_bus_stop0,Purley
+ui_bus_stop05,Sutton
+ui_bus_stop07,Carshalton
+ui_bus_stop09,Barnet
+ui_bus_stop1,Purley
+ui_bus_stop10,Ickenham
+ui_bus_stop100,Lewisham
+ui_bus_stop101,Sanderstead
+ui_bus_stop102,Sanderstead
+ui_bus_stop11,Yeading
+ui_bus_stop110,Arkley
+ui_bus_stop111,Fulwell Station
+ui_bus_stop112,Potters Bar
+ui_bus_stop113,Norwood Hill
+ui_bus_stop115,Windmill Bridge
+ui_bus_stop116,Thornton Heath
+ui_bus_stop117,Hook
+ui_bus_stop118,Anderson Way
+ui_bus_stop12,Osidge
+ui_bus_stop120,Garage North
+ui_bus_stop121,Ewell Central
+ui_bus_stop122,Ewell Central
+ui_bus_stop123,Garage North
+ui_bus_stop124,Old Bexley
+ui_bus_stop125,Ponders End
+ui_bus_stop126,Deptford
+ui_bus_stop127,Elephant
+ui_bus_stop128,Downtown
+ui_bus_stop129,Barking
+ui_bus_stop13,Totteridge
+ui_bus_stop130,Barking
+ui_bus_stop131,Brixton
+ui_bus_stop132,Stockwell
+ui_bus_stop133,Barnes
+ui_bus_stop134,Victoria
+ui_bus_stop135,Victoria
+ui_bus_stop136,Philip Lane
+ui_bus_stop137,Phillip Lane
+ui_bus_stop138,Manor House
+ui_bus_stop139,Islington
+ui_bus_stop14,Totteridge
+ui_bus_stop140,Holborn
+ui_bus_stop141,Waterloo
+ui_bus_stop142,Aldwych
+ui_bus_stop143,Hatton Cross
+ui_bus_stop144,Feltham
+ui_bus_stop145,Terminal South
+ui_bus_stop146,Terminal South
+ui_bus_stop147,Dalston
+ui_bus_stop148,Dalston
+ui_bus_stop149,Canonbury
+ui_bus_stop15,Friern Barnet
+ui_bus_stop150,Canonbury
+ui_bus_stop151,Kilburn
+ui_bus_stop152,Kilburn
+ui_bus_stop153,Lisson Grove
+ui_bus_stop154,Putney
+ui_bus_stop155,Hanwell
+ui_bus_stop156,Alperton
+ui_bus_stop157,Alperton
+ui_bus_stop158,Buena Vista
+ui_bus_stop159,Putney
+ui_bus_stop16,Wallington
+ui_bus_stop160,Lisson Grove
+ui_bus_stop161,Buena Vista
+ui_bus_stop162,Willesden
+ui_bus_stop163,Kensal Rise
+ui_bus_stop165,Dorking
+ui_bus_stop166,Leatherhead
+ui_bus_stop167,Lambeth
+ui_bus_stop168,Eastern High School
+ui_bus_stop169,Camberwell
+ui_bus_stop17,Surrey
+ui_bus_stop170,Romford
+ui_bus_stop171,Rose Lane
+ui_bus_stop172,Rose Lane
+ui_bus_stop173,Neasden
+ui_bus_stop174,Alperton
+ui_bus_stop175,Perivale
+ui_bus_stop176,Castlebar Hill
+ui_bus_stop177,Hotel Business Traveler
+ui_bus_stop178,Mitcham
+ui_bus_stop179,Tooting
+ui_bus_stop18,Surrey
+ui_bus_stop180,Tooting
+ui_bus_stop182,Supersport North
+ui_bus_stop183,Chingford
+ui_bus_stop184,Barnaby
+ui_bus_stop185,Barnes
+ui_bus_stop186,Garage Wealdstone
+ui_bus_stop187,Old Town Bells School
+ui_bus_stop188,Penge
+ui_bus_stop189,Debden
+ui_bus_stop19,Whitton
+ui_bus_stop192,Loughton
+ui_bus_stop193,Vista Glacier
+ui_bus_stop194,Eltham
+ui_bus_stop195,Kryll Road
+ui_bus_stop196,Bexleyheath
+ui_bus_stop197,Acton
+ui_bus_stop198,Debden
+ui_bus_stop199,Heston
+ui_bus_stop20,Twickenham
+ui_bus_stop200,Lampton
+ui_bus_stop202,Acton
+ui_bus_stop203,Rimsley Intl. Airport
+ui_bus_stop204,Malden Manor
+ui_bus_stop205,Hounslow
+ui_bus_stop206,Tolworth
+ui_bus_stop208,Green Dragon Lane
+ui_bus_stop209,Harlesden
+ui_bus_stop21,Fulwell Station
+ui_bus_stop210,Cockfosters
+ui_bus_stop211,Harlesden
+ui_bus_stop212,Shepiston Lane
+ui_bus_stop213,Mayday Hospital
+ui_bus_stop214,Shepiston Lane
+ui_bus_stop215,Apex Corner
+ui_bus_stop217,Stonebridge Park
+ui_bus_stop22,Teddington
+ui_bus_stop23,Ilford
+ui_bus_stop24,Art Museum West
+ui_bus_stop25,Art Museum West
+ui_bus_stop26,Beckton
+ui_bus_stop27,Cyprus
+ui_bus_stop28,Custom House
+ui_bus_stop29,Stratford
+ui_bus_stop3,Hammersmith
+ui_bus_stop30,Hale End
+ui_bus_stop31,Gallows Corner
+ui_bus_stop33,Grove Park
+ui_bus_stop34,Grove Park
+ui_bus_stop35,Grove Park
+ui_bus_stop36,Grove Park
+ui_bus_stop37,Grove Park
+ui_bus_stop38,Grove Park
+ui_bus_stop39,Old Bexley
+ui_bus_stop4,Mayday Hospital
+ui_bus_stop40,Blendon
+ui_bus_stop406,Rimsley Intl. Airport
+ui_bus_stop407,Fulwell Station
+ui_bus_stop408,Leyton
+ui_bus_stop409,Stratford
+ui_bus_stop41,Barkingside
+ui_bus_stop410,Ewell Central
+ui_bus_stop411,Grove Park
+ui_bus_stop412,Norwood Hill
+ui_bus_stop413,Warwick
+ui_bus_stop414,Erith
+ui_bus_stop415,Slade Green
+ui_bus_stop416,Barnes Cray
+ui_bus_stop417,Crayford
+ui_bus_stop418,Dartford
+ui_bus_stop419,Danebury Avenue
+ui_bus_stop42,Chigwell
+ui_bus_stop420,Roehampton
+ui_bus_stop421,West Brompton
+ui_bus_stop422,Whyteleafe
+ui_bus_stop423,Coulsdon
+ui_bus_stop424,Rickman Hill
+ui_bus_stop425,Marble Arch
+ui_bus_stop426,Beddington
+ui_bus_stop427,Roundshaw
+ui_bus_stop428,Wallington
+ui_bus_stop429,Pampisford Road
+ui_bus_stop43,Berrylands
+ui_bus_stop430,Shepiston Lane
+ui_bus_stop431,Golders Green
+ui_bus_stop432,St. Andrew's Road
+ui_bus_stop433,Crossway
+ui_bus_stop434,Bluewater
+ui_bus_stop435,Sport Center
+ui_bus_stop439,Rimsley Intl. Airport
+ui_bus_stop44,Western High School
+ui_bus_stop45,Western High School
+ui_bus_stop456,Mayday Hospital
+ui_bus_stop459,Central Business Traveler
+ui_bus_stop46,Coney Hall
+ui_bus_stop461,Walmont Park
+ui_bus_stop464,Supersport North
+ui_bus_stop47,Keston Mark
+ui_bus_stop476,Jefferson Lane
+ui_bus_stop48,Mortlake
+ui_bus_stop481,Ewell Central
+ui_bus_stop484,Coney Hall
+ui_bus_stop49,Mortlake Bridge
+ui_bus_stop492,Sanderstead
+ui_bus_stop496,Sanderstead
+ui_bus_stop497,Rimsley Intl. Airport
+ui_bus_stop499,Hotel Business Traveler
+ui_bus_stop50,Catford
+ui_bus_stop505,Rimsley Intl. Airport
+ui_bus_stop506,Conference Center
+ui_bus_stop51,Art Museum
+ui_bus_stop515,Sunshine Hotel
+ui_bus_stop518,City Hall
+ui_bus_stop519,Obelisk Square
+ui_bus_stop52,Eltham
+ui_bus_stop520,Arkley
+ui_bus_stop53,Chingford Mount
+ui_bus_stop533,Westminster
+ui_bus_stop539,Rimsley Intl. Airport
+ui_bus_stop54,Ardleigh Field
+ui_bus_stop543,Biggin Hill
+ui_bus_stop544,Terminal West
+ui_bus_stop545,Ewell Central
+ui_bus_stop546,Westminster
+ui_bus_stop548,Purley
+ui_bus_stop549,Barking - Downtown
+ui_bus_stop55,Mitcham
+ui_bus_stop550,Western High School
+ui_bus_stop551,Mortlake
+ui_bus_stop552,Barkingside
+ui_bus_stop553,Mayday Hospital
+ui_bus_stop554,Shepiston Lane
+ui_bus_stop555,West Drayton
+ui_bus_stop557,Vulcan Way
+ui_bus_stop558,Totteridge
+ui_bus_stop56,Selsdon Vale
+ui_bus_stop560,Terminal West
+ui_bus_stop561,Terminal West
+ui_bus_stop562,Ewell Central
+ui_bus_stop563,Ewell Central
+ui_bus_stop565,Sanderstead
+ui_bus_stop57,Forestdale
+ui_bus_stop58,Selsdon Vale
+ui_bus_stop59,Cheverly
+ui_bus_stop60,East Rainham
+ui_bus_stop61,Mawney
+ui_bus_stop618,Sunshine Suburb Garages
+ui_bus_stop62,Mawney
+ui_bus_stop620,Tour Stop - City Monument
+ui_bus_stop621,Tour Stop - Hackson Tower
+ui_bus_stop622,City Court
+ui_bus_stop623,Stale
+ui_bus_stop624,White House
+ui_bus_stop625,City Jail
+ui_bus_stop626,City Jail
+ui_bus_stop627,Hotel Business Traveler
+ui_bus_stop63,Havering Park
+ui_bus_stop64,Collier Row
+ui_bus_stop642,Kid running late
+ui_bus_stop65,Chase Cross
+ui_bus_stop66,Upminster
+ui_bus_stop67,Cranham
+ui_bus_stop68,Windmill Bridge
+ui_bus_stop69,Croyon
+ui_bus_stop7,Hayes
+ui_bus_stop70,West Molesey
+ui_bus_stop71,West Molesey
+ui_bus_stop72,Terminal West
+ui_bus_stop73,Terminal West
+ui_bus_stop74,Terminal West
+ui_bus_stop75,Terminal West
+ui_bus_stop76,Bromley
+ui_bus_stop78,Mottingham
+ui_bus_stop79,Chislehurst
+ui_bus_stop8,Hillingdon
+ui_bus_stop80,Brentford
+ui_bus_stop81,Hounslow
+ui_bus_stop82,Feltham
+ui_bus_stop83,Whetstone
+ui_bus_stop84,Kilburn
+ui_bus_stop85,Grove Park
+ui_bus_stop86,Riddlesdown
+ui_bus_stop87,Riddlesdown
+ui_bus_stop88,Winchmore Hill
+ui_bus_stop89,Winchmore Hill
+ui_bus_stop90,Enfield
+ui_bus_stop91,Heston
+ui_bus_stop97,Westminster
+ui_bus_stop98,Westminster
+ui_bus_stop99,Lewisham
+ui_cancel_confirm,OPRAVDU CHCETE<br>UKONCIT JIZDU?
+ui_controller,OVLADAČE
+ui_controls,OVLÁDÁNÍ
+ui_cover_photo,Titulní fotografie
+ui_created_by,Vytvořili
+ui_credits,Autoři
+ui_default,Výchozí
+ui_defaults,Výchozí hodnoty
+ui_display,OBRAZ
+ui_driving_bonus,Jízda dle pravidel
+ui_driving_offence,JIZDA V PROTISMERU
+ui_driving_penalty,Porušení pravidel
+ui_enter,ENTER
+ui_enter_to_apply,Změny se provedou po stisku Enter
+ui_enter_to_assign,Stiskem Enter změníte klávesu nebo tlačítko
+ui_esc,ESC
+ui_feedback_gain,FORCE FEEDBACK GAIN
+ui_follow_chopper,NASLEDUJTE VRTULNIK
+ui_follow_time_table,NEDODRZENI JIZDNIHO RADU
+ui_force_feedback,FORCE FEEDBACK
+ui_fullscreen,CELÁ OBRAZOVKA
+ui_gfx_changed,Rozlišení je nově nastavené.<br>Chcete jej ponechat?
+ui_go_bus_stop,POKRACUJTE K DALSI ZASTAVCE
+ui_go_message,JED
+ui_grand_total,Výsledné skóre
+ui_great_blinkers,SPRAVNE UZITI BLINKRU
+ui_great_blinkers_road,SPRAVNE UZITI BLINKRU
+ui_great_next_checkpoint,POKRACUJTE K DALSIMU BODU
+ui_great_next_stop,SPRAVNE ZASTAVENI
+ui_great_next_stop_name,DALSI ZASTAVKA
+ui_green_light_bonus,JIZDA NA ZELENOU
+ui_high,VYSOKÁ
+ui_hint0,Pomocí F1 získáte nápovědu.
+ui_hint1,Při přejíždění pruhů používejte blinkry.
+ui_hint10,Nejdůležitějším úkolem je bezpečnost pasažérů.
+ui_hint11,Nikdy neodjíždějte ze zastávky před časovým limitem.
+ui_hint12,Každý správný řidič jezdí podle předpisů.
+ui_hint13,Můj pasažér - můj pán.
+ui_hint14,Pasažéři jsou rádi v cíli své cesty včas.
+ui_hint15,Se stojícími pasažéry na palubě musíte být o něco opatrnější.
+ui_hint2,Při zatáčení používejte blinkry.
+ui_hint3,Na křižovatkách sledujte semafory.
+ui_hint4,Jezděte podle jízdního řádu.
+ui_hint5,Zastavit a otevřít dveře smíte jen na vyznačených místech.
+ui_hint6,Cestujícím není příjemné intenzivní brzdění.
+ui_hint7,Pozor na náhle brzdění - sledujte indikátor intenzity brzdění.
+ui_hint8,"Na silnici nejste sami, sledujte ostatní vozidla."
+ui_hint9,Zatáčení s autobusem vyžaduje praxi.
+ui_hud_brakes,brzdy
+ui_hud_distance,vzdálenost
+ui_hud_in_bus,uvnitř
+ui_hud_leaving,vystoupí
+ui_hud_score,body
+ui_hud_sitting,sedí
+ui_hud_standing,stojí
+ui_hud_total_score,celkové skóre
+ui_hud_waiting,čeká
+ui_intensive_braking,PRILIS PRUDKE BRZDENI
+ui_keyboard,Klávesnice
+ui_keyboard_only,Pouze klávesnice
+ui_loading,Načítám ...
+ui_low,NÍZKÁ
+ui_medium,BĚŽNÁ
+ui_mile_without_any,BEZCHYBNA MILE
+ui_mile_without_crash,MILE BEZ NEHOD
+ui_mile_without_offence,MILE BEZ PORUSENI PRAVIDEL
+ui_mile_without_unhappy,MILE SE SPOKOJENYMI CESTUJICIMI
+ui_mission_time,Jízda na čas
+ui_music,HUDBA
+ui_music_volume,HLASITOST HUDBY
+ui_na,není
+ui_no,NE
+ui_no_axis,Žádná
+ui_obstacle_crash_high,NARAZ
+ui_obstacle_crash_low,ODERKY ZPUSOBENE KOLIZI
+ui_obstacle_crash_medium,KOLIZE
+ui_obstacle_crash_small_object,NARAZ DO PREDMETU
+ui_off,VYPNUTO
+ui_on,ZAPNUTO
+ui_open_door_penalty,OTEVRENI DVERI MIMO ZASTAVKU
+ui_open_door_prefix,"OTEVRTE DVERE - POMOCI "
+ui_open_door_suffix,
+ui_options,NASTAVENÍ
+ui_or_word,NEBO
+ui_passengers_enter_penalty,CESTUJICI NESTIHLI NASTOUPIT
+ui_passengers_leave_penalty,CESTUJICI NESTIHLI VYSTOUPIT
+ui_passengers_transported,Přepraveno osob
+ui_penalty,POKUTA
+ui_perfect_stop_bonus,BONUS ZA SPRAVNE ZASTAVENI
+ui_play,HRA
+ui_press_any_key,Stiskněte libovolnou klávesu.
+ui_press_f1,POMOCI F1 ZISKATE NAPOVEDU
+ui_press_key,Stiskněte vhodnou klávesu nebo tlačítko
+ui_primary,"   PRIMÁRNÍ"
+ui_purchase,KOUPĚ
+ui_quality_settings,KVALITA
+ui_quit,KONEC
+ui_quit_confirm,OPRAVDU CHCETE<br>SKONCIT?
+ui_red_light_offence,JIZDA NA CERVENOU
+ui_reflection_detail,KVALITA ODRAZU
+ui_refresh_rate,SNÍMKOVÁ FREKVENCE
+ui_resolution,ROZLIŠENÍ
+ui_retry,ZNOVU
+ui_reverse_stereo,PŘEHOZENÉ STEREO
+ui_reverting_in,Návrat k původnímu nastavení za
+ui_sec,vteřin
+ui_secondary,SEKUNDÁRNÍ
+ui_select_axis,Stiskem Enter vyberte novou osu
+ui_sound,ZVUKOVÉ EFEKTY
+ui_sound_music,Hudba a zvuk
+ui_sound_volume,HLASITOST EFEKTŮ
+ui_steering_axis,OSA ŘÍZENÍ
+ui_steering_deadzone,NEUTRÁLNÍ ZÓNA ŘÍZENÍ
+ui_steering_nonlin,NELINEARITA ŘÍZENÍ
+ui_steering_sens,CITLIVOST ŘÍZENÍ
+ui_stop_message,STOP
+ui_texture_quality,KVALITA TEXTUR
+ui_tier_1,Sada 1
+ui_tier_2,Sada 2
+ui_tier_3,Sada 3
+ui_tier_4,Sada 4
+ui_tier_5,Sada 5
+ui_use_blinkers,OPUSTENI PRUHU - POUZIJTE BLINKRY
+ui_user,VLASTNÍ
+ui_vehicle_crash_high,NARAZ DO VOZIDLA
+ui_vehicle_crash_low,ODERKA VOZIDLA
+ui_vehicle_crash_medium,KOLIZE VOZIDLA
+ui_yes,ANO

@@ -1,0 +1,348 @@
+key,text
+game_name,Bus Driver
+i_backspace,Retroceso
+i_bslash,Barra inversa
+i_caps,Bloq mayús
+i_darrow,Flecha abajo
+i_del,Supr
+i_end,Fin
+i_enter,Intro
+i_esc,Esc
+i_home,Inicio
+i_ins,Insert
+i_jdown,Joyst. abajo
+i_jleft,Joyst. izquierda
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joyst. derecha
+i_jup,Joyst. arriba
+i_lalt,Alt izquierda
+i_larrow,Flecha izquierda
+i_lctrl,Control izquierda
+i_lshift,Mayús izquierda
+i_mdown,Ratón abajo
+i_mleft,Ratón izquierda
+i_mouse,Ratón
+i_mright,Ratón derecha
+i_mup,Ratón arriba
+i_mwdown,Rueda ratón abajo
+i_mwup,Rueda ratón arriba
+i_numlck,Bloq num
+i_numpd,Numpad
+i_pause,Pausa
+i_pgdn,Av pág
+i_pgup,Re pág
+i_prtscr,Impr pant
+i_ralt,Alt derecha
+i_rarrow,Flecha derecha
+i_rctrl,Ctrl derecha
+i_rshift,Mayús derecha
+i_scrllck,Bloc despl
+i_slash,Barra
+i_space,Espacio
+i_tab,Tabulador
+i_uarrow,Flecha arriba
+i_usrkey,Tecla usuario
+mm_movejoydesired_acc,Mueve el joystick o pulsa el pedal como harías para acelerar
+mm_movejoydesired_brake,Mueve el joystick o pulsa el pedal como harías para frenar
+mm_movejoydesired_steer,Mueve el joystick o gira el volante en la dirección que usarías para girar a la izquierda
+o_im_4wflasher,LUCES DE EMERGENCIA
+o_im_back_reverse,FRENAR / MARCHA ATRÁS
+o_im_camera_toggle,CAMBIAR DE CÁMARA
+o_im_door,PUERTAS
+o_im_horn,CLAXON
+o_im_lblinker,INTERMITENTE IZQUIERDO
+o_im_left,GIRO IZQUIERDA
+o_im_lmirror,RETROVISOR IZQUIERDO
+o_im_rblinker,INTERMITENTE DERECHO
+o_im_right,GIRO DERECHA
+o_im_rmirror,RETROVISOR DERECHO
+o_im_screenshot,CAPTURA DE PANTALLA
+o_im_throttle,ACELERAR
+rt_airport1_brf,"El autobús 35 lo usan sobre todo empleados del aeropuerto. Hay dos paradas en esta ruta.
+
+Hoy está despejado, pero hace frío. La mayor parte del área está cubierta de nieve y hay algo de hielo en la carretera. Cuidado con los patinazos: ¡tus pasajeros prefieren llegar un poco más tarde que tener un accidente!"
+rt_airport1_tit,Línea 35: al aeropuerto
+rt_airport2_brf,"El autobús 71 conecta el aeropuerto y la Terminal South, una gran estación de autobuses cerca del Super Sport Stadium, en las afueras del Old Town. 
+
+Cambiar mucho de carril en los túneles es incívico y peligroso: conduce por tu carril con cuidado."
+rt_airport2_tit,Línea 71: lanzadera sur
+rt_airport3_brf,"Al este de la ciudad encontramos montañas, con muchas estaciones de esquí. El autobús 77 circula por allí llevando pasajeros entre la estación de autobuses Fulwell y el aeropuerto.
+
+Conducir sobre hielo requiere experiencia, sobre todo en las angostas carreteras de montaña."
+rt_airport3_tit,Línea 77: estaciones de esquí
+rt_city1_brf,"El autobús 16 conecta los extremos norte y sur del Westside. Hay unas cinco paradas entra la Terminal West y Willesden. ¿Serás puntual en todas?
+
+Ten especial cuidado al pasar por la autopista de cuatro carriles: usa los intermitentes para que los conductores te dejen espacio."
+rt_city1_tit,Línea 16: conector de ciudades
+rt_city2_brf,"El autobús 21 conecta la Terminal West en Westside con la Ewell Central station en el Old Town. Cubre todos los barrios del norte, incluido el Buena Vista Yachting Club.
+En caso de accidente, enciende las luces de emergencia. Así, indicas a otros conductores que tu autobús puede reaccionar de forma imprevisible."
+rt_city2_tit,Línea 21: perímetro norte
+rt_city3_brf,"El autobús 42 circula por el centro del distrito de Westside, donde los trabajadores pueden admirarlo desde sus oficinas de los rascacielos.
+
+Colócate bien en la parada para obtener bonus."
+rt_city3_tit,Línea 42: entre rascacielos
+rt_city4_brf,Un día precioso. La mañana se levanta despejada y el sol brilla sin que ninguna nube le haga sombra. Un día perfecto para iniciar una ruta circular por el Business District de la ciudad.
+rt_city4_tit,Línea 66: otro día de trabajo
+rt_city5_brf,"Una tarde triste y lluviosa en la ciudad: pero hasta en estos días debes seguir conduciendo el autobús 53.
+
+Aunque el horario te parezca un poco apretado, tómatelo con calma y conduce con cuidado por la carretera mojada. No hay por qué correr."
+rt_city5_tit,Línea 53: ajetreo en la ciudad
+rt_factory1_brf,"El autobús 13 cubre el polígono industrial situado al norte de la estación de autobuses de Grove Park. Hay fábricas, muelles y un puerto internacional.
+
+Controla los iconos de los pasajeros: si los haces enfadar, abandonarán el autobús antes de tiempo."
+rt_factory1_tit,Línea 13: transporte de obreros
+rt_factory2_brf,"Será un bonito día: el cielo está despejado y acaba de amanecer. Pronto empezará el turno de mañana, y los trabajadores necesitan que los lleven a sus puestos de trabajo. Confían en tu profesionalidad y pericia al volante.
+
+Un buen conductor siempre debe tener cuidado al acelerar o frenar."
+rt_factory2_tit,"Línea 91: ¡Buenos días, currantes!"
+rt_factory3_brf,"Cuando la gente quiere ir al Mayday Hospital, toma el autobús 55. Una de las terminales (Grove Park) está en el centro, la otra (Hounslow) se encuentra en el polígono industrial.
+
+Una combinación de nubes bajas y luz crepuscular nos regala un hermoso cielo rojizo."
+rt_factory3_tit,Línea 55: el centro de la ciudad
+rt_factory4_brf,"Echa un vistazo al mapa para orientarte, pon la hoja del horario en tu salpicadero y enciende el motor de tu fiable autobús verde azulado. Tus pasajeros ya esperan en la primera parada.
+
+Espera siempre a que todos los pasajeros de la parada suban al autobús: no te dejes a nadie."
+rt_factory4_tit,Línea 57: el corazón del Old Town
+rt_factory5_brf,"En la ruta del autobús 26 normalmente verías una obra y el Sport Stadium, si no fuera por la lluvia: hoy hace mal tiempo.
+
+¿Lograrás el bonus de milla perfecta? Ten mucho cuidado: no choques, no des frenazos y no cambies de carril sin señalizarlo."
+rt_factory5_tit,Línea 26: ¿Miedo a los truenos?
+rt_factory6_brf,"El autobús 67 conecta el polígono industrial con el puerto de la ciudad. No es el entorno más bonito para trabajar: chimeneas y humo, tubos y cables por todas partes.
+
+Sé amable con los cansados obreros: se merecen llegar a casa sanos y salvos."
+rt_factory6_tit,Línea 67: polígono industrial
+rt_history1_brf,"El autobús 32 cubre el centro del Old Town. La ruta empieza y termina en la estación de autobuses de Westminster y comunica todos los lugares importantes en una ruta circular.
+
+Intenta ir por los carriles bus, para evitar el denso tráfico."
+rt_history1_tit,Línea 32: ruta circular de Westminster
+rt_history2_brf,"Para disfrute de los turistas, SCS Transport usa autobuses de dos plantas en las rutas por el centro del Old Town, como la del 89.
+
+Un autobús de dos plantas es más alto que uno normal: puede que te bloquee la vista parcialmente. Al conducir, piensa siempre antes lo que vas a hacer."
+rt_history2_tit,Línea 89: parada a parada
+rt_history3_brf,"El centro del Old Town tiene un cierto encanto, sobre todo contemplado desde el piso superior de un autobús de dos plantas: brillantes farolas, vistosos escaparates, carteles y luces de neón por doquier.
+
+Los autobuses de dos plantas son más grandes: cuidado al girar."
+rt_history3_tit,Línea 29: ruta por el centro de la ciudad
+rt_history4_brf,SUSTITÚYEME
+rt_history4_tit,Turismo
+rt_history5_brf,"El equipo de fútbol visitante es muy religioso. Los jugadores quieren ir a la iglesia para la misa dominical. También te han pedido que de camino les muestres los lugares históricos de la ciudad.
+
+Conduce despacio, para que tus pasajeros disfruten de la vista, pero recuerda que tienes que llegar a tiempo a la misa dominical."
+rt_history5_tit,Misa dominical
+rt_history6_brf,"El autobús 59 sale de la Terminal South y atraviesa el centro del Old Town, pasando por los monumentos históricos más populares. Normalmente hay mucha gente: turistas y lugareños con ganas de saber más de su cultura, pero hoy... hoy es una excepción, un día perfecto para tener un trayecto tranquilo."
+rt_history6_tit,Línea 59: una ruta histórica
+rt_hotel1_brf,"Recoge a los asistentes a la conferencia científica en el aeropuerto y llévales hasta el Centro de Conferencias. El centro está en el Central Business District: deberás pasar por el Old Town.
+
+¿Puedes llevarlos sin percances?"
+rt_hotel1_tit,Aeropuerto-Centro de Conferencias
+rt_hotel2_brf,"Hay que llevar a un grupo de viajeros VIP desde el aeropuerto hasta el hotel. El Business Traveler Hotel se encuentra en las afueras del Old Town, el segundo hotel de Business Traveler está más en el centro.
+
+Gira a la derecha en Elvis."
+rt_hotel2_tit,Viajeros por negocios
+rt_hotel3_brf,"Un equipo olímpico de descenso está de visita en la ciudad para entrenarse. Llévalos desde el aeropuerto hasta el Vista Glacier Resort Hotel. La mayor parte de la ruta discurre por una autopista cubierta de nieve, así que cuidado con los patinazos.
+
+Conduce despacio y con precaución."
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,"Te han elegido para que seas el conductor de una conferencia médica. Recoge a un grupo de asistentes en el aeropuerto y llévalos al Centro de Conferencias situado en el Central Business District. Tras el discurso inaugural, se dirigirán a una fiesta, que se celebrará en el Yacht Club local."
+rt_long1_tit,Conductor oficial de una conferencia
+rt_long2_brf,"Esta ruta es casi como una expedición al Polo Norte. Es larga, va hacia el norte y requiere un avezado conductor.
+
+Recoge turistas en la parada del aeropuerto y llévalos a sus hoteles. Las paradas de autobús están frente al Vista Glacier Resort Hotel y al Sunshine Hotel."
+rt_long2_tit,Del sur al norte
+rt_long3_brf,"A algunos conductores les encanta la ruta de ocho minutos de la línea 19: largas secciones de conducción ininterrumpida y solo cinco paradas.
+
+Como hay paradas situadas cerca del City Hall y otras instituciones oficiales, siempre hay turistas esperando para conocer de cerca los edificios."
+rt_long3_tit,Línea 19: una gran ciudad
+rt_long5_brf,SUSTITÚYEME
+rt_long5_tit,SUSTITÚYEME
+rt_long6_brf,SCS Transport organiza un viaje para sus mejores y más esforzados conductores. Recoge a los afortunados por toda la ciudad y llévalos sanos y salvos al aeropuerto para tomar el vuelo.
+rt_long6_tit,Vacaciones
+rt_prison1_brf,"Las autoridades te han pedido un servicio especial. Debes transportar a un grupo de nueve criminales desde la City Jail a los juzgados. Te acompañará un helicóptero de vigilancia, y hay patrullas de carretera controlando la ruta.
+
+Aquí no tendrás que respetar las normas de tráfico, pero no puedes causar daños."
+rt_prison1_tit,Justicia para todos
+rt_prison3_brf,"Emergencia: coge un autobús penitenciario y lleva a un grupo de peligrosos criminales desde la City Jail al Mayday Hospital. El helicóptero de vigilancia y las patrullas de carretera están listos.
+Puedes ignorar las normas de tráfico, pero no causes daños. Pasa por los puntos de control lo más rápido posible sin chocar."
+rt_prison3_tit,Hospital exprés
+rt_prison4_brf,"Debes transportar a un grupo de 10 peligrosos prisioneros desde el aeropuerto hasta la City Jail. Los prisioneros son conocidos criminales, por lo que pueden esperarse intentos de fugas. Para reducir el riesgo, intenta detenerte lo menos posible, sin chocar ni causar demasiado caos. Solo por precaución. ¡Suerte!"
+rt_prison4_tit,Transporte peligroso
+rt_schoolbus1_brf,"Muchos adolescentes del Sunshine Suburb van a la Eastern High School. Recógelos en su barrio y recorre la tortuosa carretera para llevarlos hasta la entrada del instituto.
+
+No te vayas de ninguna parada antes de lo que marca el horario."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Tu primera misión: aprender a conducir un autobús.
+
+Una escuela ha organizado un campeonato de natación en el Sport Center local. Recoge a los niños y llévalos a la piscina.
+Aprende a girar, a estar atento a los otros vehículos y a cuidar de los chicos."
+rt_schoolbus2_tit,Aprender a nadar
+rt_schoolbus3_brf,"Otro día en la carretera: aceptaste conducir el autobús escolar de la Old Town Bells School. El tráfico puede ser intenso en la hora punta, así que ten cuidado.
+
+No te vayas de ninguna parada hasta que el reloj llegue a cero y el panel te indique que puedes seguir."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Algunos niños deben recorrer un largo camino hasta sus escuelas. Debes recogerlos por todo el Old Town y llevarlos hasta la Western High School. Esta escuela está en las afueras del Central Business District.
+
+Esta ruta es bastante larga y es una buena oportunidad para lograr bonus de milla perfecta."
+rt_schoolbus4_tit,Transporte escolar de larga distancia
+rt_schoolbus5_brf,"Hoy hay un concierto en la Old Town Bells School, al que irán chicos de toda la ciudad. Recógelos junto con sus profesores en los barrios de las afueras y llévalos sanos y salvos hasta el centro del Old Town.
+
+Ten cuidado: el tráfico puede ser muy intenso a esa hora."
+rt_schoolbus5_tit,Un gran acontecimiento
+rt_suburb1_brf,"Conducir un autobús por un tranquilo y bonito barrio residencial con tiempo despejado puede ser todo un placer. Pocas paradas, pasajeros agradables, muy buen tiempo y poco tráfico: el paraíso para un conductor de autobuses.
+No intentes batir ningún récord, concéntrate en obedecer las normas: más vale prevenir que curar."
+rt_suburb1_tit,Línea 83: Sunshine Suburb
+rt_suburb2_brf,"Solo los conductores más veteranos se atreven con la línea 49. Esta ruta aparentemente tranquila por el Sunshine Suburb está repleta de zonas complicadas que requieren mucha pericia, desde túneles tortuosos hasta pronunciadas cuestas."
+rt_suburb2_tit,Línea 49: una complicada línea circular
+rt_suburb3_brf,"Sunshine Suburb es una zona especialmente bonita a última hora de la tarde, especialmente al atardecer en otoño. Aunque no tendrás tiempo de disfrutar de la vista: conduces la línea 68 y tu trabajo es transportar pasajeros sin percances.
+No hagas sonar el claxon para que los pasajeros suban más rápido en la parada o se molestarán."
+rt_suburb3_tit,Puesta de sol en Sunshine Suburb
+sys_no_graphics,"Lo sentimos, pero el sistema operativo no ha podido facilitar una ventana donde mostrar los gráficos del juego. Consulta el manual para encontrar soluciones que puedan mejorar la compatibilidad del juego con tu hardware."
+ui_aa_mode,ANTIALIASING
+ui_about,CRÉDITOS
+ui_acc_axis,EJE DE ACELERACIÓN
+ui_acc_deadzone,EJE DE ACELERACIÓN: ZONA MUERTA
+ui_accomplished,Misión cumplida
+ui_action,FUNCIÓN
+ui_anisotrop,FILTRO ANISÓTROPO
+ui_anisotropy_high,ALTO
+ui_anisotropy_low,BAJO
+ui_anisotropy_medium,MEDIO
+ui_anisotropy_off,DESACTIVADO
+ui_apply,APLICAR
+ui_audio,SONIDO
+ui_back,VOLVER
+ui_bonus,BONUS
+ui_brake_axis,EJE DE FRENADO
+ui_brake_deadzone,EJE DE FRENADO: ZONA MUERTA
+ui_cancel_confirm,"CONFIRMA QUE QUIERES
+CANCELAR LA RUTA
+ACTUAL"
+ui_controller,MANDO
+ui_controls,CONTROLES
+ui_cover_photo,Portada
+ui_created_by,Creado por
+ui_credits,Créditos
+ui_default,Por defecto
+ui_defaults,Valores por defecto
+ui_display,PANTALLA
+ui_driving_bonus,Bonus conducción
+ui_driving_offence,DIRECCION EQUIVOCADA
+ui_driving_penalty,Sanción conducción
+ui_enter,INTRO
+ui_enter_to_apply,Pulsa Intro para aplicar cambios
+ui_enter_to_assign,Pulsa Intro para asignar una tecla nueva
+ui_esc,ESC
+ui_feedback_gain,GANANCIA FORCE FEEDBACK
+ui_follow_chopper,SIGUE EL HELICOPTERO
+ui_follow_time_table,HORARIO NO RESPETADO
+ui_force_feedback,FORCE FEEDBACK
+ui_fullscreen,PANTALLA COMPLETA
+ui_gfx_changed,"Resolución gráfica modificada.
+¿Mantener los cambios?"
+ui_go_bus_stop,VE A LA SIGUIENTE PARADA
+ui_go_message,VE
+ui_grand_total,Puntuación total
+ui_great_blinkers,USO CORRECTO DEL INTERMITENTE
+ui_great_blinkers_road,USO CORRECTO DEL INTERMITENTE
+ui_great_next_checkpoint,VE AL SIGUIENTE PUNTO DE CONTROL
+ui_great_next_stop,BUENA PARADA
+ui_great_next_stop_name,SIGUIENTE PARADA
+ui_green_light_bonus,BONUS POR SEMAFORO VERDE
+ui_high,ALTA
+ui_hint0,Puedes pulsar F1 cuando quieras para obtener ayuda.
+ui_hint1,Usa los intermitentes cuando cambies de carril.
+ui_hint10,La seguridad de los pasajeros es lo primero.
+ui_hint11,No salgas de una parada antes de tiempo: cumple los horarios.
+ui_hint12,Los buenos conductores de autobús respetan las normas.
+ui_hint13,Los pasajeros son tus clientes.
+ui_hint14,Autobús a tiempo = pasajeros contentos.
+ui_hint15,Conduce con especial cuidado cuando haya pasajeros de pie.
+ui_hint2,Usa los intermitentes en los giros o cruces.
+ui_hint3,Respeta los semáforos en los cruces.
+ui_hint4,Sigue el horario de tu ruta.
+ui_hint5,Para y abre la puerta solo en los lugares indicados.
+ui_hint6,Frenar continuamente puede molestar a los pasajeros.
+ui_hint7,Evita los frenazos: controla el medidor de intensidad de frenado.
+ui_hint8,No estás solo en la carretera: cuidado con los demás vehículos.
+ui_hint9,Tomar las curvas correctamente con un autobús requiere práctica.
+ui_hud_brakes,frenos
+ui_hud_distance,distancia
+ui_hud_in_bus,dentro
+ui_hud_leaving,bajando
+ui_hud_score,puntos
+ui_hud_sitting,sentados
+ui_hud_standing,de pie
+ui_hud_total_score,puntuación total
+ui_hud_waiting,esperando
+ui_intensive_braking,FRENAZO: PREOCUPACION ENTRE LOS PASAJEROS
+ui_keyboard,Teclado
+ui_keyboard_only,Solo teclado
+ui_loading,Cargando...
+ui_low,BAJA
+ui_medium,MEDIA
+ui_mile_without_any,UNA MILLA PERFECTA
+ui_mile_without_crash,SIN ACCIDENTES DURANTE UNA MILLA
+ui_mile_without_offence,HAS CUMPLIDO LAS NORMAS DURANTE UNA MILLA
+ui_mile_without_unhappy,PASAJEROS CONTENTOS DURANTE UNA MILLA
+ui_mission_time,Bonus puntualidad
+ui_music,MÚSICA
+ui_music_volume,VOLUMEN DE MÚSICA
+ui_na,N/D
+ui_no,NO
+ui_no_axis,Desactivado
+ui_obstacle_crash_high,ACCIDENTE
+ui_obstacle_crash_low,COLISION: ROCES Y TOQUES
+ui_obstacle_crash_medium,COLISION
+ui_obstacle_crash_small_object,CHOCASTE CONTRA ALGO
+ui_off,NO
+ui_on,SÍ
+ui_open_door_penalty,PUERTAS ABIERTAS SIN ESTAR EN LA PARADA
+ui_open_door_prefix,"ABRIR PUERTAS CON "
+ui_open_door_suffix,
+ui_options,OPCIONES
+ui_or_word,O
+ui_passengers_enter_penalty,QUEDARON PASAJEROS EN PARADA
+ui_passengers_leave_penalty,QUEDARON PASAJEROS A BORDO
+ui_passengers_transported,Pasajeros transportados
+ui_penalty,SANCION
+ui_perfect_stop_bonus,BONUS POR POSICIONAMIENTO DE AUTOBUS
+ui_play,JUGAR
+ui_press_any_key,Pulsa cualquier tecla para continuar.
+ui_press_f1,PUEDES PULSAR F1 PARA OBTENER AYUDA
+ui_press_key,Pulsa una tecla o botón para usar esta función
+ui_primary,"   PRIMARIA"
+ui_purchase,COMPRAR
+ui_quality_settings,CALIDAD GRÁFICA
+ui_quit,SALIR
+ui_quit_confirm,CONFIRMA QUE QUIERES SALIR
+ui_red_light_offence,SANCION POR SEMAFORO ROJO
+ui_reflection_detail,DETALLE DE REFLEJOS
+ui_refresh_rate,FRECUENCIA REFRESCO
+ui_resolution,RESOLUCIÓN
+ui_retry,REINTENTAR
+ui_reverse_stereo,INVERTIR ESTÉREO
+ui_reverting_in,Se restaurará dentro de
+ui_sec,segundos
+ui_secondary," SECUNDARIA"
+ui_select_axis,Pulsa Intro para asignar un nuevo eje
+ui_sound,EFECTOS DE SONIDO
+ui_sound_music,Música y sonido
+ui_sound_volume,VOLUMEN DE SONIDOS
+ui_steering_axis,EJE DE GIRO
+ui_steering_deadzone,EJE DE GIRO: ZONA MUERTA
+ui_steering_nonlin,GIRO NO LINEAL
+ui_steering_sens,SENSIBILIDAD DE GIRO
+ui_stop_message,PARA
+ui_texture_quality,CALIDAD DE TEXTURA
+ui_tier_1,Nivel 1
+ui_tier_2,Nivel 2
+ui_tier_3,Nivel 3
+ui_tier_4,Nivel 4
+ui_tier_5,Nivel 5
+ui_tier_6,Nivel 6
+ui_use_blinkers,HAS SALIDO DEL CARRIL: USA INTERMITENTES
+ui_user,PERSON.
+ui_vehicle_crash_high,GOLPEASTE UN COCHE
+ui_vehicle_crash_low,CHOCASTE CONTRA UN COCHE
+ui_vehicle_crash_medium,COLISION CON COCHE
+ui_yes,SI

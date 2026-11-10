@@ -1,0 +1,540 @@
+key,text
+game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,Slash
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
+mm_movejoydesired_acc,Move the joystick or push the pedal in a way you would like to accelerate
+mm_movejoydesired_brake,Move the joystick or push the pedal in a way you would like to brake
+mm_movejoydesired_steer,Move the joystick or turn the wheel in the direction you would like to use to turn left
+o_im_4wflasher,HAZARD FLASHERS
+o_im_back_reverse,BRAKE / REVERSE
+o_im_camera_toggle,CAMERA TOGGLE
+o_im_door,DOORS
+o_im_horn,HORN
+o_im_lblinker,LEFT INDICATOR
+o_im_left,STEERING LEFT
+o_im_lmirror,LEFT MIRROR
+o_im_rblinker,RIGHT INDICATOR
+o_im_right,STEERING RIGHT
+o_im_rmirror,RIGHT MIRROR
+o_im_screenshot,SCREENSHOT
+o_im_throttle,THROTTLE
+rt_airport1_brf,"Bus 35 is used mostly by \rAirport\0 employees. There are two stops along this route.<br><br>Today's weather is clear but cold. Most of the area is covered with snow, and there is ice on some of the roads. Take care to avoid skidding - your passengers would prefer to be a little late than involved in an accident!"
+rt_airport1_tit,Bus 35 - Towards Airport
+rt_airport2_brf,"Bus 71 connects \rAirport\0 and \rTerminal South\0, a large bus station near the \rSuper Sport Stadium\0, on the edge of \rOld Town\0.<br><br>Rapidly changing lanes in tunnels is inconsiderate and dangerous - drive carefully in your lane."
+rt_airport2_tit,Bus 71 - South Shuttle
+rt_airport3_brf,"The East of the city sits in the mountains, with many nearby ski resorts. Bus 77 passes through the mountains, carrying passengers between \rFulwell\0 bus station and the \rAirport\0.<br><br>Driving a bus on icy roads requires experience, especially on narrow roads in the mountains."
+rt_airport3_tit,Bus 77 - Ski Resorts
+rt_city1_brf,"Bus 16 connects the North and South edges of \rWestside\0. There are 5 bus stops between \rTerminal West\0 and \rWillesden\0, will you be on time for every one of them?<br><br>Take extra care when crossing the four-lane road - use your signal lights in advance, and let other drivers make way for your bus."
+rt_city1_tit,Bus 16 - City Connector
+rt_city2_brf,"Bus 21 connects Terminal West in the \rWestside\0 with Ewell Central station in \rOld Town\0. It covers all the northern suburbs, including \rBuena Vista Yachting Club\0.<br><br>In case of an accident, turn on the hazard flashers. This way you indicate to other drivers that your bus may react unexpectedly."
+rt_city2_tit,Bus 21 - Northern Arc
+rt_city3_brf,"Bus 42 goes through the centre of the \rWestside\0 quarter, where workers can admire it from their skyscraper offices.<br><br>Stop in perfect position at each bus stop for bonus points."
+rt_city3_tit,Bus 42 - Between Skyscrapers
+rt_factory1_brf,"The part of the industrial district north of the \rGrove Park\0 bus station is covered by Bus 13. There are factories, docks, and an international harbor.<br><br>Watch the passenger icons - if you upset your passengers, they will leave the bus early."
+rt_factory1_tit,Bus 13 - Factory Workers Transport
+rt_factory2_brf,"It is going to be a beautiful day - the sky is clear and the sun has just risen. The morning shift starts soon, and workers need to be taken to their places of work. They rely on your professionalism and bus-driving skills.<br><br>Sensitive braking and smooth acceleration are essential traits of a good driver."
+rt_factory2_tit,Bus 91 - Good Morning Workers!
+rt_factory3_brf,"When people need to visit \rMayday Hospital\0, they go by bus 55. One terminus - \rGrove Park\0 - is in the inner town, the other one - \rHounslow\0 - is located in the industrial district.<br><br>A combination of low cloud and evening sunlight has produced a beautiful red sky - even factory chimneys look nice in this light."
+rt_factory3_tit,Bus 55 - Inner Town
+rt_factory4_brf,"Check the map for directions, put the printed timetable on your dashboard, and start the engine of your trusty blue-green bus. Your passengers are already waiting at the first bus-stop.<br><br>Always let all passengers on a bus-stop enter your bus - never leave anyone behind."
+rt_factory4_tit,Bus 57 - The backbone of Old Town
+rt_factory5_brf,"Normally along the route of Bus 26, you would see a construction site and \rSport Stadium\0, if only it were not raining - you will face bad weather today.<br><br>Can you get the \rPerfect Mile\0 bonus? Be extra careful - never crash, and don't overbrake or cross lanes without signalling first."
+rt_factory5_tit,Bus 26 - Afraid of Thunder?
+rt_factory6_brf,"Bus 67 connects the industrial district and the city harbor. This is not the nicest environment to work in - there are chimneys and fumes, and tubes and wires everywhere in sight.<br><br>Be gentle to the tired factory workers, they deserve safe transport to their homes."
+rt_factory6_tit,Bus 67 - Industrial District
+rt_history1_brf,"Bus 32 covers the centre of \rOld Town\0. The route starts and ends at \rWestminester\0 bus station, and connects all the important nearby locations in one big loop.<br><br>Try to use lanes reserved for buses, to avoid dense traffic."
+rt_history1_tit,Bus 32 - Westminster Loop
+rt_history2_brf,"As a service for tourists, \rSCS Transport\0 assigns double-decker buses on routes in the centre of \rOld Town\0, like bus 89.<br><br>A double-decker bus is taller than an ordinary bus - you may experience a partially blocked view. Always plan in advance what you will do during driving."
+rt_history2_tit,Bus 89 - Stop by Stop
+rt_history3_brf,"The centre of \rOld Town\0 has a certain charm during the night, especially seen from the top deck of a double-decker bus. There are bright lamps, shining shop displays, billboards, and neon lights all around.<br><br>The double-decker is bigger than other buses - be careful when turning."
+rt_history3_tit,Bus 29 - Town Centre Service
+rt_hotel1_brf,"Pick up the scientific conference attendees at the \rAirport\0, and drive them to the Conference Centre. The Centre is located in the \rCentral Business District\0 - you will have to drive through \rOld Town\0.<br><br>Can you transport them without a hitch?"
+rt_hotel1_tit,Airport to Conference Centre
+rt_hotel2_brf,"A group of VIP visitors need to be transported from the \rAirport\0 to their hotel. One \rBusiness Traveler Hotel\0 is located on the edge of \rOld Town\0, the second \rBusiness Traveler\0 franchise is further inside the city.<br><br>Don't forget to turn right around Elvis."
+rt_hotel2_tit,Business Traveler Hotel
+rt_hotel3_brf,"A foreign downhill-skiing Olympic Team is visiting our city for training. Transport them from the \rAirport\0 to the \rVista Glacier Resort\0 Hotel. The majority of the route is a snow-covered highway, so beware of drifting and unexpected sliding.<br><br>Drive safely, and do not rush."
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,"You were assigned as a bus driver for a medical conference. Pick up a group of attendees at the \rAirport\0 and transport them to the Conference Centre in the \rCentral Business District\0. After the opening speech, they will go for a party, for which the organizers loaned the local \rYacht Club\0."
+rt_long1_tit,Conference Driver
+rt_long2_brf,"This route is almost like a North Pole expedition. Lengthy, north-bound, and requiring of a skilled veteran bus-driver.<br><br>Pick up tourists at the \rAirport\0's bus station, and transport them to their hotels. The bus-stops are in front of the \rVista Glacier Resort Hotel\0 and the \rSunshine Hotel\0."
+rt_long2_tit,From South to North
+rt_long3_brf,"Some drivers really like the 8 minute route of Bus 19 - it involves long sections of uninterrupted driving, with only five bus-stops along the way.<br><br>Bus-stops near \rCity Hall\0 and other official organizations ensure there are always a few tourists, taking a ride to look at the buildings."
+rt_long3_tit,Bus 19 - Some Great City
+rt_prison1_brf,"State authorities asked you for a special service. You have to transport a gang of 9 criminals from \rCity Jail\0 to the courtroom. You will be accompanied by a guard helicopter, and there are on-road patrols checking the route.<br><br>The traffic rules do not apply to you and your bus here - but you must not cause any harm."
+rt_prison1_tit,Justice for All
+rt_prison3_brf,"An emergency duty - take a jail bus to transport a group of dangerous criminals from \rCity Jail\0 to \rMayday Hospital\0. A guarding helicopter and on-road patrols are prepared.<br><br>Traffic rules do not apply to you - just do not cause any harm! Drive through the checkpoints as fast as possible, without crashes."
+rt_prison3_tit,Hospital Express
+rt_schoolbus1_brf,"Many teenagers from \rSunshine Suburbs\0 attend \rEastern High School\0. Pick them up all around the quarter, and carefully drive down through the twisting road to the school entrance.<br><br>Do not leave any bus-stop earlier than the timetable allows."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Your first task - learn the basics of bus driving.<br><br>A school has organized a swimming contest in the local \rSport Centre\0. Pick up all the kids and transport them safely towards the pool.<br><br>Learn the steering, watch out for other vehicles, and take care of the children."
+rt_schoolbus2_tit,Learn To Swim
+rt_schoolbus3_brf,"Another morning routine - you took the job of driving a schoolbus for \rOld Town Bells School\0. Traffic can be pretty dense in the morning rush, so be careful.<br><br>Never leave a bus-stop early, always wait until the clock reaches zero and the panel indicates you are free to drive on."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Some kids go a very long way to their school. You must pick them up throughout \rOld Town\0, and drive them to the \rWestern High School\0. The school is on the border of the \rCentral Business District\0.<br><br>This route is quite long and is a great opportunity to gain many \rPerfect Mile\0 bonuses."
+rt_schoolbus4_tit,Long-Distance School-Transport
+rt_suburb1_brf,"Driving a bus in a tidy, quiet suburb on a clear day can be quite a pleasure. Few stops, pleasant passengers, great weather, and mild traffic - a bus driver's heaven.<br><br>Do not try to beat the time, concentrate on following the rules instead - better safe than sorry."
+rt_suburb1_tit,Bus 83 - Sunshine Suburb
+rt_suburb2_brf,"Only veteran drivers dare to serve on bus number 49. The seemingly innocent route in \rSunshine Suburb\0 is full of tricky moments and hard-to-manoeuvre situations. Twisted tunnels, steep inclines, this route has it all.<br><br>Resist the temptation to push the throttle hard - there are real people inside your bus."
+rt_suburb2_tit,Bus 49 - Suburban Loop-line
+rt_suburb3_brf,"Late evenings in \rSunshine Suburb\0 are beautiful, especially at sunset during autumn. You won't have time to enjoy the view though - you drive Bus 68, and your job is to transport passengers safely.<br><br>Do not honk at people on bus stops to speed their entry, it will offend them."
+rt_suburb3_tit,Bus 68 - Sunset in Sunshine Suburb
+sys_no_graphics,"We are sorry, but the operating system failed to provide the window to render the game graphics in. Please consult the game manual for known workarounds that might improve the game's compatibility with your hardware."
+ui_about,ABOUT
+ui_acc_axis,ACCELERATION AXIS
+ui_acc_deadzone,ACCELERATION AXIS DEADZONE
+ui_accomplished,Duty Accomplished
+ui_action,FUNCTION
+ui_anisotrop,ANISOTROPIC FILTERING
+ui_anisotropy_high,HIGH
+ui_anisotropy_low,LOW
+ui_anisotropy_medium,MEDIUM
+ui_anisotropy_off,OFF
+ui_apply,APPLY
+ui_audio,AUDIO
+ui_back,BACK
+ui_bonus,BONUS
+ui_brake_axis,BRAKE AXIS
+ui_brake_deadzone,BRAKE AXIS DEADZONE
+ui_bus_stop0,Purley
+ui_bus_stop05,Sutton
+ui_bus_stop07,Carshalton
+ui_bus_stop09,Barnet
+ui_bus_stop1,Purley
+ui_bus_stop10,Ickenham
+ui_bus_stop100,Lewisham
+ui_bus_stop101,Sanderstead
+ui_bus_stop102,Sanderstead
+ui_bus_stop11,Yeading
+ui_bus_stop110,Arkley
+ui_bus_stop111,Fulwell Station
+ui_bus_stop112,Potters Bar
+ui_bus_stop113,Norwood Hill
+ui_bus_stop115,Windmill Bridge
+ui_bus_stop116,Thornton Heath
+ui_bus_stop117,Hook
+ui_bus_stop118,Anderson Way
+ui_bus_stop12,Osidge
+ui_bus_stop120,Garage North
+ui_bus_stop121,Ewell Central
+ui_bus_stop122,Ewell Central
+ui_bus_stop123,Garage North
+ui_bus_stop124,Old Bexley
+ui_bus_stop125,Ponders End
+ui_bus_stop126,Deptford
+ui_bus_stop127,Elephant
+ui_bus_stop128,Downtown
+ui_bus_stop129,Barking
+ui_bus_stop13,Totteridge
+ui_bus_stop130,Barking
+ui_bus_stop131,Brixton
+ui_bus_stop132,Stockwell
+ui_bus_stop133,Barnes
+ui_bus_stop134,Victoria
+ui_bus_stop135,Victoria
+ui_bus_stop136,Philip Lane
+ui_bus_stop137,Phillip Lane
+ui_bus_stop138,Manor House
+ui_bus_stop139,Islington
+ui_bus_stop14,Totteridge
+ui_bus_stop140,Holborn
+ui_bus_stop141,Waterloo
+ui_bus_stop142,Aldwych
+ui_bus_stop143,Hatton Cross
+ui_bus_stop144,Feltham
+ui_bus_stop145,Terminal South
+ui_bus_stop146,Terminal South
+ui_bus_stop147,Dalston
+ui_bus_stop148,Dalston
+ui_bus_stop149,Canonbury
+ui_bus_stop15,Friern Barnet
+ui_bus_stop150,Canonbury
+ui_bus_stop151,Kilburn
+ui_bus_stop152,Kilburn
+ui_bus_stop153,Lisson Grove
+ui_bus_stop154,Putney
+ui_bus_stop155,Hanwell
+ui_bus_stop156,Alperton
+ui_bus_stop157,Alperton
+ui_bus_stop158,Buena Vista
+ui_bus_stop159,Putney
+ui_bus_stop16,Wallington
+ui_bus_stop160,Lisson Grove
+ui_bus_stop161,Buena Vista
+ui_bus_stop162,Willesden
+ui_bus_stop163,Kensal Rise
+ui_bus_stop165,Dorking
+ui_bus_stop166,Leatherhead
+ui_bus_stop167,Lambeth
+ui_bus_stop168,Eastern High School
+ui_bus_stop169,Camberwell
+ui_bus_stop17,Surrey
+ui_bus_stop170,Romford
+ui_bus_stop171,Rose Lane
+ui_bus_stop172,Rose Lane
+ui_bus_stop173,Neasden
+ui_bus_stop174,Alperton
+ui_bus_stop175,Perivale
+ui_bus_stop176,Castlebar Hill
+ui_bus_stop177,Hotel Business Traveler
+ui_bus_stop178,Mitcham
+ui_bus_stop179,Tooting
+ui_bus_stop18,Surrey
+ui_bus_stop180,Tooting
+ui_bus_stop182,Supersport North
+ui_bus_stop183,Chingford
+ui_bus_stop184,Barnaby
+ui_bus_stop185,Barnes
+ui_bus_stop186,Garage Wealdstone
+ui_bus_stop187,Old Town Bells School
+ui_bus_stop188,Penge
+ui_bus_stop189,Debden
+ui_bus_stop19,Whitton
+ui_bus_stop192,Loughton
+ui_bus_stop193,Vista Glacier
+ui_bus_stop194,Eltham
+ui_bus_stop195,Kryll Road
+ui_bus_stop196,Bexleyheath
+ui_bus_stop197,Acton
+ui_bus_stop198,Debden
+ui_bus_stop199,Heston
+ui_bus_stop20,Twickenham
+ui_bus_stop200,Lampton
+ui_bus_stop202,Acton
+ui_bus_stop203,Rimsley Intl. Airport
+ui_bus_stop204,Malden Manor
+ui_bus_stop205,Hounslow
+ui_bus_stop206,Tolworth
+ui_bus_stop208,Green Dragon Lane
+ui_bus_stop209,Harlesden
+ui_bus_stop21,Fulwell Station
+ui_bus_stop210,Cockfosters
+ui_bus_stop211,Harlesden
+ui_bus_stop212,Shepiston Lane
+ui_bus_stop213,Mayday Hospital
+ui_bus_stop214,Shepiston Lane
+ui_bus_stop215,Apex Corner
+ui_bus_stop217,Stonebridge Park
+ui_bus_stop22,Teddington
+ui_bus_stop23,Ilford
+ui_bus_stop24,Art Museum West
+ui_bus_stop25,Art Museum West
+ui_bus_stop26,Beckton
+ui_bus_stop27,Cyprus
+ui_bus_stop28,Custom House
+ui_bus_stop29,Stratford
+ui_bus_stop3,Hammersmith
+ui_bus_stop30,Hale End
+ui_bus_stop31,Gallows Corner
+ui_bus_stop33,Grove Park
+ui_bus_stop34,Grove Park
+ui_bus_stop35,Grove Park
+ui_bus_stop36,Grove Park
+ui_bus_stop37,Grove Park
+ui_bus_stop38,Grove Park
+ui_bus_stop39,Old Bexley
+ui_bus_stop4,Mayday Hospital
+ui_bus_stop40,Blendon
+ui_bus_stop406,Rimsley Intl. Airport
+ui_bus_stop407,Fulwell Station
+ui_bus_stop408,Leyton
+ui_bus_stop409,Stratford
+ui_bus_stop41,Barkingside
+ui_bus_stop410,Ewell Central
+ui_bus_stop411,Grove Park
+ui_bus_stop412,Norwood Hill
+ui_bus_stop413,Warwick
+ui_bus_stop414,Erith
+ui_bus_stop415,Slade Green
+ui_bus_stop416,Barnes Cray
+ui_bus_stop417,Crayford
+ui_bus_stop418,Dartford
+ui_bus_stop419,Danebury Avenue
+ui_bus_stop42,Chigwell
+ui_bus_stop420,Roehampton
+ui_bus_stop421,West Brompton
+ui_bus_stop422,Whyteleafe
+ui_bus_stop423,Coulsdon
+ui_bus_stop424,Rickman Hill
+ui_bus_stop425,Marble Arch
+ui_bus_stop426,Beddington
+ui_bus_stop427,Roundshaw
+ui_bus_stop428,Wallington
+ui_bus_stop429,Pampisford Road
+ui_bus_stop43,Berrylands
+ui_bus_stop430,Shepiston Lane
+ui_bus_stop431,Golders Green
+ui_bus_stop432,St. Andrew's Road
+ui_bus_stop433,Crossway
+ui_bus_stop434,Bluewater
+ui_bus_stop435,Sport Center
+ui_bus_stop439,Rimsley Intl. Airport
+ui_bus_stop44,Western High School
+ui_bus_stop45,Western High School
+ui_bus_stop456,Mayday Hospital
+ui_bus_stop459,Central Business Traveler
+ui_bus_stop46,Coney Hall
+ui_bus_stop461,Walmont Park
+ui_bus_stop464,Supersport North
+ui_bus_stop47,Keston Mark
+ui_bus_stop476,Jefferson Lane
+ui_bus_stop48,Mortlake
+ui_bus_stop481,Ewell Central
+ui_bus_stop484,Coney Hall
+ui_bus_stop49,Mortlake Bridge
+ui_bus_stop492,Sanderstead
+ui_bus_stop496,Sanderstead
+ui_bus_stop497,Rimsley Intl. Airport
+ui_bus_stop499,Hotel Business Traveler
+ui_bus_stop50,Catford
+ui_bus_stop505,Rimsley Intl. Airport
+ui_bus_stop506,Conference Center
+ui_bus_stop51,Art Museum
+ui_bus_stop515,Sunshine Hotel
+ui_bus_stop518,City Hall
+ui_bus_stop519,Obelisk Square
+ui_bus_stop52,Eltham
+ui_bus_stop520,Arkley
+ui_bus_stop53,Chingford Mount
+ui_bus_stop533,Westminster
+ui_bus_stop539,Rimsley Intl. Airport
+ui_bus_stop54,Ardleigh Field
+ui_bus_stop543,Biggin Hill
+ui_bus_stop544,Terminal West
+ui_bus_stop545,Ewell Central
+ui_bus_stop546,Westminster
+ui_bus_stop548,Purley
+ui_bus_stop549,Barking - Downtown
+ui_bus_stop55,Mitcham
+ui_bus_stop550,Western High School
+ui_bus_stop551,Mortlake
+ui_bus_stop552,Barkingside
+ui_bus_stop553,Mayday Hospital
+ui_bus_stop554,Shepiston Lane
+ui_bus_stop555,West Drayton
+ui_bus_stop557,Vulcan Way
+ui_bus_stop558,Totteridge
+ui_bus_stop56,Selsdon Vale
+ui_bus_stop560,Terminal West
+ui_bus_stop561,Terminal West
+ui_bus_stop562,Ewell Central
+ui_bus_stop563,Ewell Central
+ui_bus_stop565,Sanderstead
+ui_bus_stop57,Forestdale
+ui_bus_stop58,Selsdon Vale
+ui_bus_stop59,Cheverly
+ui_bus_stop60,East Rainham
+ui_bus_stop61,Mawney
+ui_bus_stop618,Sunshine Suburb Garages
+ui_bus_stop62,Mawney
+ui_bus_stop620,Tour Stop - City Monument
+ui_bus_stop621,Tour Stop - Hackson Tower
+ui_bus_stop622,City Court
+ui_bus_stop623,Stale
+ui_bus_stop624,White House
+ui_bus_stop625,City Jail
+ui_bus_stop626,City Jail
+ui_bus_stop627,Hotel Business Traveler
+ui_bus_stop63,Havering Park
+ui_bus_stop64,Collier Row
+ui_bus_stop642,Kid running late
+ui_bus_stop65,Chase Cross
+ui_bus_stop66,Upminster
+ui_bus_stop67,Cranham
+ui_bus_stop68,Windmill Bridge
+ui_bus_stop69,Croyon
+ui_bus_stop7,Hayes
+ui_bus_stop70,West Molesey
+ui_bus_stop71,West Molesey
+ui_bus_stop72,Terminal West
+ui_bus_stop73,Terminal West
+ui_bus_stop74,Terminal West
+ui_bus_stop75,Terminal West
+ui_bus_stop76,Bromley
+ui_bus_stop78,Mottingham
+ui_bus_stop79,Chislehurst
+ui_bus_stop8,Hillingdon
+ui_bus_stop80,Brentford
+ui_bus_stop81,Hounslow
+ui_bus_stop82,Feltham
+ui_bus_stop83,Whetstone
+ui_bus_stop84,Kilburn
+ui_bus_stop85,Grove Park
+ui_bus_stop86,Riddlesdown
+ui_bus_stop87,Riddlesdown
+ui_bus_stop88,Winchmore Hill
+ui_bus_stop89,Winchmore Hill
+ui_bus_stop90,Enfield
+ui_bus_stop91,Heston
+ui_bus_stop97,Westminster
+ui_bus_stop98,Westminster
+ui_bus_stop99,Lewisham
+ui_cancel_confirm,ARE YOU SURE YOU<br>WANT TO CANCEL CURRENT<br>ROUTE?
+ui_controller,CONTROLLER
+ui_controls,CONTROLS
+ui_cover_photo,Cover Photo
+ui_created_by,Created by
+ui_credits,Credits
+ui_default,Default
+ui_defaults,Default Values
+ui_display,DISPLAY
+ui_driving_bonus,Driving Bonus
+ui_driving_offence,WRONG WAY
+ui_driving_penalty,Driving Penalty
+ui_enter,ENTER
+ui_enter_to_apply,Press Enter to apply the change
+ui_enter_to_assign,Press Enter to assign a new key or button
+ui_esc,ESC
+ui_feedback_gain,FORCE FEEDBACK GAIN
+ui_follow_chopper,FOLLOW THE HELICOPTER
+ui_follow_time_table,TIMETABLE NOT FOLLOWED
+ui_force_feedback,FORCE FEEDBACK
+ui_fullscreen,FULLSCREEN
+ui_gfx_changed,Graphics resolution has been changed.<br>Do you want to keep these settings?
+ui_go_bus_stop,CONTINUE TO NEXT BUS-STOP
+ui_go_message,GO
+ui_grand_total,Total Score
+ui_great_blinkers,PROPER INDICATOR USAGE
+ui_great_blinkers_road,PROPER INDICATOR USAGE
+ui_great_next_checkpoint,CONTINUE TO NEXT CHECKPOINT
+ui_great_next_stop,NICE STOP
+ui_great_next_stop_name,NEXT STOP
+ui_green_light_bonus,GREEN LIGHT BONUS
+ui_high,HIGH
+ui_hint0,Press F1 at any time to get help.
+ui_hint1,Use turn signals when changing lanes.
+ui_hint10,The safety of your passengers is your highest priority.
+ui_hint11,Never leave a bus-stop early - follow the timetable.
+ui_hint12,A good bus driver obeys traffic rules.
+ui_hint13,Your passengers are your customers.
+ui_hint14,Bus on time = satisfied passengers.
+ui_hint15,Be sure to drive especially carefully with standing passengers on board.
+ui_hint2,Use turn signals when turning on junctions.
+ui_hint3,Obey traffic lights at junctions.
+ui_hint4,Follow the timetable of your route.
+ui_hint5,Stop and open the door only at indicated locations.
+ui_hint6,Intensive braking causes discomfort to your passangers.
+ui_hint7,Avoid braking spikes - check the braking intensity meter.
+ui_hint8,"You are not alone on the road, watch out for other vehicles."
+ui_hint9,Taking right turns with a bus requires practice.
+ui_hud_brakes,brakes
+ui_hud_distance,distance
+ui_hud_in_bus,in bus
+ui_hud_leaving,leaving
+ui_hud_score,points
+ui_hud_sitting,sitting
+ui_hud_standing,standing
+ui_hud_total_score,total score
+ui_hud_waiting,waiting
+ui_intensive_braking,OVERBRAKING - DISTRESSED PASSENGERS
+ui_keyboard,Keyboard
+ui_keyboard_only,Keyboard only
+ui_loading,Loading ...
+ui_low,LOW
+ui_medium,MEDIUM
+ui_mile_without_any,A PERFECT MILE
+ui_mile_without_crash,NO ACCIDENT FOR A MILE
+ui_mile_without_offence,FOLLOWED TRAFFIC RULES FOR A MILE
+ui_mile_without_unhappy,PASSENGERS HAPPY FOR A MILE
+ui_mission_time,On-Time Bonus
+ui_music,MUSIC
+ui_music_volume,MUSIC VOLUME
+ui_na,N / A
+ui_no,NO
+ui_no_axis,Disabled
+ui_obstacle_crash_high,CRASH
+ui_obstacle_crash_low,COLLISION SCRATCHES AND DENTS
+ui_obstacle_crash_medium,COLLISION
+ui_obstacle_crash_small_object,YOU HIT SOMETHING
+ui_off,OFF
+ui_on,ON
+ui_open_door_penalty,OPENING DOORS AWAY FROM BUS-STOP
+ui_open_door_prefix,"OPEN DOORS - USE "
+ui_open_door_suffix,
+ui_options,OPTIONS
+ui_or_word,OR
+ui_passengers_enter_penalty,PASSANGERS LEFT AT BUS-STOP
+ui_passengers_leave_penalty,PASSANGERS LEFT ON BOARD
+ui_passengers_transported,Passengers Transported
+ui_penalty,PENALTY
+ui_perfect_stop_bonus,BUS POSITIONING BONUS
+ui_play,PLAY
+ui_press_any_key,Press any key to continue.
+ui_press_f1,PRESS F1 AT ANY TIME TO GET HELP
+ui_press_key,Press a key or button to use for this function
+ui_primary,"   PRIMARY"
+ui_purchase,PURCHASE
+ui_quality_settings,QUALITY SETTINGS
+ui_quit,QUIT
+ui_quit_confirm,ARE YOU SURE YOU WANT TO QUIT?
+ui_red_light_offence,RED LIGHT PENALTY
+ui_reflection_detail,REFLECTION DETAIL
+ui_refresh_rate,REFRESH RATE
+ui_resolution,RESOLUTION
+ui_retry,RETRY
+ui_reverse_stereo,REVERSE STEREO
+ui_reverting_in,Reverting in
+ui_sec,seconds
+ui_secondary," SECONDARY"
+ui_select_axis,Press Enter to assign new axis
+ui_sound,SOUND EFFECTS
+ui_sound_music,Sound and Music
+ui_sound_volume,SOUND VOLUME
+ui_steering_axis,STEERING AXIS
+ui_steering_deadzone,STEERING AXIS DEADZONE
+ui_steering_nonlin,STEERING NON-LINEARITY
+ui_steering_sens,STEERING SENSITIVITY
+ui_stop_message,STOP
+ui_texture_quality,TEXTURE QUALITY
+ui_tier_1,Tier 1
+ui_tier_2,Tier 2
+ui_tier_3,Tier 3
+ui_tier_4,Tier 4
+ui_tier_5,Tier 5
+ui_tier_6,Tier 6
+ui_use_blinkers,OUT OF LANE - USE BLINKERS
+ui_user,USER
+ui_vehicle_crash_high,CRASHED INTO CAR
+ui_vehicle_crash_low,YOU HIT A CAR
+ui_vehicle_crash_medium,CAR COLLISION
+ui_yes,YES

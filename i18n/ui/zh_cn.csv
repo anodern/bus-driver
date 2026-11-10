@@ -1,0 +1,352 @@
+key,text
+fenzhong,分钟
+game_name,bus_driver
+i_backspace,Backspace
+i_bslash,反斜线
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,斜线
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
+mm_movejoydesired_acc,移动手柄或踏板来加速
+mm_movejoydesired_brake,移动手柄或踏板来制动
+mm_movejoydesired_steer,以动手柄或方向盘来向左转弯
+o_im_4wflasher,警示双闪灯
+o_im_back_reverse,制动
+o_im_camera_toggle,视角切换
+o_im_door,开关门
+o_im_horn,鸣笛
+o_im_lblinker,左转向灯
+o_im_left,左转弯
+o_im_lmirror,左后视镜
+o_im_rblinker,右转向灯
+o_im_right,右转弯
+o_im_rmirror,右后视镜
+o_im_screenshot,截图
+o_im_throttle,油门
+rt_airport1_brf,35路大部分乘客是机场员工。这条线路有两个车站。今天天气很清爽但是有点冷，大雪掩盖了大地，有些路面上还有冰。小心驾驶避免打滑-乘客们宁愿晚到一点也不希望出现事故。
+rt_airport1_tit,35路 - 开往机场
+rt_airport2_brf,"71路由机场开往体育中心旁边的城南公交总站，途中穿过老城区
+在隧道里连续变换车道是很危险的行为 - 小心驾驶，不要随意变道。"
+rt_airport2_tit,71路 - 城南班车
+rt_airport3_brf,"一座高山坐落于城市的东边，那是滑雪者的天堂。77路穿过这座山，把富尔维尔站的乘客送往机场
+在有积雪的路面驾驶需要丰富的经验，尤其是在狭窄的山路更要小心。"
+rt_airport3_tit,77路 - 滑雪圣地
+rt_city1_brf,"16路连接了城西的南北角。在城西公交总站和威尔斯登,之间有5个站点，你都能准时到达吗
+
+在过四车道的十字路口时千万要小心 - 提前开启转向灯，提醒过往车辆。"
+rt_city1_tit,16路 - 城市枢纽
+rt_city2_brf,"21路连接了城西的公交总站和老城区的尤厄尔中心站。这条线路包含了整个城北郊区，包括了布埃纳维斯塔游艇俱乐部。
+万一发生事故，请打开危险报警闪光灯。这样才能告诉其他车辆你遇到了点问题。"
+rt_city2_tit,21路 - 城北弧线
+rt_city3_brf,"42路穿过了城西中心，工人们可以从他们的摩天大厦里欣赏到它。
+
+每一站都尽可能停好，你将会得到你应有的奖励。"
+rt_city3_tit,42路 - 高楼广厦
+rt_city4_brf,真是美好的一天，天气晴朗，万里无云。这完美的一天应该坐环线穿过城市商业区.
+rt_city4_tit,66路 - 改天工作
+rt_city5_brf,"这座城市阴雨的下午-即使是这种恶劣的天气也得履行你作为53路驾驶员的职责。
+
+放轻松，尽管你可能会觉得你的时间表有点紧，在湿滑的路面上要小心驾驶。真的不需要太紧迫。"
+rt_city5_tit,53路 - 熙熙攘攘
+rt_factory1_brf,"13路覆盖了格罗夫公园北边工业区的一部分。有许多工厂，码头，还有一个国际海港。
+
+注意乘客们的心情，如果你糟糕的车技让他们生气了，他们将会提前下车。"
+rt_factory1_tit,13路 - 通勤专车
+rt_factory2_brf,"今天一定是美好的一天-太阳初升，天气晴朗。一日之计在于晨，工人们想早点去他们上班的地方。他们对你专业的驾驶技能抱有很高的期望。
+
+平稳加速轻踩刹车才是优秀司机的必备技能"
+rt_factory2_tit,91路 - 勤劳员工
+rt_factory3_brf,"人们通常会乘坐55路去五月天医院。这条线由城内的格罗夫公园开往工业区内的豪恩斯洛
+
+傍晚阳光和低垂的云幕结合，造就了一个美丽的红色天空--甚至工厂的烟囱在这种光线下看起来也很漂亮。"
+rt_factory3_tit,55路 - 城市内部
+rt_factory4_brf,"注意线路走向，尽量按照时间表安排时间，然后启动你可靠的蓝绿色巴士的引擎。乘客们已经在第一个公交车站等着了。
+
+让所有的乘客上车--不要拒载"
+rt_factory4_tit,57路 - 老城干线
+rt_factory5_brf,"沿着26路，你会看到一个建筑工地和体育馆下雨了，你将要面对恶劣的天气。
+
+你能得到完美英里的奖励吗。请尽量小心-不要撞车，不要急刹，记得打转向灯。"
+rt_factory5_tit,26路 - 害怕打雷
+rt_factory6_brf,"67路连接了工业区和城市港口。这里环境不是很好，到处都是烟囱和烟雾，管道和电线。
+
+对那些疲惫不堪的工厂工人来说，他们应该得到安全的搭乘体验。"
+rt_factory6_tit,67路 - 工业支柱
+rt_history1_brf,"32路覆盖了老城区的中心。这条线路起终点站位于威斯敏斯特。这条环线连通了附近所有重要的地区。
+
+走公交专用道避免交通拥堵"
+rt_history1_tit,32路 - 议会环线
+rt_history2_brf,"作为为旅行者提供服务的公交公司，为这条线安排了双层巴士去老城区，比如89路。
+
+双层巴士比普通巴士更高，更容易遮挡视线，所以你要提前判断你需要的操作。"
+rt_history2_tit,89路 - 一站又一站
+rt_history3_brf,"老城区的中心有它独特的夜晚魅力，尤其是从双层公交车的上面往外看。明亮的路灯，商店的灯牌，广告牌以及霓虹灯点缀了城市的夜空。
+
+双层巴士比其他巴士更大，所以转弯时要小心。"
+rt_history3_tit,29路 - 市区服务
+rt_history4_brf,一个来自东亚的代表团首次访问这个城市。他们联系公交公司租用了一整天的旅游巴士，并安排你去商务旅行酒店接他们，带他们看城市奇观。度过了激动人心的一天后，把他们送到游艇俱乐部，大家一起放飞自我，迎接美好明天。
+rt_history4_tit,观光揽胜
+rt_history5_brf,"一个来访的足球队很虔诚地要你开车送他们去教堂参加周日礼拜仪式，还想在途中了解城市里的古迹。
+
+让他们愉快地欣赏风景，开慢点哦。对了，别忘了最终还是要去做礼拜的！"
+rt_history5_tit,周日礼拜
+rt_history6_brf,59路由城南公交总站开往老城区中心，途中参观一些最有名的历史景点。通常来说，会有很多游客和本地人渴望了解他们的文化，但今天....今天是个例外，是个安静愉快的完美旅程。
+rt_history6_tit,59路 - 历史车轮
+rt_hotel1_brf,"把参加科学会议的人从机场送到位于中央商务区的会议中心，途中会穿过老城区.
+
+你能顺利完成这趟临时线路吗"
+rt_hotel1_tit,会议包车
+rt_hotel2_brf,"一些VIP客户要从机场到他们的酒店。一个商务旅行酒店在老城区的一隅，另一个在城市里面。
+
+对了，别忘了在Elvis雕像旁右转。"
+rt_hotel2_tit,商务旅行酒店
+rt_hotel3_brf,"一支外国滑雪队正在我们的城市进行训练。公司安排车辆将他们从机场送到远景冰川度假酒店。主要路线是终年覆盖积雪的高速公路，所以要当心漂移和侧滑。
+
+\b莫求速度与激情，切记安全与亲情。"
+rt_hotel3_tit,远景冰川度假酒店
+rt_long1_brf,公司派你去开接送参加医学会议人员的包车。在机场搭载参会人员，把他们送到中央商务区的会议中心参加开幕式。之后还要去游艇俱乐部参加聚会，他们包场了。
+rt_long1_tit,会议司机
+rt_long2_brf,"这条路线几乎就是一次长征。漫长.向北，需要熟练的公交司机。
+
+在机场的公交车站接游客，然后把他们送到旅馆。公交站在远景冰川度假酒店和阳光酒店前面。"
+rt_long2_tit,由南向北
+rt_long3_brf,"一些司机很喜欢8分钟车程的19路-这意味着长时间的不间断驾驶，途中只有五个车站。
+
+市政府和其他政府机构附近的车站总有一些游客，带他们欣赏城里的建筑吧。"
+rt_long3_tit,19路 - 伟大城市
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,公交公司正打算给他们最认真工作的司机组织一次旅游。在城市各地带上这些劳动模范并把他们安全地送到机场等待他们的夜间航班。
+rt_long6_tit,长途旅行
+rt_prison1_brf,"政府要求你驾驶一条危险的临时线路。你要把9个罪犯从监狱送到法院。将有护卫直升机伴飞以确保你的安全，路上要通过每个检查点。
+
+此时你将不受交规约束，可以闯红灯和逆行，但是不要撞车，不然那些特殊乘客会很兴奋。"
+rt_prison1_tit,公正审判
+rt_prison3_brf,"紧急任务--从监狱运送一批高危罪犯去五月天医院。警察和直升机将会保护你。
+
+不受交规约束，尽快完好无损地快速通过检查点"
+rt_prison3_tit,东风快递
+rt_prison4_brf,"你要从机场运送10个服刑犯人到监狱。他们的头子是犯罪界的扛把子，可能会在途中越狱！为了减小风险，尽可能地保持移动并且不要发生碰擦或造成不必要事故。
+
+\g祝你好运"
+rt_prison4_tit,危险运输
+rt_schoolbus1_brf,"很多来自阳光郊区的孩子们去城东高级中学上学。在车站带上孩子们并安全地把他们送到学校门口。
+
+不要提前离站"
+rt_schoolbus1_tit,城东高中
+rt_schoolbus2_brf,"你的第一个任务-学习驾驶基础。
+
+一个学校在体育中心组织了游泳课。带上孩子们并把他们安全地送到游泳池。
+
+学习转向，注意其他车辆，并照顾好孩子们。"
+rt_schoolbus2_tit,学习游泳
+rt_schoolbus3_brf,"这是另一条清晨路线-你接下了老城音乐学校的任务。早高峰时间，小心驾驶。
+
+不要过早地离开站台，等倒计时结束再离开。"
+rt_schoolbus3_tit,老城音乐学校
+rt_schoolbus4_brf,"一些孩子上学路途遥远，你要从老城区中心把他们带到位于中央商务区旁边的城西高中.
+
+线路较长，可以获得较多完美公里奖励。"
+rt_schoolbus4_tit,长途校车
+rt_schoolbus5_brf,"今天老城音乐学校有一个音乐会，城里各地的孩子们都要参加。在郊区带上孩子们和老师，把他们安全地送到老城区中心.
+
+高峰时间，小心驾驶。"
+rt_schoolbus5_tit,特别事件
+rt_suburb1_brf,"在晴朗的日子里驾驶公交穿行在整洁安静的郊外是一件有意思的事。没什么站，没什么车，乘客很高兴，真是司机的理想生活。
+
+注意遵守交规而不是抢时间--多拉快跑，事故不少。"
+rt_suburb1_tit,83路 - 阳光郊区
+rt_suburb2_brf,"只有老司机才敢驾驶49路公交。这条通过阳光郊区的看起来很普通的路线充满了挑战。扭曲的隧道，陡峭的斜坡，这条线路都有。
+
+抑制住轰油门的快感--油门一响，爹妈白养"
+rt_suburb2_tit,49路 - 郊区环线
+rt_suburb3_brf,"阳光郊区的傍晚很漂亮，尤其是秋天的日落。然而你没空欣赏风景-因为你的职责是驾驶68路安全地运送乘客。
+
+不要按喇叭催促乘客上车，他们会很不爽。"
+rt_suburb3_tit,68路 - 城郊日落
+ssssppp,
+sys_no_graphics,"请安装显卡驱动,游戏运行必备组件后再运行本游戏[南京巴士模拟制作团队-busmu.cn]."
+time,时间:
+ui_aa_mode,抗锯齿
+ui_about,关于
+ui_acc_axis,加速轴
+ui_acc_deadzone,加速轴死区
+ui_accomplished,完成
+ui_action,功能
+ui_anisotrop,各向异性过滤
+ui_anisotropy_high,高
+ui_anisotropy_low,低
+ui_anisotropy_medium,中
+ui_anisotropy_off,关
+ui_apply,应用
+ui_audio,声音
+ui_back,返回
+ui_bonus,加分
+ui_brake_axis,制动轴
+ui_brake_deadzone,制动轴死区
+ui_cancel_confirm,你确定要结束现在的线路吗
+ui_controller,手柄
+ui_controls,按键
+ui_cover_photo,封面
+ui_created_by,制作
+ui_credits,关于
+ui_default,默认
+ui_defaults,默认
+ui_display,显示
+ui_driving_bonus,驾驶加分
+ui_driving_offence,逆行
+ui_driving_penalty,驾驶处罚
+ui_enter,Enter
+ui_enter_to_apply,按Enter应用更改
+ui_enter_to_assign,按Enter指定一个新的键或按钮
+ui_esc,Esc
+ui_feedback_gain,反馈增益
+ui_follow_chopper,离开直升机
+ui_follow_time_table,没有按照时间表
+ui_force_feedback,反馈
+ui_fullscreen,全屏
+ui_gfx_changed,"设置已被更改,里希望保存吗?"
+ui_go_bus_stop,完美停车
+ui_go_message,关门
+ui_grand_total,总分
+ui_great_blinkers,转弯使用方向灯
+ui_great_blinkers_road,变道使用方向灯
+ui_great_next_checkpoint,通过检查点
+ui_great_next_stop,完美进站
+ui_great_next_stop_name,下一站
+ui_green_light_bonus,绿灯通行
+ui_high,高
+ui_hint0,按F1获取帮助
+ui_hint1,变道要打转向灯
+ui_hint10,"优先考虑乘客的金钱.啊不,是安全"
+ui_hint11,不要早到!你的领导会认为你跳站
+ui_hint12,"好随意,不是好司机"
+ui_hint13,事要办，钱要挣，安全行车是保证
+ui_hint14,勿以快慢论英雄，安全行车最光荣
+ui_hint15,"车上有站客时要小心驾驶,事实证明站着的人会喜怒无常"
+ui_hint2,在路口转弯时打开转向灯
+ui_hint3,遵守交通信号灯
+ui_hint4,按照规定的时间开车
+ui_hint5,"只能在车站开门,马路上空气不好"
+ui_hint6,请使用点刹
+ui_hint7,开车不稳乘客会晕车
+ui_hint8,"不是一个人!啊不,你不是一辆车,看好路上其他车辆"
+ui_hint9,"长车右转弯可能会出事,所以太长并不好"
+ui_hud_brakes,刹车
+ui_hud_distance,距离下一站
+ui_hud_in_bus,乘客
+ui_hud_leaving,下车
+ui_hud_score,分数
+ui_hud_sitting,坐
+ui_hud_standing,站
+ui_hud_total_score,总分
+ui_hud_waiting,等待
+ui_intensive_braking,急刹车
+ui_keyboard,键盘
+ui_keyboard_only,仅键盘
+ui_loading,正在加载中.....
+ui_low,低
+ui_medium,中
+ui_mile_without_any,完美一英里
+ui_mile_without_crash,一英里无事故
+ui_mile_without_offence,一英里遵守交通规则
+ui_mile_without_unhappy,一英里内乘客很高兴
+ui_mission_time,准点率
+ui_music,音乐
+ui_music_volume,音乐音量
+ui_na,空
+ui_no,否
+ui_no_axis,禁用
+ui_obstacle_crash_high,剧烈碰撞
+ui_obstacle_crash_low,轻微碰撞
+ui_obstacle_crash_medium,撞击
+ui_obstacle_crash_small_object,撞击小物体
+ui_off,关
+ui_on,开
+ui_open_door_penalty,在站外开门
+ui_open_door_prefix,开门请使用
+ui_open_door_suffix,.
+ui_options,设置
+ui_or_word,或
+ui_passengers_enter_penalty,拒载
+ui_passengers_leave_penalty,提前出站
+ui_passengers_transported,运送乘客
+ui_penalty,扣分
+ui_perfect_stop_bonus,停车加分
+ui_play,开始
+ui_press_any_key,按任意键开始
+ui_press_f1,开始您的旅程....
+ui_press_key,为当前功能分配按钮
+ui_primary,首选
+ui_purchase,购买
+ui_quality_settings,画质
+ui_quit,退出
+ui_quit_confirm,你确定要退出吗?
+ui_red_light_offence,闯红灯
+ui_reflection_detail,反射细节
+ui_refresh_rate,刷新率
+ui_resolution,分辨率
+ui_retry,重试
+ui_reverse_stereo,反向立体声
+ui_reverting_in,回复
+ui_sec,秒
+ui_secondary,备选
+ui_select_axis,按Enter分配新轴
+ui_sound,音效
+ui_sound_music,音乐
+ui_sound_volume,音效音量
+ui_steering_axis,转向轴
+ui_steering_deadzone,转向轴死区
+ui_steering_nonlin,非线性转向
+ui_steering_sens,转向灵敏度
+ui_stop_message,停车
+ui_texture_quality,贴图质量
+ui_tier_1,第一列
+ui_tier_2,第二列
+ui_tier_3,第三列
+ui_tier_4,第四列
+ui_tier_5,第五列
+ui_tier_6,第六列
+ui_use_blinkers,变道未使用方向灯
+ui_user,自定义
+ui_vehicle_crash_high,车祸
+ui_vehicle_crash_low,小型碰擦
+ui_vehicle_crash_medium,撞车
+ui_yes,是

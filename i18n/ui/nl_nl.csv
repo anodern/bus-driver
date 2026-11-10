@@ -1,0 +1,350 @@
+key,text
+game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Pijl omlaag
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy omlaag
+i_jleft,Joy links
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy rechts
+i_jup,Joy omhoog
+i_lalt,Linker Alt
+i_larrow,Pijl links
+i_lctrl,Linker Ctrl
+i_lshift,Linker Shift
+i_mdown,Muis omlaag
+i_mleft,Muis links
+i_mouse,Muis
+i_mright,Muis rechts
+i_mup,Muis omhoog
+i_mwdown,Muiswiel omlaag
+i_mwup,Muiswiel omhoog
+i_numlck,Num Lock
+i_numpd,Num.
+i_pause,Pauze
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Rechter Alt
+i_rarrow,Pijl rechts
+i_rctrl,Rechter Ctrl
+i_rshift,Rechter Shift
+i_scrllck,Scroll Lock
+i_slash,Schuine streep
+i_space,Spatie
+i_tab,Tab
+i_uarrow,Pijl omhoog
+i_usrkey,Gebruikerstoets
+mm_movejoydesired_acc,Beweeg de joystick of druk het pedaal in om aan te geven hoe je gas wilt geven
+mm_movejoydesired_brake,Beweeg de joystick of druk het pedaal in om aan te geven hoe je wilt remmen
+mm_movejoydesired_steer,Beweeg de joystick of draai het stuur in de richting die je wilt gebruiken om naar links te draaien
+o_im_4wflasher,GEVARENLICHT
+o_im_back_reverse,REMMEN/ACHTERUIT
+o_im_camera_toggle,CAMERA AAN/UIT
+o_im_door,PORTIEREN
+o_im_horn,CLAXON
+o_im_lblinker,"LINKER-
+RICHTINGAANWIJZER"
+o_im_left,NAAR LINKS STUREN
+o_im_lmirror,LINKERSPIEGEL
+o_im_rblinker,"RECHTER-
+RICHTINGAANWIJZER"
+o_im_right,NAAR RECHTS STUREN
+o_im_rmirror,RECHTERSPIEGEL
+o_im_screenshot,SCHERMFOTO
+o_im_throttle,GAS GEVEN
+rt_airport1_brf,"Lijn 35 wordt vooral gebruikt door werknemers op het vliegveld. Er zijn twee haltes op deze route.
+Het weer vandaag is helder maar koud. Het gebied is grotendeels bedekt met sneeuw, en op sommige wegen ligt ijs. Pas op dat je niet slipt - je passagiers komen liever iets te laat dan dat ze betrokken raken bij een ongeluk!"
+rt_airport1_tit,Lijn 35 - Naar het vliegveld
+rt_airport2_brf,"Lijn 71 verbindt het vliegveld met Terminal Zuid, een groot busstation bij het Super Sport Stadium aan de rand van Old Town.
+
+Het is egoïstisch en gevaarlijk om in tunnels snel van rijstrook te wisselen - rijd voorzichtig op je eigen rijstrook."
+rt_airport2_tit,Lijn 71 - Zuidshuttle
+rt_airport3_brf,"Het oosten van de stad bevindt zich in de bergen. Er zijn veel skioorden in de buurt. Lijn 77 loopt door de bergen en vervoert passagiers tussen busstation Fulwell en het vliegveld.
+
+Om met een bus over wegen met ijzel te rijden, heb je veel ervaring nodig, vooral op smalle wegen in de bergen."
+rt_airport3_tit,Lijn 77 - Skioorden
+rt_city1_brf,"Lijn 16 verbindt de noordelijke en zuidelijke rand van Westside. Er liggen 5 haltes tussen Terminal West en Willesden. Ben jij op tijd bij alle haltes?
+
+Pas vooral op bij het oversteken van de vierbaansweg - gebruik van tevoren je knipperlicht en laat andere chauffeurs ruimte maken voor de bus."
+rt_city1_tit,Lijn 16 - Intercity
+rt_city2_brf,"Lijn 21 verbindt Terminal West in Westside met station Ewell Central in Old Town. De route loopt langs alle noordelijke voorsteden en de Buena Vista Yachting Club.
+
+Bij ongelukken zet je het gevarenlicht aan. Op deze manier kunnen andere chauffeurs zien dat je bus onverwacht kan reageren."
+rt_city2_tit,Lijn 21 - Noordelijke boog
+rt_city3_brf,"Lijn 42 gaat door het centrum van de wijk Westside, waar kantoormedewerkers de bus kunnen bewonderen vanuit hun wolkenkrabbers.
+
+Stop precies voor de bushaltes om bonuspunten te scoren."
+rt_city3_tit,Lijn 42 - Tussen de wolkenkrabbers
+rt_city4_brf,"Het belooft een mooie dag te worden. Het is ochtend, de lucht is onbewolkt en de zon klimt steeds hoger. Een perfecte dag voor een rondrit door het zakendistrict van de stad."
+rt_city4_tit,Lijn 66 - Een normale werkdag
+rt_city5_brf,"Een mistroostige, regenachtige middag in de stad - zelfs op zulke dagen moet je je werk als chauffeur van lijn 53 doen.
+
+De dienstregeling is misschien een beetje strak, maar probeer je toch te ontspannen en rijd voorzichtig over de natte wegen. Je hoeft je niet echt te haasten."
+rt_city5_tit,Lijn 53 - Drukke stad
+rt_factory1_brf,"Lijn 13 loopt door het industrieterrein ten noorden van busstation Grove Park. Er zijn fabrieken, kades en een internationale haven.
+
+Let op de passagierssymbolen - als je de passagiers boos maakt, stappen ze eerder de bus uit."
+rt_factory1_tit,Lijn 13 - Vervoer van fabrieksarbeiders
+rt_factory2_brf,"Het gaat een mooie dag worden - het is onbewolkt en de zon is net op. De ochtenddienst begint al snel, en de arbeiders moeten naar hun werkplek toe. Ze vertrouwen op je kunnen en rijtechniek.
+Subtiel remmen en soepel accelereren zijn essentiële eigenschappen voor een goede chauffeur."
+rt_factory2_tit,Lijn 91 - Goedemorgen arbeiders!
+rt_factory3_brf,"Als mensen het Mayday Hospital moeten bezoeken, gaan ze met lijn 55. Eén terminal (Grove Park) bevindt zich in de binnenstad; de andere terminal (Hounslow) bevindt zich op het industrieterrein.
+Door de lage bewolking en de avondzon kleurt de lucht prachtig rood - zelfs fabrieks- schoorstenen zien er mooi uit in dit licht."
+rt_factory3_tit,Lijn 55 - Binnenstad
+rt_factory4_brf,"Bekijk de kaart voor aanwijzingen, leg de uitgedraaide dienstregeling op je dashboard en start de motor van je trouwe blauwgroene bus. Je passagiers wachten al bij de eerste bushalte.
+
+Laat altijd alle passagiers op een bushalte instappen - je mag nooit iemand achterlaten."
+rt_factory4_tit,Lijn 57 - De ruggengraat van Old Town
+rt_factory5_brf,"Normaal, als het niet regent, zie je een bouwterrein en het sportstadion langs route 26 liggen - maar vandaag is het slecht weer.
+
+Kun jij de perfecte-kilometerbonus krijgen? Wees extra voorzichtig - bots niet, rem niet te veel en wissel niet van rijstrook zonder richting aan te geven."
+rt_factory5_tit,Lijn 26 - Bang voor onweer?
+rt_factory6_brf,"Lijn 67 verbindt het industrieterrein met de haven van de stad. Dit is niet de leukste omgeving om te werken - schoorstenen, rook, pijpleidingen en kabels tot zo ver het oog reikt.
+
+Wees aardig voor de vermoeide fabrieksarbeiders. Ze verdienen het om veilig naar huis te worden gebracht."
+rt_factory6_tit,Lijn 67 - Industrieterrein
+rt_history1_brf,"Lijn 32 loopt door het centrum van Old Town. De route begint en eindigt bij busstation Westminster en verbindt alle belangrijke locaties in de buurt met één grote ringlijn.
+
+Probeer gebruik te maken van de busstroken om het drukke verkeer te ontwijken."
+rt_history1_tit,Lijn 32 - De ringlijn van Westminster
+rt_history2_brf,"Als service voor toeristen laat SCS Transport dubbeldekkers rijden op routes door het centrum van Old Town, zoals lijn 89.
+
+Een dubbeldekker is hoger dan een normale bus - het zicht is waarschijnlijk gedeeltelijk geblokkeerd. Tijdens het rijden moet je altijd anticiperen."
+rt_history2_tit,Lijn 89 - Halte voor halte
+rt_history3_brf,"Het centrum van Old Town heeft 's nachts een bepaalde charme, vooral vanaf het bovenste dek van een dubbeldekker. Overal zie je heldere lichten, glimmende etalages, billboards en neonlichten.
+
+De dubbeldekker is groter dan andere bussen - wees daarom voorzichtig tijdens het afslaan."
+rt_history3_tit,Lijn 29 - Dienst in het stadscentrum
+rt_history4_brf,VERVANG MIJ
+rt_history4_tit,Toerisme
+rt_history5_brf,"Er is een bijzonder gelovig voetbalteam neergestreken voor een uit-wedstrijd. Ze willen dat je ze naar de kerk rijdt voor de zondagsdienst. Ze hebben je ook gevraagd om onderweg historische delen van de stad te laten zien.
+
+Rijd langzaam, zodat je passagiers van het uitzicht kunnen genieten, maar denk eraan: je moet nog steeds op tijd bij de zondagsdienst komen!"
+rt_history5_tit,Zondagsdienst
+rt_history6_brf,"Lijn 59 begint op Terminal Zuid en gaat door het centrum van Old Town om de populairste historische attracties aan te doen. Normaal zouden er veel mensen zijn - toeristen en plaatselijke bewoners die graag meer willen weten over hun cultuur, maar vandaag... Vandaag is een uitzondering. Een perfecte dag dus voor een rustige en plezierige rit."
+rt_history6_tit,Lijn 59 - Historische route
+rt_hotel1_brf,"Haal de bezoekers van de wetenschappelijke conferentie op bij het vliegveld en rijd ze naar het conferentiecentrum. Het centrum bevindt zich in het Central Business District - je zult door Old Town moeten rijden.
+
+Kun jij de mensen zonder oponthoud vervoeren?"
+rt_hotel1_tit,Van vliegveld naar conferentiecentrum
+rt_hotel2_brf,"Een groep VIP-bezoekers moet worden vervoerd van het vliegveld naar het hotel. Eén Business Traveler Hotel bevindt zich aan de rand van Old Town, de tweede Business Traveler-franchise bevindt zich verder in de stad.
+
+Vergeet niet om rechts af te slaan bij Elvis."
+rt_hotel2_tit,Business Traveler Hotel
+rt_hotel3_brf,"Een buitenlands Olympisch skiteam bezoekt onze stad voor een training. Vervoer ze van het vliegveld naar het Vista Glacier Resort Hotel. Het grootste deel van de route is besneeuwd, dus pas op dat je niet gaat driften of onverwacht gaat slippen.
+
+Rijd veilig en haast je niet."
+rt_hotel3_tit,Vista Glacier Resort Hotel
+rt_long1_brf,Je bent aangewezen als buschauffeur voor een medische conferentie. Haal een groep bezoekers op bij het vliegveld en vervoer ze naar het conferentiecentrum in het Central Business District. Na de openingstoespraak gaan ze feestvieren. Hiervoor hebben de organisators de plaatselijke jachtclub afgehuurd.
+rt_long1_tit,Conferentiechauffeur
+rt_long2_brf,"Deze route lijkt wel een Noordpoolexpeditie. Hij is lang, loopt naar het noorden en vereist een ervaren, doorgewinterde buschauffeur.
+
+Haal toeristen op bij het busstation van het vliegveld en vervoer ze naar hun hotels. De bushaltes bevinden zich voor het Vista Glacier Resort Hotel en het Sunshine Hotel."
+rt_long2_tit,Van zuid naar noord
+rt_long3_brf,"Sommige chauffeurs zijn gek op de 8 minuten durende route van lijn 19 - er zitten lange stukken in waarop je onafgebroken kunt rijden, en onderweg zijn er maar vijf bushaltes.
+Dankzij de bushaltes bij het stadhuis en andere officiële organisaties zijn er altijd wel een paar toeristen die tijdens de rit de gebouwen willen bekijken."
+rt_long3_tit,Bus 19 - Een fantastische stad
+rt_long5_brf,VERVANG MIJ
+rt_long5_tit,VERVANG MIJ
+rt_long6_brf,SCS Transport organiseert een reis voor haar beste en hardst werkende buschauffeurs. Haal de gelukkigen her en der op in de stad en rijd ze veilig naar het vliegveld voor hun avondvlucht.
+rt_long6_tit,Vakantie
+rt_prison1_brf,"De nationale autoriteiten hebben een speciaal verzoek. Je moet een bende van 9 criminelen vervoeren van de stadsgevangenis naar de rechtszaal. Je wordt vergezeld door een bewakingshelikopter en er zijn wegpatrouilles die de route controleren.
+De verkeersregels zijn niet op jou van toepassing - maar richt geen schade aan."
+rt_prison1_tit,Gerechtigheid voor iedereen
+rt_prison3_brf,"Een noodklus - vervoer een groep gevaarlijke criminelen van de stadsgevangenis naar Mayday Hospital met een gevangenisbus. De bewakings- helikopter en de wegpatrouilles staan klaar.
+De verkeersregels zijn niet op jou en de bus van toepassing - maar richt geen schade aan! Rijd zo snel mogelijk door de controleposten zonder te botsen."
+rt_prison3_tit,Ziekenhuisexpress
+rt_prison4_brf,"Je moet een groep met 10 gevaarlijke gevangenen vervoeren van het vliegveld naar de stadsgevangenis. De gevangenen zijn ooit leidende figuren in de onderwereld geweest, dus er zal waarschijnlijk worden geprobeerd om ze te bevrijden. Blijf zo veel mogelijk in beweging, maar bots niet en zaai geen onnodige chaos. Veel succes!"
+rt_prison4_tit,Gevaarlijk transport
+rt_schoolbus1_brf,"Veel tieners uit Sunshine Suburbs gaan naar de Eastern High School. Haal ze op in de hele wijk en rijd voorzichtig over de kronkelende weg naar de ingang van de school.
+
+Verlaat de bushaltes niet eerder dan op de dienstregeling staat aangegeven."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Je eerste taak - een bus leren besturen.
+
+Een school heeft een zwemwedstrijd georganiseerd in het plaatselijke sportcentrum. Haal alle kinderen op en vervoer ze veilig naar het zwembad.
+Leer sturen, kijk uit voor andere voertuigen en zorg voor de kinderen."
+rt_schoolbus2_tit,Leren zwemmen
+rt_schoolbus3_brf,"Nog een routineklus in de ochtend - je rijdt nu in een schoolbus voor Old Town Bells School. Het verkeer kan tijdens de spits redelijk druk zijn, dus wees voorzichtig.
+
+Rijd nooit te vroeg weg bij een bushalte. Wacht altijd tot de klok op nul staat en het paneel aangeeft dat je verder mag rijden."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Sommige kinderen moeten heel ver naar school reizen. Je moet ze ophalen in Old Town en ze naar de Western High School rijden. De school ligt op de grens van het Central Business District.
+
+Deze route is redelijk lang en biedt fantastische kansen voor een grote perfecte-kilometerbonus."
+rt_schoolbus4_tit,Schoolvervoer over lange afstand
+rt_schoolbus5_brf,"Vandaag is er een concert in de Old Town Bells School, dat zal worden bijgewoond door kinderen uit de hele stad. Haal de jongens, meisjes en hun leraren op in de voorsteden en vervoer ze veilig naar het centrum van Old Town.
+
+Wees voorzichtig: op dit tijdstip kan het druk zijn in de stad."
+rt_schoolbus5_tit,Groot evenement
+rt_suburb1_brf,"Het is fijn om op een zonnige dag door een nette en rustige voorstad te rijden. Weinig haltes, aangename passagiers, fantastisch weer en rustig verkeer - een paradijs voor buschauffeurs.
+
+Probeer niet tegen de tijd te rijden, maar houd je aan de regels."
+rt_suburb1_tit,Lijn 83 - Sunshine Suburb
+rt_suburb2_brf,"Alleen doorgewinterde chauffeurs durven lijn 49 te rijden. De onschuldig ogende route in Sunshine Suburb zit vol lastige momenten en moeilijke manoeuvres. Kronkelende tunnels, steile hellingen, deze route heeft het allemaal.
+Geef niet toe aan de verleiding om hard op het gaspedaal te trappen - in de bus zitten echte mensen."
+rt_suburb2_tit,Lijn 49 - Voorstedelijke ringlijn
+rt_suburb3_brf,"De herfst in Sunshine Suburb is schitterend, vooral in het licht van de late avondzon. Je hebt alleen geen tijd om van het uitzicht te genieten - je rijdt op lijn 68 en moet de passagiers veilig vervoeren.
+Toeter op bushaltes niet naar mensen om ze sneller in te laten stappen. Daarmee beledig je ze."
+rt_suburb3_tit,Zonsondergang in Sunshine Suburb
+sys_no_graphics,"Helaas, het besturingssysteem kan geen venster genereren waarin de graphics van het spel kunnen worden gerenderd. Raadpleeg de handleiding van het spel voor bekende workarounds die de compatibiliteit van het spel met de hardware kunnen verbeteren."
+ui_aa_mode,ANTIALIASING
+ui_about,OVER
+ui_acc_axis,ACCELERATIEAS
+ui_acc_deadzone,SPELING ACCELERATIEAS
+ui_accomplished,Taak volbracht
+ui_action,FUNCTIE
+ui_anisotrop,ANISOTROPISCHE FILTERS
+ui_anisotropy_high,HOOG
+ui_anisotropy_low,LAAG
+ui_anisotropy_medium,GEMIDDELD
+ui_anisotropy_off,UIT
+ui_apply,TOEPASSEN
+ui_audio,AUDIO
+ui_back,TERUG
+ui_bonus,BONUS
+ui_brake_axis,REMAS
+ui_brake_deadzone,SPELING REMAS
+ui_cancel_confirm,"WEET JE ZEKER DAT
+JE DE HUIDIGE ROUTE
+WILT ANNULEREN?"
+ui_controller,CONTROLLER
+ui_controls,BESTURING
+ui_cover_photo,Foto omslag
+ui_created_by,Gecreëerd door
+ui_credits,De makers
+ui_default,Standaard
+ui_defaults,Standaardwaarden
+ui_display,SCHERM
+ui_driving_bonus,Rijbonus
+ui_driving_offence,VERKEERDE KANT
+ui_driving_penalty,Rijpenalty
+ui_enter,ENTER
+ui_enter_to_apply,Druk op Enter om de wijziging toe te passen
+ui_enter_to_assign,Druk op Enter om nieuwe toets toe te wijzen
+ui_esc,ESC
+ui_feedback_gain,VERSTERKING HAPTISCHE TERUGKOPPELING
+ui_follow_chopper,VOLG DE HELIKOPTER
+ui_follow_time_table,DIENSTREGELING NIET GEVOLGD
+ui_force_feedback,HAPTISCHE TERUGKOPPELING
+ui_fullscreen,VOLLEDIG SCHERM
+ui_gfx_changed,"Grafische resolutie is gewijzigd.
+Wil je deze instellingen behouden?"
+ui_go_bus_stop,GA VERDER NAAR DE VOLGENDE BUSHALTE
+ui_go_message,OK
+ui_grand_total,Totaalscore
+ui_great_blinkers,JUIST GEBRUIK VAN RICHTINGAANWIJZER
+ui_great_blinkers_road,JUIST GEBRUIK VAN RICHTINGAANWIJZER
+ui_great_next_checkpoint,GA VERDER NAAR DE VOLGENDE CONTROLEPOST
+ui_great_next_stop,MOOIE STOP
+ui_great_next_stop_name,VOLGENDE STOP
+ui_green_light_bonus,BONUS VOOR GROEN LICHT
+ui_high,HOOG
+ui_hint0,Je kunt altijd op F1 drukken om Help te krijgen.
+ui_hint1,Doe de richtingaanwijzer aan als je van rijstrook wisselt.
+ui_hint10,De veiligheid van de passagiers is je hoogste prioriteit.
+ui_hint11,Ga nooit te vroeg weg bij een bushalte - volg de dienstregeling.
+ui_hint12,Een goede buschauffeur houdt zich aan de verkeersregels.
+ui_hint13,De passagiers zijn je klanten.
+ui_hint14,Bus op tijd = tevreden passagiers.
+ui_hint15,Rijd vooral voorzichtig als er passagiers in het gangpad staan.
+ui_hint2,Doe de richtingaanwijzer aan als je afslaat op kruispunten.
+ui_hint3,Stop voor de verkeerslichten op kruispunten.
+ui_hint4,Volg de dienstregeling van de route.
+ui_hint5,Stop en open de deur alleen op aangegeven locaties.
+ui_hint6,Te vaak remmen is niet comfortabel voor je passagiers.
+ui_hint7,Vermijd rempieken - controleer de remintensiteitsmeter.
+ui_hint8,Je bent niet alleen op de weg. Pas op voor andere voertuigen.
+ui_hint9,Goed draaien met een bus vereist oefening.
+ui_hud_brakes,remmen
+ui_hud_distance,afstand
+ui_hud_in_bus,in bus
+ui_hud_leaving,stapt uit
+ui_hud_score,punten
+ui_hud_sitting,zit
+ui_hud_standing,staat
+ui_hud_total_score,totaalscore
+ui_hud_waiting,wacht
+ui_intensive_braking,TE VEEL GEREMD - BANGE PASSAGIERS
+ui_keyboard,Toetsenbord
+ui_keyboard_only,Alleen toetsenbord
+ui_loading,Laden...
+ui_low,LAAG
+ui_medium,GEMIDDELD
+ui_mile_without_any,EEN PERFECTE KILOMETER
+ui_mile_without_crash,EEN KILOMETER GEEN ONGELUK
+ui_mile_without_offence,EEN KILOMETER DE VERKEERSREGELS GEVOLGD
+ui_mile_without_unhappy,PASSAGIERS EEN KILOMETER TEVREDEN
+ui_mission_time,Tijdbonus
+ui_music,MUZIEK
+ui_music_volume,VOLUME MUZIEK
+ui_na,N.v.t.
+ui_no,NEE
+ui_no_axis,Uitgeschakeld
+ui_obstacle_crash_high,ONGELUK
+ui_obstacle_crash_low,KRASSEN EN DEUKEN DOOR BOTSING
+ui_obstacle_crash_medium,BOTSING
+ui_obstacle_crash_small_object,JE HEBT IETS GERAAKT
+ui_off,UIT
+ui_on,AAN
+ui_open_door_penalty,DEUR GEOPEND VOORBIJ BUSHALTE
+ui_open_door_prefix,"DEUREN OPENEN - GEBRUIK "
+ui_open_door_suffix,
+ui_options,OPTIES
+ui_or_word,OF
+ui_passengers_enter_penalty,PASSAGIERS ACHTERGELATEN OP BUSHALTE
+ui_passengers_leave_penalty,PASSAGIERS ACHTERGELATEN IN BUS
+ui_passengers_transported,Vervoerde passagiers
+ui_penalty,PENALTY
+ui_perfect_stop_bonus,BUSPOSITIEBONUS
+ui_play,SPELEN
+ui_press_any_key,Druk op een toets om door te gaan.
+ui_press_f1,JE KUNT ALTIJD OP F1 DRUKKEN OM HELP TE KRIJGEN
+ui_press_key,Druk op een toets om deze te gebruiken
+ui_primary,"     PRIMAIR"
+ui_purchase,KOPEN
+ui_quality_settings,"KWALITEITS-
+INSTELLINGEN"
+ui_quit,STOPPEN
+ui_quit_confirm,"WEET JE ZEKER DAT
+JE WILT STOPPEN?"
+ui_red_light_offence,PENALTY VOOR ROOD LICHT
+ui_reflection_detail,REFLECTIEDETAIL
+ui_refresh_rate,VERVERSINGSSNELHEID
+ui_resolution,RESOLUTIE
+ui_retry,OPNIEUW
+ui_reverse_stereo,STEREO OMDRAAIEN
+ui_reverting_in,Terugvallen over
+ui_sec,seconden
+ui_secondary,"  SECUNDAIR"
+ui_select_axis,Druk op Enter om nieuwe as toe te wijzen
+ui_sound,GELUIDSEFFECTEN
+ui_sound_music,Geluid en muziek
+ui_sound_volume,GELUIDSVOLUME
+ui_steering_axis,STUURAS
+ui_steering_deadzone,SPELING STUURAS
+ui_steering_nonlin,NON-LINEARITEIT STUREN
+ui_steering_sens,STUURGEVOELIGHEID
+ui_stop_message,STOP
+ui_texture_quality,TEXTUURKWALITEIT
+ui_tier_1,Niveau 1
+ui_tier_2,Niveau 2
+ui_tier_3,Niveau 3
+ui_tier_4,Niveau 4
+ui_tier_5,Niveau 5
+ui_tier_6,Niveau 6
+ui_use_blinkers,BUITEN RIJSTROOK - GEBRUIK RICHTINGAANWIJZER
+ui_user,GEBRUIKER
+ui_vehicle_crash_high,TEGEN AUTO GEBOTST
+ui_vehicle_crash_low,JE HEBT EEN AUTO GERAAKT
+ui_vehicle_crash_medium,BOTSING MET AUTO
+ui_yes,JA

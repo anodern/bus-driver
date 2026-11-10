@@ -1,0 +1,338 @@
+key,text
+game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Barra rovesciata
+i_caps,Bloc Maiusc
+i_darrow,Freccia giù
+i_del,Canc
+i_end,Fine
+i_enter,Invio
+i_esc,Esc
+i_home,Inizio
+i_ins,Ins
+i_jdown,Joy giù
+i_jleft,Joy sinistra
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy destra
+i_jup,Joy su
+i_lalt,Alt sinistro
+i_larrow,Freccia sinistra
+i_lctrl,Ctrl sinistro
+i_lshift,Maiusc sinistro
+i_mdown,Mouse giù
+i_mleft,Mouse sinistra
+i_mouse,Mouse
+i_mright,Mouse destra
+i_mup,Mouse su
+i_mwdown,Rotellina giù
+i_mwup,Rotellina su
+i_numlck,Bloc num
+i_numpd,Tast num
+i_pause,Pausa
+i_pgdn,Pag giù
+i_pgup,Pag su
+i_prtscr,Stamp
+i_ralt,Alt destro
+i_rarrow,Freccia destra
+i_rctrl,Ctrl destro
+i_rshift,Maiusc destro
+i_scrllck,Bloc scorr
+i_slash,Barra
+i_space,Barra spaziatrice
+i_tab,Tab
+i_uarrow,Freccia su
+i_usrkey,Tasto utente
+mm_movejoydesired_acc,Muovi il joystick o premi il pedale nel modo in cui vorresti accelerare
+mm_movejoydesired_brake,Muovi il joystick o premi il pedale nel modo in cui vorresti frenare
+mm_movejoydesired_steer,Muovi il joystick o gira il volante nelle direzione che useresti per svoltare a sinistra
+o_im_4wflasher,LUCI DI EMERGENZA
+o_im_back_reverse,FRENO/RETRO
+o_im_camera_toggle,CAMBIA VISUALE
+o_im_door,PORTE
+o_im_horn,CLACSON
+o_im_lblinker,FRECCIA SINISTRA
+o_im_left,STERZO A SINISTRA
+o_im_lmirror,RETROVISORE SINISTRO
+o_im_rblinker,FRECCIA DESTRA
+o_im_right,STERZO A DESTRA
+o_im_rmirror,RETROVISORE DESTRO
+o_im_screenshot,ISTANTANEA
+o_im_throttle,ACCELERATORE
+rt_airport1_brf,"Il 35 è usato soprattutto dai dipendenti dell'Aeroporto. Il percorso prevede due fermate.
+Oggi anche se è sereno fa freddo. Gran parte della regione è innevata e alcune strade sono ghiacciate. Fai attenzione a non sbandare: i tuoi passeggeri preferiscono arrivare con un leggero ritardo piuttosto che essere coinvolti in un incidente!"
+rt_airport1_tit,Bus 35 - Destinazione aeroporto
+rt_airport2_brf,"Il 71 collega l'Aeroporto al Terminal Sud, la grande stazione degli autobus nei pressi dello Super Sport Stadium al limite del Centro storico.
+
+Cambiare rapidamente corsie in galleria è da sconsiderati e pericoloso: guida con prudenza sulla tua corsia."
+rt_airport2_tit,Bus 71 - Navetta per il Terminal Sud
+rt_airport3_brf,"La parte orientale della città è montuosa e ospita diverse stazioni sciistiche. Il 77 attraversa le montagne portando i passeggeri dalla stazione degli autobus Fulwell all'Aeroporto.
+Mettersi alla guida di un autobus su strade ghiacciate richiede una certa esperienza, soprattutto quando si tratta di strette strade di montagna."
+rt_airport3_tit,Bus 77 - Stazioni sciistiche
+rt_city1_brf,"Il 16 collega la parte settentrionale a quella meridionale del Westside. Tra il Terminal Ovest e Willesden ci sono 5 fermate. Ce la farai ad arrivare puntuale a ogni fermata?
+Fai attenzione soprattutto quando attraversi la strada a quattro corsie: usa le luci segnaletiche in anticipo e fatti dare la precedenza dagli altri conducenti."
+rt_city1_tit,Bus 16 - Collegamento urbano
+rt_city2_brf,"Il 21 collega il Terminal Ovest del Westside alla Stazione Centrale di Ewell nel Centro storico. L'autobus serve tutti i quartieri suburbani settentrionali, compreso il Buena Vista Yacht Club.
+
+In caso di incidente, accendi le luci di emergenza."
+rt_city2_tit,Bus 21 - Arco settentrionale
+rt_city3_brf,"Il 42 attraversa il centro del quartiere Westside che molti possono ammirare dall'alto degli uffici dei grattacieli in cui lavorano.
+
+Fermati in posizione perfetta ad ogni fermata per ottenere dei punti bonus."
+rt_city3_tit,Bus 42 - Tra i grattacieli
+rt_city4_brf,"Che splendida giornata! È mattina, il cielo è sereno e il sole è sempre più alto senza nemmeno una nuvola all'orizzonte. Una giornata perfetta per un giretto nel cuore del Quartiere finanziario della città."
+rt_city4_tit,Bus 66 - Un'altra giornata al lavoro
+rt_city5_brf,"Sarà anche un pomeriggio piovoso e uggioso in città, ma persino in giornate come queste devi compiere il tuo dovere di conducente del 53.
+
+Anche se ti sembra di non riuscire a rispettare l'orario previsto, prenditela comoda e guida con prudenza sulle strade bagnate. Non c'è bisogno di correre."
+rt_city5_tit,Bus 53 - Seccature in città
+rt_factory1_brf,"La zona industriale a nord della stazione degli autobus di Grove Park è servita dal 13: in quest'area troverai fabbriche, banchine e un porto internazionale.
+
+Tieni d'occhio le icone dei passeggeri: non farli arrabbiare o scenderanno dall'autobus prima del previsto."
+rt_factory1_tit,Trasporto degli operai della fabbrica
+rt_factory2_brf,"Si prospetta una bella giornata: il cielo è limpido e il sole è appena sorto. Il turno mattutino sta per iniziare e gli impiegati devono raggiungere il loro posto di lavoro. Ricorda: fanno affidamento sulle tue doti di conducente.
+La sensibilità di frenata e di accelerazione sono i tratti distintivi fondamentali di un bravo conducente."
+rt_factory2_tit,Bus 91 - Buongiorno lavoratori!
+rt_factory3_brf,"Chi vuole raggiungere il Mayday Hospital di solito prende il 55. Un capolinea, quello di Grove Park, si trova nel pieno centro urbano, l'altro, quello di Hounslow, è situato nella zona industriale.
+
+Le nuvole basse unite alla luce del tramonto hanno dato vita a uno splendido cielo rosso. Anche le ciminiere delle fabbriche sembrano belle con questa luce."
+rt_factory3_tit,Bus 55 - Centro urbano
+rt_factory4_brf,"Controlla la cartina per orientarti, sistema l'orario stampato sul cruscotto e avvia il motore del tuo fidato autobus blu e verde. I tuoi passeggeri ti attendono già alla prima fermata.
+
+Fai salire sempre tutti i passeggeri che aspettano alla fermata sull'autobus: non lasciare mai a terra nessuno."
+rt_factory4_tit,Bus 57 - L'asse portante del Centro storico
+rt_factory5_brf,"Normalmente lungo il percorso del 26 vedresti un cantiere edile e lo Sport Stadium, questo almeno se non stesse piovendo. Ti aspetta un tempaccio oggi.
+Ce la farai a conquistare il bonus Miglio perfetto? Fai più attenzione del solito, evita gli incidenti, non frenare bruscamente e non cambiare corsia senza prima averlo segnalato."
+rt_factory5_tit,Bus 26 - Paura dei tuoni?
+rt_factory6_brf,"Il 67 collega la zona industriale al porto cittadino. Certo non si può dire che sia proprio l'ambiente di lavoro ideale con ciminiere, esalazioni di fumo, tubature e cavi a perdita d'occhio.
+
+Tratta bene gli operai della fabbrica di pneumatici: si meritano un ritorno a casa sicuro."
+rt_factory6_tit,Bus 67 - Zona industriale
+rt_history1_brf,"Il 32 serve il cuore del Centro storico. Il percorso comincia e termina alla stazione degli autobus di Westminester e collega tutti i luoghi vicini più importanti in un unico grande circuito circolare.
+
+Cerca di usare le corsie riservate agli autobus per evitare l'intenso traffico."
+rt_history1_tit,Bus 32 - Percorso circolare di Westminster
+rt_history2_brf,"Come servizio per i turisti, SCS Transport impiega autobus a due piani per i percorsi che attraversano il cuore del Centro storico, proprio come l'89.
+Un autobus a due piani è più alto di un autobus normale e potresti notare una visuale parzialmente limitata. Programma sempre in anticipo la tua prossima manovra di guida."
+rt_history2_tit,Bus 89 - Di fermata in fermata
+rt_history3_brf,"Di sera il cuore del Centro storico ha un certo fascino, soprattutto se lo si ammira dall'alto di un autobus a due piani. I lampioni sono accesi e ovunque si vedono vetrine, cartelloni e insegne al neon.
+Poiché un autobus a due piani è più grande di un autobus normale, ricorda di fare attenzione quando svolti."
+rt_history3_tit,Bus 29 - Servizio nel centro urbano
+rt_history4_brf,SOSTITUISCIMI
+rt_history4_tit,Escursione turistica in autobus
+rt_history5_brf,"Una squadra di calcio molto religiosa in visita in città vuole che l'accompagni in chiesa per la messa domenicale. I giocatori inoltre ti hanno chiesto di mostrargli le zone storiche della città strada facendo.
+
+Guida piano per fare godere il panorama ai tuoi passeggeri, ma non dimenticare: arriva in tempo in chiesa per la messa!"
+rt_history5_tit,Messa della domenica
+rt_history6_brf,"Il 59 parte dal Terminal Sud e attraversa il cuore del Centro storico passando davanti alle attrazioni turistiche più famose della città. Di solito l'autobus è pieno di persone, turisti e abitanti del luogo desiderosi di approfondire le loro origini culturali... Oggi, però, è una giornata eccezionale: l'ideale per farsi un giretto tranquillo e piacevole."
+rt_history6_tit,Bus 59 - Itinerario storico
+rt_hotel1_brf,"Vai a prendere i partecipanti al congresso scientifico all'Aeroporto e portali al Centro Congressi nel Quartiere finanziario centrale passando per il Centro storico.
+
+Riuscirai a portarli a destinazione senza intoppi?"
+rt_hotel1_tit,Dall'Aeroporto al Centro Congressi
+rt_hotel2_brf,"Un gruppo di VIP in visita alla città ha bisogno di farsi portare dall'Aeroporto in albergo. Il primo hotel della catena Business Traveler sorge alla periferia del Centro storico, il secondo Business Traveler, invece, si trova più verso il centro cittadino.
+Non dimenticare di svoltare a destra dopo la statua di Elvis."
+rt_hotel2_tit,Hotel Business Traveler
+rt_hotel3_brf,"Una squadra olimpica straniera di sci alpino è in ritiro per allenarsi nella nostra città. Trasporta gli atleti dall'Aeroporto all'hotel Vista Glacier Resort. Fai attenzione però: buona parte del percorso è costituita da un'autostrada innevata, quindi occhio a sbandate o slittamenti improvvisi.
+
+Chi va piano, va sano e va lontano."
+rt_hotel3_tit,Hotel Vista Glacier Resort
+rt_long1_brf,"Ti è stato assegnato l'incarico di conducente di autobus per un congresso medico. Vai a prendere un gruppo di partecipanti all'Aeroporto e conducili al Centro Congressi nel Quartiere finanziario centrale. Dopo il discorso iniziale, i conferenzieri andranno a un ricevimento per cui gli organizzatori hanno affittato lo Yacht Club cittadino."
+rt_long1_tit,Destinazione congresso
+rt_long2_brf,"Questo percorso sembra quasi una spedizione al Polo Nord: è lungo, diretto a nord e richiede un conducente di autobus abile ed esperto.
+Vai a prendere i turisti alla stazione degli autobus dell'Aeroporto's e portali in albergo. Le fermate si trovano davanti all'Hotel Vista Glacier Resort e all'Hotel Sunshine."
+rt_long2_tit,Da sud a nord
+rt_long3_brf,"Ad alcuni conducenti piace proprio il percorso di 8 minuti dell'autobus 19: comprende lunghi tratti stradali di guida ininterrotta e appena cinque fermate.
+Le fermate si trovano vicino al Municipio e altre organizzazioni ufficiali fanno sì che ci sia sempre qualche turista a bordo desideroso di ammirare gli edifici della zona."
+rt_long3_tit,Bus 19 - Il cuore pulsante della città
+rt_long5_brf,SOSTITUISCIMI
+rt_long5_tit,SOSTITUISCIMI
+rt_long6_brf,SCS Transport ha organizzato un tour per i suoi conducenti migliori e più diligenti. Vai a prendere i fortunati prescelti sparsi in tutta la città e conducili sani e salvi all'Aeroporto per il loro volo serale.
+rt_long6_tit,Vacanze
+rt_prison1_brf,"Le autorità statali ti hanno chiesto un servizio speciale: dovrai portare una banda di 9 criminali dalla Prigione cittadina al tribunale. Durante la corsa sarai accompagnato da un elicottero di sorveglianza e il percorso verrà controllato da pattuglie stradali.
+In questo caso il codice della strada non si applica a te: stai attento a non ferire nessuno."
+rt_prison1_tit,Giustizia per tutti
+rt_prison3_brf,"Prendi un autobus della prigione e trasporta un gruppo di pericolosi criminali dalla Prigione cittadina al Mayday Hospital. L'elicottero di sorveglianza e le pattuglie stradali sono già pronte.
+Il codice della strada non si applica a te, ma non ferire nessuno! Attraversa i checkpoint il più in fretta possibile senza schiantarti!"
+rt_prison3_tit,Corsa in ospedale
+rt_prison4_brf,"Devi trasportare un gruppo di 10 pericolosi carcerati dall'Aeroporto alla Prigione cittadina. Occhio però: poiché i detenuti erano tutti figure di spicco della malavita, è probabile che tentino di fuggire. Per ridurre al minimo i rischi, cerca di continuare a muoverti il più possibile senza schiantarti né causare inutilmente scompiglio. È una semplice precauzione. In bocca al lupo!"
+rt_prison4_tit,Un trasporto pericoloso
+rt_schoolbus1_brf,"Molti ragazzi dei Sunshine Suburbs frequentano l'Eastern High School. Vai a prenderli in tutto il quartiere e conducili sani e salvi attraverso questa strada tortuosa fino all'ingresso della scuola.
+
+Non partire dalla fermata prima dell'orario previsto."
+rt_schoolbus1_tit,Eastern High School
+rt_schoolbus2_brf,"Ecco il tuo primo compito: imparare l'ABC della guida di un autobus.
+
+Una scuola ha organizzato una gara di nuoto nel Centro sportivo della città. Vai a prendere tutti i ragazzi e accompagnali sani e salvi in piscina.
+Impara a sterzare, fai attenzione agli altri veicoli e abbi cura dei bambini."
+rt_schoolbus2_tit,Il battesimo della strada
+rt_schoolbus3_brf,"Ecco un altro lavoro di routine mattutina: hai accettato di essere il conducente di uno scuolabus della Old Town Bells School. Ricorda: il traffico può essere davvero intenso nelle ore di punta mattutine, quindi fai attenzione.
+Non partire prima dell'ora prevista, aspetta sempre che l'orologio arrivi a zero e che il panello indichi quando puoi andare."
+rt_schoolbus3_tit,Old Town Bells School
+rt_schoolbus4_brf,"Alcuni ragazzi abitano davvero lontano da scuola. Valli a prendere in tutto il Centro storico e portali alla Western High School. La scuola si trova al confine con il Quartiere finanziario centrale.
+
+Il percorso è piuttosto lungo ed è l'occasione ideale per ottenere molti bonus Miglio perfetto."
+rt_schoolbus4_tit,Trasporto scolastico a lunga distanza
+rt_schoolbus5_brf,"Oggi alla Old Town Bells School è in programma un concerto a cui parteciperanno tutti gli alunni della città. Vai a prendere i ragazzi e i loro insegnanti nei quartieri periferici e accompagnali sani e salvi nel cuore del Centro storico.
+
+Fai attenzione però: a quell'ora può esserci molto traffico."
+rt_schoolbus5_tit,Un grande avvenimento
+rt_suburb1_brf,"Guidare un autobus in un quartiere tranquillo e ordinato in una giornata serena come questa può essere davvero piacevole. Poche fermate, passeggeri cortesi, bel tempo e traffico scorrevole: un vero e proprio paradiso per conducenti!
+Non cercare di battere il tempo, concentrati sulle norme del codice della strada."
+rt_suburb1_tit,Bus 83 - Sunshine Suburb
+rt_suburb2_brf,"Solo i conducenti esperti osano prestare servizio sul 49. Il percorso apparentemente innocuo del quartiere periferico del Sunshine Suburb in realtà è pieno di insidie e di situazioni difficili da gestire. Gallerie tortuose, pendenze ripide e chi più ne ha più ne metta."
+rt_suburb2_tit,Bus 49 - Linea circolare suburbana
+rt_suburb3_brf,"I tardi pomeriggi nel Sunshine Suburb sono spettacolari soprattutto durante i tramonti autunnali. Peccato però che non avrai tempo di goderti il panorama: sei al volante del 68 e il tuo lavoro è quello di trasportare i passeggeri in tutta sicurezza.
+Non suonare il clacson per le persone che aspettano o le offenderai."
+rt_suburb3_tit,Bus 68 - Tramonto nel Sunshine Suburb
+sys_no_graphics,"Spiacenti, ma il sistema operativo non è riuscito a visualizzare la finestra per generare la grafica del gioco. Consulta il manuale per suggerimenti utili su come eventualmente migliorare la compatibilità del gioco con il tuo sistema."
+ui_aa_mode,ANTIALIASING
+ui_about,INFORMAZIONI
+ui_acc_axis,ASSE ACCELERATORE
+ui_acc_deadzone,ANGOLO MORTO ACCELERATORE
+ui_accomplished,Dovere compiuto
+ui_action,FUNZIONE
+ui_anisotrop,FILTRO ANISOTROPICO
+ui_anisotropy_high,ALTO
+ui_anisotropy_low,BASSO
+ui_anisotropy_medium,MEDIO
+ui_anisotropy_off,OFF
+ui_apply,APPLICA
+ui_audio,AUDIO
+ui_back,INDIETRO
+ui_bonus,BONUS
+ui_brake_axis,ASSE DEL FRENO
+ui_brake_deadzone,ANGOLO MORTO FRENO
+ui_cancel_confirm,"VUOI ANNULLARE
+L-ATTUALE
+PERCORSO?"
+ui_controller,CONTROLLER
+ui_controls,COMANDI
+ui_cover_photo,Foto di copertina
+ui_created_by,Creato da
+ui_credits,Riconoscimenti
+ui_default,Predefinito
+ui_defaults,Valori predefiniti
+ui_display,VIDEO
+ui_driving_bonus,Bonus guida
+ui_driving_offence,STRADA SBAGLIATA
+ui_driving_penalty,Penalità guida
+ui_enter,INVIO
+ui_enter_to_apply,Premi Invio per applicare la modifica
+ui_enter_to_assign,Premi Invio per assegnare un nuovo tasto
+ui_esc,ESC
+ui_feedback_gain,AUMENTO DELLA FORZA
+ui_follow_chopper,SEGUI L-ELICOTTERO
+ui_follow_time_table,ORARIO NON RISPETTATO
+ui_force_feedback,RITORNO DI FORZA
+ui_fullscreen,SCHERMO INTERO
+ui_gfx_changed,"La risoluzione grafica è cambiata.
+Vuoi mantenere queste impostazioni?"
+ui_go_bus_stop,CONTINUA FINO ALLA PROSSIMA FERMATA
+ui_go_message,VAI
+ui_grand_total,Punteggio totale
+ui_great_blinkers,USO CORRETTO DELLE FRECCE
+ui_great_blinkers_road,USO CORRETTO DELLE FRECCE
+ui_great_next_checkpoint,CONTINUA FINO AL PROSSIMO CHECKPOINT
+ui_great_next_stop,BELLA SOSTA
+ui_great_next_stop_name,PROSSIMA FERMATA
+ui_green_light_bonus,BONUS SEMAFORO VERDE
+ui_high,ALTA
+ui_hint0,Premi F1 per visualizzare la guida in qualsiasi momento.
+ui_hint1,Usa le frecce quando cambi corsia.
+ui_hint10,La sicurezza dei passeggeri è la tua priorità principale.
+ui_hint11,Non partire mai da una fermata prima del previsto: rispetta l'orario.
+ui_hint12,Un bravo conducente di autobus rispetta il codice della strada.
+ui_hint13,I tuoi passeggeri sono i tuoi clienti.
+ui_hint14,Autobus in orario = passeggeri soddisfatti.
+ui_hint15,Presta la massima attenzione alla guida se a bordo ci sono passeggeri in piedi.
+ui_hint2,Usa le frecce quando svolti a un incrocio.
+ui_hint3,Rispetta i semafori agli incroci.
+ui_hint4,Rispetta l'orario del tuo percorso.
+ui_hint5,Fermati e apri la porta solo nei luoghi indicati.
+ui_hint6,Frenate troppo brusche causano disagi ai tuoi passeggeri.
+ui_hint7,Evita le frenate brusche: controlla il misuratore dell'intensità di frenata.
+ui_hint8,"Non sei l'unico sulla strada, fai attenzione agli altri veicoli."
+ui_hint9,Svoltare a destra con l'autobus richiede una certa pratica.
+ui_hud_brakes,freni
+ui_hud_distance,distanza
+ui_hud_in_bus,presenti
+ui_hud_leaving,prenotati
+ui_hud_score,punti
+ui_hud_sitting,seduti
+ui_hud_standing,in piedi
+ui_hud_total_score,punteggio totale
+ui_hud_waiting,in attesa
+ui_intensive_braking,FRENATA ECCESSIVA: PASSEGGERI A DISAGIO
+ui_keyboard,Tastiera
+ui_keyboard_only,Solo tastiera
+ui_loading,Caricamento...
+ui_low,BASSA
+ui_medium,MEDIA
+ui_mile_without_any,UN MIGLIO PERFETTO
+ui_mile_without_crash,NESSUN INCIDENTE PER UN MIGLIO
+ui_mile_without_offence,CODICE DELLA STRADA RISPETTATO PER UN MIGLIO
+ui_mile_without_unhappy,PASSEGGERI SODDISFATTI PER UN MIGLIO
+ui_mission_time,Bonus puntualità
+ui_music,MUSICA
+ui_music_volume,VOLUME MUSICA
+ui_na,N.D.
+ui_no,NO
+ui_no_axis,Disattivato
+ui_obstacle_crash_high,SCONTRO
+ui_obstacle_crash_low,GRAFFI E AMMACCATURE DA URTO
+ui_obstacle_crash_medium,URTO
+ui_obstacle_crash_small_object,HAI URTATO QUALCOSA
+ui_off,OFF
+ui_on,ON
+ui_open_door_penalty,APERTURA PORTE LONTANO DALLA FERMATA
+ui_open_door_prefix,"APRI LE PORTE - USA "
+ui_open_door_suffix,
+ui_options,OPZIONI
+ui_or_word,O
+ui_passengers_enter_penalty,PASSEGGERI LASCIATI ALLA FERMATA
+ui_passengers_leave_penalty,PASSEGGERI LASCIATI A BORDO
+ui_passengers_transported,Passeggeri trasportati
+ui_penalty,PENALITA
+ui_perfect_stop_bonus,BONUS POSIZIONAMENTO AUTOBUS
+ui_play,GIOCA
+ui_press_any_key,Premi un tasto per continuare.
+ui_press_f1,PREMI F1 IN QUALSIASI MOMENTO PER VISUALIZZARE LA GUIDA
+ui_press_key,Premi il tasto da usare per questa funzione
+ui_primary,"   PRIMARIO"
+ui_purchase,ACQUISTA
+ui_quality_settings,IMPOSTAZIONI QUALITÀ
+ui_quit,ESCI
+ui_quit_confirm,"VUOI USCIRE
+DAL GIOCO?"
+ui_red_light_offence,PENALITA SEMAFORO ROSSO
+ui_reflection_detail,DETTAGLIO RIFLESSI
+ui_refresh_rate,FREQUENZA DI AGGIORNAMENTO
+ui_resolution,RISOLUZIONE
+ui_retry,RITENTA
+ui_reverse_stereo,INVERTI CANALI
+ui_reverting_in,Ripristino fra
+ui_sec,secondi
+ui_secondary," SECONDARIO"
+ui_select_axis,Premi Invio per assegnare un nuovo asse
+ui_sound,EFFETTI SONORI
+ui_sound_music,Audio e musica
+ui_sound_volume,VOLUME EFFETTI
+ui_steering_axis,ASSE STERZO
+ui_steering_deadzone,ANGOLO MORTO STERZO
+ui_steering_nonlin,NON LINEARITÀ STERZO
+ui_steering_sens,SENSIBILITÀ STERZO
+ui_stop_message,STOP
+ui_texture_quality,QUALITÀ TEXTURE
+ui_tier_1,Classe 1
+ui_tier_2,Classe 2
+ui_tier_3,Classe 3
+ui_tier_4,Classe 4
+ui_tier_5,Classe 5
+ui_tier_6,Classe 6
+ui_use_blinkers,FUORI CORSIA - USA LE FRECCE
+ui_user,UTENTE
+ui_vehicle_crash_high,TAMPONAMENTO AUTO
+ui_vehicle_crash_low,HAI URTATO UN AUTO
+ui_vehicle_crash_medium,SCONTRO CON UN AUTO
+ui_yes,SI
