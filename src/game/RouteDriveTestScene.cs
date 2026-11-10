@@ -114,15 +114,23 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             await ReadyAsync();
         } catch (Exception e) {
             GD.PushError($"RouteDriveTest: setup failed: {e}");
+            LoadingProgressHub.Fail(e.Message);
             GetTree().Quit(2);
         }
     }
 
     /// <summary>
-    /// Mission id for this scene instance: pending console switch (one reload only) &gt;
-    /// <c>BUSDRIVER_ROUTE_MISSION</c> &gt; the exported <see cref="MissionId"/>.
+    /// Mission id for this scene instance: pending menu launch (one scene load) &gt; pending console
+    /// switch (one reload only) &gt; <c>BUSDRIVER_ROUTE_MISSION</c> &gt; the exported
+    /// <see cref="MissionId"/>.
     /// </summary>
     string ResolveMissionId() {
+        string? launch = MissionLaunchService.ConsumePendingMission();
+        if (!string.IsNullOrWhiteSpace(launch)) {
+            GD.Print($"RouteDriveTest: launch request -> mission '{launch}'");
+            return launch.Trim();
+        }
+
         string? pending = _pendingMissionReload;
         if (!string.IsNullOrWhiteSpace(pending)) {
             _pendingMissionReload = null;
@@ -147,7 +155,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         bool loadWholeMap = LoadWholeMap
             || System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_LOAD_ALL") == "1";
 
+        // Console `route` switches reuse this scene without going through the menu launch; clear a
+        // stale Ready/Failed state first so the persistent loading overlay does not keep showing it.
+        if (!LoadingProgressHub.IsActive) {
+            LoadingProgressHub.Reset();
+        }
+
         _route = RouteAssembler.LoadRoute(ResolveMissionId());
+        LoadingProgressHub.Report(LoadingProgressHub.Stage.Route, 0.15f);
         GD.Print($"RouteDriveTest: mission '{_route.MissionId}' stops={_route.StopCount} " +
                  $"map='{_route.MapPath}' vehicle='{_route.VehicleSiiPath}' " +
                  $"timetable={( _route.TimetableAvailable ? "countdown" : "none")}");
@@ -196,6 +211,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         AddChild(_manager);
         _manager.UpdateStreaming(spawnPosition);
+        LoadingProgressHub.Report(LoadingProgressHub.Stage.Map, 0.3f);
         await WaitForSpawnAreaAsync(spawnPosition);
 
         float groundY = ResolveGroundY(spawnPosition);
@@ -215,6 +231,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
 
         SpawnRouteStops();
+        LoadingProgressHub.Report(LoadingProgressHub.Stage.Vehicle, 0.8f);
 
         // Dev aid: a free camera for screenshots/inspection (e.g. top-down views of the bus stops).
         // BUSDRIVER_ROUTE_CAMERA_POS=x,y,z and optional BUSDRIVER_ROUTE_CAMERA_TARGET=x,y,z.
@@ -259,6 +276,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         _manager.SetStreamingCamera(camera);
         _manager.StreamingEnabled = true;
         await SettleStreamedSpawnAsync(spawnPosition);
+        LoadingProgressHub.Report(LoadingProgressHub.Stage.Settling, 0.92f);
 
         _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
         AddChild(_dashboard);
@@ -299,6 +317,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                  $"forward={_route.Spawn.Forward} (evidence: {_route.Spawn.Evidence})");
         GD.Print($"RouteDriveTest: streaming enabled, chunks={_manager.LoadedChunkCount}/{_manager.TotalChunkCount} " +
                  $"origins={_manager.LoadedOriginCount}/{_manager.TotalOriginCount}");
+
+        // The scene is fully set up (route, spawn area, vehicle, HUD): the loading overlay can hide.
+        // A failure reported by the spawn checks keeps priority over "ready".
+        if (LoadingProgressHub.CurrentStage != LoadingProgressHub.Stage.Failed) {
+            LoadingProgressHub.Complete();
+        }
 
         if (selfTest) {
             int scale = ParseEnvInt("BUSDRIVER_ROUTE_SELFTEST_SPEED", 8);
@@ -949,6 +973,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (!HasGroundUnder(spawnPosition)) {
             GD.PushError($"RouteDriveTest: no road/terrain collision under the spawn after {waited} frames; " +
                          "the mission vehicle would fall through the map");
+            LoadingProgressHub.Fail("no road/terrain collision under the spawn; the mission vehicle would " +
+                                    "fall through the map");
             return;
         }
 
@@ -992,10 +1018,17 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         while (frame < timeoutFrames && !_manager.IsPositionLoaded(spawnPosition)) {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             frame++;
+            int total = _manager.TotalChunkCount;
+            int loaded = _manager.LoadedChunkCount;
+            LoadingProgressHub.Report(
+                LoadingProgressHub.Stage.Chunks,
+                total > 0 ? 0.3f + 0.4f * loaded / (float)total : 0.3f,
+                $"{loaded}/{total}");
         }
 
         if (!_manager.IsPositionLoaded(spawnPosition)) {
             GD.PushError($"RouteDriveTest: spawn area still not loaded after {timeoutFrames} frames");
+            LoadingProgressHub.Fail($"spawn area did not load within {timeoutFrames} frames");
         } else {
             GD.Print($"RouteDriveTest: spawn area loaded in {frame} frames");
         }
