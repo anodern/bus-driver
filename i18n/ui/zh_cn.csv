@@ -330,7 +330,16 @@ ui_keyboard_only,仅键盘
 ui_language,语言
 ui_language_name,原版游戏提供这 12 种界面语言。
 ui_loading,正在加载中.....
+ui_loading_chunks,正在加载车辆周边场景…
+ui_loading_failed,加载失败
+ui_loading_hint,车辆生成前会先加载出生点周边；按 F1 查看帮助。
+ui_loading_map,正在准备地图…
+ui_loading_ready,就绪
+ui_loading_retry,返回菜单
+ui_loading_route,正在读取线路数据…
+ui_loading_settling,等待场景就绪…
 ui_loading_soon,正在加载…
+ui_loading_vehicle,正在生成车辆…
 ui_low,低
 ui_main_menu,主菜单
 ui_medium,中
@@ -338,12 +347,16 @@ ui_mile_without_any,完美一英里
 ui_mile_without_crash,一英里无事故
 ui_mile_without_offence,一英里遵守交通规则
 ui_mile_without_unhappy,一英里内乘客很高兴
+ui_mission_select,选择任务
+ui_mission_select_hint,选择一条线路开始驾驶。
 ui_mission_select_note,选择一个任务
 ui_mission_time,准点率
+ui_mission_unsupported,本版本暂不支持
 ui_msaa,抗锯齿
 ui_music,音乐
 ui_music_volume,音乐音量
 ui_na,空
+ui_next_page,下一页
 ui_no,否
 ui_no_axis,禁用
 ui_obstacle_crash_high,剧烈碰撞
@@ -357,6 +370,7 @@ ui_open_door_prefix,开门请使用
 ui_open_door_suffix,.
 ui_options,设置
 ui_or_word,或
+ui_page_of,第 {0} / {1} 页
 ui_passengers_enter_penalty,拒载
 ui_passengers_leave_penalty,提前出站
 ui_passengers_transported,运送乘客
@@ -366,6 +380,7 @@ ui_play,开始
 ui_press_any_key,按任意键开始
 ui_press_f1,随时按 F1 获取帮助
 ui_press_key,为当前功能分配按钮
+ui_prev_page,上一页
 ui_primary,首选
 ui_purchase,购买
 ui_quality_settings,画质
@@ -380,9 +395,15 @@ ui_restart_required,需要重启游戏才能应用此更改。
 ui_retry,重试
 ui_reverse_stereo,反向立体声
 ui_reverting_in,回复
+ui_route_limit,时限
+ui_route_map,地图
+ui_route_rank,排名
+ui_route_tier,等级
+ui_route_vehicle,车辆
 ui_sec,秒
 ui_secondary,备选
 ui_select_axis,按Enter分配新轴
+ui_select_route,开始
 ui_settings,设置
 ui_settings_applied,设置已应用。
 ui_skip_hint,按空格键跳过

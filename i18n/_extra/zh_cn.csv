@@ -47,12 +47,33 @@ ui_hint_options_unavailable,设置界面暂不可用。
 ui_intro_skip,跳过片头
 ui_language,语言
 ui_language_name,原版游戏提供这 12 种界面语言。
+ui_loading_chunks,正在加载车辆周边场景…
+ui_loading_failed,加载失败
+ui_loading_hint,车辆生成前会先加载出生点周边；按 F1 查看帮助。
+ui_loading_map,正在准备地图…
+ui_loading_ready,就绪
+ui_loading_retry,返回菜单
+ui_loading_route,正在读取线路数据…
+ui_loading_settling,等待场景就绪…
 ui_loading_soon,正在加载…
+ui_loading_vehicle,正在生成车辆…
 ui_main_menu,主菜单
+ui_mission_select,选择任务
+ui_mission_select_hint,选择一条线路开始驾驶。
 ui_mission_select_note,选择一个任务
+ui_mission_unsupported,本版本暂不支持
 ui_msaa,抗锯齿
+ui_next_page,下一页
+ui_page_of,第 {0} / {1} 页
+ui_prev_page,上一页
 ui_render_mode,渲染模式
 ui_restart_required,需要重启游戏才能应用此更改。
+ui_route_limit,时限
+ui_route_map,地图
+ui_route_rank,排名
+ui_route_tier,等级
+ui_route_vehicle,车辆
+ui_select_route,开始
 ui_settings,设置
 ui_settings_applied,设置已应用。
 ui_skip_hint,按空格键跳过

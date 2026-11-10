@@ -5,7 +5,7 @@
 # locales: 12
 
 ## key counts
-en_us  ui= 345 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+en_us  ui= 366 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
 cs_cz  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 de_de  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 en_gb  ui= 266 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
@@ -16,11 +16,11 @@ it_it  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 nl_nl  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 pl_pl  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 ru_ru  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
-zh_cn  ui= 348 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
+zh_cn  ui= 369 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
 
 ## project keys (i18n/_extra)
 # project-owned strings merged over the extracted base strings (project value wins)
-en_us  extra= 60 merged_ui= 345
+en_us  extra= 81 merged_ui= 366
 cs_cz  extra=  0 merged_ui= 221
 de_de  extra=  0 merged_ui= 285
 en_gb  extra=  0 merged_ui= 266
@@ -31,11 +31,11 @@ it_it  extra=  0 merged_ui= 285
 nl_nl  extra=  0 merged_ui= 285
 pl_pl  extra=  0 merged_ui= 221
 ru_ru  extra=  0 merged_ui= 221
-zh_cn  extra= 63 merged_ui= 348
+zh_cn  extra= 84 merged_ui= 369
 overrides=3: zh_cn:game_name, zh_cn:ui_press_f1, zh_cn:ui_credits
 
 ## missing keys vs en_us (ui)
-cs_cz: 124 missing
+cs_cz: 145 missing
   i_backspace
   i_bslash
   i_caps
@@ -147,12 +147,33 @@ cs_cz: 124 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
@@ -160,7 +181,7 @@ cs_cz: 124 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-de_de: 60 missing
+de_de: 81 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -209,19 +230,40 @@ de_de: 60 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-en_gb: 79 missing
+en_gb: 100 missing
   rt_city4_brf
   rt_city4_tit
   rt_city5_brf
@@ -289,19 +331,40 @@ en_gb: 79 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-es_es: 60 missing
+es_es: 81 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -350,19 +413,40 @@ es_es: 60 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-fr_fr: 60 missing
+fr_fr: 81 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -411,19 +495,40 @@ fr_fr: 60 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-hu_hu: 124 missing
+hu_hu: 145 missing
   i_backspace
   i_bslash
   i_caps
@@ -535,12 +640,33 @@ hu_hu: 124 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
@@ -548,7 +674,7 @@ hu_hu: 124 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-it_it: 60 missing
+it_it: 81 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -597,19 +723,40 @@ it_it: 60 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-nl_nl: 60 missing
+nl_nl: 81 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -658,19 +805,40 @@ nl_nl: 60 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
   ui_texture_detail
   ui_vsync
   ui_window_mode
-pl_pl: 124 missing
+pl_pl: 145 missing
   i_backspace
   i_bslash
   i_caps
@@ -782,12 +950,33 @@ pl_pl: 124 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint
@@ -795,7 +984,7 @@ pl_pl: 124 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-ru_ru: 124 missing
+ru_ru: 145 missing
   i_backspace
   i_bslash
   i_caps
@@ -907,12 +1096,33 @@ ru_ru: 124 missing
   ui_intro_skip
   ui_language
   ui_language_name
+  ui_loading_chunks
+  ui_loading_failed
+  ui_loading_hint
+  ui_loading_map
+  ui_loading_ready
+  ui_loading_retry
+  ui_loading_route
+  ui_loading_settling
   ui_loading_soon
+  ui_loading_vehicle
   ui_main_menu
+  ui_mission_select
+  ui_mission_select_hint
   ui_mission_select_note
+  ui_mission_unsupported
   ui_msaa
+  ui_next_page
+  ui_page_of
+  ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_route_limit
+  ui_route_map
+  ui_route_rank
+  ui_route_tier
+  ui_route_vehicle
+  ui_select_route
   ui_settings
   ui_settings_applied
   ui_skip_hint

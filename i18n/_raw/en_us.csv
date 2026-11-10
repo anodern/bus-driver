@@ -537,7 +537,16 @@ ui_keyboard_only,Keyboard only
 ui_language,LANGUAGE
 ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Loading ...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
 ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,LOW
 ui_main_menu,MAIN MENU
 ui_medium,MEDIUM
@@ -545,12 +554,16 @@ ui_mile_without_any,A PERFECT MILE
 ui_mile_without_crash,NO ACCIDENT FOR A MILE
 ui_mile_without_offence,FOLLOWED TRAFFIC RULES FOR A MILE
 ui_mile_without_unhappy,PASSENGERS HAPPY FOR A MILE
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
 ui_mission_select_note,SELECT A MISSION
 ui_mission_time,On-Time Bonus
+ui_mission_unsupported,Not available in this build
 ui_msaa,ANTI-ALIASING
 ui_music,MUSIC
 ui_music_volume,MUSIC VOLUME
 ui_na,N / A
+ui_next_page,Next
 ui_no,NO
 ui_no_axis,Disabled
 ui_obstacle_crash_high,CRASH
@@ -564,6 +577,7 @@ ui_open_door_prefix,"OPEN DOORS - USE "
 ui_open_door_suffix,
 ui_options,OPTIONS
 ui_or_word,OR
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,PASSANGERS LEFT AT BUS-STOP
 ui_passengers_leave_penalty,PASSANGERS LEFT ON BOARD
 ui_passengers_transported,Passengers Transported
@@ -573,6 +587,7 @@ ui_play,PLAY
 ui_press_any_key,Press any key to continue.
 ui_press_f1,PRESS F1 AT ANY TIME TO GET HELP
 ui_press_key,Press a key or button to use for this function
+ui_prev_page,Previous
 ui_primary,"   PRIMARY"
 ui_purchase,PURCHASE
 ui_quality_settings,QUALITY SETTINGS
@@ -587,9 +602,15 @@ ui_restart_required,Restart required to apply this change.
 ui_retry,RETRY
 ui_reverse_stereo,REVERSE STEREO
 ui_reverting_in,Reverting in
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,seconds
 ui_secondary," SECONDARY"
 ui_select_axis,Press Enter to assign new axis
+ui_select_route,Drive
 ui_settings,SETTINGS
 ui_settings_applied,Settings applied.
 ui_skip_hint,PRESS SPACE TO SKIP
