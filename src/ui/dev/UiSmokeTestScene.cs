@@ -2,7 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using BusDriver.Audio;
+using BusDriver.Core.Game;
+using BusDriver.Game;
+using BusDriver.UI.Loading;
 using BusDriver.UI.Menus;
+using BusDriver.UI.MissionSelect;
 using BusDriver.UI.Options;
 using Godot;
 
@@ -107,6 +111,7 @@ public partial class UiSmokeTestScene : Control {
             CheckRouter();
             CheckMenuNavigation();
             CheckAudioBuses();
+            await CheckMissionSelectAndLaunchAsync();
             await CheckLocalizationAsync();
 
             // Give the capture frame a chance to happen before quitting.
@@ -361,6 +366,89 @@ public partial class UiSmokeTestScene : Control {
         Check("audio bus: music player hosted by UiRoot",
             MusicPlayer.Instance != null && IsInstanceValid(MusicPlayer.Instance),
             MusicPlayer.Instance?.Name ?? "(null)");
+    }
+
+    /// <summary>
+    /// M2 wiring check: the mission list is routed, and choosing a supported route hands the mission to
+    /// <see cref="MissionLaunchFlow"/> (queued in <see cref="MissionLaunchService"/>, loading overlay
+    /// shown, route scene requested). The scene change is replaced by a test seam so the smoke test
+    /// stays inside the menu scene.
+    /// </summary>
+    async Task CheckMissionSelectAndLaunchAsync() {
+        UiRouter? router = _root?.Router;
+        if (router == null) {
+            _failures.Add("mission select: no router");
+            return;
+        }
+
+        Check("mission_select is registered", router.ShowByName(MissionSelectScreen.ScreenKey));
+        await NextFrames(2);
+
+        var select = router.Current as MissionSelectScreen;
+        Check("mission select screen is shown", select != null);
+        if (select == null) {
+            router.ShowByName(MainMenuScreen.ScreenKey);
+            return;
+        }
+
+        int entries = select.Entries.Count;
+        Check("mission select lists catalog routes", entries > 0, $"{entries} entries");
+        int expectedPages = entries == 0
+            ? 0
+            : (entries + MissionSelectScreen.CardsPerPage - 1) / MissionSelectScreen.CardsPerPage;
+        Check("mission select page count matches catalog", select.PageCount == expectedPages,
+            $"pages={select.PageCount} expected={expectedPages}");
+        Check("mission select builds one card per visible route",
+            select.CardCount == Math.Min(MissionSelectScreen.CardsPerPage, entries),
+            $"cards={select.CardCount} entries={entries}");
+        Check("mission select focuses a card", select.FirstCard != null);
+
+        MissionCatalogEntry? chosen = null;
+        foreach (MissionCatalogEntry entry in select.Entries) {
+            if (entry.IsSupported) {
+                chosen = entry;
+                break;
+            }
+        }
+        Check("mission select has a supported route", chosen != null);
+
+        string? capturedPath = null;
+        MissionLaunchService.SceneChangeOverride = (_, path) => {
+            capturedPath = path;
+            return true;
+        };
+        try {
+            if (chosen != null) {
+                bool pressFirstCard = ReferenceEquals(chosen, select.Entries[0]) && select.FirstCard is Button;
+                if (pressFirstCard && select.FirstCard is Button first) {
+                    first.EmitSignal(Button.SignalName.Pressed);
+                } else {
+                    // The first listed card is unsupported here: exercise the same launch handshake.
+                    MissionLaunchFlow.Launch(chosen);
+                }
+                await NextFrames(2);
+
+                Check("chosen route is queued as the pending launch",
+                    MissionLaunchService.LastRequestedMission == chosen.MissionId,
+                    $"{MissionLaunchService.LastRequestedMission ?? "(null)"} vs {chosen.MissionId}");
+                Check("loading overlay is visible after choosing a route",
+                    LoadingOverlay.Instance != null && LoadingOverlay.Instance.IsOverlayVisible);
+                Check("loading hub reports the route stage",
+                    LoadingProgressHub.CurrentStage == LoadingProgressHub.Stage.Route,
+                    LoadingProgressHub.CurrentStage.ToString());
+                Check("choosing a route requests the route scene",
+                    capturedPath == MissionLaunchService.RouteScenePath, capturedPath ?? "(none)");
+            }
+        } finally {
+            MissionLaunchService.SceneChangeOverride = null;
+            MissionLaunchService.Clear();
+            LoadingOverlay.HideOverlay();
+            LoadingProgressHub.Reset();
+        }
+
+        router.ShowByName(MainMenuScreen.ScreenKey);
+        await NextFrames(1);
+        Check("back to the main menu after the launch handshake", router.Current is MainMenuScreen);
     }
 
     // ---------------------------------------------------------------- capture / completion

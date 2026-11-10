@@ -336,7 +336,15 @@ public partial class MainMenuScreen : UiScreen {
     // ---------------------------------------------------------------- behaviour
 
     void StartMissionSelect() {
-        // M2 wiring point: mission/route select replaces this status line.
+        // M2 wiring: the route/mission list is its own routed screen (UiScreenRegistry).
+        if (Router != null && Router.ShowByName("mission_select")) {
+            if (_statusLabel != null) {
+                _statusLabel.Text = string.Empty;
+                _statusKey = string.Empty;
+            }
+            return;
+        }
+        // M2 screen not registered yet (e.g. a preview harness): keep the hint instead of failing.
         SetStatus(KeyMissionHint, FallbackMissionHint);
     }
 

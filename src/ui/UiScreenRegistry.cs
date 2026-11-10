@@ -1,4 +1,6 @@
+using BusDriver.UI.Loading;
 using BusDriver.UI.Menus;
+using BusDriver.UI.MissionSelect;
 using BusDriver.UI.Options;
 
 namespace BusDriver.UI;
@@ -20,14 +22,16 @@ public static class UiScreenRegistry {
     /// <summary>Screen the game starts on (M1: main menu).</summary>
     public const string InitialScreen = MainMenuScreen.ScreenKey;
 
-    /// <summary>Screen ids registered for the M1 milestone (main, intro, options).</summary>
+    /// <summary>Screen ids registered for the current milestone (main, intro, options, M2 screens).</summary>
     public static readonly string[] RegisteredScreens = {
         MainMenuScreen.ScreenKey,
         IntroScreen.ScreenKey,
         OptionsScreen.ScreenKey,
+        MissionSelectScreen.ScreenKey,
+        LoadingScreen.ScreenKey,
     };
 
-    /// <summary>Registers every M1 screen factory with <paramref name="router"/>.</summary>
+    /// <summary>Registers every screen factory with <paramref name="router"/>.</summary>
     public static void RegisterInto(UiRouter router) {
         if (router == null) {
             return;
@@ -35,6 +39,14 @@ public static class UiScreenRegistry {
         MainMenuScreen.RegisterInto(router);
         IntroScreen.RegisterInto(router);
         OptionsScreen.RegisterInto(router);
+        // Mission select needs the launch handshake attached before the first card is pressed.
+        router.Register(MissionSelectScreen.ScreenKey, () => {
+            var screen = new MissionSelectScreen();
+            screen.MissionChosen += entry => MissionLaunchFlow.Launch(entry);
+            return screen;
+        });
+        LoadingScreen.RegisterInto(router);
+        MissionLaunchFlow.Attach(router);
     }
 
     /// <summary>Creates the startup screen (main menu; kept as a factory so the router owns lifetimes).</summary>
