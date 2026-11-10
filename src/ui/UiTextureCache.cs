@@ -108,6 +108,77 @@ public sealed class UiTextureCache {
     }
 
     /// <summary>
+    /// Loads the first decoded texture of an original <c>.mat</c> material (for example
+    /// <c>/material/ui/frame/c01.mat</c>) through the VFS. Materials wrap a <c>.tobj</c> texture object
+    /// which in turn decodes the DDS, so callers get the same pixels the original renderer used.
+    /// Returns <c>null</c> when the VFS is not mounted yet, the material/its texture is absent, or
+    /// decoding fails — callers then fall back to <see cref="StyleBoxFlat"/> skins. Never touches the
+    /// real filesystem.
+    /// </summary>
+    public Texture2D? LoadMaterialTexture(string matPath) {
+        if (string.IsNullOrWhiteSpace(matPath)) {
+            return null;
+        }
+        string path = NormalizePath(matPath);
+        string key = "mat:" + path;
+        if (_textures.TryGetValue(key, out Texture2D? cached)) {
+            return cached;
+        }
+
+        Texture2D? texture = null;
+        try {
+            if (!GamePaths.Vfs.Exists(path)) {
+                WarnOnce(key, $"UiTextureCache: material '{path}' not found in the mounted game data " +
+                              "(VFS may not be mounted yet). Using flat fallback.");
+            } else {
+                // Parse the material/tobj metadata first and only decode DDS files that really exist in
+                // the VFS. Some shipped tobjs carry a stale texture path (e.g.
+                // /material/ui/brand_/brand.tobj points at /material/ui/brand/brand.dds while the asset
+                // sits next to the material), and decoding them directly spams ERROR/FileNotFound logs.
+                var mat = new MatFile(path, loadTextures: false);
+                for (int i = 0; i < mat.texturePaths.Length && texture == null; i++) {
+                    texture = TryLoadTobjFace(mat.texturePaths[i], path);
+                }
+                if (texture == null) {
+                    WarnOnce(key, $"UiTextureCache: material '{path}' references no decodable texture.");
+                }
+            }
+        } catch (Exception e) {
+            texture = null;
+            WarnOnce(key, $"UiTextureCache: loading material '{path}' failed: {e.Message}");
+        }
+
+        _textures[key] = texture;
+        return texture;
+    }
+
+    /// <summary>
+    /// Decodes the first existing DDS face of a <c>.tobj</c> referenced by <paramref name="matPath"/>.
+    /// When the tobj's recorded path is stale, falls back to a sibling <c>.dds</c> next to the material
+    /// (the shipped data layout puts the image beside the <c>.mat</c>).
+    /// </summary>
+    Texture2D? TryLoadTobjFace(string tobjPath, string matPath) {
+        try {
+            var tobj = new TobjFile(NormalizePath(tobjPath), loadImages: false);
+            foreach (string facePath in tobj.Paths) {
+                string face = NormalizePath(facePath);
+                if (!GamePaths.Vfs.Exists(face)) {
+                    continue;
+                }
+                Texture2D? loaded = Load(face);
+                if (loaded != null) {
+                    return loaded;
+                }
+            }
+        } catch (Exception e) {
+            WarnOnce("tobj:" + tobjPath, $"UiTextureCache: parsing '{tobjPath}' failed: {e.Message}");
+        }
+
+        string sibling = SiblingDdsPath(matPath);
+        return GamePaths.Vfs.Exists(sibling) ? Load(sibling) : null;
+    }
+
+    /// <summary>
     /// Same colour converted once, cached under <paramref name="vfsPath"/>: a cheap way to build a
     /// tinted nine-slice for a second button state without decoding the DDS again.
     /// </summary>
@@ -163,6 +234,16 @@ public sealed class UiTextureCache {
     }
 
     static string ResourceName(string path) => "ui:" + path.TrimStart('/');
+
+    /// <summary>Game-relative <c>.dds</c> path next to a <c>.mat</c> (used when a tobj path is stale).</summary>
+    static string SiblingDdsPath(string matPath) {
+        int slash = matPath.LastIndexOf('/');
+        string dir = slash >= 0 ? matPath[..(slash + 1)] : "/";
+        string file = slash >= 0 ? matPath[(slash + 1)..] : matPath;
+        int dot = file.LastIndexOf('.');
+        string stem = dot > 0 ? file[..dot] : file;
+        return dir + stem + ".dds";
+    }
 
     /// <summary>Normalises VFS paths to the leading-slash form used by the original game data.</summary>
     static string NormalizePath(string path) {

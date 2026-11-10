@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using BusDriver.Audio;
+using BusDriver.UI.Menus;
+using BusDriver.UI.Options;
 using Godot;
 
 namespace BusDriver.UI.Dev;
@@ -26,6 +29,8 @@ public partial class UiSmokeTestScene : Control {
     public const string SelftestEnv = "BUSDRIVER_UI_SELFTEST";
     public const string CaptureEnv = "BUSDRIVER_UI_CAPTURE";
     public const string CaptureFramesEnv = "BUSDRIVER_UI_CAPTURE_FRAMES";
+    public const string CaptureScreenEnv = "BUSDRIVER_UI_CAPTURE_SCREEN";
+    public const string CaptureLocaleEnv = "BUSDRIVER_UI_CAPTURE_LOCALE";
 
     readonly List<string> _failures = new();
     int _checks;
@@ -35,6 +40,8 @@ public partial class UiSmokeTestScene : Control {
     bool _selftest;
     bool _finished;
     string _capturePath = string.Empty;
+    string _captureScreen = string.Empty;
+    string _captureLocale = string.Empty;
     int _captureFrame = 30;
     bool _captured;
 
@@ -48,6 +55,9 @@ public partial class UiSmokeTestScene : Control {
         _capturePath = System.Environment.GetEnvironmentVariable(CaptureEnv) ?? string.Empty;
         _capturePath = _capturePath.Trim();
         _captureFrame = ParseInt(System.Environment.GetEnvironmentVariable(CaptureFramesEnv), 30);
+        _captureScreen = (System.Environment.GetEnvironmentVariable(CaptureScreenEnv) ?? string.Empty)
+            .Trim().ToLowerInvariant();
+        _captureLocale = (System.Environment.GetEnvironmentVariable(CaptureLocaleEnv) ?? string.Empty).Trim();
 
         GD.Print($"[ui-selftest] start selftest={_selftest} headless={DisplayServer.GetName()} " +
                  $"capture={(string.IsNullOrEmpty(_capturePath) ? "(none)" : _capturePath)}");
@@ -55,8 +65,18 @@ public partial class UiSmokeTestScene : Control {
         _root = new UiRoot { Name = "UiRoot" };
         AddChild(_root);
 
-        if (!_selftest && string.IsNullOrEmpty(_capturePath)) {
-            return; // Interactive mode: leave the placeholder on screen.
+        // Capture-only runs may ask for a specific screen/locale so one scene can produce the whole
+        // M1 screenshot matrix (main menu, options tabs, zh_cn). Inside the selftest the initial
+        // screen stays the main menu so the checks remain deterministic.
+        if (!_selftest && (!string.IsNullOrEmpty(_captureScreen) || !string.IsNullOrEmpty(_captureLocale))) {
+            CallDeferred(nameof(ApplyCaptureOverrides));
+        }
+
+        if (!_selftest) {
+            // Interactive runs leave the main menu on screen. Capture-only runs still render the
+            // requested screen (ApplyCaptureOverrides) but never run the check suite, which would
+            // navigate the router and change what the screenshot shows.
+            return;
         }
         _ = RunAsync();
     }
@@ -66,6 +86,10 @@ public partial class UiSmokeTestScene : Control {
         _frames++;
         if (!_captured && !string.IsNullOrEmpty(_capturePath) && _frames >= _captureFrame) {
             CaptureScreenshot();
+            if (_captured && !_selftest) {
+                GD.Print("[ui-selftest] capture-only run finished.");
+                GetTree().Quit(0);
+            }
         }
     }
 
@@ -79,6 +103,8 @@ public partial class UiSmokeTestScene : Control {
             await CheckResizeAsync();
             CheckFonts();
             CheckRouter();
+            CheckMenuNavigation();
+            CheckAudioBuses();
             await CheckLocalizationAsync();
 
             // Give the capture frame a chance to happen before quitting.
@@ -209,14 +235,18 @@ public partial class UiSmokeTestScene : Control {
         if (router == null) {
             return;
         }
-        Check("router has the placeholder screen", router.StackDepth >= 1, $"depth={router.StackDepth}");
+        Check("router has the main menu screen", router.StackDepth >= 1, $"depth={router.StackDepth}");
         UiScreen? current = router.Current;
-        Check("placeholder screen is visible", current is PlaceholderScreen && current.Visible,
+        Check("main menu screen is visible", current is MainMenuScreen && current.Visible,
             current == null ? "(null)" : $"{current.ScreenName} visible={current.Visible}");
-        Check("placeholder screen is parented to the screen layer",
+        Check("main menu is the M1 initial screen", current?.ScreenName == MainMenuScreen.ScreenKey,
+            current?.ScreenName);
+        Check("main menu built its widget tree", current is MainMenuScreen main && main.IsBuilt);
+        Check("main menu is parented to the screen layer",
             current != null && current.GetParent() == _root?.ScreenLayer);
-        Check("placeholder built its widget tree",
-            current is PlaceholderScreen placeholder && placeholder.IsBuilt);
+        Check("main menu exposes at least four buttons",
+            current != null && CountNodes<Button>(current) >= 4,
+            current == null ? "(null)" : $"buttons={CountNodes<Button>(current)}");
 
         // Router navigation contract: Back() at the root screen must not pop anything.
         int before = router.StackDepth;
@@ -226,6 +256,41 @@ public partial class UiSmokeTestScene : Control {
 
         GD.Print($"[ui-selftest] router: current={router.Current?.ScreenName ?? "(none)"} " +
                  $"depth={router.StackDepth} consoleCommand={router.IsConsoleRegistered}");
+    }
+
+    /// <summary>M1 navigation: main → options → back → main, and the intro screen is registered.</summary>
+    void CheckMenuNavigation() {
+        UiRouter? router = _root?.Router;
+        if (router == null) {
+            _failures.Add("navigation: no router");
+            return;
+        }
+
+        Check("router knows the options screen", router.ShowByName(OptionsScreen.ScreenKey));
+        UiScreen? current = router.Current;
+        Check("options screen is visible", current is OptionsScreen && current.Visible,
+            current?.ScreenName);
+        Check("options screen built its widget tree", current is OptionsScreen options && options.IsBuilt,
+            current?.ScreenName);
+        Check("options screen has controls",
+            current != null && (CountNodes<Button>(current) > 0) &&
+            (CountNodes<OptionButton>(current) > 0 || CountNodes<HSlider>(current) > 0),
+            current == null ? "(null)" : $"buttons={CountNodes<Button>(current)} " +
+                                         $"optButtons={CountNodes<OptionButton>(current)} " +
+                                         $"sliders={CountNodes<HSlider>(current)}");
+
+        bool popped = router.Back();
+        UiScreen? afterBack = router.Current;
+        Check("Back() from options returns to the main menu",
+            popped && afterBack?.ScreenName == MainMenuScreen.ScreenKey,
+            $"popped={popped} current={afterBack?.ScreenName}");
+
+        Check("router knows the intro screen", router.ShowByName(IntroScreen.ScreenKey));
+        Check("intro screen is visible", router.Current is IntroScreen,
+            router.Current?.ScreenName);
+        router.ShowByName(MainMenuScreen.ScreenKey);
+        Check("main menu is shown again after intro", router.Current is MainMenuScreen,
+            router.Current?.ScreenName);
     }
 
     async Task CheckLocalizationAsync() {
@@ -270,9 +335,9 @@ public partial class UiSmokeTestScene : Control {
             string back = UiL10n.Tr("ui_back", "Back");
             Check($"Tr('ui_back') non-empty, not the key [{locale}]",
                 !string.IsNullOrWhiteSpace(back) && back != "ui_back", $"'{back}'");
-            string title = UiL10n.Tr(PlaceholderScreen.TitleKey, "Main Menu (placeholder)");
-            Check($"Tr('{PlaceholderScreen.TitleKey}') non-empty, not the key [{locale}]",
-                !string.IsNullOrWhiteSpace(title) && title != PlaceholderScreen.TitleKey, $"'{title}'");
+            string title = UiL10n.Tr("ui_play", "Play");
+            Check($"Tr('ui_play') non-empty, not the key [{locale}]",
+                !string.IsNullOrWhiteSpace(title) && title != "ui_play", $"'{title}'");
             string resolved = UiL10n.ResolveInlineTokens("line @@value@@");
             Check($"ResolveInlineTokens returns text [{locale}]", !string.IsNullOrEmpty(resolved), resolved);
         }
@@ -283,7 +348,41 @@ public partial class UiSmokeTestScene : Control {
         }
     }
 
+    /// <summary>M1 audio: real Master/Music/SFX bus layout, Master stays at 0 dB, MusicPlayer hosted.</summary>
+    void CheckAudioBuses() {
+        Check("audio bus: Master exists", AudioBusService.BusExists(AudioBusService.MasterBus));
+        Check("audio bus: Music exists", AudioBusService.BusExists(AudioBusService.MusicBus));
+        Check("audio bus: SFX exists", AudioBusService.BusExists(AudioBusService.SfxBus));
+        Check("audio bus: Master is 0 dB",
+            Mathf.Abs(AudioBusService.GetBusVolumeDb(AudioBusService.MasterBus)) < 0.01f,
+            AudioBusService.GetBusVolumeDb(AudioBusService.MasterBus).ToString("0.00"));
+        Check("audio bus: music player hosted by UiRoot",
+            MusicPlayer.Instance != null && IsInstanceValid(MusicPlayer.Instance),
+            MusicPlayer.Instance?.Name ?? "(null)");
+    }
+
     // ---------------------------------------------------------------- capture / completion
+
+    /// <summary>
+    /// Applies the optional capture overrides (<c>BUSDRIVER_UI_CAPTURE_SCREEN</c> /
+    /// <c>BUSDRIVER_UI_CAPTURE_LOCALE</c>) once the root and its router exist.
+    /// </summary>
+    void ApplyCaptureOverrides() {
+        try {
+            if (!string.IsNullOrEmpty(_captureLocale)) {
+                bool switched = UiL10n.SetLocale(_captureLocale);
+                GD.Print($"[ui-selftest] capture locale={_captureLocale} switched={switched} " +
+                         $"active={UiL10n.Locale}");
+            }
+            if (!string.IsNullOrEmpty(_captureScreen) && _root?.Router != null) {
+                bool shown = _root.Router.ShowByName(_captureScreen);
+                GD.Print($"[ui-selftest] capture screen={_captureScreen} shown={shown} " +
+                         $"current={_root.Router.Current?.ScreenName ?? "(none)"}");
+            }
+        } catch (Exception e) {
+            GD.PushWarning($"[ui-selftest] capture overrides threw: {e.Message}");
+        }
+    }
 
     void CaptureScreenshot() {
         try {
@@ -361,6 +460,14 @@ public partial class UiSmokeTestScene : Control {
             }
         }
         return null;
+    }
+
+    static int CountNodes<T>(Node node) where T : Node {
+        int count = node is T ? 1 : 0;
+        foreach (Node child in node.GetChildren()) {
+            count += CountNodes<T>(child);
+        }
+        return count;
     }
 
     static bool EnvFlag(string name) {

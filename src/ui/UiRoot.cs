@@ -1,4 +1,5 @@
 using System;
+using BusDriver.Audio;
 using Godot;
 
 namespace BusDriver.UI;
@@ -52,8 +53,11 @@ public partial class UiRoot : Control {
     /// <summary>True when <c>_Ready</c> finished wiring the layers/router.</summary>
     public bool IsReady => _readyDone;
 
-    /// <summary>Screen shown at startup; defaults to <see cref="PlaceholderScreen"/> (M0).</summary>
-    public Func<UiScreen> InitialScreenFactory { get; set; } = static () => new PlaceholderScreen();
+    /// <summary>
+    /// Optional startup-screen override (tests/dev scenes). Defaults to the registry initial screen,
+    /// which is the main menu from M1 on (<see cref="UiScreenRegistry.CreateInitialScreen"/>).
+    /// </summary>
+    public Func<UiScreen>? InitialScreenFactory { get; set; }
 
     public override void _Ready() {
         Instance = this;
@@ -75,10 +79,15 @@ public partial class UiRoot : Control {
         AddChild(_router);
         _router.Initialize(_screenLayer!, _metrics, Textures);
 
+        // Register every screen factory first so the console (`ui <screen>`) and menu navigation can
+        // resolve screens by name, then mount the milestone's initial screen (M1: main menu).
+        UiScreenRegistry.RegisterInto(_router);
+
         _metrics.Changed += OnMetricsChanged;
         GetViewport().SizeChanged += OnViewportSizeChanged;
 
-        _router.Show(InitialScreenFactory());
+        UiScreen initial = InitialScreenFactory?.Invoke() ?? UiScreenRegistry.CreateInitialScreen();
+        _router.Show(initial);
         _readyDone = true;
 
         CallDeferred(nameof(DeferredStartup));
@@ -92,6 +101,21 @@ public partial class UiRoot : Control {
         RebuildTheme();
         TryRegisterConsoleCommand();
         TryAddLocaleListener();
+        TryInitAudio();
+    }
+
+    /// <summary>
+    /// Applies the persisted audio cvars once the debug console (and its <c>config.cfg</c>) is up, so
+    /// the <c>s_music_volume</c>/<c>s_sfx_volume</c> defaults do not overwrite the player's saved
+    /// levels. Also hosts the (silent until M5) music player under this node. Failures are warnings.
+    /// </summary>
+    void TryInitAudio() {
+        try {
+            AudioBusService.ApplyFromCvars();
+            MusicPlayer.EnsureFor(this);
+        } catch (Exception e) {
+            GD.PushWarning($"[ui] audio bus init failed: {e.Message}");
+        }
     }
 
     public override void _ExitTree() {

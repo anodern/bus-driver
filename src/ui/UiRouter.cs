@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BusDriver.Core.I18n;
 using BusDriver.Core.Terminal;
 using Godot;
 
@@ -194,8 +195,8 @@ public partial class UiRouter : Node {
             }
             _consoleHandler ??= HandleConsoleCommand;
             console.RegisterCommand(ConsoleCommandName, _consoleHandler,
-                "List UI screens or switch to one (port extension).",
-                "ui [screen]");
+                "List UI screens or switch to one, or list/set the UI locale (port extension).",
+                "ui [screen] | ui locale [code]");
             _consoleRegistered = true;
         } catch (Exception e) {
             GD.PushWarning($"[ui] Could not register the '{ConsoleCommandName}' console command: {e.Message}");
@@ -204,6 +205,9 @@ public partial class UiRouter : Node {
 
     int HandleConsoleCommand(ConsoleCommandContext context) {
         string requested = context.Arg(1).Trim();
+        if (requested.Equals("locale", StringComparison.OrdinalIgnoreCase)) {
+            return HandleLocaleCommand(context);
+        }
         if (string.IsNullOrEmpty(requested)) {
             var names = new List<string>();
             foreach (KeyValuePair<string, UiScreen> pair in _live) {
@@ -225,6 +229,40 @@ public partial class UiRouter : Node {
         }
         context.Session.Log.Add($"ui: unknown screen '{requested}'", ConsoleLineType.Error);
         return 1;
+    }
+
+    /// <summary>
+    /// <c>ui locale</c> lists the shipped locales and the active one; <c>ui locale &lt;code&gt;</c>
+    /// switches through <see cref="UiL10n.SetLocale"/> (which also persists <c>g_lang</c> and saves
+    /// the console config).
+    /// </summary>
+    int HandleLocaleCommand(ConsoleCommandContext context) {
+        L10n? l10n = L10n.Instance;
+        if (l10n == null || !l10n.Ready) {
+            context.Session.Log.Add("ui: localization is not ready", ConsoleLineType.Error);
+            return 1;
+        }
+
+        string requested = context.Arg(2).Trim();
+        if (string.IsNullOrEmpty(requested)) {
+            var entries = new List<string>();
+            foreach (string code in l10n.SupportedLocales) {
+                string mark = string.Equals(code, l10n.Locale, StringComparison.OrdinalIgnoreCase)
+                    ? "*"
+                    : string.Empty;
+                entries.Add($"{mark}{code}={UiLocales.DisplayName(code)}");
+            }
+            context.Session.Log.Add($"ui: locale={l10n.Locale} locales=[{string.Join(", ", entries)}]");
+            return 0;
+        }
+
+        if (!UiL10n.SetLocale(requested)) {
+            context.Session.Log.Add($"ui: unknown or unsupported locale '{requested}'",
+                ConsoleLineType.Error);
+            return 1;
+        }
+        context.Session.Log.Add($"ui: locale -> {UiL10n.Locale}");
+        return 0;
     }
 
     static string ScreenLabel(UiScreen screen) {
