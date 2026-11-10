@@ -13,7 +13,7 @@ config_version=5
 config/name="Bus Driver"
 config/description="Bus Driver rewrite in godot"
 config/version="0.1"
-run/main_scene="res://ui.tscn"
+run/main_scene="res://scenes/ui/UiRoot.tscn"
 config/features=PackedStringArray("4.8", "C#")
 run/max_fps=60
 boot_splash/stretch_mode=0
@@ -24,6 +24,7 @@ config/icon="res://shezhi.png"
 
 GameBootstrap="*res://src/autoload/GameBootstrap.cs"
 DebugConsole="*res://src/autoload/DebugConsole.cs"
+L10n="*res://src/autoload/L10n.cs"
 
 [display]
 
@@ -37,6 +38,11 @@ project/assembly_name="Bus Driver"
 [global]
 
 fps=true
+
+[internationalization]
+
+locale/fallback="en_us"
+locale/include_text_server_data=true
 
 [input]
 

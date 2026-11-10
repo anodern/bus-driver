@@ -8,7 +8,7 @@ namespace BusDriver.Traffic.Dev.Map;
 
 /// <summary>
 /// 驾驶/地图/任务场景的 AI 交通挂载点，默认由场景里的 <see cref="Enabled"/> 决定
-/// （<c>scenes/dev/MapDriveTest.tscn</c>、<c>scenes/MapTest.tscn</c> 与
+/// （<c>scenes/dev/MapDriveTest.tscn</c> 与
 /// <c>scenes/dev/RouteDriveTest.tscn</c> 都设为 true，便于在编辑器里直接调试车流）；
 /// 环境变量 <c>BUSDRIVER_TRAFFIC</c> 可覆盖场景设置：<c>0</c>/<c>false</c> 强制休眠、
 /// <c>1</c>/<c>true</c> 强制开启，便于无头回归临时关掉它。
@@ -21,11 +21,11 @@ namespace BusDriver.Traffic.Dev.Map;
 /// <para>启用后，等场景里的玩家载体（有 <see cref="VehicleController"/> 就用它，否则退化为
 /// 自由相机 <see cref="Camera3D"/>）就绪，再创建 <see cref="TrafficDirector"/>：
 /// 车道图烘焙 → 资产库 → 模拟核 → 渲染池 → 物理桥；如果有 <see cref="WorldChunkManager"/>
-/// 就接上区块就绪/保留，没有（如 <c>MapTest.tscn</c> 的全图加载场景）则跳过区块门控。
+/// 就接上区块就绪/保留，没有（如自定义全图加载场景）则跳过区块门控。
 /// 让 AI 车随玩家/相机移动生成/回收、近距车的物理壳由 P4 桥接管。可选
 /// <c>BUSDRIVER_TRAFFIC_MAX</c> 覆盖车辆上限。</para>
 ///
-/// <para>节点在 <c>scenes/dev/MapDriveTest.tscn</c> / <c>scenes/MapTest.tscn</c> 里以
+/// <para>节点在 <c>scenes/dev/MapDriveTest.tscn</c> 里以
 /// <c>TrafficIntegration</c> 命名挂载；本文件属于 <c>src/traffic/dev/Map/</c> 写域，
 /// 不改 <c>src/vehicle/**</c>。</para>
 /// </summary>
@@ -142,7 +142,7 @@ public partial class TrafficMapAttachment : Node {
             _chunks = FindInScene<WorldChunkManager>();
         }
 
-        // 玩家载体：优先整车控制器；没有驾驶车辆的场景（如 scenes/MapTest.tscn 的自由相机场景）
+        // 玩家载体：优先整车控制器；没有驾驶车辆的场景（如自由相机场景）
         // 退化为用相机位置当"玩家"，让车流围绕相机生成/回收。
         Node3D? player = _vehicle is not null ? _vehicle : _camera;
         if (player is null || !IsInstanceValid(player)) {

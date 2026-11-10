@@ -213,6 +213,8 @@ ui.hud.route,"线路：{0}"
 
 ### M0 — 基础设施（约 1.5–2 周）
 
+> **状态：2026-11-10 完成（已实现）**。验证：`UiSmokeTest PASS (70 checks)`、`--i18n-tests i18n PASS (161 checks)`、主场景 headless 启动 exit 0（`[L10n] locales=12 en_us_keys=558`）、1080p 截图基线目视通过。实现偏差：① `i18n/` 暂未做 VFS 最低优先级层（`L10n` 直接读 `res://i18n`，`BUS_DRIVER_I18N`/mod 覆盖延后 M1）；② `--font-coverage` 的 Godot 侧 `Font.HasChar` 检查延后 M1，M0 由 `python tools/fonts/subset_font.py --verify` 覆盖（12 语言 0 缺字）；③ `UiRouter` 作为 `UiRoot` 内嵌路由（§10 允许），未单独 autoload；④ 占位屏 2 个键（`ui_main_menu_placeholder`/`ui_placeholder_body`）暂回退英文，M1 补齐。
+
 交付：
 - `src/ui/` 骨架：`UiRoot`/`UiRouter`/`UiScreen`、`UiThemeFactory`/`UiMetrics`/`UiTextureCache`、`UiPalette`；`scenes/ui/UiRoot.tscn`；`run/main_scene` 切到 `res://scenes/ui/UiRoot.tscn`；删除旧原型 `ui.tscn`/`test.gd` 与唯一引用者 `scenes/MapTest.tscn`（已决，§2.1），并同步 `AGENTS.md`、`docs/vehicle_audio_system_design.md:22/38` 的过时引用。
 - 内置字体：`assets/ui/fonts/`（`NotoSans-Regular.ttf` + `NotoSansSC-Regular.otf` 子集 + `OFL.txt` + `README.md`）、`tools/fonts/subset_font.py`；`UiThemeFactory` 挂 `Theme.DefaultFont` + `Font.Fallbacks`；`--font-coverage` 接入。

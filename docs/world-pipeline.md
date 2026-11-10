@@ -190,7 +190,7 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 | `scenes/dev/MapDriveTest.tscn` | Range-streamed bus1 + drivable SII bus (`VehicleLoader`) on road collision (`BUSDRIVER_MAP_LOAD_ALL=1` for the whole map) |
 | `scenes/dev/VehicleLoadTest.tscn` | Flat test pad + SII vehicle |
 | `scenes/dev/FsSmokeTest.tscn` | VFS + MBD load smoke (buildings off by default) |
-| `scenes/MapTest.tscn` | Legacy `MbdSceneBuilder` wrapper |
+| ~~`scenes/MapTest.tscn`~~ | 已删除（2026-11-10 M0：旧 `ui.tscn` 原型清理时连带移除，仓库内无其它引用） |
 
 ## Headless smoke
 

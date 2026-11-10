@@ -19,7 +19,7 @@
 
 | 实际位置 | 已确认的实现 | 对声音系统的影响 |
 |---|---|---|
-| [`project.godot`](../project.godot)、[`Bus Driver.csproj`](../Bus%20Driver.csproj) | features 4.8/C#；SDK `Godot.NET.Sdk/4.8.0-beta.1`；`net10.0`；Jolt Physics；主场景 `ui.tscn`；当前只配置 `GameBootstrap` 自动加载 | 以实际配置为准，不能照旧说明假定还存在 `G` 自动加载；无需改框架或物理引擎 |
+| [`project.godot`](../project.godot)、[`Bus Driver.csproj`](../Bus%20Driver.csproj) | features 4.8/C#；SDK `Godot.NET.Sdk/4.8.0-beta.1`；`net10.0`；Jolt Physics；主场景 `scenes/ui/UiRoot.tscn`（M0 起）；自动加载 `GameBootstrap` → `DebugConsole` → `L10n` | 以实际配置为准，不能照旧说明假定还存在 `G` 自动加载；无需改框架或物理引擎 |
 | [`src/autoload/GameBootstrap.cs`](../src/autoload/GameBootstrap.cs)、[`src/core/GamePaths.cs`](../src/core/GamePaths.cs) | 启动挂载 VFS，支持 mods/base 数据 | 所有运行时声音文件、车型声音配置通过 `GamePaths.Vfs` 获取 |
 | [`src/vehicle/VehicleLoader.cs`](../src/vehicle/VehicleLoader.cs) `LoadFromSii` | SII → 模型/物理预设 → `VehicleController` 入树 → `VisualBody`、灯光、PMA、车轮、碰撞及相机配置 | 建议在装配结束时显式附加音频控制器；不在构造函数内依赖尚未完成的模型/动画 |
 | [`VehiclePresetBuilder.cs`](../src/vehicle/VehiclePresetBuilder.cs)、[`physics/config/VehiclePreset.cs`](../src/vehicle/physics/config/VehiclePreset.cs) | SII 覆盖代码默认值；预设为 Godot Resource，内含 Engine/Transmission/Axles/BrakeSystem/DrivingAids 等 | 新增独立声音 Profile；物理预设最多增可选 Profile 标识，避免把 DSP 参数混入物理参数 |
@@ -35,7 +35,7 @@
 
 ### A.2 已有音频代码与资源：必须区分四种状态
 
-1. **节点存在但未形成系统**：[`ui.tscn`](../ui.tscn) 有一个未配置 stream 的 `AudioStreamPlayer`。[`test.gd`](../test.gd) 的 `load_ogg` 是整段注释的旧版文件读取实验，不是可复用加载器。当前 `src/` 未发现 AudioStreamPlayer3D、AudioServer 或 AudioEffect 的运行时使用，也未发现声音管理器或默认 bus layout 资源。
+1. **节点存在但未形成系统**（2026-11-10 更新）：原 `ui.tscn` 原型（未配置 stream 的 `AudioStreamPlayer`）与 `test.gd` 已随 M0 删除。`src/audio/AudioWorld.cs` 现已通过 `AudioServer` 运行时创建 `Vehicles` bus（`EnsureVehiclesBus()`，send 到 `Master`），但仓库仍无 `default_bus_layout.tres`、无声音管理器；音频选项接真实总线（`Master`/`Music`/`SFX`）列在 `docs/ui-development-plan.md` M1。
 2. **旧声组解析已实现（2026-10-28）**：[`SoundData.cs`](../src/core/fs/units/SoundData.cs)、[`SoundEngineData.cs`](../src/core/fs/units/SoundEngineData.cs)、[`SoundGroupData.cs`](../src/core/fs/units/SoundGroupData.cs) 的 `Init()` 已读取 `name/looped/min_frequency/max_frequency/min_rpm/max_rpm` 及同文件相对引用；`SoundEngineData.MaxFrequency` 键名已修正为 `max_frequency`。注意 `SiiNunit.LinkNodes()` 仍只调 `Init()`，不会因 `[UnitValue]` 自动填字段。
 3. **车辆引用已接通（2026-10-28）**：[`DriveableVehicleData.cs`](../src/core/fs/units/DriveableVehicleData.cs) 的 `sdataExt/sdataInt` 已改为 `SoundGroupData`，并由 [`SiiSoundGroupResolver.cs`](../src/core/fs/SiiSoundGroupResolver.cs) 跨文件解析 `def/vehicle/sound/*.sii`；`VehicleLoader` 把该声组编译成每车 `CompiledVehicleAudioProfile`（`LoadedFromSii`）。`sdata_int` 仍只解析不使用（发行数据为空组，且无车内传递阶段）。
 4. **本机有素材，仓库未分发**：本轮用临时 .NET 10 只读探针链接现有 `GamePaths`/VFS 源码，在临时目录运行，未增加仓库工具。`GamePaths.Vfs.EnumerateFiles("")` 清点得到 **140 个 `.ogg`，未见 `.wav/.mp3`**。例：`sound/vehicle/ext/idle_old.ogg`、`tick_new.ogg`、`low_old.ogg`、`sound/vehicle/ext/door_open1.ogg`、`door_close1.ogg`、`bus_horn_v3.ogg`、`sound/ai/aihorn0.ogg`；另有 `sound/vehicle/byd/idle_byd.ogg` 等本机内容。`git ls-files` 未列出受版本控制的 WAV/Ogg/MP3。该数量仅描述本机当时挂载集合，可能包含 mod，不能推广为所有用户的数据包。
