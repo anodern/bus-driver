@@ -42,6 +42,7 @@ public partial class UiSmokeTestScene : Control {
     string _capturePath = string.Empty;
     string _captureScreen = string.Empty;
     string _captureLocale = string.Empty;
+    string _captureOriginalLocale = string.Empty;
     int _captureFrame = 30;
     bool _captured;
 
@@ -87,6 +88,7 @@ public partial class UiSmokeTestScene : Control {
         if (!_captured && !string.IsNullOrEmpty(_capturePath) && _frames >= _captureFrame) {
             CaptureScreenshot();
             if (_captured && !_selftest) {
+                RestoreCaptureLocale();
                 GD.Print("[ui-selftest] capture-only run finished.");
                 GetTree().Quit(0);
             }
@@ -370,9 +372,12 @@ public partial class UiSmokeTestScene : Control {
     void ApplyCaptureOverrides() {
         try {
             if (!string.IsNullOrEmpty(_captureLocale)) {
+                // Remember the player's locale so a capture-only run does not leave g_lang
+                // rewritten in config.cfg (the switch below persists through L10n).
+                _captureOriginalLocale = UiL10n.Locale;
                 bool switched = UiL10n.SetLocale(_captureLocale);
                 GD.Print($"[ui-selftest] capture locale={_captureLocale} switched={switched} " +
-                         $"active={UiL10n.Locale}");
+                         $"active={UiL10n.Locale} restore={_captureOriginalLocale}");
             }
             if (!string.IsNullOrEmpty(_captureScreen) && _root?.Router != null) {
                 bool shown = _root.Router.ShowByName(_captureScreen);
@@ -381,6 +386,20 @@ public partial class UiSmokeTestScene : Control {
             }
         } catch (Exception e) {
             GD.PushWarning($"[ui-selftest] capture overrides threw: {e.Message}");
+        }
+    }
+
+    /// <summary>Puts the player's locale back after a capture-only run switched it for the screenshot.</summary>
+    void RestoreCaptureLocale() {
+        if (string.IsNullOrEmpty(_captureOriginalLocale) || _captureOriginalLocale == UiL10n.Locale) {
+            return;
+        }
+        try {
+            bool restored = UiL10n.SetLocale(_captureOriginalLocale);
+            GD.Print($"[ui-selftest] capture locale restored to '{_captureOriginalLocale}' " +
+                     $"switched={restored} active={UiL10n.Locale}");
+        } catch (Exception e) {
+            GD.PushWarning($"[ui-selftest] capture locale restore failed: {e.Message}");
         }
     }
 

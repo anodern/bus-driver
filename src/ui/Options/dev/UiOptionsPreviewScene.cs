@@ -44,6 +44,7 @@ public partial class UiOptionsPreviewScene : Control {
     bool _captured;
     OptionsScreen.OptionsTab _tab = OptionsScreen.OptionsTab.Display;
     string _locale = string.Empty;
+    string _originalLocale = string.Empty;
 
     /// <inheritdoc />
     public override void _Ready() {
@@ -104,9 +105,12 @@ public partial class UiOptionsPreviewScene : Control {
                      $"depth={_root.Router.StackDepth}");
 
             if (!string.IsNullOrEmpty(_locale)) {
+                // Keep the player's locale: the switch persists g_lang, so capture-only runs
+                // must put it back before quitting.
+                _originalLocale = UiL10n.Locale;
                 bool switched = UiL10n.SetLocale(_locale);
                 GD.Print($"[ui-options] locale request '{_locale}' accepted={switched} " +
-                         $"active={UiL10n.Locale}");
+                         $"active={UiL10n.Locale} restore={_originalLocale}");
             }
             if (_screen != null) {
                 _screen.SelectTab(_tab);
@@ -244,6 +248,20 @@ public partial class UiOptionsPreviewScene : Control {
 
     // ---------------------------------------------------------------- capture / completion
 
+    /// <summary>Puts the player's locale back after a capture-only run switched it for the screenshot.</summary>
+    void RestoreOriginalLocale() {
+        if (string.IsNullOrEmpty(_originalLocale) || _originalLocale == UiL10n.Locale) {
+            return;
+        }
+        try {
+            bool restored = UiL10n.SetLocale(_originalLocale);
+            GD.Print($"[ui-options] locale restored to '{_originalLocale}' switched={restored} " +
+                     $"active={UiL10n.Locale}");
+        } catch (Exception e) {
+            GD.PushWarning($"[ui-options] locale restore failed: {e.Message}");
+        }
+    }
+
     void CaptureScreenshot() {
         try {
             Texture2D? texture = GetViewport().GetTexture();
@@ -273,6 +291,7 @@ public partial class UiOptionsPreviewScene : Control {
         _finished = true;
 
         if (!_selftest) {
+            RestoreOriginalLocale();
             GD.Print("[ui-options] capture-only run finished.");
             GetTree().Quit(0);
             return;
