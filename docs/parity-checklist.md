@@ -207,8 +207,8 @@
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
 | M4-10 | 启动 → 主菜单 | ☑ | 主场景 `scenes/ui/UiRoot.tscn` → `MainMenuScreen`；`UiSmokeTest PASS (85 checks)` | M1 完成（2026-11-10） |
-| M4-11 | 主菜单 → 任务选择 | ☐ | | |
-| M4-12 | 任务选择信息（描述、tier、车辆）正确 | ☐ | | |
+| M4-11 | 主菜单 → 任务选择 | ☑ | 主菜单「开始」→ `MissionSelectScreen`（`ui mission_select`）；`UiSmokeTest PASS (97 checks)`、`UiMissionSelectPreview PASS (41 checks)` | M2 完成（2026-11-10） |
+| M4-12 | 任务选择信息（描述、tier、车辆）正确 | ☑ | 卡片绑定 `MissionCatalog.MenuEntries`（tier/rank/描述/时限/车辆/地图/图标，`ui_mission_unsupported` 置灰）；中文截图可读 | M2 完成（2026-11-10） |
 | M4-13 | 游戏内 HUD（速度、时间、乘客、下一站） | ☐ | | |
 | M4-14 | 地图叠加 `UiMap` | ☐ | | |
 | M4-15 | 暂停/选项菜单 | ☐ | 选项菜单 M1 已落地（`OptionsScreen`，26 checks）；暂停菜单 M3 | 部分完成 |
