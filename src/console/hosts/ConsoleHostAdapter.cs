@@ -190,30 +190,14 @@ public sealed class ConsoleHostAdapter : IConsoleHost {
     /// Port approximation of the original sound-device restart: the Godot audio device is not
     /// recreated, but the current <c>s_*_volume</c>/<c>s_*_enabled</c> cvars are re-applied to the
     /// AudioServer buses so a cvar change (or a lost bus) is picked up immediately.
+    /// Master stays at 0 dB; the attenuation lives on <c>SFX</c>/<c>Music</c>
+    /// (see <see cref="AudioBusService"/>).
     /// </summary>
     public void RestartAudio() {
-        ConsoleSession? session = Session;
-        float sfxVolume = session?.Cvars.GetFloat("s_sfx_volume") ?? 1f;
-        float musicVolume = session?.Cvars.GetFloat("s_music_volume") ?? 0.8f;
-        bool sfxEnabled = (session?.Cvars.GetInt("s_sfx_enabled") ?? 1) != 0;
-        bool musicEnabled = (session?.Cvars.GetInt("s_music_enabled") ?? 1) != 0;
-
-        float sfxDb = VolumeDb(sfxEnabled ? sfxVolume : 0f);
-        int master = AudioServer.GetBusIndex("Master");
-        if (master >= 0) {
-            AudioServer.SetBusVolumeDb(master, sfxDb);
-        }
-        int vehicles = AudioServer.GetBusIndex(AudioWorld.VehiclesBusName);
-        if (vehicles >= 0) {
-            AudioServer.SetBusVolumeDb(vehicles, sfxDb);
-        }
-        int music = AudioServer.GetBusIndex("Music");
-        if (music >= 0) {
-            AudioServer.SetBusVolumeDb(music, VolumeDb(musicEnabled ? musicVolume : 0f));
-        }
-
-        GD.Print($"[snd] restart: sfx={sfxVolume:F2} ({(sfxEnabled ? "on" : "off")}) " +
-                 $"music={musicVolume:F2} ({(musicEnabled ? "on" : "off")})");
+        AudioBusService.ApplyFromCvars();
+        AudioBusSettings settings = AudioBusSettings.FromCvars();
+        GD.Print($"[snd] restart: sfx={settings.SfxVolume:F2} ({(settings.SfxEnabled ? "on" : "off")}) " +
+                 $"music={settings.MusicVolume:F2} ({(settings.MusicEnabled ? "on" : "off")})");
     }
 
     public bool TryGetPhysicsInfo(out string message) {
@@ -396,14 +380,6 @@ public sealed class ConsoleHostAdapter : IConsoleHost {
         Viewport.Msaa.Msaa8X => "MSAA 8x",
         _ => msaa.ToString(),
     };
-
-    /// <summary>Converts a linear 0..1 volume to bus dB; 0 maps to silence (-80 dB).</summary>
-    static float VolumeDb(float linear) {
-        if (linear <= 0.0001f) {
-            return -80f;
-        }
-        return Mathf.LinearToDb(Mathf.Min(linear, 1f));
-    }
 
     static int ToInt(double value) =>
         value >= int.MaxValue ? int.MaxValue : value <= int.MinValue ? int.MinValue : (int)value;

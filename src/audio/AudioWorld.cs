@@ -23,7 +23,7 @@ namespace BusDriver.Audio;
 /// （ceiling −1 dBFS、pre-gain 0 dB），作为 P0 混音余量/防削波的最终保护；不修改 Master 或其它总线。</para>
 /// </summary>
 public partial class AudioWorld : Node {
-    /// <summary>车辆分类总线名（P0 只有这一条共享总线，发往 Master）。</summary>
+    /// <summary>车辆分类总线名（P0 只有这一条共享总线，发往 SFX）。</summary>
     public const string VehiclesBusName = "Vehicles";
 
     private const int DefaultMaxVoices = 24;
@@ -366,11 +366,12 @@ public partial class AudioWorld : Node {
             AudioServer.AddBus(insertAt);
             int index = Math.Min(insertAt, AudioServer.BusCount - 1);
             AudioServer.SetBusName(index, VehiclesBusName);
-            AudioServer.SetBusSend(index, "Master");
+            // 车辆声部归入 SFX 分类总线（由 default_bus_layout 提供，音量由 s_sfx_* 控制）。
+            AudioServer.SetBusSend(index, AudioBusService.SfxBus);
             VehiclesBusIndex = index;
             EnsureVehiclesLimiter(index);
             if (LogEnabled) {
-                GD.Print($"[VehicleAudio] created bus '{VehiclesBusName}' at {index} -> Master");
+                GD.Print($"[VehicleAudio] created bus '{VehiclesBusName}' at {index} -> SFX");
             }
         } catch (Exception e) {
             VehiclesBusIndex = -1;
