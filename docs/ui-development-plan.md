@@ -233,6 +233,8 @@ ui.hud.route,"线路：{0}"
 - 调试：`ui <screen>`、`ui locale <dir>` 控制台命令；`UiSmokeTest` 覆盖菜单导航与语言切换。
 - 对应 parity：M4-10（启动→主菜单）、M4-15 部分（选项）。
 
+> **状态：2026-11-10 完成（已实现）**。验证：`UiSmokeTest PASS (85 checks)`、`UiMenuPreview PASS (11 checks)`、`UiOptionsPreview PASS (26 checks)`、`AudioBusTest PASS (43 checks)`、`--i18n-tests i18n PASS (169 checks)`、主场景 headless 启动 exit 0（`[L10n] locales=12 en_us_keys=618`）、`VehicleSystemsTest PASS (62 checks)`（R11 车辆音量链回归）、1080p 中英截图目视通过。交付：`default_bus_layout.tres`（`Master`/`Music`/`SFX`）+ `AudioBusService`/`MusicPlayer`，`Vehicles` send→`SFX`、`RestartAudio()`→`ApplyFromCvars()`；`MainMenuScreen`（原版 banner/`frame` DDS + `UiChrome` 皮肤、开始/设置/退出/关于、Credits 浮层、焦点与 ESC）、`IntroScreen`、`OptionsScreen`（Display 草稿+APPLY、Audio 即时、Language 即时、Controls 只读）；`UiScreenRegistry` + `UiRoot` 接线（`main` 为初始屏、`TryInitAudio()` 在 config 加载后应用音量）；`UiRouter` 新增 `ui locale [code]`；项目文案键写 `i18n/_extra/`（60 键，含 zh 修正 `game_name`/`ui_press_f1`/`ui_credits`）。实现偏差：① 按钮为程序化 barrel 皮肤（非原版纹理贴图），`menu_clr` 深棕边框与金边按 `btn.def`/`frm.def` 复刻；② 主菜单「开始」仍只显示 M2 占位状态行；③ Controls 页只读（M3 才可改写）；④ Display 在 headless 下跳过 `DisplayServer` 调用；⑤ 缺失语言（cs/hu/pl/ru 等）回退 `en_us`，M5 补译；⑥ 截图 env 为 `BUSDRIVER_UI_CAPTURE_SCREEN`/`BUSDRIVER_UI_CAPTURE_LOCALE`（仅 capture 模式生效）。
+
 ### M2 — 任务选择 + Loading（约 2 周）
 
 - `MissionSelectScreen`：绑定 `MissionCatalog.MenuEntries`（`MissionCatalogEntry`：`Tier`/`Rank`/`ShortDesc`/`LongDesc`/`VehicleUnitName`/`Icons`/`MapName`；`IsListedInRouteMenu` 过滤）；列表为分页/滚动（原版 13 槽 3000..3012，但目录 39 条，需分页），卡片皮肤用原版 `busico_*`/`star`/`banner` DDS；描述经 `L10n.ResolveInlineTokens`；选中后进入 Loading 并交给现有 `RouteDriveController`/`RouteDriveTestScene` 的加载链。

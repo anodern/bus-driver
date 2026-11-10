@@ -10,17 +10,17 @@ Bus Driver（Godot 版）UI 正文内置字体。两份字体均为 SIL Open Fon
 | 文件 | 用途 | 大小 | sha256 |
 |---|---|---|---|
 | `NotoSans-Regular.ttf` | 拉丁/拉丁扩展/西里尔/希腊/越南语（`Theme.DefaultFont`） | 250560 bytes (244.7 KiB) | `2ae6e1daff3df81d2208fdbeadad136ccdbf48bc586966de26b468842479b176` |
-| `NotoSansSC-Regular.otf` | CJK 子集（`Font.Fallbacks`，wght=400 静态实例） | 1051464 bytes (1.00 MiB) | `7720ddbd43fa76254579490afa8e499d460f967da50f669f19979f58c79dba2e` |
+| `NotoSansSC-Regular.otf` | CJK 子集（`Font.Fallbacks`，wght=400 静态实例） | 1051920 bytes (1.00 MiB) | `cd0ef7716bfe1a7c8cd48a945567f4790576afdff27bfb8efa84a277e7bff35f` |
 | `OFL.txt` | SIL OFL 1.1 官方原文 + 两份字体版权声明 | 5023 bytes (4.9 KiB) | `4d5ecb46e5981a9c8ef5e0c261ce199ec7d2f6c0b7763887c685f3de54455904` |
 
-两份字体合计 **1302024 bytes (1.24 MiB)**（总体积预算 ≤ 8 MB）。
+两份字体合计 **1302480 bytes (1.24 MiB)**（总体积预算 ≤ 8 MB）。
 
 ## 来源与版本（name 表）
 
 | 产物 | 上游来源（jsdelivr 镜像 GitHub，HTTP 200） | name ID 6 / 3 / 5 | 源文件大小 | 源文件 sha256 | 处理 |
 |---|---|---|---|---|---|
-| `NotoSans-Regular.ttf` | google/fonts ofl/notosans NotoSans[wdth,wght].ttf (VF)<br>`https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/NotoSans%5Bwdth,wght%5D.ttf` | `NotoSans-Regular` / `2.015;GOOG;NotoSans-Regular` / `Version 2.015` | 2049096 bytes (1.95 MiB) | `bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d` | instanced (wght=400, wdth=100) → 子集（2851 字符） |
-| `NotoSansSC-Regular.otf` | notofonts/noto-cjk Sans/SubsetOTF/SC/NotoSansSC-Regular.otf<br>`https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf` | `NotoSansSC-Regular` / `2.004;GOOG;NotoSansSC-Regular;ADOBE` / `Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603` | 8331336 bytes (7.95 MiB) | `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9` | static (已是 wght=400) → 子集（4475 字符） |
+| `NotoSans-Regular.ttf` | google/fonts ofl/notosans NotoSans[wdth,wght].ttf (VF)<br>`https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/NotoSans%5Bwdth,wght%5D.ttf` | `NotoSans-Regular` / `2.015;GOOG;NotoSans-Regular` / `Version 2.015` | 2049096 bytes (1.95 MiB) | `bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d` | instanced (wght=400, wdth=100) → 子集（2865 字符） |
+| `NotoSansSC-Regular.otf` | notofonts/noto-cjk Sans/SubsetOTF/SC/NotoSansSC-Regular.otf<br>`https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf` | `NotoSansSC-Regular` / `2.004;GOOG;NotoSansSC-Regular;ADOBE` / `Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603` | 8331336 bytes (7.95 MiB) | `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9` | static (已是 wght=400) → 子集（4477 字符） |
 
 OFL 原文来源：`https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/OFL.txt`、`https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosanssc/OFL.txt`。
 
@@ -38,17 +38,17 @@ OFL 原文来源：`https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/O
 
 ## 字符集规格
 
-权威字符集：以 i18n CSV（24 个文件） 为权威字符集（UTF-8，逐语言取全部字符；CSV 缺失的语言以 base/script defs 补齐）。i18n CSV 更新后需重新运行 `python tools/fonts/subset_font.py --all --verify`。
+权威字符集：以 i18n CSV（24 个文件）为权威字符集（UTF-8，逐语言取全部字符；CSV 缺失的语言以 base/script defs 补齐）。i18n CSV 更新后需重新运行 `python tools/fonts/subset_font.py --all --verify`。
 
-CJK 子集（`NotoSansSC-Regular.otf`）请求字符 **4475** 个，构成：
+CJK 子集（`NotoSansSC-Regular.otf`）请求字符 **4477** 个，构成：
 
-1. **项目实际用字（全部 12 语言）**：1085 个字符（含中文、标点、西里尔等）；
+1. **项目实际用字（全部 12 语言）**：1102 个字符（含中文、标点、西里尔等）；
 2. **GB2312 一级汉字**：3755 个（0xB0A1–0xD7F9 枚举）；
 3. **ASCII 可打印** 95 个 + **全角标点/常用符号**（U+3000–303F、U+FF01–FF5E、U+FFE0–FFE6、
    U+2000–206F、U+20A0–20CF、U+2100–214F、U+2190–21FF 的已分配码位，以及
    ★☆●○■□←→↑↓×÷±°% 等显式符号）。
 
-其中 CJK 统一表意字符 3760 个；Noto Sans SC 实际收录 4225 个请求字符，
+其中 CJK 统一表意字符 3762 个；Noto Sans SC 实际收录 4227 个请求字符，
 其余 250 个拉丁/货币/标点字符由 `NotoSans-Regular.ttf` 覆盖（两字体按
 `Theme.DefaultFont` + `Font.Fallbacks` 链式回退）。
 
@@ -64,7 +64,7 @@ CJK 子集（`NotoSansSC-Regular.otf`）请求字符 **4475** 个，构成：
 | `cs_cz` | 101 | 0 |
 | `de_de` | 81 | 0 |
 | `en_gb` | 73 | 0 |
-| `en_us` | 73 | 0 |
+| `en_us` | 74 | 0 |
 | `es_es` | 89 | 0 |
 | `fr_fr` | 90 | 0 |
 | `hu_hu` | 90 | 0 |
@@ -72,7 +72,7 @@ CJK 子集（`NotoSansSC-Regular.otf`）请求字符 **4475** 个，构成：
 | `nl_nl` | 79 | 0 |
 | `pl_pl` | 87 | 0 |
 | `ru_ru` | 132 | 0 |
-| `zh_cn` | 938 | 0 |
+| `zh_cn` | 955 | 0 |
 
 > 校验判定按 `NotoSans ∪ NotoSansSC` 回退链，目标 0 缺字。
 

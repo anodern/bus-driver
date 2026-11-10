@@ -851,7 +851,7 @@ def write_readme(out_dir: Path, charset: dict, latin_src: dict, sc_src: dict,
         )
     else:
         charset_spec = (
-            f"以 {charset_mode} 为权威字符集（UTF-8，逐语言取全部字符；"
+            f"以 {charset_mode}为权威字符集（UTF-8，逐语言取全部字符；"
             "CSV 缺失的语言以 base/script defs 补齐）。"
             "i18n CSV 更新后需重新运行 `python tools/fonts/subset_font.py --all --verify`。"
         )
