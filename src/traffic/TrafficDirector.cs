@@ -1025,7 +1025,7 @@ public partial class TrafficDirector : Node3D {
                 if (SpawnPickFails % 240 == 1 && _laneGraph is not null) {
                     int nearest = _laneGraph.FindNearestLane(new Vec3(player.X, player.Y, player.Z), 4000f);
                     GD.Print($"TrafficDirector: spawn pick stuck player=({player.X:F1},{player.Y:F1}," +
-                             $"{player.Z:F1}) nearestLaneAnyDistance={nearest} live={live} max={MaxVehicles}");
+                             $"{player.Z:F1}) nearestLaneId={nearest} live={live} max={MaxVehicles}");
                 }
                 continue;
             }
