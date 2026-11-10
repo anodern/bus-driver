@@ -98,6 +98,12 @@ internal static class I18nCommands {
         Directory.CreateDirectory(rawDirectory);
         Directory.CreateDirectory(reportDirectory);
 
+        // Project-owned strings live in i18n/_extra/<locale>.csv and are merged over the strings
+        // extracted from the retail local.def files, so re-running the extractor never drops M1+
+        // keys. Only en_us is required (it is the fallback language); other locales are optional.
+        string extraDirectory = Path.Combine(root, "_extra");
+        var projectKeyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var projectOverrides = new List<string>();
         var warnings = new List<string>();
         var extracted = new Dictionary<string, LocaleStrings>(StringComparer.Ordinal);
         bool extractOk = true;
@@ -117,26 +123,53 @@ internal static class I18nCommands {
                 continue;
             }
 
-            extracted[locale] = strings;
-            WriteCsv(Path.Combine(uiDirectory, locale + ".csv"), strings.Ui, plainText: true);
-            WriteCsv(Path.Combine(busStopDirectory, locale + ".csv"), strings.BusStops, plainText: true);
+            var extras = ReadExtraCsv(extraDirectory, locale, warnings);
+            projectKeyCounts[locale] = extras.Count;
+            var mergedUi = new Dictionary<string, string>(strings.Ui, StringComparer.Ordinal);
+            foreach (var pair in extras) {
+                if (mergedUi.ContainsKey(pair.Key)) {
+                    projectOverrides.Add($"{locale}:{pair.Key}");
+                    warnings.Add($"{locale}: project key '{pair.Key}' in _extra overrides extracted base string");
+                }
+
+                mergedUi[pair.Key] = pair.Value;
+            }
+
+            var merged = new LocaleStrings(
+                strings.Locale,
+                strings.DeclaredEncoding,
+                strings.DecodedWith,
+                mergedUi,
+                new Dictionary<string, string>(strings.BusStops, StringComparer.Ordinal),
+                new Dictionary<string, string>(strings.Other, StringComparer.Ordinal),
+                new List<string>(strings.Warnings),
+                new List<string>(strings.Sources),
+                strings.DuplicateOverrides);
+            extracted[locale] = merged;
+            WriteCsv(Path.Combine(uiDirectory, locale + ".csv"), merged.Ui, plainText: true);
+            WriteCsv(Path.Combine(busStopDirectory, locale + ".csv"), merged.BusStops, plainText: true);
 
             var raw = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var pair in strings.Ui) {
+            foreach (var pair in merged.Ui) {
                 raw[pair.Key] = pair.Value;
             }
 
-            foreach (var pair in strings.BusStops) {
+            foreach (var pair in merged.BusStops) {
                 raw[pair.Key] = pair.Value;
             }
 
             WriteCsv(Path.Combine(rawDirectory, locale + ".csv"), raw, plainText: false);
-            foreach (string warning in strings.Warnings) {
+            foreach (string warning in merged.Warnings) {
                 warnings.Add($"{locale}: {warning}");
             }
 
-            Console.WriteLine($"[i18n] {locale} ui={strings.UiKeyCount} bus_stops={strings.BusStopKeyCount} " +
-                              $"duplicates={strings.DuplicateOverrides} encoding={strings.DeclaredEncoding} (decoded {strings.DecodedWith})");
+            Console.WriteLine($"[i18n] {locale} ui={merged.UiKeyCount} bus_stops={merged.BusStopKeyCount} " +
+                              $"extra={extras.Count} duplicates={merged.DuplicateOverrides} " +
+                              $"encoding={merged.DeclaredEncoding} (decoded {merged.DecodedWith})");
+        }
+
+        if (!File.Exists(Path.Combine(extraDirectory, UiLocales.Default + ".csv"))) {
+            warnings.Add($"_extra/{UiLocales.Default}.csv not found; project-owned keys were not merged");
         }
 
         // Round-trip the written CSVs into a catalog: coverage is measured from the checked-in
@@ -171,13 +204,15 @@ internal static class I18nCommands {
             tokenRefs = CollectTokenReferences(out tokenFiles);
         }
 
-        string coverage = BuildCoverageReport(root, catalog, extracted, tokenRefs, tokenFiles, warnings);
+        string coverage = BuildCoverageReport(root, catalog, extracted, tokenRefs, tokenFiles, warnings,
+            projectKeyCounts, projectOverrides).ReplaceLineEndings("\n");
         File.WriteAllText(Path.Combine(reportDirectory, "coverage.txt"), coverage, new UTF8Encoding(false));
 
         Console.WriteLine($"[i18n] wrote {root} (ui, bus_stops, _raw, _reports/coverage.txt)");
         extracted.TryGetValue(UiLocales.Default, out var enUsStrings);
+        projectKeyCounts.TryGetValue(UiLocales.Default, out int enUsProjectKeys);
         Console.WriteLine($"[i18n] locales={extracted.Count} en_us_ui={enUsStrings?.UiKeyCount ?? 0} " +
-                          $"en_us_bus_stops={enUsStrings?.BusStopKeyCount ?? 0} " +
+                          $"en_us_bus_stops={enUsStrings?.BusStopKeyCount ?? 0} project_keys={enUsProjectKeys} " +
                           $"token_refs={tokenRefs.Count} warnings={warnings.Count}");
         foreach (string warning in warnings.Take(30)) {
             Console.WriteLine($"[i18n] warning: {warning}");
@@ -207,13 +242,88 @@ internal static class I18nCommands {
         I18nCsv.WriteFile(path, rows);
     }
 
+    /// <summary>
+    /// Reads the project-owned strings for one locale from <c>i18n/_extra/&lt;locale&gt;.csv</c>.
+    /// Missing file = no project keys for that locale (only en_us is required by the extractor).
+    /// </summary>
+    static Dictionary<string, string> ReadExtraCsv(string extraDirectory, string locale, ICollection<string> warnings) {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        string path = Path.Combine(extraDirectory, locale + ".csv");
+        if (!File.Exists(path)) {
+            return values;
+        }
+
+        if (!I18nCsv.TryReadFile(path, out string text, out string? error)) {
+            warnings.Add($"{locale}: _extra/{locale}.csv unreadable: {error}");
+            return values;
+        }
+
+        var parseWarnings = new List<string>();
+        foreach (I18nCsvRow row in I18nCsv.Parse(text, parseWarnings)) {
+            if (row.Text.Length == 0) {
+                warnings.Add($"{locale}: _extra/{locale}.csv has empty value for '{row.Key}'; ignored");
+                continue;
+            }
+
+            if (values.ContainsKey(row.Key)) {
+                warnings.Add($"{locale}: duplicate project key '{row.Key}' in _extra/{locale}.csv (later value wins)");
+            }
+
+            values[row.Key] = row.Text;
+        }
+
+        foreach (string warning in parseWarnings) {
+            warnings.Add($"{locale}: _extra/{locale}.csv: {warning}");
+        }
+
+        return values;
+    }
+
+    /// <summary>
+    /// Reads the "overrides=N: locale:key, …" line written by the extractor's coverage report.
+    /// Those project keys replace an existing base key, so they do not raise the merged key count.
+    /// </summary>
+    static Dictionary<string, int> ReadProjectOverrides(string reportPath) {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (!File.Exists(reportPath)) {
+            return counts;
+        }
+
+        const string prefix = "overrides=";
+        foreach (string line in File.ReadLines(reportPath)) {
+            if (!line.StartsWith(prefix, StringComparison.Ordinal)) {
+                continue;
+            }
+
+            int firstColon = line.IndexOf(':', prefix.Length);
+            if (firstColon < 0) {
+                return counts;
+            }
+
+            foreach (string entry in line[(firstColon + 1)..].Split(',',
+                         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+                int separator = entry.IndexOf(':');
+                if (separator <= 0) {
+                    continue;
+                }
+                string locale = entry[..separator].Trim();
+                counts[locale] = counts.GetValueOrDefault(locale) + 1;
+            }
+            return counts;
+        }
+
+        return counts;
+    }
+
     static string BuildCoverageReport(
         string root,
         LocalizationCatalog catalog,
         IReadOnlyDictionary<string, LocaleStrings> extracted,
         IReadOnlyList<string> tokenReferences,
         IReadOnlyList<string> tokenFiles,
-        IReadOnlyList<string> warnings) {
+        IReadOnlyList<string> warnings,
+        IReadOnlyDictionary<string, int> projectKeyCounts,
+        IReadOnlyList<string> projectOverrides) {
         var report = new StringBuilder();
         report.AppendLine("# Bus Driver i18n coverage");
         report.AppendLine($"# generated by: dotnet run --project tools/BusDriver.Smoke -- --ui-i18n-extract {Path.GetFileName(root.TrimEnd('/', '\\'))}");
@@ -229,6 +339,18 @@ internal static class I18nCommands {
                               $"duplicates={strings?.DuplicateOverrides ?? 0} " +
                               $"encoding={strings?.DeclaredEncoding ?? "?"} decoded={strings?.DecodedWith ?? "?"}");
         }
+
+        report.AppendLine();
+        report.AppendLine("## project keys (i18n/_extra)");
+        report.AppendLine("# project-owned strings merged over the extracted base strings (project value wins)");
+        foreach (string locale in UiLocales.All) {
+            projectKeyCounts.TryGetValue(locale, out int count);
+            extracted.TryGetValue(locale, out var mergedStrings);
+            report.AppendLine($"{locale,-6} extra={count,3} merged_ui={(mergedStrings?.UiKeyCount ?? 0),4}");
+        }
+
+        report.AppendLine($"overrides={projectOverrides.Count}" +
+                          (projectOverrides.Count == 0 ? " (none)" : ": " + string.Join(", ", projectOverrides)));
 
         report.AppendLine();
         report.AppendLine("## missing keys vs en_us (ui)");
@@ -392,9 +514,49 @@ internal static class I18nCommands {
         Check("catalog has 12 locales", catalog.LocaleCount == UiLocales.All.Count, $"count={catalog.LocaleCount}");
         Check("catalog en_us has keys", catalog.KeyCount("en_us") >= 500, $"count={catalog.KeyCount("en_us")}");
 
-        // --- expected key counts (ui and bus stop extracted independently with a PowerShell parse)
+        // --- project-owned keys (i18n/_extra/<locale>.csv) must survive re-extraction
+        string extraDirectory = Path.Combine(root, "_extra");
+        var projectKeysByLocale = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        var extraWarnings = new List<string>();
         foreach (string locale in UiLocales.All) {
-            int expectedUi = s_expectedUiKeys[locale];
+            projectKeysByLocale[locale] = ReadExtraCsv(extraDirectory, locale, extraWarnings);
+        }
+
+        var extraEn = projectKeysByLocale["en_us"];
+        var extraZh = projectKeysByLocale["zh_cn"];
+        Check("_extra/en_us.csv exists", File.Exists(Path.Combine(extraDirectory, "en_us.csv")));
+        Check("_extra/zh_cn.csv exists", File.Exists(Path.Combine(extraDirectory, "zh_cn.csv")));
+        Check("_extra/en_us.csv has project keys", extraEn.Count > 0, $"count={extraEn.Count}");
+        Check("_extra/zh_cn.csv covers every en_us project key", extraEn.Keys.All(extraZh.ContainsKey),
+            $"en={extraEn.Count} zh={extraZh.Count}");
+        Check("_extra parsing produced no warnings", extraWarnings.Count == 0, string.Join("; ", extraWarnings.Take(3)));
+
+        if (uiTexts.TryGetValue("en_us", out string enUsCsvText)) {
+            var mergedEn = I18nCsv.Parse(enUsCsvText).ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
+            var lostEn = extraEn.Where(pair => !mergedEn.TryGetValue(pair.Key, out string text) || text != pair.Value)
+                .Select(pair => pair.Key).ToList();
+            Check("every project en_us key is merged into ui/en_us.csv", lostEn.Count == 0, string.Join(", ", lostEn));
+        }
+
+        if (uiTexts.TryGetValue("zh_cn", out string zhCnCsvText)) {
+            var mergedZh = I18nCsv.Parse(zhCnCsvText).ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
+            var lostZh = extraZh.Where(pair => !mergedZh.TryGetValue(pair.Key, out string text) || text != pair.Value)
+                .Select(pair => pair.Key).ToList();
+            Check("every project zh_cn key is merged into ui/zh_cn.csv", lostZh.Count == 0, string.Join(", ", lostZh));
+        }
+
+        Check("project key ui_language resolves through catalog", catalog.TryGet("en_us", "ui_language", out string enLanguage) &&
+              enLanguage == extraEn.GetValueOrDefault("ui_language"), enLanguage);
+
+        // --- expected key counts (ui and bus stop extracted independently with a PowerShell parse;
+        // project-owned keys from _extra are added on top of the retail base counts)
+        // A project key may override an existing base key instead of adding a new one; the extract
+        // report records those collisions, so subtract them from the expected merged count.
+        Dictionary<string, int> overriddenProjectKeys =
+            ReadProjectOverrides(Path.Combine(root, "_reports", "coverage.txt"));
+        foreach (string locale in UiLocales.All) {
+            int expectedUi = s_expectedUiKeys[locale] + projectKeysByLocale[locale].Count -
+                             overriddenProjectKeys.GetValueOrDefault(locale);
             int actualUi = CountKeys(uiTexts, locale);
             Check($"{locale}: ui key count = {expectedUi}", actualUi == expectedUi, $"actual={actualUi}");
 
@@ -521,11 +683,12 @@ internal static class I18nCommands {
         Check("validator: 12 bus_stops files", report.BusStopFileCount == 12, $"count={report.BusStopFileCount}");
         if (baseAvailable) {
             Check("base/ui token references found", tokenRefs.Count >= 40, $"refs={tokenRefs.Count}");
-            // The shipped base/ui/*.sii reference 8 keys that the retail local.def files never
-            // define (options-menu labels). They are real coverage gaps, not causes for failure:
-            // any *new* unresolved token still fails this check.
+            // The shipped base/ui/*.sii reference keys that the retail local.def files never
+            // define (options-menu labels). ui_language is now provided by i18n/_extra; the
+            // remaining 7 are real coverage gaps, not causes for failure: any *new* unresolved
+            // token still fails this check.
             var knownBaseGaps = new HashSet<string>(StringComparer.Ordinal) {
-                "ui_clock", "ui_language", "ui_language_name", "ui_menu_color",
+                "ui_clock", "ui_language_name", "ui_menu_color",
                 "ui_nav_map", "ui_speedomu", "ui_transmission", "ui_view_dist",
             };
             Check("base/ui @@token@@ references resolve or are known base gaps",

@@ -138,13 +138,49 @@ rt_suburb2_tit,Bus 49 - Suburban Loop-line
 rt_suburb3_brf,"Late evenings in \rSunshine Suburb\0 are beautiful, especially at sunset during autumn. You won't have time to enjoy the view though - you drive Bus 68, and your job is to transport passengers safely.<br><br>Do not honk at people on bus stops to speed their entry, it will offend them."
 rt_suburb3_tit,Bus 68 - Sunset in Sunshine Suburb
 sys_no_graphics,"We are sorry, but the operating system failed to provide the window to render the game graphics in. Please consult the game manual for known workarounds that might improve the game's compatibility with your hardware."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
 ui_aa_mode,ANTIALIASING MODE
 ui_about,ABOUT
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,ACCELERATION AXIS
 ui_acc_deadzone,ACCELERATION AXIS DEADZONE
 ui_accomplished,Duty Accomplished
 ui_action,FUNCTION
 ui_anisotrop,ANISOTROPIC FILTERING
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,HIGH
 ui_anisotropy_low,LOW
 ui_anisotropy_medium,MEDIUM
@@ -429,13 +465,19 @@ ui_bus_stop97,Westminster
 ui_bus_stop98,Westminster
 ui_bus_stop99,Lewisham
 ui_cancel_confirm,ARE YOU SURE YOU<br>WANT TO CANCEL CURRENT<br>ROUTE?
+ui_continue,CONTINUE
 ui_controller,CONTROLLER
 ui_controls,CONTROLS
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Cover Photo
 ui_created_by,Created by
 ui_credits,Credits
+ui_credits_about,CREDITS
 ui_default,Default
 ui_defaults,Default Values
+ui_defaults_restored,Defaults restored.
 ui_display,DISPLAY
 ui_driving_bonus,Driving Bonus
 ui_driving_offence,WRONG WAY
@@ -449,6 +491,7 @@ ui_follow_chopper,FOLLOW THE HELICOPTER
 ui_follow_time_table,TIMETABLE NOT FOLLOWED
 ui_force_feedback,FORCE FEEDBACK
 ui_fullscreen,FULLSCREEN
+ui_gamma,GAMMA
 ui_gfx_changed,Graphics resolution has been changed.<br>Do you want to keep these settings?
 ui_go_bus_stop,CONTINUE TO NEXT BUS-STOP
 ui_go_message,GO
@@ -476,6 +519,8 @@ ui_hint6,Intensive braking causes discomfort to your passangers.
 ui_hint7,Avoid braking spikes - check the braking intensity meter.
 ui_hint8,"You are not alone on the road, watch out for other vehicles."
 ui_hint9,Taking right turns with a bus requires practice.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
 ui_hud_brakes,brakes
 ui_hud_distance,distance
 ui_hud_in_bus,in bus
@@ -486,16 +531,23 @@ ui_hud_standing,standing
 ui_hud_total_score,total score
 ui_hud_waiting,waiting
 ui_intensive_braking,OVERBRAKING - DISTRESSED PASSENGERS
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Keyboard
 ui_keyboard_only,Keyboard only
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Loading ...
+ui_loading_soon,LOADING…
 ui_low,LOW
+ui_main_menu,MAIN MENU
 ui_medium,MEDIUM
 ui_mile_without_any,A PERFECT MILE
 ui_mile_without_crash,NO ACCIDENT FOR A MILE
 ui_mile_without_offence,FOLLOWED TRAFFIC RULES FOR A MILE
 ui_mile_without_unhappy,PASSENGERS HAPPY FOR A MILE
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,On-Time Bonus
+ui_msaa,ANTI-ALIASING
 ui_music,MUSIC
 ui_music_volume,MUSIC VOLUME
 ui_na,N / A
@@ -529,13 +581,18 @@ ui_quit_confirm,ARE YOU SURE YOU WANT TO QUIT?
 ui_red_light_offence,RED LIGHT PENALTY
 ui_reflection_detail,REFLECTION DETAIL
 ui_refresh_rate,REFRESH RATE
+ui_render_mode,RENDER MODE
 ui_resolution,RESOLUTION
+ui_restart_required,Restart required to apply this change.
 ui_retry,RETRY
 ui_reverse_stereo,REVERSE STEREO
 ui_reverting_in,Reverting in
 ui_sec,seconds
 ui_secondary," SECONDARY"
 ui_select_axis,Press Enter to assign new axis
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,SOUND EFFECTS
 ui_sound_music,Sound and Music
 ui_sound_volume,SOUND VOLUME
@@ -544,6 +601,7 @@ ui_steering_deadzone,STEERING AXIS DEADZONE
 ui_steering_nonlin,STEERING NON-LINEARITY
 ui_steering_sens,STEERING SENSITIVITY
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,TEXTURE QUALITY
 ui_tier_1,Tier 1
 ui_tier_2,Tier 2
@@ -556,4 +614,6 @@ ui_user,USER
 ui_vehicle_crash_high,CRASHED INTO CAR
 ui_vehicle_crash_low,YOU HIT A CAR
 ui_vehicle_crash_medium,CAR COLLISION
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,YES

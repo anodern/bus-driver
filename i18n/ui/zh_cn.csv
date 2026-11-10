@@ -1,6 +1,6 @@
 key,text
 fenzhong,分钟
-game_name,bus_driver
+game_name,Bus Driver
 i_backspace,Backspace
 i_bslash,反斜线
 i_caps,Caps Lock
@@ -204,13 +204,49 @@ rt_suburb3_tit,68路 - 城郊日落
 ssssppp,
 sys_no_graphics,"请安装显卡驱动,游戏运行必备组件后再运行本游戏[南京巴士模拟制作团队-busmu.cn]."
 time,时间:
+ui.controls.brake,刹车
+ui.controls.clutch,离合
+ui.controls.console,调试控制台
+ui.controls.doors,车门
+ui.controls.engine_brake,发动机制动
+ui.controls.engine_start,启动发动机
+ui.controls.gear_down,降挡
+ui.controls.gear_up,升挡
+ui.controls.handbrake,手刹
+ui.controls.hazard_lights,双闪
+ui.controls.hint,控制（M1 阶段只读）。
+ui.controls.horn,喇叭
+ui.controls.indicator_left,左转向灯
+ui.controls.indicator_right,右转向灯
+ui.controls.lights,灯光
+ui.controls.parking_brake,驻车制动
+ui.controls.pedal_boost,踏板助力
+ui.controls.retarder_down,缓速器减
+ui.controls.retarder_up,缓速器加
+ui.controls.steer_left,左转
+ui.controls.steer_right,右转
+ui.controls.throttle,油门
+ui.controls.trailer,挂车连接
+ui.controls.wipers,雨刷
+ui.settings.apply_failed,部分设置未能应用。
+ui.settings.audio_hint,音量改动立即生效。
+ui.settings.controls_readonly,本阶段按键只读（M3 才支持改写）。
+ui.settings.defaults_not_saved,已恢复默认设置，但配置文件写入失败。
+ui.settings.defaults_restored,已恢复默认设置。
+ui.settings.display_hint,显示模式立即生效；画质选项需重启游戏生效。
+ui.settings.language_applied,语言已切换。
+ui.settings.language_hint,原版游戏提供这 12 种界面语言。
+ui.settings.language_unavailable,该语言不可用。
+ui.settings.not_saved,设置无法写入 config.cfg。
 ui_aa_mode,抗锯齿
 ui_about,关于
+ui_about_title,关于《巴士驾驶员》
 ui_acc_axis,加速轴
 ui_acc_deadzone,加速轴死区
 ui_accomplished,完成
 ui_action,功能
 ui_anisotrop,各向异性过滤
+ui_anisotropy,各向异性过滤
 ui_anisotropy_high,高
 ui_anisotropy_low,低
 ui_anisotropy_medium,中
@@ -222,13 +258,19 @@ ui_bonus,加分
 ui_brake_axis,制动轴
 ui_brake_deadzone,制动轴死区
 ui_cancel_confirm,你确定要结束现在的线路吗
+ui_continue,继续
 ui_controller,手柄
 ui_controls,按键
+ui_controls_gamepad,手柄
+ui_controls_keyboard,键盘
+ui_controls_readonly,检测到的输入设备
 ui_cover_photo,封面
 ui_created_by,制作
-ui_credits,关于
+ui_credits,制作人员
+ui_credits_about,制作人员
 ui_default,默认
 ui_defaults,默认
+ui_defaults_restored,已恢复默认设置。
 ui_display,显示
 ui_driving_bonus,驾驶加分
 ui_driving_offence,逆行
@@ -242,6 +284,7 @@ ui_follow_chopper,离开直升机
 ui_follow_time_table,没有按照时间表
 ui_force_feedback,反馈
 ui_fullscreen,全屏
+ui_gamma,伽马
 ui_gfx_changed,"设置已被更改,里希望保存吗?"
 ui_go_bus_stop,完美停车
 ui_go_message,关门
@@ -269,6 +312,8 @@ ui_hint6,请使用点刹
 ui_hint7,开车不稳乘客会晕车
 ui_hint8,"不是一个人!啊不,你不是一辆车,看好路上其他车辆"
 ui_hint9,"长车右转弯可能会出事,所以太长并不好"
+ui_hint_mission_select_m2,任务选择将在 M2 加入。
+ui_hint_options_unavailable,设置界面暂不可用。
 ui_hud_brakes,刹车
 ui_hud_distance,距离下一站
 ui_hud_in_bus,乘客
@@ -279,16 +324,23 @@ ui_hud_standing,站
 ui_hud_total_score,总分
 ui_hud_waiting,等待
 ui_intensive_braking,急刹车
+ui_intro_skip,跳过片头
 ui_keyboard,键盘
 ui_keyboard_only,仅键盘
+ui_language,语言
+ui_language_name,原版游戏提供这 12 种界面语言。
 ui_loading,正在加载中.....
+ui_loading_soon,正在加载…
 ui_low,低
+ui_main_menu,主菜单
 ui_medium,中
 ui_mile_without_any,完美一英里
 ui_mile_without_crash,一英里无事故
 ui_mile_without_offence,一英里遵守交通规则
 ui_mile_without_unhappy,一英里内乘客很高兴
+ui_mission_select_note,选择一个任务
 ui_mission_time,准点率
+ui_msaa,抗锯齿
 ui_music,音乐
 ui_music_volume,音乐音量
 ui_na,空
@@ -312,7 +364,7 @@ ui_penalty,扣分
 ui_perfect_stop_bonus,停车加分
 ui_play,开始
 ui_press_any_key,按任意键开始
-ui_press_f1,开始您的旅程....
+ui_press_f1,随时按 F1 获取帮助
 ui_press_key,为当前功能分配按钮
 ui_primary,首选
 ui_purchase,购买
@@ -322,13 +374,18 @@ ui_quit_confirm,你确定要退出吗?
 ui_red_light_offence,闯红灯
 ui_reflection_detail,反射细节
 ui_refresh_rate,刷新率
+ui_render_mode,渲染模式
 ui_resolution,分辨率
+ui_restart_required,需要重启游戏才能应用此更改。
 ui_retry,重试
 ui_reverse_stereo,反向立体声
 ui_reverting_in,回复
 ui_sec,秒
 ui_secondary,备选
 ui_select_axis,按Enter分配新轴
+ui_settings,设置
+ui_settings_applied,设置已应用。
+ui_skip_hint,按空格键跳过
 ui_sound,音效
 ui_sound_music,音乐
 ui_sound_volume,音效音量
@@ -337,6 +394,7 @@ ui_steering_deadzone,转向轴死区
 ui_steering_nonlin,非线性转向
 ui_steering_sens,转向灵敏度
 ui_stop_message,停车
+ui_texture_detail,纹理细节
 ui_texture_quality,贴图质量
 ui_tier_1,第一列
 ui_tier_2,第二列
@@ -349,4 +407,6 @@ ui_user,自定义
 ui_vehicle_crash_high,车祸
 ui_vehicle_crash_low,小型碰擦
 ui_vehicle_crash_medium,撞车
+ui_vsync,垂直同步
+ui_window_mode,窗口模式
 ui_yes,是

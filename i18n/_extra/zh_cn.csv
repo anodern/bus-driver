@@ -1,0 +1,64 @@
+key,text
+ui.controls.brake,刹车
+ui.controls.clutch,离合
+ui.controls.console,调试控制台
+ui.controls.doors,车门
+ui.controls.engine_brake,发动机制动
+ui.controls.engine_start,启动发动机
+ui.controls.gear_down,降挡
+ui.controls.gear_up,升挡
+ui.controls.handbrake,手刹
+ui.controls.hazard_lights,双闪
+ui.controls.hint,控制（M1 阶段只读）。
+ui.controls.horn,喇叭
+ui.controls.indicator_left,左转向灯
+ui.controls.indicator_right,右转向灯
+ui.controls.lights,灯光
+ui.controls.parking_brake,驻车制动
+ui.controls.pedal_boost,踏板助力
+ui.controls.retarder_down,缓速器减
+ui.controls.retarder_up,缓速器加
+ui.controls.steer_left,左转
+ui.controls.steer_right,右转
+ui.controls.throttle,油门
+ui.controls.trailer,挂车连接
+ui.controls.wipers,雨刷
+ui.settings.apply_failed,部分设置未能应用。
+ui.settings.audio_hint,音量改动立即生效。
+ui.settings.controls_readonly,本阶段按键只读（M3 才支持改写）。
+ui.settings.defaults_not_saved,已恢复默认设置，但配置文件写入失败。
+ui.settings.defaults_restored,已恢复默认设置。
+ui.settings.display_hint,显示模式立即生效；画质选项需重启游戏生效。
+ui.settings.language_applied,语言已切换。
+ui.settings.language_hint,原版游戏提供这 12 种界面语言。
+ui.settings.language_unavailable,该语言不可用。
+ui.settings.not_saved,设置无法写入 config.cfg。
+ui_about_title,关于《巴士驾驶员》
+ui_anisotropy,各向异性过滤
+ui_continue,继续
+ui_controls_gamepad,手柄
+ui_controls_keyboard,键盘
+ui_controls_readonly,检测到的输入设备
+ui_credits_about,制作人员
+ui_defaults_restored,已恢复默认设置。
+ui_gamma,伽马
+ui_hint_mission_select_m2,任务选择将在 M2 加入。
+ui_hint_options_unavailable,设置界面暂不可用。
+ui_intro_skip,跳过片头
+ui_language,语言
+ui_language_name,原版游戏提供这 12 种界面语言。
+ui_loading_soon,正在加载…
+ui_main_menu,主菜单
+ui_mission_select_note,选择一个任务
+ui_msaa,抗锯齿
+ui_render_mode,渲染模式
+ui_restart_required,需要重启游戏才能应用此更改。
+ui_settings,设置
+ui_settings_applied,设置已应用。
+ui_skip_hint,按空格键跳过
+ui_texture_detail,纹理细节
+ui_vsync,垂直同步
+ui_window_mode,窗口模式
+game_name,Bus Driver
+ui_press_f1,随时按 F1 获取帮助
+ui_credits,制作人员

@@ -27,13 +27,22 @@ namespace BusDriver;
 /// </summary>
 public sealed partial class L10n : Node {
     /// <summary>Resource directory of the per-locale UI CSVs.</summary>
-    public const string UiCsvDirectory = "res://i18n/ui";
+    public const string DataRootDefault = "res://i18n";
+
+    /// <summary>Resource directory of the per-locale UI CSVs.</summary>
+    public const string UiCsvDirectory = DataRootDefault + "/ui";
 
     /// <summary>Resource directory of the per-locale bus stop CSVs (optional, extracted from the base data).</summary>
-    public const string BusStopCsvDirectory = "res://i18n/bus_stops";
+    public const string BusStopCsvDirectory = DataRootDefault + "/bus_stops";
 
     /// <summary>Console cvar holding the selected language (<c>g_lang</c>, original game variable).</summary>
     public const string LocaleCvar = "g_lang";
+
+    /// <summary>Environment variable overriding the localization directory (absolute path; optional).</summary>
+    public const string DataRootOverrideVariable = "BUS_DRIVER_I18N";
+
+    /// <summary>Directory the CSVs were actually loaded from (<see cref="DataRootDefault"/> unless overridden).</summary>
+    public static string DataRoot { get; private set; } = DataRootDefault;
 
     static readonly LocalizationCatalog s_catalog = new();
     static readonly List<Translation> s_translations = new();
@@ -42,8 +51,11 @@ public sealed partial class L10n : Node {
     /// <summary>The running autoload singleton (null before <c>_EnterTree</c> / after <c>_ExitTree</c>).</summary>
     public static L10n? Instance { get; private set; }
 
-    /// <summary>True once the CSV catalog is loaded and at least <c>en_us</c> has keys.</summary>
-    public bool Ready { get; private set; }
+    /// <summary>
+    /// True once the CSV catalog is loaded and at least <c>en_us</c> has keys. Intentionally hides
+    /// <see cref="Node.Ready"/> (the Godot <c>ready</c> signal) for the UI consumer contract.
+    /// </summary>
+    public new bool Ready { get; private set; }
 
     /// <summary>Current UI locale id (<c>en_us</c>, <c>zh_cn</c>, …).</summary>
     public string Locale => s_locale;
@@ -73,8 +85,13 @@ public sealed partial class L10n : Node {
         Instance = this;
 
         var warnings = new List<string>();
-        bool uiDirectoryLoaded = LoadCsvDirectory(UiCsvDirectory, required: true, warnings);
-        LoadCsvDirectory(BusStopCsvDirectory, required: false, warnings);
+        DataRoot = ResolveDataRoot(out string? dataRootWarning);
+        if (dataRootWarning != null) {
+            warnings.Add(dataRootWarning);
+        }
+
+        bool uiDirectoryLoaded = LoadCsvDirectory(DataRoot + "/ui", required: true, warnings);
+        LoadCsvDirectory(DataRoot + "/bus_stops", required: false, warnings);
         foreach (var warning in warnings) {
             GD.PushWarning($"[L10n] {warning}");
         }
@@ -91,7 +108,37 @@ public sealed partial class L10n : Node {
 
         string configured = ReadConfiguredLocale() ?? UiLocales.Default;
         ApplyLocale(configured, persist: false, notify: false);
-        GD.Print($"[L10n] locales={s_catalog.LocaleCount} en_us_keys={s_catalog.KeyCount(UiLocales.Default)} locale={s_locale}");
+        GD.Print($"[L10n] data={DataRoot} locales={s_catalog.LocaleCount} " +
+                 $"en_us_keys={s_catalog.KeyCount(UiLocales.Default)} locale={s_locale}");
+    }
+
+    /// <summary>
+    /// Resolves the localization directory: <c>BUS_DRIVER_I18N</c> (absolute path) when it exists,
+    /// otherwise the project's <c>res://i18n</c>. Dev-only escape hatch so translators can point
+    /// the game at a working copy; no VFS mount is involved.
+    /// </summary>
+    static string ResolveDataRoot(out string? warning) {
+        warning = null;
+        string dataRoot = DataRootDefault;
+        string? overrideRoot = null;
+        try {
+            overrideRoot = System.Environment.GetEnvironmentVariable(DataRootOverrideVariable);
+        } catch (Exception ex) {
+            warning = $"cannot read {DataRootOverrideVariable}: {ex.Message}";
+            return dataRoot;
+        }
+
+        if (string.IsNullOrWhiteSpace(overrideRoot)) {
+            return dataRoot;
+        }
+
+        string normalized = overrideRoot.Trim().Replace('\\', '/').TrimEnd('/');
+        if (normalized.Length != 0 && DirAccess.DirExistsAbsolute(normalized)) {
+            return normalized;
+        }
+
+        warning = $"{DataRootOverrideVariable}='{overrideRoot}' is not a directory; using {dataRoot}";
+        return dataRoot;
     }
 
     /// <summary>

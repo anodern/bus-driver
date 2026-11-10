@@ -5,7 +5,7 @@
 # locales: 12
 
 ## key counts
-en_us  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+en_us  ui= 345 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
 cs_cz  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 de_de  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 en_gb  ui= 266 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
@@ -16,10 +16,26 @@ it_it  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 nl_nl  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 pl_pl  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 ru_ru  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
-zh_cn  ui= 288 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
+zh_cn  ui= 348 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
+
+## project keys (i18n/_extra)
+# project-owned strings merged over the extracted base strings (project value wins)
+en_us  extra= 60 merged_ui= 345
+cs_cz  extra=  0 merged_ui= 221
+de_de  extra=  0 merged_ui= 285
+en_gb  extra=  0 merged_ui= 266
+es_es  extra=  0 merged_ui= 285
+fr_fr  extra=  0 merged_ui= 285
+hu_hu  extra=  0 merged_ui= 221
+it_it  extra=  0 merged_ui= 285
+nl_nl  extra=  0 merged_ui= 285
+pl_pl  extra=  0 merged_ui= 221
+ru_ru  extra=  0 merged_ui= 221
+zh_cn  extra= 63 merged_ui= 348
+overrides=3: zh_cn:game_name, zh_cn:ui_press_f1, zh_cn:ui_credits
 
 ## missing keys vs en_us (ui)
-cs_cz: 64 missing
+cs_cz: 124 missing
   i_backspace
   i_bslash
   i_caps
@@ -82,10 +98,130 @@ cs_cz: 64 missing
   rt_prison4_tit
   rt_schoolbus5_brf
   rt_schoolbus5_tit
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
   ui_aa_mode
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
   ui_tier_6
-de_de: 0 missing
-en_gb: 19 missing
+  ui_vsync
+  ui_window_mode
+de_de: 60 missing
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+en_gb: 79 missing
   rt_city4_brf
   rt_city4_tit
   rt_city5_brf
@@ -104,10 +240,190 @@ en_gb: 19 missing
   rt_prison4_tit
   rt_schoolbus5_brf
   rt_schoolbus5_tit
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
   ui_aa_mode
-es_es: 0 missing
-fr_fr: 0 missing
-hu_hu: 64 missing
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+es_es: 60 missing
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+fr_fr: 60 missing
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+hu_hu: 124 missing
   i_backspace
   i_bslash
   i_caps
@@ -170,11 +486,191 @@ hu_hu: 64 missing
   rt_prison4_tit
   rt_schoolbus5_brf
   rt_schoolbus5_tit
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
   ui_aa_mode
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
   ui_tier_6
-it_it: 0 missing
-nl_nl: 0 missing
-pl_pl: 64 missing
+  ui_vsync
+  ui_window_mode
+it_it: 60 missing
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+nl_nl: 60 missing
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
+  ui_vsync
+  ui_window_mode
+pl_pl: 124 missing
   i_backspace
   i_bslash
   i_caps
@@ -237,9 +733,69 @@ pl_pl: 64 missing
   rt_prison4_tit
   rt_schoolbus5_brf
   rt_schoolbus5_tit
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
   ui_aa_mode
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
   ui_tier_6
-ru_ru: 64 missing
+  ui_vsync
+  ui_window_mode
+ru_ru: 124 missing
   i_backspace
   i_bslash
   i_caps
@@ -302,8 +858,68 @@ ru_ru: 64 missing
   rt_prison4_tit
   rt_schoolbus5_brf
   rt_schoolbus5_tit
+  ui.controls.brake
+  ui.controls.clutch
+  ui.controls.console
+  ui.controls.doors
+  ui.controls.engine_brake
+  ui.controls.engine_start
+  ui.controls.gear_down
+  ui.controls.gear_up
+  ui.controls.handbrake
+  ui.controls.hazard_lights
+  ui.controls.hint
+  ui.controls.horn
+  ui.controls.indicator_left
+  ui.controls.indicator_right
+  ui.controls.lights
+  ui.controls.parking_brake
+  ui.controls.pedal_boost
+  ui.controls.retarder_down
+  ui.controls.retarder_up
+  ui.controls.steer_left
+  ui.controls.steer_right
+  ui.controls.throttle
+  ui.controls.trailer
+  ui.controls.wipers
+  ui.settings.apply_failed
+  ui.settings.audio_hint
+  ui.settings.controls_readonly
+  ui.settings.defaults_not_saved
+  ui.settings.defaults_restored
+  ui.settings.display_hint
+  ui.settings.language_applied
+  ui.settings.language_hint
+  ui.settings.language_unavailable
+  ui.settings.not_saved
   ui_aa_mode
+  ui_about_title
+  ui_anisotropy
+  ui_continue
+  ui_controls_gamepad
+  ui_controls_keyboard
+  ui_controls_readonly
+  ui_credits_about
+  ui_defaults_restored
+  ui_gamma
+  ui_hint_mission_select_m2
+  ui_hint_options_unavailable
+  ui_intro_skip
+  ui_language
+  ui_language_name
+  ui_loading_soon
+  ui_main_menu
+  ui_mission_select_note
+  ui_msaa
+  ui_render_mode
+  ui_restart_required
+  ui_settings
+  ui_settings_applied
+  ui_skip_hint
+  ui_texture_detail
   ui_tier_6
+  ui_vsync
+  ui_window_mode
 zh_cn: 0 missing
 
 ## missing keys vs en_us (bus_stops)
@@ -336,9 +952,12 @@ it_it: 5 duplicate key definition(s), later one wins: ui_bus_stop159, ui_bus_sto
 nl_nl: 5 duplicate key definition(s), later one wins: ui_bus_stop159, ui_bus_stop16, ui_bus_stop44, ui_bus_stop45, ui_bus_stop11
 pl_pl: 5 duplicate key definition(s), later one wins: ui_bus_stop159, ui_bus_stop16, ui_bus_stop44, ui_bus_stop45, ui_bus_stop11
 ru_ru: 5 duplicate key definition(s), later one wins: ui_bus_stop159, ui_bus_stop16, ui_bus_stop44, ui_bus_stop45, ui_bus_stop11
+zh_cn: project key 'game_name' in _extra overrides extracted base string
+zh_cn: project key 'ui_press_f1' in _extra overrides extracted base string
+zh_cn: project key 'ui_credits' in _extra overrides extracted base string
 
 ## inline @@token@@ coverage (base/ui/*.sii)
 files=26 refs=90
-resolved_keys=71: UI_hud_sitting, UI_hud_standing, ui_aa_mode, ui_about, ui_acc_axis, ui_acc_deadzone, ui_accomplished, ui_action, ui_anisotrop, ui_apply, ui_audio, ui_back, ui_brake_axis, ui_brake_deadzone, ui_cancel_confirm, ui_controller, ui_controls, ui_cover_photo, ui_created_by, ui_credits, ui_display, ui_enter, ui_enter_to_assign, ui_esc, ui_feedback_gain, ui_force_feedback, ui_fullscreen, ui_gfx_changed, ui_grand_total, ui_hint0, ui_hud_brakes, ui_hud_distance, ui_hud_in_bus, ui_hud_leaving, ui_hud_score, ui_hud_standing, ui_hud_total_score, ui_hud_waiting, ui_loading, ui_music, ui_music_volume, ui_no, ui_on, ui_options, ui_play, ui_primary, ui_quality_settings, ui_quit, ui_quit_confirm, ui_reflection_detail, ui_refresh_rate, ui_resolution, ui_retry, ui_reverse_stereo, ui_reverting_in, ui_sec, ui_secondary, ui_sound, ui_sound_music, ui_sound_volume, ui_steering_axis, ui_steering_deadzone, ui_steering_nonlin, ui_texture_quality, ui_tier_1, ui_tier_2, ui_tier_3, ui_tier_4, ui_tier_5, ui_tier_6, ui_yes
+resolved_keys=73: UI_hud_sitting, UI_hud_standing, ui_aa_mode, ui_about, ui_acc_axis, ui_acc_deadzone, ui_accomplished, ui_action, ui_anisotrop, ui_apply, ui_audio, ui_back, ui_brake_axis, ui_brake_deadzone, ui_cancel_confirm, ui_controller, ui_controls, ui_cover_photo, ui_created_by, ui_credits, ui_display, ui_enter, ui_enter_to_assign, ui_esc, ui_feedback_gain, ui_force_feedback, ui_fullscreen, ui_gfx_changed, ui_grand_total, ui_hint0, ui_hud_brakes, ui_hud_distance, ui_hud_in_bus, ui_hud_leaving, ui_hud_score, ui_hud_standing, ui_hud_total_score, ui_hud_waiting, ui_language, ui_language_name, ui_loading, ui_music, ui_music_volume, ui_no, ui_on, ui_options, ui_play, ui_primary, ui_quality_settings, ui_quit, ui_quit_confirm, ui_reflection_detail, ui_refresh_rate, ui_resolution, ui_retry, ui_reverse_stereo, ui_reverting_in, ui_sec, ui_secondary, ui_sound, ui_sound_music, ui_sound_volume, ui_steering_axis, ui_steering_deadzone, ui_steering_nonlin, ui_texture_quality, ui_tier_1, ui_tier_2, ui_tier_3, ui_tier_4, ui_tier_5, ui_tier_6, ui_yes
 look_tokens=11: encoding, hud_bar_clr, hud_barrel_clr, hud_barrel_font_clr, hud_font_clr, hud_front_clr, hud_progress_clr, menu_but_clr_n, menu_but_clr_s, menu_clr, menu_font_clr
-referenced_but_missing=8: ui_clock, ui_language, ui_language_name, ui_menu_color, ui_nav_map, ui_speedomu, ui_transmission, ui_view_dist
+referenced_but_missing=6: ui_clock, ui_menu_color, ui_nav_map, ui_speedomu, ui_transmission, ui_view_dist
