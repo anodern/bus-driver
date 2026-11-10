@@ -66,6 +66,7 @@
 | `6438055` | feat(traffic): 路口红绿灯（prefab PDD 灯记录 + 入口 `lightTime` 相位组 → 70 信号计划 / 222 信号路口 / 222 灯头；20/2/1 s 周期；模拟按组 Stop/Allow、场景 on/off 灯头切换；图测试 115、集成 93 checks） |
 | `9be54d6` | fix(traffic): 红绿灯朝向按 PDD **yaw-only 四元数**解码（`yaw=2*atan2(dir.z,dir.x)`，灯面=模型 -Z 绕 yaw；旧实现把 (x,0,z) 当朝向偏 45–90°；修正后 29 个 prefab 93/93 port 一灯一 port、远侧右角；图测试 118、集成 93 checks） |
 | `e21fcbd` | fix(traffic): 绿灯"停一下"修复（同入口 movement 的前车不再被冲突表当交叉冲突；真实图 300 车实测绿灯冲突拒绝 42 741→0、grants 22 548→33 263（+47%）、平均速度 10.33→10.77 m/s；新增 `junction-same-movement-follow`；sim 113/113、图 119、集成 93 checks） |
+| `0927bdf` | feat(traffic): 任务场景默认启用 AI 交通（`RouteDriveTest.tscn` + `TrafficIntegration`、`TrafficMapAttachment.MapPath`/自检访问器、`RouteDriveTestScene.SetUpTraffic` + 自检交通段；schoolbus2/airport1/换线 schoolbus3 自检 PASS，`TrafficIntegrationTest` 93 checks、`MapStreamTest` 仍 PASS） |
 
 未提交的业务改动（路线停站/存档/高分，34 文件）始终留在工作区。
 
