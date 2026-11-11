@@ -195,6 +195,9 @@ ui_bonus,<align 加分></align><font face=/font/mu/23.font>2</font><font face=/f
 ui_brake_axis,<align 制动轴></align><font face=/font/mu/69.font>+</font><font face=/font/mu/11.font>V</font><font face=/font/mu/69.font>F</font>
 ui_brake_deadzone,<align 制动轴死区></align><font face=/font/mu/69.font>+</font><font face=/font/mu/11.font>V</font><font face=/font/mu/69.font>F</font><font face=/font/mu/49.font>?</font><font face=/font/mu/43.font>=</font>
 ui_bus_stop0,<align 珀利></align><font face=/font/mu/99.font>R</font><font face=/font/mu/31.font>*</font>
+ui_bus_stop05,萨顿
+ui_bus_stop07,海因斯
+ui_bus_stop09,巴尼特
 ui_bus_stop1,<align 珀利></align><font face=/font/mu/99.font>R</font><font face=/font/mu/31.font>*</font>
 ui_bus_stop10,<align 艾肯汉姆></align><font face=/font/mu/1.font>1</font><font face=/font/mu/28.font>?</font><font face=/font/mu/19.font>1</font><font face=/font/mu/36.font>U</font>
 ui_bus_stop100,<align 刘易逊></align><font face=/font/mu/32.font>M</font><font face=/font/mu/62.font>7</font><font face=/font/mu/59.font>X</font>
@@ -411,6 +414,7 @@ ui_bus_stop555,<align 德雷顿西></align><font face=/font/mu/10.font>@</font><
 ui_bus_stop557,<align 祝融路></align><font face=/font/mu/70.font>1</font><font face=/font/mu/44.font>H</font><font face=/font/mu/33.font>8</font>
 ui_bus_stop558,<align 托特里奇></align><font face=/font/mu/53.font>7</font><font face=/font/mu/51.font>K</font><font face=/font/mu/30.font>S</font><font face=/font/mu/41.font>7</font>
 ui_bus_stop56,<align 塞尔斯登山谷></align><font face=/font/mu/45.font>4</font><font face=/font/mu/13.font>8</font><font face=/font/mu/49.font>8</font><font face=/font/mu/10.font>E</font><font face=/font/mu/45.font>T</font><font face=/font/mu/17.font>K</font>
+ui_bus_stop560,Terminal West
 ui_bus_stop561,<align 城西公交总站></align><font face=/font/mu/7.font>(</font><font face=/font/mu/55.font>R</font><font face=/font/mu/17.font>.</font><font face=/font/mu/24.font>C</font><font face=/font/mu/71.font>5</font><font face=/font/mu/67.font>/</font>
 ui_bus_stop562,<align 尤厄尔中心></align><font face=/font/mu/63.font>Q</font><font face=/font/mu/13.font>/</font><font face=/font/mu/13.font>8</font><font face=/font/mu/69.font>5</font><font face=/font/mu/58.font><</font>
 ui_bus_stop563,<align 尤厄尔中心></align><font face=/font/mu/63.font>Q</font><font face=/font/mu/13.font>/</font><font face=/font/mu/13.font>8</font><font face=/font/mu/69.font>5</font><font face=/font/mu/58.font><</font>
@@ -476,6 +480,15 @@ ui_cover_photo,<align 封面></align><font face=/font/mu/14.font>H</font><font f
 ui_created_by,<align 制作></align><font face=/font/mu/69.font>+</font><font face=/font/mu/71.font>P</font>
 ui_credits,制作人员
 ui_credits_about,制作人员
+ui_debrief_driving_bonus,驾驶奖励：+{0}（{1} 个站点，{2} 里程）
+ui_debrief_driving_penalty,驾驶罚分：-{0}（{1} 个迟延路段）
+ui_debrief_energy,能耗：消耗 {0} kWh，回收 {1} kWh，充电 {2} kWh
+ui_debrief_energy_soc,SOC {0} -> {1}，行驶 {2} km（{3} kWh/km）
+ui_debrief_mission_time,任务用时：{0} 秒（计划：{1} 秒）
+ui_debrief_passengers,运送乘客：{0}
+ui_debrief_score,得分：{0}%
+ui_debrief_time_bonus,限时奖励：+{0}
+ui_debrief_time_bonus_na,限时奖励：不适用（缺少 time_limit/bonus_time_limit）
 ui_default,<align 默认></align><font face=/font/mu/36.font>J</font><font face=/font/mu/44.font>=</font>
 ui_defaults,<align 默认></align><font face=/font/mu/36.font>J</font><font face=/font/mu/44.font>=</font>
 ui_defaults_restored,已恢复默认设置。

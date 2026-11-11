@@ -1,5 +1,8 @@
 key,text
 ui_bus_stop0,珀利
+ui_bus_stop05,萨顿
+ui_bus_stop07,海因斯
+ui_bus_stop09,巴尼特
 ui_bus_stop1,珀利
 ui_bus_stop10,艾肯汉姆
 ui_bus_stop100,刘易逊
@@ -216,6 +219,7 @@ ui_bus_stop555,德雷顿西
 ui_bus_stop557,祝融路
 ui_bus_stop558,托特里奇
 ui_bus_stop56,塞尔斯登山谷
+ui_bus_stop560,Terminal West
 ui_bus_stop561,城西公交总站
 ui_bus_stop562,尤厄尔中心
 ui_bus_stop563,尤厄尔中心

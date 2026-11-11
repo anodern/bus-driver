@@ -138,13 +138,49 @@ rt_suburb2_tit,Linie 49 - Vorort-Schleife
 rt_suburb3_brf,"Die Sonnenuntergänge im \rSunshine Suburb\0 sind spektakulär, besonders im Herbst. Leider haben Sie keine Zeit, den herrlichen Anblick zu genießen - Sie fahren die Linie 68 und müssen Ihre Fahrgäste sicher ans Ziel bringen.<br>Versuchen Sie nicht, Fahrgäste durch Hupen zum schnelleren Einsteigen zu bewegen. Das mögen sie nicht."
 rt_suburb3_tit,Linie 68 - Abend in Sunshine
 sys_no_graphics,"Tut uns leid, doch das Betriebssystem konnte kein Spielefenster öffnen. Im Handbuch finden Sie Lösungsstrategien für bekannte Probleme, mithilfe derer Sie die Kompatibilität des Spiels mit Ihrer Hardware erhöhen können."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
 ui_aa_mode,ANTI-ALIASING
 ui_about,ÜBER
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,BESCHLEUNIGUNGSACHSE
 ui_acc_deadzone,GASPEDALSPIEL
 ui_accomplished,Aufgabe erfüllt
 ui_action,FUNKTION
 ui_anisotrop,ANISOTROPE FILTERUNG
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,HOCH
 ui_anisotropy_low,NIEDRIG
 ui_anisotropy_medium,MITTEL
@@ -429,13 +465,28 @@ ui_bus_stop97,Westminster
 ui_bus_stop98,Westminster
 ui_bus_stop99,Lewisham
 ui_cancel_confirm,DIE<br>AKTUELLE ROUTE<br>WIRKLICH ABBRECHEN?
+ui_continue,CONTINUE
 ui_controller,CONTROLLER
 ui_controls,STEUERUNG
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Titelbild
 ui_created_by,Ein Produkt von
 ui_credits,Mitwirkende
+ui_credits_about,CREDITS
+ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
+ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
+ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
+ui_debrief_mission_time,Mission time: {0}s (planned: {1})
+ui_debrief_passengers,Passengers transported: {0}
+ui_debrief_score,Score: {0}%
+ui_debrief_time_bonus,Time limit bonus: +{0}
+ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
 ui_default,Standard
 ui_defaults,Standardwerte
+ui_defaults_restored,Defaults restored.
 ui_display,ANZEIGE
 ui_driving_bonus,Bonus: Fahren
 ui_driving_offence,FALSCHE RICHTUNG
@@ -449,6 +500,7 @@ ui_follow_chopper,FOLGEN SIE DEM HUBSCHRAUBER
 ui_follow_time_table,FAHRPLANABWEICHUNG
 ui_force_feedback,FORCE FEEDBACK
 ui_fullscreen,VOLLBILD
+ui_gamma,GAMMA
 ui_gfx_changed,Grafikauflösung wurde geändert.<br>Wollen Sie diese Einstellungen beibehalten?
 ui_go_bus_stop,WEITER ZUR NAECHSTEN HALTESTELLE
 ui_go_message,LOS
@@ -460,6 +512,11 @@ ui_great_next_stop,GUTER HALT
 ui_great_next_stop_name,NAECHSTER HALT
 ui_green_light_bonus,GRUENE-WELLE-BONUS
 ui_high,HOCH
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,"Drücken Sie F1, um die Hilfe aufzurufen."
 ui_hint1,Blinken Sie beim Spurwechsel.
 ui_hint10,Die Sicherheit der Fahrgäste hat höchste Priorität.
@@ -476,29 +533,101 @@ ui_hint6,Scharfes Bremsen ist für die Fahrgäste unangenehm.
 ui_hint7,Bremsen Sie nicht zu stark - achten Sie auf die Bremsanzeige.
 ui_hint8,Sie sind nicht allein auf der Straße. Nehmen Sie Rücksicht!
 ui_hint9,Rechtsabbiegen mit dem Bus erfordert etwas Übung.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
 ui_hud_brakes,Bremsen
+ui_hud_closing_doors,closing doors
 ui_hud_distance,Distanz
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
 ui_hud_in_bus,im Bus
+ui_hud_late,LATE (segment timer expired)
 ui_hud_leaving,steig. aus
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
 ui_hud_score,Punkte
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
 ui_hud_sitting,sitzen
+ui_hud_speed,speed
 ui_hud_standing,stehen
+ui_hud_to_next_stop,{0} s to next stop
 ui_hud_total_score,Gesamt
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_hud_waiting,warten
 ui_intensive_braking,VOLLBREMSUNG - BEUNRUHIGTE PASSAGIERE
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Tastatur
 ui_keyboard_only,Nur Tastatur
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Lädt ...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
+ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,NIEDRIG
+ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_medium,MITTEL
 ui_mile_without_any,EINE PERFEKTE MEILE
 ui_mile_without_crash,EINE MEILE UNFALLFREI
 ui_mile_without_offence,EINE MEILE VERKEHRSREGELN BEACHTET
 ui_mile_without_unhappy,EINE MEILE MIT GLUECKLICHEN PASSAGIEREN
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,Bonus: Pünktlichkeit
+ui_mission_unsupported,Not available in this build
+ui_msaa,ANTI-ALIASING
 ui_music,MUSIK
 ui_music_volume,MUSIKLAUTSTÄRKE
 ui_na,N / A
+ui_next_page,Next
 ui_no,NEIN
 ui_no_axis,Deaktiviert
 ui_obstacle_crash_high,UNFALL
@@ -512,15 +641,30 @@ ui_open_door_prefix,"TUEREN OEFFNEN MIT "
 ui_open_door_suffix,
 ui_options,OPTIONEN
 ui_or_word,ODER
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,NOCH PASSAGIERE AN HALTESTELLE
 ui_passengers_leave_penalty,NOCH PASSAGIERE AN BORD
 ui_passengers_transported,Beförderte Fahrgäste
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_penalty,STRAFE
 ui_perfect_stop_bonus,BUS-EINPARKBONUS
 ui_play,SPIELEN
 ui_press_any_key,Weiter mit beliebiger Taste.
 ui_press_f1,"DRUECKEN SIE F1, UM DIE HILFE AUFZURUFEN"
 ui_press_key,Zur Funktionszuweisung Taste/Knopf drücken
+ui_prev_page,Previous
 ui_primary,PRIMÄR
 ui_purchase,KAUFEN
 ui_quality_settings,QUALITÄT
@@ -529,13 +673,36 @@ ui_quit_confirm,DAS SPIEL WIRKLICH BEENDEN?
 ui_red_light_offence,ROTE-AMPEL-STRAFE
 ui_reflection_detail,SPIEGELUNG
 ui_refresh_rate,BILDWIEDERHOLRATE
+ui_render_mode,RENDER MODE
 ui_resolution,AUFLÖSUNG
+ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,NOCHMAL
 ui_reverse_stereo,STEREO UMKEHREN
 ui_reverting_in,Zurücksetzen in
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,Sekunden
 ui_secondary,SEKUNDÄR
 ui_select_axis,Zum Zuweisen einer Achse Enter drücken
+ui_select_route,Drive
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,SOUNDEFFEKTE
 ui_sound_music,Sound und Musik
 ui_sound_volume,SOUNDLAUTSTÄRKE
@@ -544,6 +711,7 @@ ui_steering_deadzone,LENKRADSPIEL
 ui_steering_nonlin,NICHT-LINEARE LENKUNG
 ui_steering_sens,LENKEMPFINDLICHKEIT
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,TEXTURENQUALITÄT
 ui_tier_1,Stufe 1
 ui_tier_2,Stufe 2
@@ -556,4 +724,6 @@ ui_user,BENUTZERDEF.
 ui_vehicle_crash_high,UNFALL MIT AUTO
 ui_vehicle_crash_low,AUTO GESTREIFT
 ui_vehicle_crash_medium,KOLLISION MIT AUTO
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,JA

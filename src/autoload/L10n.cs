@@ -41,8 +41,18 @@ public sealed partial class L10n : Node {
     /// <summary>Environment variable overriding the localization directory (absolute path; optional).</summary>
     public const string DataRootOverrideVariable = "BUS_DRIVER_I18N";
 
+    /// <summary>Environment variable enabling pseudo-localization (<c>BUSDRIVER_UI_PSEUDO=1</c>, dev-only).</summary>
+    public const string PseudoLocalizationVariable = "BUSDRIVER_UI_PSEUDO";
+
     /// <summary>Directory the CSVs were actually loaded from (<see cref="DataRootDefault"/> unless overridden).</summary>
     public static string DataRoot { get; private set; } = DataRootDefault;
+
+    /// <summary>
+    /// True when <c>BUSDRIVER_UI_PSEUDO=1</c> was set at startup; <see cref="Tr"/> and
+    /// <see cref="ResolveInlineTokens"/> then return pseudo-localized text. Never persisted to the
+    /// <c>g_lang</c> cvar and off by default.
+    /// </summary>
+    public static bool PseudoLocalizationEnabled { get; private set; }
 
     static readonly LocalizationCatalog s_catalog = new();
     static readonly List<Translation> s_translations = new();
@@ -83,6 +93,7 @@ public sealed partial class L10n : Node {
 
     public override void _Ready() {
         Instance = this;
+        PseudoLocalizationEnabled = ReadPseudoLocalizationFlag();
 
         var warnings = new List<string>();
         DataRoot = ResolveDataRoot(out string? dataRootWarning);
@@ -109,7 +120,8 @@ public sealed partial class L10n : Node {
         string configured = ReadConfiguredLocale() ?? UiLocales.Default;
         ApplyLocale(configured, persist: false, notify: false);
         GD.Print($"[L10n] data={DataRoot} locales={s_catalog.LocaleCount} " +
-                 $"en_us_keys={s_catalog.KeyCount(UiLocales.Default)} locale={s_locale}");
+                 $"en_us_keys={s_catalog.KeyCount(UiLocales.Default)} locale={s_locale} " +
+                 $"pseudo={(PseudoLocalizationEnabled ? "on" : "off")}");
     }
 
     /// <summary>
@@ -144,17 +156,69 @@ public sealed partial class L10n : Node {
     /// <summary>
     /// Resolves a localization key with the chain <c>current locale → en_us → fallback → key</c>.
     /// Returns <paramref name="fallback"/> (then the key) while the catalog is unavailable.
+    /// With <c>BUSDRIVER_UI_PSEUDO=1</c> the result is pseudo-localized.
     /// </summary>
     public string Tr(string key, string? fallback = null) {
-        return s_catalog.Get(s_locale, key, fallback);
+        return PseudoLocalizationEnabled
+            ? PseudoLocalizer.Transform(s_catalog.Get(s_locale, key, fallback))
+            : s_catalog.Get(s_locale, key, fallback);
+    }
+
+    /// <summary>
+    /// Resolves a bus stop name from the bus-stop catalog (<c>ui_bus_stop&lt;stopId&gt;</c>, with a
+    /// zero-padded two-digit retry for ids &lt; 100 because the retail data ships both forms).
+    /// Falls back to <paramref name="fallback"/> (then the generated key).
+    /// </summary>
+    public string TrBusStop(uint stopId, string? fallback = null) {
+        string key = "ui_bus_stop" + stopId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string? text = TryResolveBusStop(key);
+        if (text == null && stopId < 100) {
+            string paddedKey = "ui_bus_stop" + stopId.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+            text = TryResolveBusStop(paddedKey);
+        }
+
+        text ??= fallback ?? key;
+        return PseudoLocalizationEnabled ? PseudoLocalizer.Transform(text) : text;
+    }
+
+    static string? TryResolveBusStop(string key) {
+        if (s_catalog.TryGet(s_locale, key, out string text) && text.Length != 0) {
+            return text;
+        }
+
+        if (s_catalog.TryGet(UiLocales.Default, key, out text) && text.Length != 0) {
+            return text;
+        }
+
+        return null;
     }
 
     /// <summary>
     /// Resolves <c>@@token@@</c> references inside data-driven strings (mission names, bus stop
     /// names, route briefings). Exact match wins over case-insensitive; unknown tokens are kept.
+    /// With <c>BUSDRIVER_UI_PSEUDO=1</c> the resolved text is pseudo-localized.
     /// </summary>
     public string ResolveInlineTokens(string raw) {
-        return s_catalog.ResolveInlineTokens(s_locale, raw);
+        string resolved = s_catalog.ResolveInlineTokens(s_locale, raw);
+        return PseudoLocalizationEnabled ? PseudoLocalizer.Transform(resolved) : resolved;
+    }
+
+    /// <summary>Reads <c>BUSDRIVER_UI_PSEUDO</c>; accepts <c>1</c>/<c>true</c>/<c>yes</c>.</summary>
+    static bool ReadPseudoLocalizationFlag() {
+        try {
+            string? value = System.Environment.GetEnvironmentVariable(PseudoLocalizationVariable);
+            if (string.IsNullOrWhiteSpace(value)) {
+                return false;
+            }
+
+            value = value.Trim();
+            return value == "1" ||
+                   value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("yes", StringComparison.OrdinalIgnoreCase);
+        } catch (Exception ex) {
+            GD.PushWarning($"[L10n] cannot read {PseudoLocalizationVariable}: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>

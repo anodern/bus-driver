@@ -1,10 +1,54 @@
 key,text
 game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,Slash
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
 mm_movejoydesired_acc,"Pohněte joystickem nebo stiskněte pedál, kterým chcete ovládat plyn"
 mm_movejoydesired_brake,"Pohněte joystickem nebo stiskněte pedál, kterým chcete ovládat brzdu"
 mm_movejoydesired_steer,Pohněte joystickem nebo otočte volant doleva
 o_im_4wflasher,VÝSTRAŽNÝ BLINKR
 o_im_back_reverse,BRZDA / COUVÁNÍ
+o_im_camera_toggle,CAMERA TOGGLE
 o_im_door,DVEŘE
 o_im_horn,KLAKSON
 o_im_lblinker,LEVÝ BLINKR
@@ -39,6 +83,12 @@ rt_city3_brf,"Mnozí úředníci z kanceláří ve vysokých patrech věžáků 
 
 Za přesné zastavení v naznačené pozici zastávky dostanete body navíc."
 rt_city3_tit,Bus 42 - Mezi mrakodrapy
+rt_city4_brf,"Here comes a beautiful day. It's morning, the sky is clear and the sun climbs higher and higher without a cloud to overshadow it. A perfect day for a loop ride through the city's Business District."
+rt_city4_tit,Bus 66 - Another Day At Work
+rt_city5_brf,"Gloomy, rainy afternoon in the city - even on such days you have to carry on with your duty as a driver of bus 53.
+
+Even if you might find your time schedule a bit tight, take it easy and drive carefully on the wet roads. There is no real need to rush."
+rt_city5_tit,Bus 53 - City Hustle
 rt_factory1_brf,"Sektor průmyslové čtvrti na sever od nádraží Grove Park je obsluhován linkou 13. Jsou zde továrny, doky a mezinárodní přístav.
 
 Sledujte ikonky pasažérů - pokud nešetrnou jizdou vylekáte cestující, opustí autobus přečasně."
@@ -75,6 +125,14 @@ rt_history3_brf,"Centrum čtvrti Old Town vyzařuje v noci jistou magii, vzláš
 
 Double-decker je větší než normální autobusy - dejte si pozor především při zatáčení."
 rt_history3_tit,Bus 29 - Noční vyjížďka
+rt_history4_brf,REPLACE ME
+rt_history4_tit,Sightseeing
+rt_history5_brf,"A visiting soccer team is very religious. They want you to drive them to the church for Sunday service. They also asked you to show them the historical parts of the city on the way.
+
+Drive slowly, so your passengers could enjoy the view, but don't forget - you still have to make it to the church service!"
+rt_history5_tit,Sunday Service
+rt_history6_brf,"Bus 59 starts at Terminal South and goes through the center of Old Town, visiting the most popular historical sights. Normally, there would be a lot of people - tourists and locals eager to learn more about their culture, but today... Today is an exception, which makes it perfect for a quiet, pleasant ride."
+rt_history6_tit,Bus 59 - History Trail
 rt_hotel1_brf,"Vyzvedněte návštěvníky vědecké konference na zastávce Airport, a dopravte je bezpečně do Konferenčního centra. Centrum se nachází v městské části Central Business District - musíte projet přes Old Town.
 
 Dovezete je bez jediného škobrtnutí?"
@@ -97,6 +155,10 @@ rt_long3_brf,"Hodně řidičů dává přednost 8 minut dlouhé lince 19. Jsou n
 
 Autobusy směřující k City Hall a dalším významným městským budovám a dávají turistům šanci prohlédnout si všechny pamětihodnosti města."
 rt_long3_tit,Bus 19 - Napříč velkým městem
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,SCS Transport is organizing a tour for its best and most hard-working bus drivers. Pick the lucky ones up from all over the city and drive them safely to the Airport for their evening flight.
+rt_long6_tit,Vacation
 rt_prison1_brf,"Státní orgány požádaly o speciální službu. Potřebují přézt gang devíti podezřelých z městského vězení k soudu. Budete doprovázení policejní helikoptérou a podél cesty budou patrolovat strážní vozidla.
 
 Na dopravní předpisy není třeba brát velký ohled - ale nezpůsobte závažnou nehodu!"
@@ -105,6 +167,8 @@ rt_prison3_brf,"Stav nouze ve vězení; převezte urychleně skupinu nebezpečn�
 
 Dopravní předpisy můžete ignorovat, klíčová je rychlost převozu. Ale nezpůsobte žádnou havárii a projeďte rychle kontrolními stanovišti."
 rt_prison3_tit,Nemocniční rychlík
+rt_prison4_brf,"You have to transport a group of 10 dangerous prisoners from the Airport to the City Jail. The prisoners have been leading figures in the criminal world and thus attempts to break them free might be expected. To minimize the risks try to keep moving as much as possible, without crashing and causing an unnecessary havoc. It's just a precaution. Good luck!"
+rt_prison4_tit,Dangerous Transport
 rt_schoolbus1_brf,"Mnoho starších dětí z oblasti Sunshine Suburbs navštěvuje gymnázium Eastern High School. Naberte je všechny při průjezdu čtvrtí, and pak pozorně projeďte zatáčkami se klikatící cestou k vjezdu do školy.
 
 Neopouštějte zástávku dříve než povoluje jízdní řád."
@@ -123,6 +187,10 @@ rt_schoolbus4_brf,"Někdo to má do školy opravdu daleko. Váš úkol je vyzved
 
 Tato cesta je poměrně dlouhá a je to výborná příležitost vysloužit si hodně bonusů Bezchybná míle."
 rt_schoolbus4_tit,Dlouhá cesta do školy
+rt_schoolbus5_brf,"Today there is a concert in Old Town Bells School, which kids from all over the city will attend to. Pick up boys and girls - along with their teachers - from the suburbs and travel them safely to the centre of Old Town.
+
+Be careful, city traffic might be dense at this hour."
+rt_schoolbus5_tit,Big Event
 rt_suburb1_brf,"Být řidičem na předměstské lince, v klidném prostředí a za hezkého počasí je příjemné. Jen pár zastávek, milí cestující, jasné nebe, slabý provoz - co víc si přát?
 
 Nepokoušejte se být na konečné co nejdřív, raději volte komfort a bezpečí vašich cestujících."
@@ -136,12 +204,49 @@ rt_suburb3_brf,"Podvečer ve čtvrti Sunshine Suburb je nádherný, zvláště z
 Netrubte příliš na cestující při nastupování abyste je přiměli zrychlit nastupování, rozzlobíte je."
 rt_suburb3_tit,Bus 68 - Západ slunce na předměstí
 sys_no_graphics,"Je nám líto, ale operační systém nevytvořil okno, které by hra mohla používat. Prostudujte si manuál hry, získáte nápovědu, jak hru spustit na vašem počítači."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
+ui_aa_mode,ANTIALIASING MODE
 ui_about,AUTOŘI
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,OSA PLYNU
 ui_acc_deadzone,NEUTRÁLNÍ ZÓNA PLYNU
 ui_accomplished,Úkol splněn
 ui_action,AKCE
 ui_anisotrop,ANISOTROPNÍ FILTR
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,VYSOKÉ
 ui_anisotropy_low,NÍZKÉ
 ui_anisotropy_medium,STŘEDNÍ
@@ -154,13 +259,28 @@ ui_brake_axis,OSA BRZDY
 ui_brake_deadzone,NEUTRÁLNÍ ZÓNA BRZDY
 ui_cancel_confirm,"OPRAVDU CHCETE
 UKONCIT JIZDU?"
+ui_continue,CONTINUE
 ui_controller,OVLADAČE
 ui_controls,OVLÁDÁNÍ
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Titulní fotografie
 ui_created_by,Vytvořili
 ui_credits,Autoři
+ui_credits_about,CREDITS
+ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
+ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
+ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
+ui_debrief_mission_time,Mission time: {0}s (planned: {1})
+ui_debrief_passengers,Passengers transported: {0}
+ui_debrief_score,Score: {0}%
+ui_debrief_time_bonus,Time limit bonus: +{0}
+ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
 ui_default,Výchozí
 ui_defaults,Výchozí hodnoty
+ui_defaults_restored,Defaults restored.
 ui_display,OBRAZ
 ui_driving_bonus,Jízda dle pravidel
 ui_driving_offence,JIZDA V PROTISMERU
@@ -174,6 +294,7 @@ ui_follow_chopper,NASLEDUJTE VRTULNIK
 ui_follow_time_table,NEDODRZENI JIZDNIHO RADU
 ui_force_feedback,FORCE FEEDBACK
 ui_fullscreen,CELÁ OBRAZOVKA
+ui_gamma,GAMMA
 ui_gfx_changed,"Rozlišení je nově nastavené.
 Chcete jej ponechat?"
 ui_go_bus_stop,POKRACUJTE K DALSI ZASTAVCE
@@ -186,6 +307,11 @@ ui_great_next_stop,SPRAVNE ZASTAVENI
 ui_great_next_stop_name,DALSI ZASTAVKA
 ui_green_light_bonus,JIZDA NA ZELENOU
 ui_high,VYSOKÁ
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,Pomocí F1 získáte nápovědu.
 ui_hint1,Při přejíždění pruhů používejte blinkry.
 ui_hint10,Nejdůležitějším úkolem je bezpečnost pasažérů.
@@ -202,29 +328,101 @@ ui_hint6,Cestujícím není příjemné intenzivní brzdění.
 ui_hint7,Pozor na náhle brzdění - sledujte indikátor intenzity brzdění.
 ui_hint8,"Na silnici nejste sami, sledujte ostatní vozidla."
 ui_hint9,Zatáčení s autobusem vyžaduje praxi.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
 ui_hud_brakes,brzdy
+ui_hud_closing_doors,closing doors
 ui_hud_distance,vzdálenost
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
 ui_hud_in_bus,uvnitř
+ui_hud_late,LATE (segment timer expired)
 ui_hud_leaving,vystoupí
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
 ui_hud_score,body
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
 ui_hud_sitting,sedí
+ui_hud_speed,speed
 ui_hud_standing,stojí
+ui_hud_to_next_stop,{0} s to next stop
 ui_hud_total_score,celkové skóre
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_hud_waiting,čeká
 ui_intensive_braking,PRILIS PRUDKE BRZDENI
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Klávesnice
 ui_keyboard_only,Pouze klávesnice
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Načítám ...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
+ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,NÍZKÁ
+ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_medium,BĚŽNÁ
 ui_mile_without_any,BEZCHYBNA MILE
 ui_mile_without_crash,MILE BEZ NEHOD
 ui_mile_without_offence,MILE BEZ PORUSENI PRAVIDEL
 ui_mile_without_unhappy,MILE SE SPOKOJENYMI CESTUJICIMI
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,Jízda na čas
+ui_mission_unsupported,Not available in this build
+ui_msaa,ANTI-ALIASING
 ui_music,HUDBA
 ui_music_volume,HLASITOST HUDBY
 ui_na,není
+ui_next_page,Next
 ui_no,NE
 ui_no_axis,Žádná
 ui_obstacle_crash_high,NARAZ
@@ -238,15 +436,30 @@ ui_open_door_prefix,"OTEVRTE DVERE - POMOCI "
 ui_open_door_suffix,
 ui_options,NASTAVENÍ
 ui_or_word,NEBO
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,CESTUJICI NESTIHLI NASTOUPIT
 ui_passengers_leave_penalty,CESTUJICI NESTIHLI VYSTOUPIT
 ui_passengers_transported,Přepraveno osob
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_penalty,POKUTA
 ui_perfect_stop_bonus,BONUS ZA SPRAVNE ZASTAVENI
 ui_play,HRA
 ui_press_any_key,Stiskněte libovolnou klávesu.
 ui_press_f1,POMOCI F1 ZISKATE NAPOVEDU
 ui_press_key,Stiskněte vhodnou klávesu nebo tlačítko
+ui_prev_page,Previous
 ui_primary,"   PRIMÁRNÍ"
 ui_purchase,KOUPĚ
 ui_quality_settings,KVALITA
@@ -256,13 +469,36 @@ SKONCIT?"
 ui_red_light_offence,JIZDA NA CERVENOU
 ui_reflection_detail,KVALITA ODRAZU
 ui_refresh_rate,SNÍMKOVÁ FREKVENCE
+ui_render_mode,RENDER MODE
 ui_resolution,ROZLIŠENÍ
+ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,ZNOVU
 ui_reverse_stereo,PŘEHOZENÉ STEREO
 ui_reverting_in,Návrat k původnímu nastavení za
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,vteřin
 ui_secondary,SEKUNDÁRNÍ
 ui_select_axis,Stiskem Enter vyberte novou osu
+ui_select_route,Drive
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,ZVUKOVÉ EFEKTY
 ui_sound_music,Hudba a zvuk
 ui_sound_volume,HLASITOST EFEKTŮ
@@ -271,15 +507,19 @@ ui_steering_deadzone,NEUTRÁLNÍ ZÓNA ŘÍZENÍ
 ui_steering_nonlin,NELINEARITA ŘÍZENÍ
 ui_steering_sens,CITLIVOST ŘÍZENÍ
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,KVALITA TEXTUR
 ui_tier_1,Sada 1
 ui_tier_2,Sada 2
 ui_tier_3,Sada 3
 ui_tier_4,Sada 4
 ui_tier_5,Sada 5
+ui_tier_6,Tier 6
 ui_use_blinkers,OPUSTENI PRUHU - POUZIJTE BLINKRY
 ui_user,VLASTNÍ
 ui_vehicle_crash_high,NARAZ DO VOZIDLA
 ui_vehicle_crash_low,ODERKA VOZIDLA
 ui_vehicle_crash_medium,KOLIZE VOZIDLA
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,ANO

@@ -1,10 +1,54 @@
 key,text
 game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,Slash
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
 mm_movejoydesired_acc,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre gyorsítani szeretnél"
 mm_movejoydesired_brake,"Mozgasd a játékvezérlőt vagy nyomd meg a pedált abba az irányba, amerre fékezni szeretnél"
 mm_movejoydesired_steer,"Mozgasd a játékvezérlőt vagy forgasd el a kormányt abba az irányba, amerre balra kanyarodni szeretnél"
 o_im_4wflasher,VÉSZVILLOGÓ
 o_im_back_reverse,FÉKEZÉS / HÁTRAMENET
+o_im_camera_toggle,CAMERA TOGGLE
 o_im_door,AJTÓK
 o_im_horn,KÜRT
 o_im_lblinker,BAL IRÁNYJELZŐ
@@ -34,6 +78,12 @@ rt_city3_brf,"A 42-es busz a Westside negyeden halad keresztül, ahol a felhőka
 
 Jutalompontok eléréséhez igyekezz a lehető legjobban beállni a megállókba."
 rt_city3_tit,42-es busz - Felhőkarcolók között
+rt_city4_brf,"Here comes a beautiful day. It's morning, the sky is clear and the sun climbs higher and higher without a cloud to overshadow it. A perfect day for a loop ride through the city's Business District."
+rt_city4_tit,Bus 66 - Another Day At Work
+rt_city5_brf,"Gloomy, rainy afternoon in the city - even on such days you have to carry on with your duty as a driver of bus 53.
+
+Even if you might find your time schedule a bit tight, take it easy and drive carefully on the wet roads. There is no real need to rush."
+rt_city5_tit,Bus 53 - City Hustle
 rt_factory1_brf,"A Grove Park buszállomástól északra terülő ipari kerületet a 13-as busz látja el. Itt gyárak, rakodó-partok és nemzetközi kikötők találhatóak.
 
 Figyelj az utas ikonokra - ha elégedetlenek, hamarabb leszállnak a buszról."
@@ -65,6 +115,14 @@ rt_history3_brf,"Az Óváros központja különösen magávalragadó éjjel, fő
 
 Az emeletes buszok nagyobbak, mint más buszok - légy óvatos kanyarodáskor."
 rt_history3_tit,29-es busz - Városközpont járat
+rt_history4_brf,REPLACE ME
+rt_history4_tit,Sightseeing
+rt_history5_brf,"A visiting soccer team is very religious. They want you to drive them to the church for Sunday service. They also asked you to show them the historical parts of the city on the way.
+
+Drive slowly, so your passengers could enjoy the view, but don't forget - you still have to make it to the church service!"
+rt_history5_tit,Sunday Service
+rt_history6_brf,"Bus 59 starts at Terminal South and goes through the center of Old Town, visiting the most popular historical sights. Normally, there would be a lot of people - tourists and locals eager to learn more about their culture, but today... Today is an exception, which makes it perfect for a quiet, pleasant ride."
+rt_history6_tit,Bus 59 - History Trail
 rt_hotel1_brf,"Vedd fel a tudományos konferencia résztvevőit a repülőtéren, és vidd őket a konferencia központba! A központ a belső üzleti kerületben található - át kell menned az Óvároson.
 
 El tudod vinni őket simán?"
@@ -85,11 +143,17 @@ rt_long3_brf,"Némelyik sofőr igen kedveli a 19-es busz 8 perces járatát - ho
 
 A Városháza és más hivatalos szerv közelében található megállókban mindig van néhány turista, akik csak az épületeket akarják látni."
 rt_long3_tit,19-es busz - Egy kis nagyváros
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,SCS Transport is organizing a tour for its best and most hard-working bus drivers. Pick the lucky ones up from all over the city and drive them safely to the Airport for their evening flight.
+rt_long6_tit,Vacation
 rt_prison1_brf,"A városi hatóságok különleges szolgálatot bíztak rád. 9 bűnözőt kell a városi börtönből a bíróságra vinni. Egy helikopter fog kísérni, és az útvonalat a földi erők biztosítják.
 A közlekedési szabályok ezúttal nem vonatkoznak rád - azonban minden károkozást kerülnöd kell."
 rt_prison1_tit,Igazság mindenek felett
 rt_prison3_brf,"Egy vészfeladat - egy veszélyes bűnözőkkel teli börtönbuszt kell a városi börtönből a Mayday kórházba vinni. A kísérőhelikopter és a földi erők már készek.A közlekedési szabályok ezúttal nem vonatkoznak rád - csak ne okozz kárt! Haladj át az ellenőrzőpontokon amilyen gyorsan csak lehet, de ütközés nélkül."
 rt_prison3_tit,Kórházi gyorsjárat
+rt_prison4_brf,"You have to transport a group of 10 dangerous prisoners from the Airport to the City Jail. The prisoners have been leading figures in the criminal world and thus attempts to break them free might be expected. To minimize the risks try to keep moving as much as possible, without crashing and causing an unnecessary havoc. It's just a precaution. Good luck!"
+rt_prison4_tit,Dangerous Transport
 rt_schoolbus1_brf,"Sok tizenéves a Sunshine külvárosból a Keleti Középiskolába jár. Vedd fel őket, és óvatosan vezess a kanyargós úton az iskola bejáratához!
 
 Egyetlen megállót se hagyj el a menetrendben jelzettnél korábban!"
@@ -106,6 +170,10 @@ rt_schoolbus4_brf,"Néhány gyerek nagyon messze lakik az iskolájától. Az Óv
 
 Ez a vonal elég hosszú, így jó lehetőség sok Hibátalan Mérföld bónusz megszerzésére."
 rt_schoolbus4_tit,Hosszútávú iskolajárat
+rt_schoolbus5_brf,"Today there is a concert in Old Town Bells School, which kids from all over the city will attend to. Pick up boys and girls - along with their teachers - from the suburbs and travel them safely to the centre of Old Town.
+
+Be careful, city traffic might be dense at this hour."
+rt_schoolbus5_tit,Big Event
 rt_suburb1_brf,"A rendezett, csendes külvárosban való buszvezetés szép időben valóságos élvezet. Kevés megálló, kedves utasok, jó idő, és mérsékelt forgalom - a buszsofőrök kedvence.
 Ne próbáld legyőzni az időt, koncentrálj a szabályokra inkább - jobb a biztonság, mint később sajnálkozni."
 rt_suburb1_tit,83-as busz - Napsütéses külváros
@@ -116,12 +184,49 @@ rt_suburb3_brf,"Sunshine külvárosában különösen gyönyörűek az őszi nap
 Ne dudálj a megállóban lévő utasokra, hogy igyekezzenek a beszállással, mert ez rosszul esik nekik."
 rt_suburb3_tit,68-as busz - Naplemente a külvárosban
 sys_no_graphics,"Sajnos az operációs rendszernek nem sikerült ablakba renderelni a játék grafikáját. Kérjük, a játék kézikönyvéből tájékozódjon arról, hogy hogyan lehet a játék teljesítményét javítani a számítógépén."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
+ui_aa_mode,ANTIALIASING MODE
 ui_about,KÉSZÍTŐK
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,GYORSÍTÁS TENGELY
 ui_acc_deadzone,GYORSÍTÁS TENGELY HOLTJÁTÉK
 ui_accomplished,A feladat végrehajtva
 ui_action,FUNKCIÓ
 ui_anisotrop,ANIZOTRÓP SZŰRÉS
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,MAGAS
 ui_anisotropy_low,ALACSONY
 ui_anisotropy_medium,KÖZEPES
@@ -135,13 +240,28 @@ ui_brake_deadzone,FÉKEZÉS TENGELY HOLTJÁTÉK
 ui_cancel_confirm,"BIZTOSAN MEG AKAROD
 SZAKITANI AZ AKTUALIS
 UTAT?"
+ui_continue,CONTINUE
 ui_controller,VEZÉRLŐ
 ui_controls,VEZÉRLÉS
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Borító fotó
 ui_created_by,Készítette
 ui_credits,Készítők listája
+ui_credits_about,CREDITS
+ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
+ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
+ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
+ui_debrief_mission_time,Mission time: {0}s (planned: {1})
+ui_debrief_passengers,Passengers transported: {0}
+ui_debrief_score,Score: {0}%
+ui_debrief_time_bonus,Time limit bonus: +{0}
+ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
 ui_default,Alapértelmezett
 ui_defaults,Alapértékek
+ui_defaults_restored,Defaults restored.
 ui_display,MEGJELENÍTÉS
 ui_driving_bonus,Vezetés bónusz
 ui_driving_offence,ROSSZ IRANY
@@ -155,6 +275,7 @@ ui_follow_chopper,KOVESD A HELIKOPTERT
 ui_follow_time_table,A MENETREND NINCS BETARTVA
 ui_force_feedback,ERÖVISSZACSATOLÁS
 ui_fullscreen,TELJES KÉPERNYŐ
+ui_gamma,GAMMA
 ui_gfx_changed,"A grafikai felbontás megváltozott.
 Szeretnéd megtartani ezeket a beállításokat?"
 ui_go_bus_stop,HALADJ TOVABB A KOVETKEZO MEGALLOHOZ
@@ -167,6 +288,11 @@ ui_great_next_stop,UGYES MEGALLAS
 ui_great_next_stop_name,KOVETKEZO MEGALLO
 ui_green_light_bonus,ZOLD LAMPA BONUSZ
 ui_high,MAGAS
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,Segítségért nyomd le az F1 gombot!
 ui_hint1,Sávváltáskor használd az irányjelzőt!
 ui_hint10,Az utasok biztonsága az elsődleges.
@@ -183,29 +309,101 @@ ui_hint6,Az intenzív fékezések miatt rosszul érzik magukat az utasok.
 ui_hint7,Kerüld a vészfékezést - figyeld a fékintenzitás mérőt!
 ui_hint8,"Nem egyedül vagy az utakon, figyelj a  többi járműre is!"
 ui_hint9,A busszal való jobbrakanyarodás gyakorlást igényel.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
 ui_hud_brakes,fék
+ui_hud_closing_doors,closing doors
 ui_hud_distance,táv
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
 ui_hud_in_bus,a buszon
+ui_hud_late,LATE (segment timer expired)
 ui_hud_leaving,leszálló
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
 ui_hud_score,pont
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
 ui_hud_sitting,ül
+ui_hud_speed,speed
 ui_hud_standing,áll
+ui_hud_to_next_stop,{0} s to next stop
 ui_hud_total_score,összpont
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_hud_waiting,várakozik
 ui_intensive_braking,TULFEKEZES - AGGODO UTASOK
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Billentyűzet
 ui_keyboard_only,Csak billentyűzet
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Betöltés ...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
+ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,ALACSONY
+ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_medium,KÖZEPES
 ui_mile_without_any,EGY HIBATLAN MERFOLD
 ui_mile_without_crash,BALESETMENTES KOZELEKEDES EGY MERFOLD OTA
 ui_mile_without_offence,KOZLEKEDESI SZABALYOK BETARTASA EGY MERFOLDON AT
 ui_mile_without_unhappy,AZ UTASOK MAR EGY MERFOLD OTA JOKEDVUEK
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,Idő bónusz
+ui_mission_unsupported,Not available in this build
+ui_msaa,ANTI-ALIASING
 ui_music,ZENE
 ui_music_volume,ZENE HANGEREJE
 ui_na,N / A
+ui_next_page,Next
 ui_no,NEM
 ui_no_axis,Használaton kívül
 ui_obstacle_crash_high,BALESET
@@ -219,15 +417,30 @@ ui_open_door_prefix,"AJTONYITAS - HASZNALD AZ "
 ui_open_door_suffix,
 ui_options,BEÁLLÍTÁSOK
 ui_or_word,VAGY A
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,UTAS MARADT A MEGALLOBAN
 ui_passengers_leave_penalty,UTAS MARADT A BUSZON
 ui_passengers_transported,Elszállított utasok
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_penalty,BUNTETES
 ui_perfect_stop_bonus,BUSZMEGALLAS BONUSZ
 ui_play,INDÍTÁS
 ui_press_any_key,Nyomj meg egy gombot a folytatáshoz!
 ui_press_f1,SEGITSEGERT NYOMD LE AZ F1 GOMBOT
 ui_press_key,"Nyomj meg egy billentyűt vagy gombot, amivel ezt a funkciót használni szeretnéd"
+ui_prev_page,Previous
 ui_primary," ELSŐDLEGES"
 ui_purchase,VÁSÁRLÁS
 ui_quality_settings,MINŐSÉGI BEÁLLÍTÁSOK
@@ -236,13 +449,36 @@ ui_quit_confirm,BIZTOSAN KI SZERETNEL LEPNI?
 ui_red_light_offence,PIROS LAMPA BUNTETES
 ui_reflection_detail,TÜKRÖZŐDÉS RÉSZLETEI
 ui_refresh_rate,FRISSÍTÉSI RÁTA
+ui_render_mode,RENDER MODE
 ui_resolution,FELBONTÁS
+ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,ÚJRA
 ui_reverse_stereo,STEREO MEGFORDÍTÁSA
 ui_reverting_in,Viszaállítás
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,másodperc múlva.
 ui_secondary," MÁSODLAGOS"
 ui_select_axis,Az új tengely megadásához nyomj Enter-t!
+ui_select_route,Drive
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,HANGHATÁSOK
 ui_sound_music,Hangok és zene
 ui_sound_volume,HANGOK HANGEREJE
@@ -251,15 +487,19 @@ ui_steering_deadzone,KORMÁNY TENGELY HOLTJÁTÉK
 ui_steering_nonlin,KORMÁNYZÁS NEM-LINEARITÁSA
 ui_steering_sens,KORMÁNYZÁS ÉRZÉKENYSÉGE
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,TEXTÚRA MINŐSÉG
 ui_tier_1,1. szint
 ui_tier_2,2. szint
 ui_tier_3,3. szint
 ui_tier_4,4. szint
 ui_tier_5,5. szint
+ui_tier_6,Tier 6
 ui_use_blinkers,SAVELHAGYAS - HASZNALJ IRANYJELZOT
 ui_user,SAJÁT
 ui_vehicle_crash_high,BELEMENTEL EGY AUTOBA
 ui_vehicle_crash_low,KOCCANTAL EGY AUTOVAL
 ui_vehicle_crash_medium,UTKOZTEL EGY AUTOVAL
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,IGEN

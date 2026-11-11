@@ -83,6 +83,12 @@ rt_city3_brf,"Bus 42 goes through the centre of the Westside quarter, where work
 
 Stop in perfect position at each bus stop for bonus points."
 rt_city3_tit,Bus 42 - Between Skyscrapers
+rt_city4_brf,"Here comes a beautiful day. It's morning, the sky is clear and the sun climbs higher and higher without a cloud to overshadow it. A perfect day for a loop ride through the city's Business District."
+rt_city4_tit,Bus 66 - Another Day At Work
+rt_city5_brf,"Gloomy, rainy afternoon in the city - even on such days you have to carry on with your duty as a driver of bus 53.
+
+Even if you might find your time schedule a bit tight, take it easy and drive carefully on the wet roads. There is no real need to rush."
+rt_city5_tit,Bus 53 - City Hustle
 rt_factory1_brf,"The part of the industrial district north of the Grove Park bus station is covered by Bus 13. There are factories, docks, and an international harbor.
 
 Watch the passenger icons - if you upset your passengers, they will leave the bus early."
@@ -119,6 +125,14 @@ rt_history3_brf,"The centre of Old Town has a certain charm during the night, es
 
 The double-decker is bigger than other buses - be careful when turning."
 rt_history3_tit,Bus 29 - Town Centre Service
+rt_history4_brf,REPLACE ME
+rt_history4_tit,Sightseeing
+rt_history5_brf,"A visiting soccer team is very religious. They want you to drive them to the church for Sunday service. They also asked you to show them the historical parts of the city on the way.
+
+Drive slowly, so your passengers could enjoy the view, but don't forget - you still have to make it to the church service!"
+rt_history5_tit,Sunday Service
+rt_history6_brf,"Bus 59 starts at Terminal South and goes through the center of Old Town, visiting the most popular historical sights. Normally, there would be a lot of people - tourists and locals eager to learn more about their culture, but today... Today is an exception, which makes it perfect for a quiet, pleasant ride."
+rt_history6_tit,Bus 59 - History Trail
 rt_hotel1_brf,"Pick up the scientific conference attendees at the Airport, and drive them to the Conference Centre. The Centre is located in the Central Business District - you will have to drive through Old Town.
 
 Can you transport them without a hitch?"
@@ -141,6 +155,10 @@ rt_long3_brf,"Some drivers really like the 8 minute route of Bus 19 - it involve
 
 Bus-stops near City Hall and other official organizations ensure there are always a few tourists, taking a ride to look at the buildings."
 rt_long3_tit,Bus 19 - Some Great City
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,SCS Transport is organizing a tour for its best and most hard-working bus drivers. Pick the lucky ones up from all over the city and drive them safely to the Airport for their evening flight.
+rt_long6_tit,Vacation
 rt_prison1_brf,"State authorities asked you for a special service. You have to transport a gang of 9 criminals from City Jail to the courtroom. You will be accompanied by a guard helicopter, and there are on-road patrols checking the route.
 
 The traffic rules do not apply to you and your bus here - but you must not cause any harm."
@@ -149,6 +167,8 @@ rt_prison3_brf,"An emergency duty - take a jail bus to transport a group of dang
 
 Traffic rules do not apply to you - just do not cause any harm! Drive through the checkpoints as fast as possible, without crashes."
 rt_prison3_tit,Hospital Express
+rt_prison4_brf,"You have to transport a group of 10 dangerous prisoners from the Airport to the City Jail. The prisoners have been leading figures in the criminal world and thus attempts to break them free might be expected. To minimize the risks try to keep moving as much as possible, without crashing and causing an unnecessary havoc. It's just a precaution. Good luck!"
+rt_prison4_tit,Dangerous Transport
 rt_schoolbus1_brf,"Many teenagers from Sunshine Suburbs attend Eastern High School. Pick them up all around the quarter, and carefully drive down through the twisting road to the school entrance.
 
 Do not leave any bus-stop earlier than the timetable allows."
@@ -167,6 +187,10 @@ rt_schoolbus4_brf,"Some kids go a very long way to their school. You must pick t
 
 This route is quite long and is a great opportunity to gain many Perfect Mile bonuses."
 rt_schoolbus4_tit,Long-Distance School-Transport
+rt_schoolbus5_brf,"Today there is a concert in Old Town Bells School, which kids from all over the city will attend to. Pick up boys and girls - along with their teachers - from the suburbs and travel them safely to the centre of Old Town.
+
+Be careful, city traffic might be dense at this hour."
+rt_schoolbus5_tit,Big Event
 rt_suburb1_brf,"Driving a bus in a tidy, quiet suburb on a clear day can be quite a pleasure. Few stops, pleasant passengers, great weather, and mild traffic - a bus driver's heaven.
 
 Do not try to beat the time, concentrate on following the rules instead - better safe than sorry."
@@ -180,12 +204,49 @@ rt_suburb3_brf,"Late evenings in Sunshine Suburb are beautiful, especially at su
 Do not honk at people on bus stops to speed their entry, it will offend them."
 rt_suburb3_tit,Bus 68 - Sunset in Sunshine Suburb
 sys_no_graphics,"We are sorry, but the operating system failed to provide the window to render the game graphics in. Please consult the game manual for known workarounds that might improve the game's compatibility with your hardware."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
+ui_aa_mode,ANTIALIASING MODE
 ui_about,ABOUT
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,ACCELERATION AXIS
 ui_acc_deadzone,ACCELERATION AXIS DEADZONE
 ui_accomplished,Duty Accomplished
 ui_action,FUNCTION
 ui_anisotrop,ANISOTROPIC FILTERING
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,HIGH
 ui_anisotropy_low,LOW
 ui_anisotropy_medium,MEDIUM
@@ -199,13 +260,28 @@ ui_brake_deadzone,BRAKE AXIS DEADZONE
 ui_cancel_confirm,"ARE YOU SURE YOU
 WANT TO CANCEL CURRENT
 ROUTE?"
+ui_continue,CONTINUE
 ui_controller,CONTROLLER
 ui_controls,CONTROLS
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Cover Photo
 ui_created_by,Created by
 ui_credits,Credits
+ui_credits_about,CREDITS
+ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
+ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
+ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
+ui_debrief_mission_time,Mission time: {0}s (planned: {1})
+ui_debrief_passengers,Passengers transported: {0}
+ui_debrief_score,Score: {0}%
+ui_debrief_time_bonus,Time limit bonus: +{0}
+ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
 ui_default,Default
 ui_defaults,Default Values
+ui_defaults_restored,Defaults restored.
 ui_display,DISPLAY
 ui_driving_bonus,Driving Bonus
 ui_driving_offence,WRONG WAY
@@ -219,6 +295,7 @@ ui_follow_chopper,FOLLOW THE HELICOPTER
 ui_follow_time_table,TIMETABLE NOT FOLLOWED
 ui_force_feedback,FORCE FEEDBACK
 ui_fullscreen,FULLSCREEN
+ui_gamma,GAMMA
 ui_gfx_changed,"Graphics resolution has been changed.
 Do you want to keep these settings?"
 ui_go_bus_stop,CONTINUE TO NEXT BUS-STOP
@@ -231,6 +308,11 @@ ui_great_next_stop,NICE STOP
 ui_great_next_stop_name,NEXT STOP
 ui_green_light_bonus,GREEN LIGHT BONUS
 ui_high,HIGH
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,Press F1 at any time to get help.
 ui_hint1,Use turn signals when changing lanes.
 ui_hint10,The safety of your passengers is your highest priority.
@@ -247,29 +329,101 @@ ui_hint6,Intensive braking causes discomfort to your passangers.
 ui_hint7,Avoid braking spikes - check the braking intensity meter.
 ui_hint8,"You are not alone on the road, watch out for other vehicles."
 ui_hint9,Taking right turns with a bus requires practice.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
 ui_hud_brakes,brakes
+ui_hud_closing_doors,closing doors
 ui_hud_distance,distance
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
 ui_hud_in_bus,in bus
+ui_hud_late,LATE (segment timer expired)
 ui_hud_leaving,leaving
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
 ui_hud_score,points
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
 ui_hud_sitting,sitting
+ui_hud_speed,speed
 ui_hud_standing,standing
+ui_hud_to_next_stop,{0} s to next stop
 ui_hud_total_score,total score
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_hud_waiting,waiting
 ui_intensive_braking,OVERBRAKING - DISTRESSED PASSENGERS
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Keyboard
 ui_keyboard_only,Keyboard only
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Loading ...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
+ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,LOW
+ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_medium,MEDIUM
 ui_mile_without_any,A PERFECT MILE
 ui_mile_without_crash,NO ACCIDENT FOR A MILE
 ui_mile_without_offence,FOLLOWED TRAFFIC RULES FOR A MILE
 ui_mile_without_unhappy,PASSENGERS HAPPY FOR A MILE
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,On-Time Bonus
+ui_mission_unsupported,Not available in this build
+ui_msaa,ANTI-ALIASING
 ui_music,MUSIC
 ui_music_volume,MUSIC VOLUME
 ui_na,N / A
+ui_next_page,Next
 ui_no,NO
 ui_no_axis,Disabled
 ui_obstacle_crash_high,CRASH
@@ -283,15 +437,30 @@ ui_open_door_prefix,"OPEN DOORS - USE "
 ui_open_door_suffix,
 ui_options,OPTIONS
 ui_or_word,OR
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,PASSANGERS LEFT AT BUS-STOP
 ui_passengers_leave_penalty,PASSANGERS LEFT ON BOARD
 ui_passengers_transported,Passengers Transported
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_penalty,PENALTY
 ui_perfect_stop_bonus,BUS POSITIONING BONUS
 ui_play,PLAY
 ui_press_any_key,Press any key to continue.
 ui_press_f1,PRESS F1 AT ANY TIME TO GET HELP
 ui_press_key,Press a key or button to use for this function
+ui_prev_page,Previous
 ui_primary,"   PRIMARY"
 ui_purchase,PURCHASE
 ui_quality_settings,QUALITY SETTINGS
@@ -300,13 +469,36 @@ ui_quit_confirm,ARE YOU SURE YOU WANT TO QUIT?
 ui_red_light_offence,RED LIGHT PENALTY
 ui_reflection_detail,REFLECTION DETAIL
 ui_refresh_rate,REFRESH RATE
+ui_render_mode,RENDER MODE
 ui_resolution,RESOLUTION
+ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,RETRY
 ui_reverse_stereo,REVERSE STEREO
 ui_reverting_in,Reverting in
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,seconds
 ui_secondary," SECONDARY"
 ui_select_axis,Press Enter to assign new axis
+ui_select_route,Drive
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,SOUND EFFECTS
 ui_sound_music,Sound and Music
 ui_sound_volume,SOUND VOLUME
@@ -315,6 +507,7 @@ ui_steering_deadzone,STEERING AXIS DEADZONE
 ui_steering_nonlin,STEERING NON-LINEARITY
 ui_steering_sens,STEERING SENSITIVITY
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,TEXTURE QUALITY
 ui_tier_1,Tier 1
 ui_tier_2,Tier 2
@@ -327,4 +520,6 @@ ui_user,USER
 ui_vehicle_crash_high,CRASHED INTO CAR
 ui_vehicle_crash_low,YOU HIT A CAR
 ui_vehicle_crash_medium,CAR COLLISION
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,YES

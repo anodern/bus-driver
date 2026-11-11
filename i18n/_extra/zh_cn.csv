@@ -35,11 +35,24 @@ ui.settings.language_unavailable,该语言不可用。
 ui.settings.not_saved,设置无法写入 config.cfg。
 ui_about_title,关于《巴士驾驶员》
 ui_anisotropy,各向异性过滤
+ui_bus_stop05,萨顿
+ui_bus_stop07,海因斯
+ui_bus_stop09,巴尼特
+ui_bus_stop560,Terminal West
 ui_continue,继续
 ui_controls_gamepad,手柄
 ui_controls_keyboard,键盘
 ui_controls_readonly,检测到的输入设备
 ui_credits_about,制作人员
+ui_debrief_driving_bonus,驾驶奖励：+{0}（{1} 个站点，{2} 里程）
+ui_debrief_driving_penalty,驾驶罚分：-{0}（{1} 个迟延路段）
+ui_debrief_energy,能耗：消耗 {0} kWh，回收 {1} kWh，充电 {2} kWh
+ui_debrief_energy_soc,SOC {0} -> {1}，行驶 {2} km（{3} kWh/km）
+ui_debrief_mission_time,任务用时：{0} 秒（计划：{1} 秒）
+ui_debrief_passengers,运送乘客：{0}
+ui_debrief_score,得分：{0}%
+ui_debrief_time_bonus,限时奖励：+{0}
+ui_debrief_time_bonus_na,限时奖励：不适用（缺少 time_limit/bonus_time_limit）
 ui_defaults_restored,已恢复默认设置。
 ui_gamma,伽马
 ui_highscore_back,返回

@@ -1,10 +1,54 @@
 key,text
 game_name,Bus Driver
+i_backspace,Backspace
+i_bslash,Backslash
+i_caps,Caps Lock
+i_darrow,Down Arrow
+i_del,Delete
+i_end,End
+i_enter,Enter
+i_esc,Esc
+i_home,Home
+i_ins,Insert
+i_jdown,Joy Down
+i_jleft,Joy Left
+i_joy,Joy
+i_joyst,Joystick
+i_jright,Joy Right
+i_jup,Joy Up
+i_lalt,Left Alt
+i_larrow,Left Arrow
+i_lctrl,Left Ctrl
+i_lshift,Left Shift
+i_mdown,Mouse Down
+i_mleft,Mouse Left
+i_mouse,Mouse
+i_mright,Mouse Right
+i_mup,Mouse Up
+i_mwdown,Mouse Wheel Down
+i_mwup,Mouse Wheel Up
+i_numlck,NumLock
+i_numpd,Numpad
+i_pause,Pause
+i_pgdn,Page Down
+i_pgup,Page Up
+i_prtscr,Print Screen
+i_ralt,Right Alt
+i_rarrow,Right Arrow
+i_rctrl,Right Ctrl
+i_rshift,Right Shift
+i_scrllck,Scroll Lock
+i_slash,Slash
+i_space,Space
+i_tab,Tab
+i_uarrow,Up Arrow
+i_usrkey,User Key
 mm_movejoydesired_acc,Wychyl joystick lub naciśnij pedał
 mm_movejoydesired_brake,Wychyl joystick lub naciśnij pedał
 mm_movejoydesired_steer,Wychyl joystick lub obróć kierownicę
 o_im_4wflasher,ŚWIATŁA AWARYJNE
 o_im_back_reverse,HAMULEC
+o_im_camera_toggle,CAMERA TOGGLE
 o_im_door,DRZWI
 o_im_horn,KLAKSON
 o_im_lblinker,LEWY KIERUNKOWSKAZ
@@ -27,6 +71,12 @@ rt_city2_brf,"Linia 21 łączy Terminal West w \rWestside\0 z dworcem Ewell Cent
 rt_city2_tit,Linia 21 - północny łuk
 rt_city3_brf,"Linia 42 przebiega przez centrum dzielnicy \rWestside\0, którą pracownicy mogą podziwiać ze swych biur na wysokich piętrach.<br><br>Zatrzymaj się w idealnym miejscu na każdym przystanku, a otrzymasz premię."
 rt_city3_tit,Linia 42 - między wysokościowcami
+rt_city4_brf,"Here comes a beautiful day. It's morning, the sky is clear and the sun climbs higher and higher without a cloud to overshadow it. A perfect day for a loop ride through the city's Business District."
+rt_city4_tit,Bus 66 - Another Day At Work
+rt_city5_brf,"Gloomy, rainy afternoon in the city - even on such days you have to carry on with your duty as a driver of bus 53.
+
+Even if you might find your time schedule a bit tight, take it easy and drive carefully on the wet roads. There is no real need to rush."
+rt_city5_tit,Bus 53 - City Hustle
 rt_factory1_brf,"Dzielnica przemysłowa na północ od dworca autobusowego \rGrove Park\0 jest obsługiwana przez linię 13. Znajdują się tam fabryki, doki i port międzynarodowy.<br><br>Obserwuj ikony pasażerów - jeśli ich zdenerwujesz, wysiądą wcześniej."
 rt_factory1_tit,Linia 13 - przewóz pracowników
 rt_factory2_brf,"Dzień zapowiada się pięknie - niebo jest bezchmurne, Słońce właśnie wstało. Wkrótce zaczyna się poranna zmiana i robotnicy muszą dojechać do swych zakładów pracy. Polegają na twoim profesjonalizmie i umiejętnościach.<br><br>Łagodne hamowanie i gładkie przyspieszanie to znaki firmowe dobrego kierowcy."
@@ -45,6 +95,14 @@ rt_history2_brf,"Firma \rSCS Transport\0, obsługująca turystów, kieruje pięt
 rt_history2_tit,Linia 89 - przystanek za przystankiem
 rt_history3_brf,"Centrum \rStarówki\0 ma w nocy szczególny urok, zwłaszcza obserwowane z górnego pokładu piętrusa. Jasne światła, lśniące wystawy, reklamy i neony są wszędzie.<br><br>Piętrus jest większy od innych autobusów - uważaj na zakrętach."
 rt_history3_tit,Linia 29 - obsługa śródmieścia
+rt_history4_brf,REPLACE ME
+rt_history4_tit,Sightseeing
+rt_history5_brf,"A visiting soccer team is very religious. They want you to drive them to the church for Sunday service. They also asked you to show them the historical parts of the city on the way.
+
+Drive slowly, so your passengers could enjoy the view, but don't forget - you still have to make it to the church service!"
+rt_history5_tit,Sunday Service
+rt_history6_brf,"Bus 59 starts at Terminal South and goes through the center of Old Town, visiting the most popular historical sights. Normally, there would be a lot of people - tourists and locals eager to learn more about their culture, but today... Today is an exception, which makes it perfect for a quiet, pleasant ride."
+rt_history6_tit,Bus 59 - History Trail
 rt_hotel1_brf,Zabierz uczestników konferencji z \rlotniska\0 i dostarcz ich do centrum konferencyjnego. Ośrodek ten znajduje się w dzielnicy \rCentral Business\0 - musisz przejechać przez \rStarówkę\0.<br><br>Czy uda ci się przewieźć gości bez przeszkód?
 rt_hotel1_tit,Z lotniska do centrum konferencyjnego
 rt_hotel2_brf,"Grupa Bardzo Ważnych Gości ma zostać przewieziona z \rlotniska\0 do hoteli. Niejaki \rBusiness Traveler Hotel\0 znajduje się na skraju \rStarówki\0, drugi obiekt \rBusiness Traveler\0 znajduje się bardziej w śródmieściu.<br><br>Nie zapomnij objechać Elvisa."
@@ -57,10 +115,16 @@ rt_long2_brf,"Ta trasa to niemal wyprawa na biegun północny. Długa, na półn
 rt_long2_tit,Z południa na północ
 rt_long3_brf,"Niektórzy kierowcy uwielbiają 8-minutową trasę linii 19 - długie odcinki nieprzerwanej jazdy i tylko pięć przystanków.<br><br>Znajdują się one pod \rratuszem\0 i innymi ważnymi obiektami, dzięki czemu zawsze kilku turystów pragnie udać się na tę przejażdżkę."
 rt_long3_tit,Linia 19 - też mi wielkie miasto
+rt_long5_brf,REPLACE ME
+rt_long5_tit,REPLACE ME
+rt_long6_brf,SCS Transport is organizing a tour for its best and most hard-working bus drivers. Pick the lucky ones up from all over the city and drive them safely to the Airport for their evening flight.
+rt_long6_tit,Vacation
 rt_prison1_brf,"Władze zleciły ci usługę specjalną. Masz przewieźć bandę 9 gangsterów z \rmiejskiego więzienia\0 do sądu. Będzie ci towarzyszyć helikopter policyjny, a na trasie spotkasz też kilka patroli drogowych.<br><br>Tym razem przepisy cię nie dotyczą - nie możesz jednak spowodować żadnych szkód."
 rt_prison1_tit,Sprawiedliwość dla wszystkich
 rt_prison3_brf,"Misja ratunkowa - przewieź grupę niebezpiecznych przestępców z \rmiejskiego więzienia\0 do \rszpitala Mayday\0. Przygotowane są patrole drogowe i helikopter policyjny.<br><br>Przepisy cię nie dotyczą, ale nie spowoduj żadnych szkód! Jedź przez punkty kontrolne jak najszybciej, bez kolizji."
 rt_prison3_tit,Ekspres szpitalny
+rt_prison4_brf,"You have to transport a group of 10 dangerous prisoners from the Airport to the City Jail. The prisoners have been leading figures in the criminal world and thus attempts to break them free might be expected. To minimize the risks try to keep moving as much as possible, without crashing and causing an unnecessary havoc. It's just a precaution. Good luck!"
+rt_prison4_tit,Dangerous Transport
 rt_schoolbus1_brf,Wielu nastolatków z dzielnicy \rSunshine Suburbs\0 chodzi do liceum \rEastern High School\0. Pozabieraj ich z całej dzielnicy i ostrożnie dowieź krętą drogą do szkoły.<br><br>Nie odjeżdżaj z żadnego przystanku przed rozkładem.
 rt_schoolbus1_tit,Liceum Eastern
 rt_schoolbus2_brf,"Twoim pierwszym zadaniem jest opanowanie podstaw prowadzenia autobusu.<br><br>Jedna ze szkół zorganizowała zawody pływackie w miejscowym \rSport Center\0. Zabierz wszystkie dzieciaki i dostarcz je bezpiecznie na basen.<br>Uważaj na inne pojazdy, a przede wszystkim na dzieci."
@@ -69,6 +133,10 @@ rt_schoolbus3_brf,"Kolejna rutyna - siadasz za kierownicą autobusu szkolnego z 
 rt_schoolbus3_tit,Szkoła na Starówce
 rt_schoolbus4_brf,"Niektóre dzieciaki mają naprawdę daleko do szkoły. Musisz pozabierać uczniów z całej \rStarówki\0 i przywieźć ich do liceum \rWestern High School\0. Szkoła ta znajduje się na granicy \rCentral Business District\0.<br><br>Jest to dość długa trasa, dająca wiele okazji do zdobycia premii \ridealnej mili\0."
 rt_schoolbus4_tit,Długodystansowy przewóz uczniów
+rt_schoolbus5_brf,"Today there is a concert in Old Town Bells School, which kids from all over the city will attend to. Pick up boys and girls - along with their teachers - from the suburbs and travel them safely to the centre of Old Town.
+
+Be careful, city traffic might be dense at this hour."
+rt_schoolbus5_tit,Big Event
 rt_suburb1_brf,Prowadzenie autobusu przez spokojne przedmieście w pogodny dzień może być prawdziwą przyjemnością. Nieliczne przystanki i niewielki ruch - raj dla kierowcy autobusu.<br><br>Nie próbuj bić rekordów szybkości - skup się na przestrzeganiu przepisów. Ostrożność jest lepsza od mandatu.
 rt_suburb1_tit,Linia 83 - Słoneczne Przedmieście
 rt_suburb2_brf,Tylko weterani kierownicy mogą obsługiwać linię nr 49. Pozornie niewinna trasa przez \rSunshine Suburb\0 obfituje w podstępne sytuacje i miejsca wymagające trudnych manewrów.<br><br>Musisz oprzeć się pokusie naciśnięcia gazu do dechy - masz w swoim autobusie ludzi.
@@ -76,12 +144,49 @@ rt_suburb2_tit,Linia 49 - podmiejska pętla
 rt_suburb3_brf,"Późne wieczory w dzielnicy \rSunshine Suburb\0 są piękne zwłaszcza jesienią. Nie będziesz jednak mieć za dużo czasu na podziwianie widoków - prowadzisz autobus nr 68.<br><br>Nie trąb na ludzi na przystankach, by się rozstąpili - to uwłacza ich godności."
 rt_suburb3_tit,Linia 68 - zachód słońca na przedmieściach
 sys_no_graphics,"Niestety system operacyjny nie zdołał udostępnić okna, w którym można generować grafikę gry. Prosimy o zapoznanie się z instrukcją obsługi gry w celu znalezienia sposobu zwiększenia zgodności gry z danym sprzętem."
+ui.controls.brake,Brake
+ui.controls.clutch,Clutch
+ui.controls.console,Debug Console
+ui.controls.doors,Doors
+ui.controls.engine_brake,Engine Brake
+ui.controls.engine_start,Engine Start
+ui.controls.gear_down,Shift Down
+ui.controls.gear_up,Shift Up
+ui.controls.handbrake,Handbrake
+ui.controls.hazard_lights,Hazard Lights
+ui.controls.hint,"Controls (read-only in M1). "
+ui.controls.horn,Horn
+ui.controls.indicator_left,Left Indicator
+ui.controls.indicator_right,Right Indicator
+ui.controls.lights,Lights
+ui.controls.parking_brake,Parking Brake
+ui.controls.pedal_boost,Pedal Boost
+ui.controls.retarder_down,Retarder Down
+ui.controls.retarder_up,Retarder Up
+ui.controls.steer_left,Steer Left
+ui.controls.steer_right,Steer Right
+ui.controls.throttle,Throttle
+ui.controls.trailer,Trailer Coupling
+ui.controls.wipers,Wipers
+ui.settings.apply_failed,Some settings could not be applied.
+ui.settings.audio_hint,Volume changes are applied immediately.
+ui.settings.controls_readonly,Controls are read-only in this milestone (M3 adds rebinding).
+ui.settings.defaults_not_saved,"Defaults restored, but the config file could not be written."
+ui.settings.defaults_restored,Defaults restored.
+ui.settings.display_hint,Display mode changes are applied immediately. Quality options take effect after a restart.
+ui.settings.language_applied,Language applied.
+ui.settings.language_hint,The original game shipped these 12 interface languages.
+ui.settings.language_unavailable,That language is not available.
+ui.settings.not_saved,Settings could not be saved to config.cfg.
+ui_aa_mode,ANTIALIASING MODE
 ui_about,INFO
+ui_about_title,ABOUT BUS DRIVER
 ui_acc_axis,OŚ PRZYSPIESZENIA
 ui_acc_deadzone,MARTWA STREFA
 ui_accomplished,Zadanie wykonane
 ui_action,AKCJA
 ui_anisotrop,FILTROWANIE ANIZOTROPOWE
+ui_anisotropy,ANISOTROPIC FILTERING
 ui_anisotropy_high,WYSOKIE
 ui_anisotropy_low,NISKIE
 ui_anisotropy_medium,ŚREDNIE
@@ -366,13 +471,28 @@ ui_bus_stop97,Westminster
 ui_bus_stop98,Westminster
 ui_bus_stop99,Lewisham
 ui_cancel_confirm,NA PEWNO PRZERYWASZ<br>AKTUALNE ZADANIE?
+ui_continue,CONTINUE
 ui_controller,KONTROLER
 ui_controls,STEROWANIE
+ui_controls_gamepad,GAMEPAD
+ui_controls_keyboard,KEYBOARD
+ui_controls_readonly,DETECTED INPUT
 ui_cover_photo,Zdjęcie na okładce
 ui_created_by,Twórcy gry
 ui_credits,Twórcy
+ui_credits_about,CREDITS
+ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
+ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
+ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
+ui_debrief_mission_time,Mission time: {0}s (planned: {1})
+ui_debrief_passengers,Passengers transported: {0}
+ui_debrief_score,Score: {0}%
+ui_debrief_time_bonus,Time limit bonus: +{0}
+ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
 ui_default,Domyślne
 ui_defaults,Wartości domyślne
+ui_defaults_restored,Defaults restored.
 ui_display,GRAFIKA
 ui_driving_bonus,Premia za jazdę
 ui_driving_offence,NIE JEDZIESZ PO TRASIE
@@ -386,6 +506,7 @@ ui_follow_chopper,ZA HELIKOPTEREM
 ui_follow_time_table,NIEPUNKTUALNY ODJAZD
 ui_force_feedback,ODWZOROWANIE WSTRZĄSÓW
 ui_fullscreen,PEŁNY EKRAN
+ui_gamma,GAMMA
 ui_gfx_changed,Rozdzielczość grafiki została zmieniona.<br>Czy chcesz zachować te ustawienia?
 ui_go_bus_stop,NA KOLEJNY PRZYSTANEK
 ui_go_message,JEDZ
@@ -397,6 +518,11 @@ ui_great_next_stop,DOBRY PRZYSTANEK
 ui_great_next_stop_name,KOLEJNY PRZYSTANEK
 ui_green_light_bonus,PREMIA ZA ZIELONE
 ui_high,WYSOKA
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,W celu uzyskania pomocy naciśnij F1.
 ui_hint1,Używaj kierunkowskazów przy zmianie pasa.
 ui_hint10,Najważniejsze jest bezpieczeństwo pasażerów.
@@ -413,29 +539,101 @@ ui_hint6,Gwałtowne hamowanie zmniejsza komfort jazdy.
 ui_hint7,Uważaj na wskaźnik siły hamowania.
 ui_hint8,Nie jesteś sam na drodze.
 ui_hint9,Wykonywanie autobusem zakrętu w wymaga praktyki.
+ui_hint_mission_select_m2,Mission select arrives in M2.
+ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
 ui_hud_brakes,hamowanie
+ui_hud_closing_doors,closing doors
 ui_hud_distance,odległość
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
 ui_hud_in_bus,osób
+ui_hud_late,LATE (segment timer expired)
 ui_hud_leaving,wysiada
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
 ui_hud_score,pkt.
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
 ui_hud_sitting,siedzący
+ui_hud_speed,speed
 ui_hud_standing,stojący
+ui_hud_to_next_stop,{0} s to next stop
 ui_hud_total_score,wynik
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_hud_waiting,czekający
 ui_intensive_braking,ZBYT SILNE HAMOWANIE
+ui_intro_skip,SKIP INTRO
 ui_keyboard,Klawiatura
 ui_keyboard_only,Tylko klawiatura
+ui_language,LANGUAGE
+ui_language_name,The original game shipped these 12 interface languages.
 ui_loading,Wczytywanie...
+ui_loading_chunks,Streaming the area around the bus…
+ui_loading_failed,Loading failed
+ui_loading_hint,The first stop is loaded before the bus appears. Press F1 for help.
+ui_loading_map,Preparing the map…
+ui_loading_ready,Ready
+ui_loading_retry,Back to menu
+ui_loading_route,Reading route data…
+ui_loading_settling,Waiting for the scene to settle…
+ui_loading_soon,LOADING…
+ui_loading_vehicle,Spawning the bus…
 ui_low,NISKA
+ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_medium,ŚREDNIA
 ui_mile_without_any,IDEALNA MILA
 ui_mile_without_crash,MILA BEZ WYPADKU
 ui_mile_without_offence,MILA ZGODNIE Z PRZEPISAMI
 ui_mile_without_unhappy,MILA KOMFORTOWEJ JAZDY
+ui_mission_select,Mission Select
+ui_mission_select_hint,Choose a route to drive.
+ui_mission_select_note,SELECT A MISSION
 ui_mission_time,Punktualność
+ui_mission_unsupported,Not available in this build
+ui_msaa,ANTI-ALIASING
 ui_music,MUZYKA
 ui_music_volume,GŁOŚNOŚĆ MUZYKI
 ui_na,brak
+ui_next_page,Next
 ui_no,NIE
 ui_no_axis,Brak
 ui_obstacle_crash_high,ZDERZENIE
@@ -449,15 +647,30 @@ ui_open_door_prefix,"OTWARCIE DRZWI - KLAWISZ "
 ui_open_door_suffix,
 ui_options,OPCJE
 ui_or_word,LUB
+ui_page_of,Page {0} of {1}
 ui_passengers_enter_penalty,LUDZIE ZOSTALI NA PRZYSTANKU
 ui_passengers_leave_penalty,LUDZIE ZOSTALI W AUTOBUSIE
 ui_passengers_transported,Pasażerowie
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_penalty,KARA
 ui_perfect_stop_bonus,IDEALNE USTAWIENIE AUTOBUSU
 ui_play,GRA
 ui_press_any_key,Naciśnij dowolny klawisz...
 ui_press_f1,POMOC - KLAWISZ F1
 ui_press_key,Naciśnij wybrany klawisz lub przycisk
+ui_prev_page,Previous
 ui_primary,"   GŁÓWNY"
 ui_purchase,ZAKUP
 ui_quality_settings,USTAWIENIA JAKOŚCI
@@ -466,13 +679,36 @@ ui_quit_confirm,KONIEC GRY?
 ui_red_light_offence,KARA ZA CZERWONE
 ui_reflection_detail,JAKOŚĆ ODBIĆ
 ui_refresh_rate,ODŚWIEŻANIE
+ui_render_mode,RENDER MODE
 ui_resolution,ROZDZIELCZOŚĆ
+ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,PONOWNIE
 ui_reverse_stereo,ODWRÓĆ STEREO
 ui_reverting_in,Cofnięcie zmian za
+ui_route_limit,Time limit
+ui_route_map,Map
+ui_route_rank,Rank
+ui_route_tier,Tier
+ui_route_vehicle,Vehicle
 ui_sec,sekund
 ui_secondary,DODATKOWY
 ui_select_axis,"Naciśnij Enter, by przypisać oś"
+ui_select_route,Drive
+ui_settings,SETTINGS
+ui_settings_applied,Settings applied.
+ui_skip_hint,PRESS SPACE TO SKIP
 ui_sound,EFEKTY DŹWIĘKOWE
 ui_sound_music,Dźwięk i muzyka
 ui_sound_volume,GŁOŚNOŚĆ EFEKTÓW
@@ -481,15 +717,19 @@ ui_steering_deadzone,MARTWA STREFA
 ui_steering_nonlin,NIELINIOWE
 ui_steering_sens,CZUŁOŚĆ
 ui_stop_message,STOP
+ui_texture_detail,TEXTURE DETAIL
 ui_texture_quality,JAKOŚĆ TEKSTUR
 ui_tier_1,Etap 1
 ui_tier_2,Etap 2
 ui_tier_3,Etap 3
 ui_tier_4,Etap 4
 ui_tier_5,Etap 5
+ui_tier_6,Tier 6
 ui_use_blinkers,PRZEKROCZENIE PASA BEZ KIERUNKOWSKAZU
 ui_user,UŻYTKOWNIKA
 ui_vehicle_crash_high,ZDERZENIE Z INNYM SAMOCHODEM
 ui_vehicle_crash_low,LEKKA KOLIZJA Z INNYM SAMOCHODEM
 ui_vehicle_crash_medium,KOLIZJA Z INNYM SAMOCHODEM
+ui_vsync,V-SYNC
+ui_window_mode,WINDOW MODE
 ui_yes,TAK

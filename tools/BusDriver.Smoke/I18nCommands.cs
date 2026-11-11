@@ -21,6 +21,9 @@ internal static class I18nCommands {
     static readonly Regex s_legacyPlaceholder = new(@"%(\d+)", RegexOptions.Compiled);
     static readonly Regex s_inlineTokenRef = new("@@([^@\r\n]+)@@", RegexOptions.Compiled);
 
+    /// <summary>Retail bus-stop string keys (<c>ui_bus_stop5</c>, <c>ui_bus_stop05</c>, <c>ui_bus_stop560</c>).</summary>
+    static readonly Regex s_busStopKey = new(@"^ui_bus_stop\d+$", RegexOptions.Compiled);
+
     /// <summary>Look/colour tokens resolved by UiPalette (local_common.def), not by the CSV catalog.</summary>
     static readonly HashSet<string> s_lookTokens = new(StringComparer.OrdinalIgnoreCase) {
         "encoding",
@@ -103,6 +106,7 @@ internal static class I18nCommands {
         // keys. Only en_us is required (it is the fallback language); other locales are optional.
         string extraDirectory = Path.Combine(root, "_extra");
         var projectKeyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var projectBusKeyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         var projectOverrides = new List<string>();
         var warnings = new List<string>();
         var extracted = new Dictionary<string, LocaleStrings>(StringComparer.Ordinal);
@@ -124,23 +128,37 @@ internal static class I18nCommands {
             }
 
             var extras = ReadExtraCsv(extraDirectory, locale, warnings);
-            projectKeyCounts[locale] = extras.Count;
             var mergedUi = new Dictionary<string, string>(strings.Ui, StringComparer.Ordinal);
+            var mergedBusStops = new Dictionary<string, string>(strings.BusStops, StringComparer.Ordinal);
+            int uiExtraCount = 0;
+            int busExtraCount = 0;
             foreach (var pair in extras) {
-                if (mergedUi.ContainsKey(pair.Key)) {
+                // Bus-stop names have their own CSV; project keys shaped ui_bus_stop<id> are routed
+                // there so ui/<locale>.csv keeps only UI strings.
+                bool isBusStop = s_busStopKey.IsMatch(pair.Key);
+                var target = isBusStop ? mergedBusStops : mergedUi;
+                if (target.ContainsKey(pair.Key)) {
                     projectOverrides.Add($"{locale}:{pair.Key}");
                     warnings.Add($"{locale}: project key '{pair.Key}' in _extra overrides extracted base string");
                 }
 
-                mergedUi[pair.Key] = pair.Value;
+                target[pair.Key] = pair.Value;
+                if (isBusStop) {
+                    busExtraCount++;
+                } else {
+                    uiExtraCount++;
+                }
             }
+
+            projectKeyCounts[locale] = uiExtraCount;
+            projectBusKeyCounts[locale] = busExtraCount;
 
             var merged = new LocaleStrings(
                 strings.Locale,
                 strings.DeclaredEncoding,
                 strings.DecodedWith,
                 mergedUi,
-                new Dictionary<string, string>(strings.BusStops, StringComparer.Ordinal),
+                mergedBusStops,
                 new Dictionary<string, string>(strings.Other, StringComparer.Ordinal),
                 new List<string>(strings.Warnings),
                 new List<string>(strings.Sources),
@@ -164,7 +182,7 @@ internal static class I18nCommands {
             }
 
             Console.WriteLine($"[i18n] {locale} ui={merged.UiKeyCount} bus_stops={merged.BusStopKeyCount} " +
-                              $"extra={extras.Count} duplicates={merged.DuplicateOverrides} " +
+                              $"extra_ui={uiExtraCount} extra_bus={busExtraCount} duplicates={merged.DuplicateOverrides} " +
                               $"encoding={merged.DeclaredEncoding} (decoded {merged.DecodedWith})");
         }
 
@@ -205,14 +223,16 @@ internal static class I18nCommands {
         }
 
         string coverage = BuildCoverageReport(root, catalog, extracted, tokenRefs, tokenFiles, warnings,
-            projectKeyCounts, projectOverrides).ReplaceLineEndings("\n");
+            projectKeyCounts, projectBusKeyCounts, projectOverrides).ReplaceLineEndings("\n");
         File.WriteAllText(Path.Combine(reportDirectory, "coverage.txt"), coverage, new UTF8Encoding(false));
 
         Console.WriteLine($"[i18n] wrote {root} (ui, bus_stops, _raw, _reports/coverage.txt)");
         extracted.TryGetValue(UiLocales.Default, out var enUsStrings);
         projectKeyCounts.TryGetValue(UiLocales.Default, out int enUsProjectKeys);
+        projectBusKeyCounts.TryGetValue(UiLocales.Default, out int enUsProjectBusKeys);
         Console.WriteLine($"[i18n] locales={extracted.Count} en_us_ui={enUsStrings?.UiKeyCount ?? 0} " +
                           $"en_us_bus_stops={enUsStrings?.BusStopKeyCount ?? 0} project_keys={enUsProjectKeys} " +
+                          $"project_bus_keys={enUsProjectBusKeys} " +
                           $"token_refs={tokenRefs.Count} warnings={warnings.Count}");
         foreach (string warning in warnings.Take(30)) {
             Console.WriteLine($"[i18n] warning: {warning}");
@@ -282,11 +302,12 @@ internal static class I18nCommands {
     /// <summary>
     /// Reads the "overrides=N: locale:key, …" line written by the extractor's coverage report.
     /// Those project keys replace an existing base key, so they do not raise the merged key count.
+    /// Returns the overridden keys per locale (bus stop keys are matched by <see cref="s_busStopKey"/>).
     /// </summary>
-    static Dictionary<string, int> ReadProjectOverrides(string reportPath) {
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+    static Dictionary<string, HashSet<string>> ReadProjectOverrides(string reportPath) {
+        var keys = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         if (!File.Exists(reportPath)) {
-            return counts;
+            return keys;
         }
 
         const string prefix = "overrides=";
@@ -297,7 +318,7 @@ internal static class I18nCommands {
 
             int firstColon = line.IndexOf(':', prefix.Length);
             if (firstColon < 0) {
-                return counts;
+                return keys;
             }
 
             foreach (string entry in line[(firstColon + 1)..].Split(',',
@@ -307,12 +328,22 @@ internal static class I18nCommands {
                     continue;
                 }
                 string locale = entry[..separator].Trim();
-                counts[locale] = counts.GetValueOrDefault(locale) + 1;
+                string key = entry[(separator + 1)..].Trim();
+                if (locale.Length == 0 || key.Length == 0) {
+                    continue;
+                }
+
+                if (!keys.TryGetValue(locale, out HashSet<string>? localeKeys)) {
+                    localeKeys = new HashSet<string>(StringComparer.Ordinal);
+                    keys[locale] = localeKeys;
+                }
+
+                localeKeys.Add(key);
             }
-            return counts;
+            return keys;
         }
 
-        return counts;
+        return keys;
     }
 
     static string BuildCoverageReport(
@@ -323,6 +354,7 @@ internal static class I18nCommands {
         IReadOnlyList<string> tokenFiles,
         IReadOnlyList<string> warnings,
         IReadOnlyDictionary<string, int> projectKeyCounts,
+        IReadOnlyDictionary<string, int> projectBusKeyCounts,
         IReadOnlyList<string> projectOverrides) {
         var report = new StringBuilder();
         report.AppendLine("# Bus Driver i18n coverage");
@@ -341,12 +373,15 @@ internal static class I18nCommands {
         }
 
         report.AppendLine();
-        report.AppendLine("## project keys (i18n/_extra)");
+        report.AppendLine("## project keys (i18n/_extra/<locale>.csv)");
         report.AppendLine("# project-owned strings merged over the extracted base strings (project value wins)");
+        report.AppendLine("# bus stop keys (ui_bus_stop<id>) are routed into bus_stops/<locale>.csv");
         foreach (string locale in UiLocales.All) {
             projectKeyCounts.TryGetValue(locale, out int count);
+            projectBusKeyCounts.TryGetValue(locale, out int busCount);
             extracted.TryGetValue(locale, out var mergedStrings);
-            report.AppendLine($"{locale,-6} extra={count,3} merged_ui={(mergedStrings?.UiKeyCount ?? 0),4}");
+            report.AppendLine($"{locale,-6} extra={count,3} merged_ui={(mergedStrings?.UiKeyCount ?? 0),4} " +
+                              $"extra_bus_stops={busCount,3} merged_bus_stops={(mergedStrings?.BusStopKeyCount ?? 0),4}");
         }
 
         report.AppendLine($"overrides={projectOverrides.Count}" +
@@ -517,9 +552,22 @@ internal static class I18nCommands {
         // --- project-owned keys (i18n/_extra/<locale>.csv) must survive re-extraction
         string extraDirectory = Path.Combine(root, "_extra");
         var projectKeysByLocale = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        var projectBusKeysByLocale = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         var extraWarnings = new List<string>();
         foreach (string locale in UiLocales.All) {
-            projectKeysByLocale[locale] = ReadExtraCsv(extraDirectory, locale, extraWarnings);
+            var extras = ReadExtraCsv(extraDirectory, locale, extraWarnings);
+            var uiExtras = new Dictionary<string, string>(StringComparer.Ordinal);
+            var busExtras = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in extras) {
+                if (s_busStopKey.IsMatch(pair.Key)) {
+                    busExtras[pair.Key] = pair.Value;
+                } else {
+                    uiExtras[pair.Key] = pair.Value;
+                }
+            }
+
+            projectKeysByLocale[locale] = uiExtras;
+            projectBusKeysByLocale[locale] = busExtras;
         }
 
         var extraEn = projectKeysByLocale["en_us"];
@@ -531,18 +579,27 @@ internal static class I18nCommands {
             $"en={extraEn.Count} zh={extraZh.Count}");
         Check("_extra parsing produced no warnings", extraWarnings.Count == 0, string.Join("; ", extraWarnings.Take(3)));
 
-        if (uiTexts.TryGetValue("en_us", out string enUsCsvText)) {
-            var mergedEn = I18nCsv.Parse(enUsCsvText).ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
-            var lostEn = extraEn.Where(pair => !mergedEn.TryGetValue(pair.Key, out string text) || text != pair.Value)
-                .Select(pair => pair.Key).ToList();
-            Check("every project en_us key is merged into ui/en_us.csv", lostEn.Count == 0, string.Join(", ", lostEn));
-        }
+        // Every project key (any locale) must be present in the generated CSV of its own category.
+        foreach (string locale in UiLocales.All) {
+            if (uiTexts.TryGetValue(locale, out string localeUiText)) {
+                var mergedLocale = I18nCsv.Parse(localeUiText)
+                    .ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
+                var lost = projectKeysByLocale[locale]
+                    .Where(pair => !mergedLocale.TryGetValue(pair.Key, out string text) || text != pair.Value)
+                    .Select(pair => pair.Key).ToList();
+                Check($"{locale}: every project ui key is merged into ui/{locale}.csv", lost.Count == 0,
+                    string.Join(", ", lost.Take(5)));
+            }
 
-        if (uiTexts.TryGetValue("zh_cn", out string zhCnCsvText)) {
-            var mergedZh = I18nCsv.Parse(zhCnCsvText).ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
-            var lostZh = extraZh.Where(pair => !mergedZh.TryGetValue(pair.Key, out string text) || text != pair.Value)
-                .Select(pair => pair.Key).ToList();
-            Check("every project zh_cn key is merged into ui/zh_cn.csv", lostZh.Count == 0, string.Join(", ", lostZh));
+            if (projectBusKeysByLocale[locale].Count > 0 && busTexts.TryGetValue(locale, out string localeBusText)) {
+                var mergedLocaleBus = I18nCsv.Parse(localeBusText)
+                    .ToDictionary(row => row.Key, row => row.Text, StringComparer.Ordinal);
+                var lost = projectBusKeysByLocale[locale]
+                    .Where(pair => !mergedLocaleBus.TryGetValue(pair.Key, out string text) || text != pair.Value)
+                    .Select(pair => pair.Key).ToList();
+                Check($"{locale}: every project bus stop key is merged into bus_stops/{locale}.csv", lost.Count == 0,
+                    string.Join(", ", lost.Take(5)));
+            }
         }
 
         Check("project key ui_language resolves through catalog", catalog.TryGet("en_us", "ui_language", out string enLanguage) &&
@@ -552,17 +609,43 @@ internal static class I18nCommands {
         // project-owned keys from _extra are added on top of the retail base counts)
         // A project key may override an existing base key instead of adding a new one; the extract
         // report records those collisions, so subtract them from the expected merged count.
-        Dictionary<string, int> overriddenProjectKeys =
+        Dictionary<string, HashSet<string>> overriddenProjectKeys =
             ReadProjectOverrides(Path.Combine(root, "_reports", "coverage.txt"));
         foreach (string locale in UiLocales.All) {
-            int expectedUi = s_expectedUiKeys[locale] + projectKeysByLocale[locale].Count -
-                             overriddenProjectKeys.GetValueOrDefault(locale);
+            HashSet<string> overridden = overriddenProjectKeys.GetValueOrDefault(locale) ??
+                                         new HashSet<string>(StringComparer.Ordinal);
+            int overriddenUi = overridden.Count(key => !s_busStopKey.IsMatch(key));
+            int overriddenBus = overridden.Count(key => s_busStopKey.IsMatch(key));
+            int expectedUi = s_expectedUiKeys[locale] + projectKeysByLocale[locale].Count - overriddenUi;
             int actualUi = CountKeys(uiTexts, locale);
             Check($"{locale}: ui key count = {expectedUi}", actualUi == expectedUi, $"actual={actualUi}");
 
-            int expectedBus = s_expectedBusStopKeys[locale];
+            int expectedBus = s_expectedBusStopKeys[locale] + projectBusKeysByLocale[locale].Count - overriddenBus;
             int actualBus = CountKeys(busTexts, locale);
             Check($"{locale}: bus_stops key count = {expectedBus}", actualBus == expectedBus, $"actual={actualBus}");
+        }
+
+        // --- M5: full coverage - every locale owns every en_us ui key and bus stop key
+        var enUsUiRows = ParseRows(uiTexts, UiLocales.Default);
+        var enUsBusRows = ParseRows(busTexts, UiLocales.Default);
+        foreach (string locale in UiLocales.All) {
+            if (locale == UiLocales.Default) {
+                continue;
+            }
+
+            var localeUiRows = ParseRows(uiTexts, locale);
+            var missingUi = enUsUiRows.Keys.Where(key => !localeUiRows.ContainsKey(key))
+                .OrderBy(key => key, StringComparer.Ordinal).ToList();
+            Check($"{locale}: 0 missing ui keys vs en_us", missingUi.Count == 0,
+                $"{missingUi.Count} missing: {string.Join(", ", missingUi.Take(5))}");
+
+            var localeBusRows = ParseRows(busTexts, locale);
+            var missingBus = enUsBusRows.Keys.Where(key => !localeBusRows.ContainsKey(key))
+                .OrderBy(key => key, StringComparer.Ordinal).ToList();
+            Check($"{locale}: 0 missing bus stop keys vs en_us", missingBus.Count == 0,
+                $"{missingBus.Count} missing: {string.Join(", ", missingBus.Take(5))}");
+            Console.WriteLine($"[i18n-test] {locale}: missing ui={missingUi.Count} " +
+                              $"bus_stops={missingBus.Count} (ui={localeUiRows.Count} bus={localeBusRows.Count} keys)");
         }
 
         // --- placeholder parity and legacy %N leftovers
@@ -663,6 +746,49 @@ internal static class I18nCommands {
         Check("UiLocales.DisplayName covers all 12", UiLocales.All.All(locale => UiLocales.DisplayName(locale).Length > 0));
         Check("UiLocales.ToGodotLocale(zh_cn) = zh_CN", UiLocales.ToGodotLocale("zh_cn") == "zh_CN");
 
+        // --- pseudo-localization (BUSDRIVER_UI_PSEUDO=1 in L10n; engine-free core transform here)
+        const string pseudoSource = "Main menu — 主菜单 {0}";
+        string pseudo = PseudoLocalizer.Transform(pseudoSource);
+        Check("pseudo localization is bracketed",
+            pseudo.StartsWith(PseudoLocalizer.OpenMarker, StringComparison.Ordinal) &&
+            pseudo.EndsWith(PseudoLocalizer.CloseMarker, StringComparison.Ordinal), pseudo);
+        Check("pseudo localization accents ASCII letters",
+            !pseudo.Contains("Main menu", StringComparison.Ordinal) && pseudo.Any(ch => ch > 0x7F), pseudo);
+        Check("pseudo localization expands ~1.35x",
+            pseudo.Length >= pseudoSource.Length * 1.2 && pseudo.Length <= pseudoSource.Length * 1.8,
+            $"{pseudoSource.Length} -> {pseudo.Length}");
+        Check("pseudo localization keeps {N} placeholders intact",
+            PseudoLocalizer.Transform("Score: {0}%").Contains("{0}", StringComparison.Ordinal));
+        Check("pseudo localization keeps @@token@@ references intact",
+            PseudoLocalizer.Transform("@@ui_back@@").Contains("@@ui_back@@", StringComparison.Ordinal));
+        string pseudoCjk = PseudoLocalizer.Transform("主菜单");
+        Check("pseudo localization brackets and repeats CJK",
+            pseudoCjk.StartsWith(PseudoLocalizer.OpenMarker, StringComparison.Ordinal) &&
+            pseudoCjk.EndsWith(PseudoLocalizer.CloseMarker, StringComparison.Ordinal) &&
+            pseudoCjk.Length > "主菜单".Length, pseudoCjk);
+        Check("pseudo localization leaves empty strings empty", PseudoLocalizer.Transform("").Length == 0);
+        Check("pseudo localization keeps digits and punctuation", PseudoLocalizer.Transform("12:30").Contains("12:30", StringComparison.Ordinal));
+        Console.WriteLine($"[i18n-test] pseudo sample: {pseudo}");
+
+        // --- M5 debrief keys (9 project-owned keys with runtime placeholders)
+        string[] debriefKeys = {
+            "ui_debrief_passengers", "ui_debrief_mission_time", "ui_debrief_driving_bonus",
+            "ui_debrief_driving_penalty", "ui_debrief_time_bonus", "ui_debrief_time_bonus_na",
+            "ui_debrief_score", "ui_debrief_energy", "ui_debrief_energy_soc",
+        };
+        var missingDebrief = debriefKeys.Where(key => !enUsUiRows.ContainsKey(key)).ToList();
+        Check("9 ui_debrief_* keys present in en_us", missingDebrief.Count == 0, string.Join(", ", missingDebrief));
+        var zhUiRows = ParseRows(uiTexts, "zh_cn");
+        Check("ui_debrief_score zh has {0} and CJK",
+            zhUiRows.TryGetValue("ui_debrief_score", out string zhScore) &&
+            zhScore.Contains("{0}", StringComparison.Ordinal) && ContainsCjk(zhScore), zhScore);
+        Check("ui_debrief_energy_soc placeholder set {0}-{3}",
+            zhUiRows.TryGetValue("ui_debrief_energy_soc", out string zhSoc) &&
+            PlaceholderIndices(zhSoc).SetEquals(new[] { "0", "1", "2", "3" }), zhSoc);
+        Check("ui_debrief_energy placeholder set {0}-{2}",
+            enUsUiRows.TryGetValue("ui_debrief_energy", out string enEnergy) &&
+            PlaceholderIndices(enEnergy).SetEquals(new[] { "0", "1", "2" }), enEnergy);
+
         // --- validator
         List<string> tokenRefs = new();
         bool baseAvailable = false;
@@ -737,6 +863,28 @@ internal static class I18nCommands {
 
     static int CountKeys(IReadOnlyDictionary<string, string> texts, string locale) {
         return texts.TryGetValue(locale, out string text) ? I18nCsv.Parse(text).Count : -1;
+    }
+
+    static Dictionary<string, string> ParseRows(IReadOnlyDictionary<string, string> texts, string locale) {
+        var rows = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!texts.TryGetValue(locale, out string text)) {
+            return rows;
+        }
+
+        foreach (var row in I18nCsv.Parse(text)) {
+            rows[row.Key] = row.Text;
+        }
+
+        return rows;
+    }
+
+    static HashSet<string> PlaceholderIndices(string text) {
+        var indices = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match match in s_placeholder.Matches(text)) {
+            indices.Add(match.Groups[1].Value);
+        }
+
+        return indices;
     }
 
     static Dictionary<string, HashSet<string>> PlaceholderSets(IReadOnlyDictionary<string, string> texts, string locale) {
