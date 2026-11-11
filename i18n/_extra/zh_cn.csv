@@ -42,6 +42,11 @@ ui_controls_readonly,检测到的输入设备
 ui_credits_about,制作人员
 ui_defaults_restored,已恢复默认设置。
 ui_gamma,伽马
+ui_highscore_back,返回
+ui_highscore_empty,暂无已保存的任务得分。
+ui_highscore_hint,ESC：返回
+ui_highscore_missions,已保存任务
+ui_highscore_title,高分榜
 ui_hint_mission_select_m2,任务选择将在 M2 加入。
 ui_hint_options_unavailable,设置界面暂不可用。
 ui_hud_align_stop,保持位置，对准并停车
@@ -131,6 +136,18 @@ ui_pause_title,已暂停
 ui_prev_page,上一页
 ui_render_mode,渲染模式
 ui_restart_required,需要重启游戏才能应用此更改。
+ui_result_esc_hint,ESC：返回主菜单
+ui_result_finished,任务完成
+ui_result_high_scores,高分榜
+ui_result_main_menu,主菜单
+ui_result_mission,任务
+ui_result_name_placeholder,玩家名称（默认 NoName）
+ui_result_not_ranked,未进入高分榜
+ui_result_rank,排名 #{0}
+ui_result_save,保存得分
+ui_result_save_failed,得分未记录（保存失败）
+ui_result_saved,已保存：高分榜第 {0} 名
+ui_result_score,得分
 ui_route_limit,时限
 ui_route_map,地图
 ui_route_rank,排名

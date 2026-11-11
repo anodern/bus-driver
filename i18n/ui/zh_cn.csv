@@ -296,6 +296,11 @@ ui_great_next_stop,完美进站
 ui_great_next_stop_name,下一站
 ui_green_light_bonus,绿灯通行
 ui_high,高
+ui_highscore_back,返回
+ui_highscore_empty,暂无已保存的任务得分。
+ui_highscore_hint,ESC：返回
+ui_highscore_missions,已保存任务
+ui_highscore_title,高分榜
 ui_hint0,按F1获取帮助
 ui_hint1,变道要打转向灯
 ui_hint10,"优先考虑乘客的金钱.啊不,是安全"
@@ -455,6 +460,18 @@ ui_refresh_rate,刷新率
 ui_render_mode,渲染模式
 ui_resolution,分辨率
 ui_restart_required,需要重启游戏才能应用此更改。
+ui_result_esc_hint,ESC：返回主菜单
+ui_result_finished,任务完成
+ui_result_high_scores,高分榜
+ui_result_main_menu,主菜单
+ui_result_mission,任务
+ui_result_name_placeholder,玩家名称（默认 NoName）
+ui_result_not_ranked,未进入高分榜
+ui_result_rank,排名 #{0}
+ui_result_save,保存得分
+ui_result_save_failed,得分未记录（保存失败）
+ui_result_saved,已保存：高分榜第 {0} 名
+ui_result_score,得分
 ui_retry,重试
 ui_reverse_stereo,反向立体声
 ui_reverting_in,回复

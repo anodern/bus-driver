@@ -5,7 +5,7 @@
 # locales: 12
 
 ## key counts
-en_us  ui= 429 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+en_us  ui= 446 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
 cs_cz  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 de_de  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 en_gb  ui= 266 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
@@ -16,11 +16,11 @@ it_it  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 nl_nl  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 pl_pl  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 ru_ru  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
-zh_cn  ui= 432 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
+zh_cn  ui= 449 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
 
 ## project keys (i18n/_extra)
 # project-owned strings merged over the extracted base strings (project value wins)
-en_us  extra=144 merged_ui= 429
+en_us  extra=161 merged_ui= 446
 cs_cz  extra=  0 merged_ui= 221
 de_de  extra=  0 merged_ui= 285
 en_gb  extra=  0 merged_ui= 266
@@ -31,11 +31,11 @@ it_it  extra=  0 merged_ui= 285
 nl_nl  extra=  0 merged_ui= 285
 pl_pl  extra=  0 merged_ui= 221
 ru_ru  extra=  0 merged_ui= 221
-zh_cn  extra=147 merged_ui= 432
+zh_cn  extra=164 merged_ui= 449
 overrides=3: zh_cn:game_name, zh_cn:ui_press_f1, zh_cn:ui_credits
 
 ## missing keys vs en_us (ui)
-cs_cz: 208 missing
+cs_cz: 225 missing
   i_backspace
   i_bslash
   i_caps
@@ -142,6 +142,11 @@ cs_cz: 208 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -231,6 +236,18 @@ cs_cz: 208 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -244,7 +261,7 @@ cs_cz: 208 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-de_de: 144 missing
+de_de: 161 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -288,6 +305,11 @@ de_de: 144 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -377,6 +399,18 @@ de_de: 144 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -389,7 +423,7 @@ de_de: 144 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-en_gb: 163 missing
+en_gb: 180 missing
   rt_city4_brf
   rt_city4_tit
   rt_city5_brf
@@ -452,6 +486,11 @@ en_gb: 163 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -541,6 +580,18 @@ en_gb: 163 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -553,7 +604,7 @@ en_gb: 163 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-es_es: 144 missing
+es_es: 161 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -597,6 +648,11 @@ es_es: 144 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -686,6 +742,18 @@ es_es: 144 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -698,7 +766,7 @@ es_es: 144 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-fr_fr: 144 missing
+fr_fr: 161 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -742,6 +810,11 @@ fr_fr: 144 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -831,6 +904,18 @@ fr_fr: 144 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -843,7 +928,7 @@ fr_fr: 144 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-hu_hu: 208 missing
+hu_hu: 225 missing
   i_backspace
   i_bslash
   i_caps
@@ -950,6 +1035,11 @@ hu_hu: 208 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -1039,6 +1129,18 @@ hu_hu: 208 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -1052,7 +1154,7 @@ hu_hu: 208 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-it_it: 144 missing
+it_it: 161 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -1096,6 +1198,11 @@ it_it: 144 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -1185,6 +1292,18 @@ it_it: 144 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -1197,7 +1316,7 @@ it_it: 144 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-nl_nl: 144 missing
+nl_nl: 161 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -1241,6 +1360,11 @@ nl_nl: 144 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -1330,6 +1454,18 @@ nl_nl: 144 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -1342,7 +1478,7 @@ nl_nl: 144 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-pl_pl: 208 missing
+pl_pl: 225 missing
   i_backspace
   i_bslash
   i_caps
@@ -1449,6 +1585,11 @@ pl_pl: 208 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -1538,6 +1679,18 @@ pl_pl: 208 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank
@@ -1551,7 +1704,7 @@ pl_pl: 208 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-ru_ru: 208 missing
+ru_ru: 225 missing
   i_backspace
   i_bslash
   i_caps
@@ -1658,6 +1811,11 @@ ru_ru: 208 missing
   ui_credits_about
   ui_defaults_restored
   ui_gamma
+  ui_highscore_back
+  ui_highscore_empty
+  ui_highscore_hint
+  ui_highscore_missions
+  ui_highscore_title
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
   ui_hud_align_stop
@@ -1747,6 +1905,18 @@ ru_ru: 208 missing
   ui_prev_page
   ui_render_mode
   ui_restart_required
+  ui_result_esc_hint
+  ui_result_finished
+  ui_result_high_scores
+  ui_result_main_menu
+  ui_result_mission
+  ui_result_name_placeholder
+  ui_result_not_ranked
+  ui_result_rank
+  ui_result_save
+  ui_result_save_failed
+  ui_result_saved
+  ui_result_score
   ui_route_limit
   ui_route_map
   ui_route_rank

@@ -299,6 +299,11 @@ ui_great_next_stop,NICE STOP
 ui_great_next_stop_name,NEXT STOP
 ui_green_light_bonus,GREEN LIGHT BONUS
 ui_high,HIGH
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint0,Press F1 at any time to get help.
 ui_hint1,Use turn signals when changing lanes.
 ui_hint10,The safety of your passengers is your highest priority.
@@ -458,6 +463,18 @@ ui_refresh_rate,REFRESH RATE
 ui_render_mode,RENDER MODE
 ui_resolution,RESOLUTION
 ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_retry,RETRY
 ui_reverse_stereo,REVERSE STEREO
 ui_reverting_in,Reverting in

@@ -504,6 +504,11 @@ ui_great_next_stop,<align 完美进站></align><font face=/font/mu/53.font>Q</fo
 ui_great_next_stop_name,<align 下一站></align><font face=/font/mu/56.font>F</font><font face=/font/mu/61.font>P</font><font face=/font/mu/67.font>/</font>
 ui_green_light_bonus,<align 绿灯通行></align><font face=/font/mu/33.font>M</font><font face=/font/mu/10.font>D</font><font face=/font/mu/52.font>D</font><font face=/font/mu/58.font>H</font>
 ui_high,<align 高></align><font face=/font/mu/16.font>9</font>
+ui_highscore_back,返回
+ui_highscore_empty,暂无已保存的任务得分。
+ui_highscore_hint,ESC：返回
+ui_highscore_missions,已保存任务
+ui_highscore_title,高分榜
 ui_hint0,<align 按F1获取帮助></align><font face=/font/mu/1.font>9</font><font face=/font/mu/middle.font>F</font><font face=/font/mu/middle.font>1</font><font face=/font/mu/22.font>'</font><font face=/font/mu/43.font>D</font><font face=/font/mu/2.font>?</font><font face=/font/mu/70.font>*</font>
 ui_hint1,<align 变道要打转向灯></align><font face=/font/mu/4.font>(</font><font face=/font/mu/10.font>></font><font face=/font/mu/61.font>?</font><font face=/font/mu/9.font>G</font><font face=/font/mu/70.font>8</font><font face=/font/mu/57.font>A</font><font face=/font/mu/10.font>D</font>
 ui_hint10,"<align 优先考虑乘客的金钱.啊不,是安全></align><font face=/font/mu/63.font>N</font><font face=/font/mu/56.font>L</font><font face=/font/mu/28.font>,</font><font face=/font/mu/33.font>H</font><font face=/font/mu/7.font>,</font><font face=/font/mu/28.font>=</font><font face=/font/mu/10.font>B</font><font face=/font/mu/25.font>C</font><font face=/font/mu/42.font>(</font><font face=/font/mu/middle.font>.</font><font face=/font/mu/1.font>&</font><font face=/font/mu/5.font>(</font><font face=/font/mu/middle.font>,</font><font face=/font/mu/47.font>R</font><font face=/font/mu/1.font>7</font><font face=/font/mu/43.font>N</font>"
@@ -663,6 +668,18 @@ ui_refresh_rate,<align 刷新率></align><font face=/font/mu/48.font>V</font><fo
 ui_render_mode,渲染模式
 ui_resolution,<align 分辨率></align><font face=/font/mu/14.font><</font><font face=/font/mu/4.font>*</font><font face=/font/mu/33.font>K</font>
 ui_restart_required,需要重启游戏才能应用此更改。
+ui_result_esc_hint,ESC：返回主菜单
+ui_result_finished,任务完成
+ui_result_high_scores,高分榜
+ui_result_main_menu,主菜单
+ui_result_mission,任务
+ui_result_name_placeholder,玩家名称（默认 NoName）
+ui_result_not_ranked,未进入高分榜
+ui_result_rank,排名 #{0}
+ui_result_save,保存得分
+ui_result_save_failed,得分未记录（保存失败）
+ui_result_saved,已保存：高分榜第 {0} 名
+ui_result_score,得分
 ui_retry,<align 重试></align><font face=/font/mu/69.font>=</font><font face=/font/mu/48.font>*</font>
 ui_reverse_stereo,<align 反向立体声></align><font face=/font/mu/13.font>O</font><font face=/font/mu/57.font>A</font><font face=/font/mu/31.font>/</font><font face=/font/mu/51.font>X</font><font face=/font/mu/47.font>&</font>
 ui_reverting_in,<align 回复></align><font face=/font/mu/21.font>C</font><font face=/font/mu/15.font>C</font>

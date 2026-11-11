@@ -42,6 +42,11 @@ ui_controls_readonly,DETECTED INPUT
 ui_credits_about,CREDITS
 ui_defaults_restored,Defaults restored.
 ui_gamma,GAMMA
+ui_highscore_back,BACK
+ui_highscore_empty,No saved mission scores yet.
+ui_highscore_hint,ESC: back
+ui_highscore_missions,SAVED MISSIONS
+ui_highscore_title,HIGH SCORES
 ui_hint_mission_select_m2,Mission select arrives in M2.
 ui_hint_options_unavailable,Options screen is not available yet.
 ui_hud_align_stop,"hold position, align and stop"
@@ -131,6 +136,18 @@ ui_pause_title,PAUSED
 ui_prev_page,Previous
 ui_render_mode,RENDER MODE
 ui_restart_required,Restart required to apply this change.
+ui_result_esc_hint,ESC: main menu
+ui_result_finished,MISSION FINISHED
+ui_result_high_scores,High scores
+ui_result_main_menu,Main menu
+ui_result_mission,Mission
+ui_result_name_placeholder,player name (default NoName)
+ui_result_not_ranked,Not on the high-score board
+ui_result_rank,Rank #{0}
+ui_result_save,Save score
+ui_result_save_failed,Score not recorded (save failed)
+ui_result_saved,Saved: high-score rank #{0}
+ui_result_score,Score
 ui_route_limit,Time limit
 ui_route_map,Map
 ui_route_rank,Rank
