@@ -194,6 +194,22 @@ public partial class UiResultPreviewScene : Control {
         Check(_view.SaveStatusText.Length == 0, "status line is empty before saving");
         Check(_view.HighScoreRows.Length == 6, "preview shows six high-score rows");
 
+        // --- M5: structured, localized debriefing lines ---------------------------
+        string[] expectedDiesel = DebriefingText.BuildLines(CreateDebriefing());
+        Check(expectedDiesel.Length == DebriefingText.DieselLineCount,
+            $"diesel debriefing builder emits six lines (got {expectedDiesel.Length})");
+        Check(_view.DebriefingLineCount == DebriefingText.DieselLineCount,
+            $"diesel result shows six localized lines (got {_view.DebriefingLineCount})");
+        Check(_view.DebriefingText == string.Join("\n", expectedDiesel),
+            "debriefing block is rebuilt from the structured fields (not legacy Lines)");
+
+        ShowElectrifiedSample();
+        await NextFramesAsync(1);
+        Check(_view.DebriefingLineCount == DebriefingText.ElectrifiedLineCount,
+            $"electrified result shows eight lines (got {_view.DebriefingLineCount})");
+        Check(_view.DebriefingText.Contains("kWh", StringComparison.Ordinal),
+            "electrified debriefing carries the energy lines");
+
         // --- not-ranked variant ---------------------------------------------------
         ShowSample(awaitingName: false, rank: 0, rows: []);
         await NextFramesAsync(1);
@@ -287,8 +303,19 @@ public partial class UiResultPreviewScene : Control {
         Check(min720.X <= 1280 && min720.Y <= 720, $"panel fits 1280x720 (min {min720})");
         Check(Math.Abs(_view.Metrics.Scale - 0.75f) < 0.001f, $"scale clamps to 0.75 at 720p (got {_view.Metrics.Scale})");
 
+        ShowElectrifiedSample();
+        await NextFramesAsync(1);
+        _view.ApplyViewportSize(new Vector2(1024, 768));
+        await NextFramesAsync(2);
+        Vector2 min768 = _view.ResultPanel!.GetCombinedMinimumSize();
+        Check(min768.X <= 1024 && min768.Y <= 768,
+            $"eight-line panel fits 1024x768 (min {min768})");
+        Check(Math.Abs(_view.Metrics.Scale - 0.75f) < 0.001f,
+            $"scale stays clamped at 0.75 at 768p (got {_view.Metrics.Scale})");
+
         _view.ApplyViewportSize(new Vector2(1920, 1080));
         await NextFramesAsync(2);
+        ShowSample(awaitingName: false);
 
         // --- locale switch ----------------------------------------------------------
         if (UiL10n.Ready) {
@@ -300,6 +327,19 @@ public partial class UiResultPreviewScene : Control {
                 "title re-localizes after the locale switch");
             Check(_view.SaveButton!.Text == UiL10n.Tr("ui_result_save", "Save score"),
                 "buttons re-localize after the locale switch");
+            string[] expectedZh = DebriefingText.BuildLines(CreateDebriefing());
+            Check(_view.DebriefingText == string.Join("\n", expectedZh),
+                "debriefing re-localizes after the locale switch");
+            bool translated = UiL10n.Tr(DebriefingText.KeyPassengers, DebriefingText.FallbackPassengers) !=
+                              DebriefingText.FallbackPassengers;
+            string expectedPassengers = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                UiL10n.Tr(DebriefingText.KeyPassengers, DebriefingText.FallbackPassengers),
+                PreviewPassengers);
+            Check(!translated || _view.DebriefingText.Contains(expectedPassengers, StringComparison.Ordinal),
+                "zh debriefing contains the translated passengers line");
+            Check(!translated || HasNonAscii(_view.DebriefingText),
+                "zh debriefing renders CJK text (no English-only block)");
         } else {
             Check(UiL10n.Tr("ui_result_finished", "MISSION FINISHED") == "MISSION FINISHED",
                 "without L10n the English fallback is used");
@@ -352,6 +392,12 @@ public partial class UiResultPreviewScene : Control {
         _view = _overlay?.View;
     }
 
+    void ShowElectrifiedSample() {
+        _overlay?.ShowPreview(PreviewMissionId, CreateElectrifiedDebriefing(), PreviewScore, PreviewRank,
+            CreateHighScoreRows(), awaitingName: false);
+        _view = _overlay?.View;
+    }
+
     string[] LoadSavedRows(int highlightRow) {
         try {
             var store = new MissionSaveStore(MissionResultStore.ResolveSaveDirectory());
@@ -386,6 +432,29 @@ public partial class UiResultPreviewScene : Control {
             "Stops served: 4   late segments: 0",
         ],
     };
+
+    static RouteDebriefing CreateElectrifiedDebriefing() {
+        RouteDebriefing debriefing = CreateDebriefing();
+        debriefing.Electrified = true;
+        debriefing.EnergyStartSoc = 0.92f;
+        debriefing.EnergyEndSoc = 0.41f;
+        debriefing.EnergyConsumedKwh = 38.4f;
+        debriefing.EnergyRegenKwh = 6.2f;
+        debriefing.EnergyChargedKwh = 44.6f;
+        debriefing.EnergyDistanceKm = 24.3f;
+        debriefing.EnergyKwhPerKm = 1.58f;
+        return debriefing;
+    }
+
+    static bool HasNonAscii(string text) {
+        foreach (char c in text) {
+            if (c > '\u007F') {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     static string[] CreateHighScoreRows() => [
         " 1. ALICE   1500   01:20",

@@ -261,7 +261,9 @@ public partial class GameHudView : CanvasLayer {
         snapshot.AwaitingPlayerName = controller.AwaitingPlayerName;
         if (controller.Debriefing is { } debriefing) {
             snapshot.HasDebriefing = true;
-            snapshot.DebriefingLines = debriefing.Lines ?? Array.Empty<string>();
+            // M5: localized lines from the structured fields (legacy English Lines only when empty).
+            string[] lines = DebriefingText.BuildLines(debriefing, controller.Route);
+            snapshot.DebriefingLines = lines.Length > 0 ? lines : debriefing.Lines ?? Array.Empty<string>();
         }
         if (controller.SavePath is not null) {
             snapshot.HasSave = true;

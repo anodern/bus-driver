@@ -56,8 +56,10 @@ public partial class ResultView : Control {
 
     // Layout in 1920x1080 design pixels (§3.1); scaled through UiMetrics.Px.
     const float PanelWidthDesign = 1180f;
-    const float PanelHeightDesign = 860f;
-    const float ScrollHeightDesign = 300f;
+    const float PanelHeightDesign = 920f;
+    // Tall enough that pseudo-localised debriefing (1.35x) still shows the last detail and total
+    // lines before scrolling; the scroll container remains the safety net for extreme text growth.
+    const float ScrollHeightDesign = 360f;
     const float ButtonWidthDesign = 250f;
 
     readonly UiMetrics _metrics = new();
@@ -192,7 +194,7 @@ public partial class ResultView : Control {
         _previewMode = true;
         _previewDebriefing = debriefing;
         _missionId = missionId ?? string.Empty;
-        _debriefingLines = debriefing.Lines ?? Array.Empty<string>();
+        _debriefingLines = BuildDebriefingLines(debriefing, route: null);
         _finalScore = finalScore;
         _rank = Mathf.Max(0, rank);
         _highScoreRows = highScoreRows;
@@ -215,7 +217,7 @@ public partial class ResultView : Control {
             RefreshFromController(Controller);
         } else if (_previewMode) {
             _missionId = _previewDebriefing?.MissionId ?? _missionId;
-            _debriefingLines = _previewDebriefing?.Lines ?? _debriefingLines;
+            _debriefingLines = BuildDebriefingLines(_previewDebriefing, route: null);
         }
 
         RefreshTexts();
@@ -512,7 +514,7 @@ public partial class ResultView : Control {
     void RefreshFromController(RouteDriveController controller) {
         RouteDebriefing? debriefing = controller.Debriefing;
         _missionId = debriefing?.MissionId ?? controller.Route?.MissionId ?? _missionId;
-        _debriefingLines = debriefing?.Lines ?? Array.Empty<string>();
+        _debriefingLines = BuildDebriefingLines(debriefing, controller.Route);
         if (debriefing != null) {
             _finalScore = Mathf.RoundToInt(debriefing.DisplayedScore);
         }
@@ -623,7 +625,15 @@ public partial class ResultView : Control {
 
     void Relayout() {
         if (_panel != null) {
-            _panel.CustomMinimumSize = _metrics.PxSize(PanelWidthDesign, PanelHeightDesign);
+            // Keep the panel inside the viewport for 1280x720 / 1024x768 and for the wider text of
+            // long locales (the scroll keeps the debriefing block readable when it has to shrink).
+            Vector2 viewport = _metrics.ViewportSize;
+            float inset = _metrics.PxFloat(48);
+            float maxWidth = Mathf.Max(_metrics.PxFloat(480), viewport.X - inset);
+            float maxHeight = Mathf.Max(_metrics.PxFloat(360), viewport.Y - inset);
+            _panel.CustomMinimumSize = new Vector2(
+                Mathf.Min(_metrics.PxFloat(PanelWidthDesign), maxWidth),
+                Mathf.Min(_metrics.PxFloat(PanelHeightDesign), maxHeight));
         }
 
         if (_scroll != null) {
@@ -641,10 +651,25 @@ public partial class ResultView : Control {
     }
 
     void OnLocaleChanged() {
-        RefreshTexts();
+        // The debriefing block is built from the structured fields, so a locale switch has to rebuild
+        // the formatted lines (a plain RefreshTexts would keep the previous language).
+        Refresh();
     }
 
     static string Tr(string key, string fallback) => UiL10n.Tr(key, fallback);
+
+    /// <summary>
+    /// Localized debriefing block (M5): the structured <c>ui_debrief_*</c> lines, falling back to the
+    /// legacy English <see cref="RouteDebriefing.Lines"/> only when the structured build is empty.
+    /// </summary>
+    static string[] BuildDebriefingLines(RouteDebriefing? debriefing, RouteDefinition? route) {
+        if (debriefing is null) {
+            return Array.Empty<string>();
+        }
+
+        string[] built = BusDriver.UI.DebriefingText.BuildLines(debriefing, route);
+        return built.Length > 0 ? built : debriefing.Lines ?? Array.Empty<string>();
+    }
 
     static string[] LoadHighScoreRows(string missionId, int rank) {
         if (string.IsNullOrWhiteSpace(missionId) || rank <= 0) {
