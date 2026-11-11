@@ -8,6 +8,8 @@
 
 **状态快照（2026-10-21）：** 逐行统计共 **135 项，14 项 ☑**：M0 0/7、M1 1/25、**M2 13/26**、M3 0/21、M4 0/24、M5 0/16、M6 0/16。M2 已勾选项为 01/02/05/11/12/14/20/21/22/24/40/42/43；此前「0/26」「11/26」均为汇总滞后，本次修正计数，未新增勾选。实现状态：M0 基础设施完成；M1 地图可视且支持范围流加载，仍需接缝/画面对照；M2 模拟驾驶、车辆功能与仪表已实现；M3 任务数据层已就绪（`src/core/game/` 的 `MissionCatalog`/`RouteAssembler`，airport1 可无头装配，103 项测试），运行时玩法层未开始（`src/game/`、`src/ui/` 不存在）。本次复跑动力学 8/8、车辆功能 40/40（S6 门动画有 base 时 53/53）、核心 smoke 与 MapStreamTest 均 exit 0；流加载退出时的资源未释放诊断仍待查，详见 [roadmap.md §2.5](roadmap.md#25-最近工作与验证入口2026-10-21)。
 
+**状态补充（2026-11-11）：** UI M0–M5 已实施并提交（`src/ui/`、`src/audio/`、`src/core/i18n/`，主场景改为 `scenes/ui/UiRoot.tscn`），`RouteDriveTest.tscn` 的运行时垂直切片可用、AI 交通与正式 HUD/结算已接入；上方 2026-10-21 快照的计数**未按新实现重审**（M3/M4 多数验收项仍未勾选）。道路/护栏/地形/Building 的生成逻辑另立 **Phase 1.5 原版用例对照**（2026-11-11，[original-map-parity-plan.md](original-map-parity-plan.md)）：M1-10/11/13/20/21/30 的原版对等证据必须来自该流程的用例 ID/日期，不能以实现自检代替。
+
 **图例：** ☐ 未测 · ☑ 通过 · ☐✗ 失败 · ➖ 不适用
 
 ---
@@ -37,6 +39,8 @@
 
 ## M1 — 世界可视（Phase 1）
 
+> **2026-11-11 追加（Phase 1.5）**：M1-10/11/13/20/21/30 的“与原版一致”验收改为**原版用例对照**流程——原版编辑器导出最小地图（`.mbd`）+ 同机位俯视/透视基准截图 → Godot 同图加载生成并 dump 几何指标 → 按 [original-map-parity-plan.md](original-map-parity-plan.md) §6 容差判定。证据列填写用例 ID（R1–R9 / T1–T5 / B1–B7）与对照日期；合成 fixture 与现有 `--terrain-tests`/`--terrain-audit` 只作回归，不作原版对等证据。
+
 ### 1.1 地图加载
 
 | # | 检查项 | 状态 | 证据 | 备注 |
@@ -50,10 +54,10 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M1-10 | 道路条带网格无大面积裂缝 | ☐ | 无头检查 856 组相邻（含 Prefab 邻居）共有剖面行连续；保留有意的基点及行数覆盖关系 | 见 docs/terrain-parity-validation.md |
-| M1-11 | 路肩/人行道剖面正确 | ☐ | 行数=terrQuad；后向过渡 16/8/4 列（高度 smoothstep、横向线性）；噪声 1.5/0.85/0 且从第 2 条显式行起 | 仍需原版画面对照 |
+| M1-10 | 道路条带网格无大面积裂缝 | ☐ | 无头检查 856 组相邻（含 Prefab 邻居）共有剖面行连续；保留有意的基点及行数覆盖关系。**原版对等待 Phase 1.5（R/T 用例）** | 见 docs/terrain-parity-validation.md；原版用例见 [original-map-parity-plan.md](original-map-parity-plan.md) |
+| M1-11 | 路肩/人行道剖面正确 | ☐ | 行数=terrQuad；后向过渡 16/8/4 列（高度 smoothstep、横向线性）；噪声 1.5/0.85/0 且从第 2 条显式行起。**原版对等待 Phase 1.5（T1/T2/T3）** | 仍需原版画面对照；噪声表八度/值域未坐实 |
 | M1-12 | 中央隔离带正确显示 | ☐ | | |
-| M1-13 | 护栏沿曲线变形正确（5m/15m 段） | ☐ | | |
+| M1-13 | 护栏沿曲线变形正确（5m/15m 段） | ☐ | **原版对等待 Phase 1.5（R8）**：链沿 MBD 拓扑、start/center/end 角色、实例间距 | 当前只有链生成实现，无原版基准 |
 | M1-14 | 道路具备物理碰撞体 | ☐ | | |
 | M1-15 | 车辆可在路面上行驶不穿透 | ☐ | | |
 | M1-16 | 道路/路口植被（模型/密度/雪区/假阴影） | ☑ | 规范：[vegetation-generation.md](vegetation-generation.md)；实现自检 `VegetationAudit` PASS（14,575 实例 / 2,166 组 / 8,478 阴影带）；校准开关 `BUSDRIVER_VEG_PATTERN_FILE`（原版 625 点表 14,496 vs 重建 14,575，差 0.5%） | 抽测：城市花园 / hw 乡道 / 东侧雪区；**与原版逐点对照仍未做**（勾选基于实现自检） |
@@ -62,15 +66,15 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M1-20 | Prefab 路口几何生成（非空节点） | ☐ | | PrefabMeshBuilder PDD 程序化路面 |
-| M1-21 | 路口与道路段衔接无高度跳变 | ☐ | | JunctionTerrainAligner + 端点 profile 混合 |
+| M1-20 | Prefab 路口几何生成（非空节点） | ☐ | | PrefabMeshBuilder PDD 程序化路面；原版对等待 Phase 1.5（T4/T5） |
+| M1-21 | 路口与道路段衔接无高度跳变 | ☐ | | JunctionTerrainAligner + 端点 profile 混合；原版对等待 Phase 1.5（T3/T4/T5） |
 | M1-22 | 复杂路口抽测（至少 3 处） | ☐ | | |
 
 ### 1.4 模型与场景物体
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M1-30 | Building 实例化 | ☐ | | |
+| M1-30 | Building 实例化 | ☐ | | 原版对等待 Phase 1.5（B1–B7）：分段连续/center-only/legacy base-top-acc、链合并边界、`seed`/`float1`/`adds[]` |
 | M1-31 | BusStop 标记生成 | ☐ | | |
 | M1-32 | Mover 运动物体 | ☐ | | |
 | M1-33 | AnimatedModel 播放 | ☐ | | |
@@ -360,6 +364,10 @@
 | 原版存档 | | 分数/进度对比 |
 | 驾驶录像 | | 镜头/手感对比 |
 | 遥测导出 | | 轨迹/速度对比 |
+| 原版地图用例（`.mbd`） | `recon/parity/cases/<id>/map/`（不入库；manifest 入 `docs/parity-cases/`） | Phase 1.5 道路/护栏/地形/Building 生成对照 |
+| 原版同机位截图 | `recon/parity/cases/<id>/original/`（不入库） | 俯视/透视基准，见 [original-map-parity-plan.md](original-map-parity-plan.md) §2B |
+| Godot 对照截图 + 几何指标 | `recon/parity/cases/<id>/godot/`（截图不入库；metrics 摘要可写 `diff.md`） | 同机位对照与容差判定 |
+| Ninja Ripper 网格（可选） | `recon/parity/cases/<id>/original/*.obj`（不入库） | 顶点级几何真值 |
 
 ---
 
@@ -367,6 +375,7 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-11-11 | **新增 Phase 1.5 原版用例对照口径**（用户反馈：道路含 railing/terrain 与 Building 生成仍与原版有差异）：M1-10/11/13/20/21/30 的原版对等证据改为原版导出用例 + 同机位基准 + 几何 JSON 容差判定，证据列填用例 ID 与日期，见 [original-map-parity-plan.md](original-map-parity-plan.md)；附录 D 增加原版 `.mbd`/同机位截图/Godot metrics/Ninja Ripper 资产条目。补充 2026-11-11 状态说明：UI M0–M5 已实施、运行时线路切片可用，但上方 2026-10-21 快照计数未重审，未新增勾选。 |
 | 2026-06-22 | 初版 |
 | 2026-06-28 | 补充「实现 vs 验收」说明；与 `roadmap.md` §2 对齐 |
 | 2026-10-20 | 增加状态快照（119 项仅 1 项 ☑）；M1-16 备注补充原版点表校准数据与"逐点对照未做"口径；里程碑状态与 `roadmap.md` §1.2 / §2 同步 |

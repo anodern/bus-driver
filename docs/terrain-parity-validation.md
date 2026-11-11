@@ -31,6 +31,14 @@ $env:BUS_DRIVER_DEBUG_CAMERA_TARGET='x,y,z'
 $env:BUS_DRIVER_DEBUG_CAPTURE='D:\temp\terrain.png'
 ```
 
+## 原版地图用例对照（Phase 1.5，2026-11-11 追加）
+
+本文上面的 `--terrain-tests` / `--terrain-audit` / 编辑器截图只证明**内部一致性**（我们的数据解释自洽），不能证明与原版生成一致。原版对等验收按 [original-map-parity-plan.md](original-map-parity-plan.md) 执行：
+
+- 地形用例 T1–T5：横断面行（`terrQuad`/`step[]`/`height[]`/`terrCoef`）、噪声表（256×256、倍率 1.5/0.85/0、起始行/列 0 规则）、road→road 后向过渡（16/8/4 列、smoothstep/线性）、road→Prefab 前向过渡（`(nodeIndex+k) mod nodeCount` 槽位）、Prefab 条带（行方向 slerp、`terrQuad=0` 收拢、与道路基点重合）。
+- 每个用例由原版编辑器导出最小 `.mbd` + 同机位俯视/透视截图，Godot 同图生成后 dump 逐站/逐行几何 JSON，按方案 §6 容差判定；原版资产放 `recon/parity/cases/<id>/`（不入库）。
+- 本页 `TerrainBoundaryValidator`（bus1 856 组）/`JunctionHeightValidator` 继续作为提交级快速回归；只有 Phase 1.5 用例 PASS 才能在 parity-checklist M1-10/11/20/21 填原版对照证据。
+
 ## 对照项
 
 | 编号 | 实现关联 |
@@ -40,4 +48,4 @@ $env:BUS_DRIVER_DEBUG_CAPTURE='D:\temp\terrain.png'
 | M1-20 | `PrefabMeshBuilder` PDD 程序化路面 |
 | M1-21 | PDD→MBD 轮转节点映射 + 顺时针边拓扑 + Prefab 自有行数 + 路口条带首尾端点道路 profile 对齐（含 `terrQuad=0` 收拢） |
 
-正式勾选需在「证据」列填写对比日期与原版录像/截图。
+正式勾选需在「证据」列填写对比日期与原版录像/截图；自 2026-11-11 起，M1-10/11/20/21 的原版对等证据统一走 [original-map-parity-plan.md](original-map-parity-plan.md) 的用例（证据填用例 ID + 日期），实现自检不得单独作为勾选依据。

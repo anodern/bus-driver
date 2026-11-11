@@ -197,3 +197,31 @@ Then visually inspect:
 - wall/fence/hotel continuous rows: still bend along the path and keep
   start/center/end caps.
 - `No Acc` examples: accessories disappear, but orientation does not flip.
+
+## Original-Case Parity (Phase 1.5, 2026-11-11)
+
+The checks above only prove that the generator follows the rules written in this
+note; they do not prove those rules match the original game. From 2026-11-11,
+original parity for buildings is verified with exported test cases, following
+[original-map-parity-plan.md](original-map-parity-plan.md):
+
+| Case | Covers |
+|------|--------|
+| B1 | Segmented continuous rows (`start`/`center`/`end(+col)` groups), bending, caps, piece spacing |
+| B2 | Center-only tiled rows, stretch/tail logic |
+| B3 | Legacy composite rigid buildings (`base*`/`top*`/`acc*`/`coll`), one-of-each selection, no per-vertex bending |
+| B4 | Chain-merge boundaries (adjacent/non-adjacent, `distance`, `buildingNum`, first model, `flag bit0`) |
+| B5 | Tail remainder (`MinSpacing`, `MinLegacyTailFillRatio`) |
+| B6 | Unused fields (`seed`, `float1`, `adds[]`, `distance`, `building.def` width/depth) via original A/B |
+| B7 | `No Acc` and orientation rule (`index0 -> index1` forward, flip X on `index0 -> index2` negative side) |
+
+Each case: build a minimal map in the original editor, save the `.mbd`, capture
+top/perspective reference screenshots (and optionally a Ninja Ripper OBJ), load
+the same map in Godot (`ParityCaseTest.tscn`), dump per-chain/piece AABB,
+transform, mode, group selection, mirroring and unused-field values, then judge
+against the plan's tolerances (chain endpoints/footprint corners ≤ 0.05 m;
+mode/group/orientation/mirroring must be exact).
+
+Before a case passes, treat "implemented according to the original" in this
+note as a claim, not evidence; after passing, record the case ID and date here
+and in `parity-checklist.md` M1-30.

@@ -59,5 +59,5 @@ Or set `BUS_DRIVER_BASE` and run without arguments.
 - `src/roads/` — road mesh, line UV mapping, railing chains
 - `src/loaders/`, `src/vehicle/`, `src/materials/`, … — Godot integration
 - `tools/BusDriver.Smoke/` — headless VFS + parser smoke test
-- `docs/` — `roadmap.md`, `world-pipeline.md`, `vehicle-physics.md`, `vfs.md`, `building-generation.md`, `parity-checklist.md`
+- `docs/` — `roadmap.md`, `world-pipeline.md`, `vehicle-physics.md`, `vfs.md`, `building-generation.md`, `parity-checklist.md`, `original-map-parity-plan.md`
 - `src/third_party/SimpleJSON/` — copied from Unity project

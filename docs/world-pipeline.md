@@ -200,6 +200,32 @@ dotnet run --project tools/BusDriver.Smoke
 
 Prints MBD origin type distribution, `prefab.def` entry count, `road.def` look verification (`city 2_no_lines`, `city 9_s4.5`, `hw 9_s4.5`) and the sign regressions (`SignTests`: 890 map signs / 237 roads, placement/overlay/road-side rows, 96 B record round-trip). `--sign-tests` runs them alone; `--sign-probe <mode>` dumps sign data.
 
+## Original-generation parity (Phase 1.5, 2026-11-11)
+
+The validators and smoke checks in this note only prove that the current data
+interpretation is self-consistent; they are not evidence that road, railing,
+terrain or building generation matches the original game. Original parity is
+now a separate workstream, documented in
+[original-map-parity-plan.md](original-map-parity-plan.md):
+
+1. Export a **minimal map** from the original editor (one element type per map),
+   saving the `.mbd` including its 40-byte tail (Run Map start / editor camera
+   are reproducible).
+2. Capture original reference views: editor top camera and Run Map start
+   perspective, plus optional Ninja Ripper OBJ for vertex-level checks.
+3. Load the same map in Godot (`ParityCaseTest.tscn`), with the case directory
+   mounted as a highest-priority read-only VFS overlay and full-map (non-streamed)
+   load; capture the same views and dump geometry metrics as JSON.
+4. Classify differences (topology/count → position/shape → orientation/selection
+   → presentation), recover the original rule with REA/data A/B when a case
+   fails, then rerun the case and add a synthetic regression test.
+
+Case matrix R1–R9 (roads/railings), T1–T5 (terrain), B1–B7 (buildings), C1
+(combined). Original `.mbd`/screenshots/OBJ stay in `recon/parity/` (not
+committed); the repo holds manifests, tooling and synthetic fixtures. Passing
+all required metrics is a prerequisite for checking the corresponding
+`parity-checklist.md` M1 rows.
+
 ## Known limits (Phase 1)
 
 - **Buildings off by default in smoke**: no geometry when `building.def` is missing (avoids bad `model.def` indices)
@@ -211,3 +237,4 @@ Prints MBD origin type distribution, `prefab.def` entry count, `road.def` look v
 - No mesh LOD or static merging
 - Lighting: sky modes and day/night presets exist, but `Mission.sun_idx` / `sky_idx` are not consumed by a gameplay controller
 - The 2026-10-21 headless MapStreamTest passed load/unload assertions (9→12 chunks, original spawn chunk unloaded, exit 0), but reported PagedAllocator / RID / ObjectDB resource use at exit; lifecycle validation remains open
+- Original-generation parity is unproven: road/railing/terrain/building rules are inferred from data and disassembly, and no exported original case has been compared yet (Phase 1.5 started 2026-11-11, see plan)
