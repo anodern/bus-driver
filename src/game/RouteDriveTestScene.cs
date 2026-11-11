@@ -14,6 +14,7 @@ using BusDriver.Traffic;
 using BusDriver.Traffic.Dev.Map;
 using BusDriver.UI.Map;
 using BusDriver.UI.Pause;
+using BusDriver.UI.Results;
 using BusDriver.Vehicle;
 using BusDriver.World;
 using Godot;
@@ -111,6 +112,15 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     /// <summary>Task-scene AI traffic mount point (scene node "TrafficIntegration"), if present.</summary>
     TrafficMapAttachment? _traffic;
 
+    /// <summary>M3/M4 HUD (thin <see cref="RouteHud"/> wrapper around <c>GameHudView</c>).</summary>
+    RouteHud? _routeHud;
+
+    /// <summary>M4 result overlay host (lives under <c>SceneTree.Root</c>, survives scene swaps).</summary>
+    ResultOverlay? _resultOverlay;
+
+    /// <summary>True once the finished mission was handed to <see cref="_resultOverlay"/>.</summary>
+    bool _resultOverlayShown;
+
     public override async void _Ready() {
         try {
             await ReadyAsync();
@@ -162,6 +172,11 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (!LoadingProgressHub.IsActive) {
             LoadingProgressHub.Reset();
         }
+
+        // A scene reload (console `route` switch / menu launch) must not inherit the previous mission's
+        // result or high-score panels: the M4 overlays live under SceneTree.Root and survive scene swaps.
+        ResultOverlay.Hide();
+        HighScoreOverlay.Hide();
 
         _route = RouteAssembler.LoadRoute(ResolveMissionId());
         LoadingProgressHub.Report(LoadingProgressHub.Stage.Route, 0.15f);
@@ -297,6 +312,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
+        _routeHud = hud;
 
         // M3 UI: the route-map overlay reads the same controller (g_show_map / M toggle it) and the
         // pause overlay installs the Esc handler once per gameplay scene (docs/ui-development-plan.md §5 M3).
@@ -304,6 +320,13 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         AddChild(mapOverlay);
         mapOverlay.SetController(_controller);
         PauseMenuOverlay.Ensure();
+
+        // M4: the result overlay owns the mission-finish screen (MISSION FINISHED / score / rank /
+        // name input) and the high-score board opens from it; the HUD stops drawing its own copy.
+        _resultOverlay = ResultOverlay.Ensure();
+        if (_resultOverlay != null) {
+            _resultOverlay.HighScoresRequested += OnResultHighScoresRequested;
+        }
 
         string? debugDock = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_DOCK");
         if (int.TryParse(debugDock, out int dockStop) && dockStop > 0 && dockStop < _route.StopCount) {
@@ -425,6 +448,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         // (quit/editor stop) it must not leak into the next RouteDriveTest instance.
         if (!_reloadAccepted) {
             _pendingMissionReload = null;
+        }
+
+        // M4: drop the result overlay's event subscription so the persistent overlay never calls into
+        // a freed scene instance.
+        if (_resultOverlay != null && GodotObject.IsInstanceValid(_resultOverlay)) {
+            _resultOverlay.HighScoresRequested -= OnResultHighScoresRequested;
         }
     }
 
@@ -762,6 +791,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         UpdateBeacons();
         UpdateTargetStopPlate();
         UpdateRouteStopCamera();
+        MaybeShowResultOverlay();
 
         // Debug dock: hold the bus at the configured stop so a windowed capture shows the parking
         // accuracy readout (distance/angle/speed/hold) without driving the route by hand.
@@ -778,6 +808,41 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                 _controller.DebugTimeScale = 0f;
             }
         }
+    }
+
+    /// <summary>
+    /// M4: hands the finished mission to the persistent result overlay exactly once and disables the
+    /// HUD's own finish panel / name prompt (the overlay owns that content now).
+    /// </summary>
+    void MaybeShowResultOverlay() {
+        if (_resultOverlayShown || _controller == null || !_controller.Finished ||
+            _controller.Debriefing == null) {
+            return;
+        }
+
+        ResultOverlay? overlay = _resultOverlay;
+        if (overlay == null || !GodotObject.IsInstanceValid(overlay)) {
+            overlay = ResultOverlay.Ensure();
+            if (overlay == null) {
+                return;
+            }
+            _resultOverlay = overlay;
+            overlay.HighScoresRequested += OnResultHighScoresRequested;
+        }
+
+        _resultOverlayShown = true;
+        if (_routeHud != null && GodotObject.IsInstanceValid(_routeHud)) {
+            _routeHud.SuppressFinishPanel = true;
+        }
+        overlay.ShowFor(_controller);
+    }
+
+    /// <summary>M4: the result screen's HIGH SCORES button opens the persistent high-score board.</summary>
+    void OnResultHighScoresRequested() {
+        if (_controller == null || !GodotObject.IsInstanceValid(_controller) || _route == null) {
+            return;
+        }
+        HighScoreOverlay.Show(_route.MissionId, _controller.SaveRank);
     }
 
     /// <summary>

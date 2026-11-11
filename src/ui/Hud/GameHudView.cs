@@ -102,6 +102,13 @@ public partial class GameHudView : CanvasLayer {
 
     public bool NamePromptVisible => _namePrompt?.Visible == true;
 
+    /// <summary>
+    /// When true the HUD stops drawing the mission-finish panel and the name prompt, because the
+    /// dedicated M4 result overlay owns that content in gameplay. Default false keeps the M3 HUD
+    /// self-test and any HUD-only usage unchanged.
+    /// </summary>
+    public bool SuppressFinishPanel { get; set; }
+
     public bool HasAppliedSnapshot => SnapshotApplyCount > 0;
 
     // ---- read-back accessors (self-test seam) ------------------------------------------------
@@ -497,7 +504,8 @@ public partial class GameHudView : CanvasLayer {
             return;
         }
 
-        bool visible = snapshot.HasDebriefing || snapshot.Finished || snapshot.AwaitingPlayerName;
+        bool visible = !SuppressFinishPanel &&
+                       (snapshot.HasDebriefing || snapshot.Finished || snapshot.AwaitingPlayerName);
         _finishPanel.Visible = visible;
         if (!visible) {
             return;
@@ -533,7 +541,7 @@ public partial class GameHudView : CanvasLayer {
         if (_namePrompt is null) {
             return;
         }
-        _namePrompt.Visible = snapshot.AwaitingPlayerName;
+        _namePrompt.Visible = !SuppressFinishPanel && snapshot.AwaitingPlayerName;
         if (_nameHint is not null) {
             _nameHint.Text = Tr(KeyNameHint, "Enter your name for the high-score list");
         }
@@ -543,7 +551,7 @@ public partial class GameHudView : CanvasLayer {
         if (_nameConfirm is not null) {
             _nameConfirm.Text = Tr(KeySaveScore, "Save score");
         }
-        if (snapshot.AwaitingPlayerName && !_namePromptFocused) {
+        if (!SuppressFinishPanel && snapshot.AwaitingPlayerName && !_namePromptFocused) {
             _namePromptFocused = true;
             _nameInput?.GrabFocus();
         }
