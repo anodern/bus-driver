@@ -314,14 +314,59 @@ ui_hint8,"不是一个人!啊不,你不是一辆车,看好路上其他车辆"
 ui_hint9,"长车右转弯可能会出事,所以太长并不好"
 ui_hint_mission_select_m2,任务选择将在 M2 加入。
 ui_hint_options_unavailable,设置界面暂不可用。
+ui_hud_align_stop,保持位置，对准并停车
+ui_hud_angle,角度
+ui_hud_approach,接近
+ui_hud_bonus,奖励
 ui_hud_brakes,刹车
+ui_hud_closing_doors,车门关闭中
 ui_hud_distance,距离下一站
+ui_hud_doors,车门
+ui_hud_doors_closed,关闭
+ui_hud_doors_closing,关闭中
+ui_hud_doors_open,开启
+ui_hud_doors_opening,开启中
+ui_hud_dwell,停留
+ui_hud_handbrake,手刹
+ui_hud_held,已拉紧
+ui_hud_high_scores,高分榜
+ui_hud_hold,保持
 ui_hud_in_bus,乘客
+ui_hud_late,晚点（路段计时已超）
 ui_hud_leaving,下车
+ui_hud_meters,米
+ui_hud_mission_finished,任务完成
+ui_hud_name_hint,输入你的名字以加入高分榜
+ui_hud_name_placeholder,玩家名字（默认 NoName）
+ui_hud_next_stop,下一站
+ui_hud_no_timetable,无时刻表（无倒计时）
+ui_hud_not_recorded,未记录分数（仅保存正分）
+ui_hud_open_board,开门上客 / 关门发车
+ui_hud_parking,停靠
+ui_hud_passengers,乘客
+ui_hud_penalty,罚分
+ui_hud_phase,阶段
+ui_hud_phase_at_stop,停站中
+ui_hud_phase_enroute,行驶中
+ui_hud_phase_finished,已结束
+ui_hud_phase_idle,空闲
+ui_hud_ready,就绪 - 开门（车门键）
+ui_hud_route,线路
+ui_hud_save_score,保存分数
+ui_hud_saved,已保存：高分排名第 {0} 名（得分 {1}）
+ui_hud_schedule,时刻表
 ui_hud_score,分数
+ui_hud_score_label,得分
+ui_hud_seconds,秒
+ui_hud_serving,正在停靠
 ui_hud_sitting,坐
+ui_hud_speed,速度
 ui_hud_standing,站
+ui_hud_to_next_stop,距下一站 {0} 秒
 ui_hud_total_score,总分
+ui_hud_transported,已运送
+ui_hud_type_name,在下方输入名字后按回车保存分数
+ui_hud_vs_plan,秒 相对计划
 ui_hud_waiting,等待
 ui_intensive_braking,急刹车
 ui_intro_skip,跳过片头
@@ -342,6 +387,11 @@ ui_loading_soon,正在加载…
 ui_loading_vehicle,正在生成车辆…
 ui_low,低
 ui_main_menu,主菜单
+ui_map_hint,M — 切换线路图
+ui_map_legend_bus,巴士
+ui_map_legend_next,下一站
+ui_map_legend_stop,车站
+ui_map_title,线路图
 ui_medium,中
 ui_mile_without_any,完美一英里
 ui_mile_without_crash,一英里无事故
@@ -374,6 +424,19 @@ ui_page_of,第 {0} / {1} 页
 ui_passengers_enter_penalty,拒载
 ui_passengers_leave_penalty,提前出站
 ui_passengers_transported,运送乘客
+ui_pause_audio_hint,音频修改立即生效，松开滑块时保存。
+ui_pause_controls_hint,键位在此只读。按键重绑定将随操控编辑器加入。
+ui_pause_display_hint,显示选项在此只读；请在主菜单的选项屏中修改。
+ui_pause_hint,按 Esc 继续
+ui_pause_language_applied,语言已应用。
+ui_pause_language_hint,切换语言会立即更新界面。
+ui_pause_language_unavailable,此版本中没有可用的语言目录。
+ui_pause_not_saved,已应用，但无法写入配置文件。
+ui_pause_options,选项
+ui_pause_options_title,选项
+ui_pause_quit,退出到主菜单
+ui_pause_resume,继续
+ui_pause_title,已暂停
 ui_penalty,扣分
 ui_perfect_stop_bonus,停车加分
 ui_play,开始

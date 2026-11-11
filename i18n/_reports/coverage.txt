@@ -5,7 +5,7 @@
 # locales: 12
 
 ## key counts
-en_us  ui= 366 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+en_us  ui= 429 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
 cs_cz  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 de_de  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 en_gb  ui= 266 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
@@ -16,11 +16,11 @@ it_it  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 nl_nl  ui= 285 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
 pl_pl  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
 ru_ru  ui= 221 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
-zh_cn  ui= 369 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
+zh_cn  ui= 432 bus_stops= 271 duplicates=0 encoding=bdmu decoded=bdmu
 
 ## project keys (i18n/_extra)
 # project-owned strings merged over the extracted base strings (project value wins)
-en_us  extra= 81 merged_ui= 366
+en_us  extra=144 merged_ui= 429
 cs_cz  extra=  0 merged_ui= 221
 de_de  extra=  0 merged_ui= 285
 en_gb  extra=  0 merged_ui= 266
@@ -31,11 +31,11 @@ it_it  extra=  0 merged_ui= 285
 nl_nl  extra=  0 merged_ui= 285
 pl_pl  extra=  0 merged_ui= 221
 ru_ru  extra=  0 merged_ui= 221
-zh_cn  extra= 84 merged_ui= 369
+zh_cn  extra=147 merged_ui= 432
 overrides=3: zh_cn:game_name, zh_cn:ui_press_f1, zh_cn:ui_credits
 
 ## missing keys vs en_us (ui)
-cs_cz: 145 missing
+cs_cz: 208 missing
   i_backspace
   i_bslash
   i_caps
@@ -144,6 +144,51 @@ cs_cz: 145 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -158,6 +203,11 @@ cs_cz: 145 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -165,6 +215,19 @@ cs_cz: 145 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -181,7 +244,7 @@ cs_cz: 145 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-de_de: 81 missing
+de_de: 144 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -227,6 +290,51 @@ de_de: 81 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -241,6 +349,11 @@ de_de: 81 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -248,6 +361,19 @@ de_de: 81 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -263,7 +389,7 @@ de_de: 81 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-en_gb: 100 missing
+en_gb: 163 missing
   rt_city4_brf
   rt_city4_tit
   rt_city5_brf
@@ -328,6 +454,51 @@ en_gb: 100 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -342,6 +513,11 @@ en_gb: 100 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -349,6 +525,19 @@ en_gb: 100 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -364,7 +553,7 @@ en_gb: 100 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-es_es: 81 missing
+es_es: 144 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -410,6 +599,51 @@ es_es: 81 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -424,6 +658,11 @@ es_es: 81 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -431,6 +670,19 @@ es_es: 81 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -446,7 +698,7 @@ es_es: 81 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-fr_fr: 81 missing
+fr_fr: 144 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -492,6 +744,51 @@ fr_fr: 81 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -506,6 +803,11 @@ fr_fr: 81 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -513,6 +815,19 @@ fr_fr: 81 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -528,7 +843,7 @@ fr_fr: 81 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-hu_hu: 145 missing
+hu_hu: 208 missing
   i_backspace
   i_bslash
   i_caps
@@ -637,6 +952,51 @@ hu_hu: 145 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -651,6 +1011,11 @@ hu_hu: 145 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -658,6 +1023,19 @@ hu_hu: 145 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -674,7 +1052,7 @@ hu_hu: 145 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-it_it: 81 missing
+it_it: 144 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -720,6 +1098,51 @@ it_it: 81 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -734,6 +1157,11 @@ it_it: 81 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -741,6 +1169,19 @@ it_it: 81 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -756,7 +1197,7 @@ it_it: 81 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-nl_nl: 81 missing
+nl_nl: 144 missing
   ui.controls.brake
   ui.controls.clutch
   ui.controls.console
@@ -802,6 +1243,51 @@ nl_nl: 81 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -816,6 +1302,11 @@ nl_nl: 81 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -823,6 +1314,19 @@ nl_nl: 81 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -838,7 +1342,7 @@ nl_nl: 81 missing
   ui_texture_detail
   ui_vsync
   ui_window_mode
-pl_pl: 145 missing
+pl_pl: 208 missing
   i_backspace
   i_bslash
   i_caps
@@ -947,6 +1451,51 @@ pl_pl: 145 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -961,6 +1510,11 @@ pl_pl: 145 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -968,6 +1522,19 @@ pl_pl: 145 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required
@@ -984,7 +1551,7 @@ pl_pl: 145 missing
   ui_tier_6
   ui_vsync
   ui_window_mode
-ru_ru: 145 missing
+ru_ru: 208 missing
   i_backspace
   i_bslash
   i_caps
@@ -1093,6 +1660,51 @@ ru_ru: 145 missing
   ui_gamma
   ui_hint_mission_select_m2
   ui_hint_options_unavailable
+  ui_hud_align_stop
+  ui_hud_angle
+  ui_hud_approach
+  ui_hud_bonus
+  ui_hud_closing_doors
+  ui_hud_doors
+  ui_hud_doors_closed
+  ui_hud_doors_closing
+  ui_hud_doors_open
+  ui_hud_doors_opening
+  ui_hud_dwell
+  ui_hud_handbrake
+  ui_hud_held
+  ui_hud_high_scores
+  ui_hud_hold
+  ui_hud_late
+  ui_hud_meters
+  ui_hud_mission_finished
+  ui_hud_name_hint
+  ui_hud_name_placeholder
+  ui_hud_next_stop
+  ui_hud_no_timetable
+  ui_hud_not_recorded
+  ui_hud_open_board
+  ui_hud_parking
+  ui_hud_passengers
+  ui_hud_penalty
+  ui_hud_phase
+  ui_hud_phase_at_stop
+  ui_hud_phase_enroute
+  ui_hud_phase_finished
+  ui_hud_phase_idle
+  ui_hud_ready
+  ui_hud_route
+  ui_hud_save_score
+  ui_hud_saved
+  ui_hud_schedule
+  ui_hud_score_label
+  ui_hud_seconds
+  ui_hud_serving
+  ui_hud_speed
+  ui_hud_to_next_stop
+  ui_hud_transported
+  ui_hud_type_name
+  ui_hud_vs_plan
   ui_intro_skip
   ui_language
   ui_language_name
@@ -1107,6 +1719,11 @@ ru_ru: 145 missing
   ui_loading_soon
   ui_loading_vehicle
   ui_main_menu
+  ui_map_hint
+  ui_map_legend_bus
+  ui_map_legend_next
+  ui_map_legend_stop
+  ui_map_title
   ui_mission_select
   ui_mission_select_hint
   ui_mission_select_note
@@ -1114,6 +1731,19 @@ ru_ru: 145 missing
   ui_msaa
   ui_next_page
   ui_page_of
+  ui_pause_audio_hint
+  ui_pause_controls_hint
+  ui_pause_display_hint
+  ui_pause_hint
+  ui_pause_language_applied
+  ui_pause_language_hint
+  ui_pause_language_unavailable
+  ui_pause_not_saved
+  ui_pause_options
+  ui_pause_options_title
+  ui_pause_quit
+  ui_pause_resume
+  ui_pause_title
   ui_prev_page
   ui_render_mode
   ui_restart_required

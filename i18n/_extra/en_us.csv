@@ -44,6 +44,51 @@ ui_defaults_restored,Defaults restored.
 ui_gamma,GAMMA
 ui_hint_mission_select_m2,Mission select arrives in M2.
 ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_align_stop,"hold position, align and stop"
+ui_hud_angle,angle
+ui_hud_approach,approach
+ui_hud_bonus,bonus
+ui_hud_closing_doors,closing doors
+ui_hud_doors,Doors
+ui_hud_doors_closed,Closed
+ui_hud_doors_closing,Closing
+ui_hud_doors_open,Open
+ui_hud_doors_opening,Opening
+ui_hud_dwell,dwell
+ui_hud_handbrake,handbrake
+ui_hud_held,held
+ui_hud_high_scores,HIGH SCORES
+ui_hud_hold,hold
+ui_hud_late,LATE (segment timer expired)
+ui_hud_meters,m
+ui_hud_mission_finished,MISSION FINISHED
+ui_hud_name_hint,Enter your name for the high-score list
+ui_hud_name_placeholder,player name (default NoName)
+ui_hud_next_stop,Next stop
+ui_hud_no_timetable,no timetable (no countdown)
+ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_open_board,open to board / close to depart
+ui_hud_parking,Parking
+ui_hud_passengers,Passengers
+ui_hud_penalty,penalty
+ui_hud_phase,phase
+ui_hud_phase_at_stop,at stop
+ui_hud_phase_enroute,en route
+ui_hud_phase_finished,finished
+ui_hud_phase_idle,idle
+ui_hud_ready,READY - open doors (door key)
+ui_hud_route,Route
+ui_hud_save_score,Save score
+ui_hud_saved,Saved: high-score rank #{0} (score {1})
+ui_hud_schedule,Schedule
+ui_hud_score_label,Score
+ui_hud_seconds,s
+ui_hud_serving,serving stop
+ui_hud_speed,speed
+ui_hud_to_next_stop,{0} s to next stop
+ui_hud_transported,transported
+ui_hud_type_name,Type a name below and press Enter to save your score
+ui_hud_vs_plan,s vs plan
 ui_intro_skip,SKIP INTRO
 ui_language,LANGUAGE
 ui_language_name,The original game shipped these 12 interface languages.
@@ -58,6 +103,11 @@ ui_loading_settling,Waiting for the scene to settle…
 ui_loading_soon,LOADING…
 ui_loading_vehicle,Spawning the bus…
 ui_main_menu,MAIN MENU
+ui_map_hint,M — toggle route map
+ui_map_legend_bus,bus
+ui_map_legend_next,next stop
+ui_map_legend_stop,stop
+ui_map_title,ROUTE MAP
 ui_mission_select,Mission Select
 ui_mission_select_hint,Choose a route to drive.
 ui_mission_select_note,SELECT A MISSION
@@ -65,6 +115,19 @@ ui_mission_unsupported,Not available in this build
 ui_msaa,ANTI-ALIASING
 ui_next_page,Next
 ui_page_of,Page {0} of {1}
+ui_pause_audio_hint,Audio changes are applied immediately and saved when you release the slider.
+ui_pause_controls_hint,Key bindings are read-only here. Rebinding arrives with the controls editor.
+ui_pause_display_hint,Display options are read-only here; change them from the options screen in the main menu.
+ui_pause_hint,Press Esc to resume
+ui_pause_language_applied,Language applied.
+ui_pause_language_hint,Changing the language updates the interface immediately.
+ui_pause_language_unavailable,The language catalog is not available in this build.
+ui_pause_not_saved,"Applied, but the config file could not be written."
+ui_pause_options,OPTIONS
+ui_pause_options_title,OPTIONS
+ui_pause_quit,QUIT TO MAIN MENU
+ui_pause_resume,RESUME
+ui_pause_title,PAUSED
 ui_prev_page,Previous
 ui_render_mode,RENDER MODE
 ui_restart_required,Restart required to apply this change.
