@@ -212,8 +212,8 @@
 | M4-13 | 游戏内 HUD（速度、时间、乘客、下一站） | ☑ | `GameHudView`（ViewModel 驱动）+ `RouteHud` 薄包装；`UiGameHudTest PASS (41 checks)`、`RouteDriveTest PASS` | M3 完成（2026-11-11） |
 | M4-14 | 地图叠加 `UiMap` | ☑ | `RouteMapProjection`/`RouteMapOverlay`（`g_show_map`/M 键）；`UiMapPreview PASS (46 checks)` | M3 完成（2026-11-11） |
 | M4-15 | 暂停/选项菜单 | ☑ | `PauseMenuOverlay`（Esc/继续/选项/退出）+ M1 `OptionsScreen`；`UiPausePreview PASS (53 checks)`、`UiOptionsPreview PASS (26 checks)` | M3 完成（2026-11-11） |
-| M4-16 | 结算 → 高分榜 | ☐ | | |
-| M4-17 | 返回主菜单无泄漏/崩溃 | ☐ | | |
+| M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (65 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
+| M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (65 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
 | M4-18 | UI 布局保留原版信息架构 | ☐ | | |
 
 ### 4.3 音频
