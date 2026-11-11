@@ -494,6 +494,8 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 从 Unity 旧工程移植 UI 逻辑作为布局与数据绑定参考。
 
+> **状态（2026-11-11）**：UI 部分已实施（M0–M5），见 [ui-development-plan.md](ui-development-plan.md)。主菜单/Intro/任务选择/Loading/HUD/暂停/UiMap/结算/高分榜/选项与 12 语言（含伪本地化截图矩阵）均已落地，音频总线 `Master`/`Music`/`SFX` 已接入（M1）。§4.2 的完整音频层（3D 声场、混响、动态范围）仍按原排期。
+
 #### 4.2 音频
 
 | 层 | 内容 |

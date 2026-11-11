@@ -1,6 +1,6 @@
 # UI 开发方案（Godot 内置 Control/Theme + 多语言）
 
-> 状态：**方案定稿**（2026-11-10 四项决策已确认，M0 可开工；决策见 §10）。适用版本：Godot 4.8 beta1 + C#（.NET 10），主工程与 `tools/BusDriver.Smoke` 同一目标框架。
+> 状态：**已实施**（M0–M5 完成，2026-11-11；各阶段实现/验证/偏差见 §5 状态块，测试与验收见 §6）。适用版本：Godot 4.8 beta1 + C#（.NET 10），主工程与 `tools/BusDriver.Smoke` 同一目标框架。
 > 上游结论见首轮评估：原版 UI = **SII 实体树 + 模板/look + PML 标记渲染 + C++ handler** 的小型运行时；**只移植表现数据/资产，不移植运行时**。
 > 相关文档：[roadmap.md](roadmap.md) Phase 4 §4.1、[parity-checklist.md](parity-checklist.md) M4-10..M4-18、[debug-console.md](debug-console.md)、[vfs.md](vfs.md)、[map-editor-development-plan.md](map-editor-development-plan.md) D9。
 
@@ -266,6 +266,8 @@ ui.hud.route,"线路：{0}"
 - 复数规则（`AddPluralMessage`）与数字/日期格式（`g_clock_24`）。
 - 可选：原版 LED/数字位图字体手绘还原、原版比例模式开关（1024×768 参考布局，仅勾选项）。
 - 更新 [AGENTS.md](../AGENTS.md) 目录表、[roadmap.md](roadmap.md)、[parity-checklist.md](parity-checklist.md) M4-18 状态；本文档转「已实施」。
+
+> **状态：2026-11-11 完成（已实现）**。验证：`UiSmokeTest PASS (112 checks)`（12 语言逐屏实例化 48 次、`g_lang` 写读回环、伪本地化断言；`BUSDRIVER_UI_PSEUDO=1` 时 `113 checks`）、`I18nTest PASS (214 checks)`（validator errors=0、warnings=23 为 10 语言 en_us 占位回退、`unresolved_tokens=6` 为 base/ui 遗留）、`--ui-i18n-extract i18n` 两次 `IDEMPOTENT: 49 files identical`、12/12 语言 `ui`+`bus_stops` 缺键 0（en_us_ui=455；zh ui=458/bus=275）、`UiResultPreview PASS (75 checks)`（结构化 debriefing 6/8 行、Electrified kWh、1024×768、zh/CJK、伪本地化滚动）、`UiOptionsPreview PASS (26 checks)` + `OptionsLayoutAudit` 4 分辨率 × 3 tab × zh/pseudo 全部 `0 overflows`、其余预览（Menu 11 / MissionSelect 41 / Loading 52 / GameHud 41 / Map 46 / Pause 53 / Result 75 / HighScore 44 / AudioBus 43）与 `RouteDriveTest PASS`、`dotnet build` 0 errors、主场景 headless exit 0（`en_us_keys=728`，pseudo off/on）。截图矩阵：4 分辨率（1920×1080/1280×720/1024×768/2560×1080）× 12 capture target × zh_cn/pseudo = 96 张（+3 张暂停内嵌 Options 补充），全部 exit 0，清单与报告在 `recon/ui-notes/out/m5-matrix/m5-matrix-manifest.txt` / `m5-overflow-report.txt`。交付：`src/core/i18n/PseudoLocalizer.cs` + `L10n` 伪本地化（`BUSDRIVER_UI_PSEUDO`）与 `TrBusStop(uint,string?)`；10 个语言 `_extra` 显式填充至 0 缺键、`ui_debrief_*` 9 键；站名 `ui_bus_stop<id>` 经 `RouteDriveController.StopLabel`；`DebriefingText`（结构化结算行，柴油 6/电 8 行，planned 取 `Route.TotalPlannedSeconds`）；`ResultView` 面板 1180×920 + 滚动区 360 设计 px（伪本地化下最后一行/总分可见，极端膨胀走滚动）；`OptionsScreen` 响应式侧边距（<1500 设计宽用 64）+ dev-only `OptionsLayoutAudit`；`UiSmokeTestScene` 12 语言 × 4 屏实例化、`g_lang` 回环、伪本地化断言。实现偏差：① 10 个语言的 `_extra` 用 en_us 原文显式填充以消除缺键计数，译文人工校对留后续（不影响运行）；② zh 4 个 bus 键复用同 id 译文、`ui_bus_stop560` 暂用英文；③ 伪本地化仅启动时读 env，不写 cvar/不持久化；④ 动态 HUD 消息（`RouteDriveController.LastMessage`，如 “Stop inside the stop zone…”）仍为英文，未逐条接 `L10n`（矩阵中 HUD 提示为测试快照合成文本）；⑤ 当前文案无复数敏感键，`AddPluralMessage` 未使用，数字/时间仍按 InvariantCulture/秒显示（`g_clock_24` 接入留后续）；⑥ 矩阵为 12 capture target（options 拆 3 tab、main/intro 分列），1024×768 伪本地化极端膨胀下 Result/Options 走滚动而非裁切；⑦ 原版 LED/数字位图字体与 1024×768 参考比例开关未实现（§1.2 非目标）。
 
 总排期约 **11–12.5 周**（单人；M0 因字体子集与原型清理 +0.5 周、M1 因真实音频总线 +0.5 周；M3/M4 与 M5 可并行压缩到 ~10 周），与 roadmap Phase 4 的 8–10 周量级接近，多出的部分主要是多语言抽取、字体子集与 QA。
 

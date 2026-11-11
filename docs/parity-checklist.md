@@ -214,7 +214,7 @@
 | M4-15 | 暂停/选项菜单 | ☑ | `PauseMenuOverlay`（Esc/继续/选项/退出）+ M1 `OptionsScreen`；`UiPausePreview PASS (53 checks)`、`UiOptionsPreview PASS (26 checks)` | M3 完成（2026-11-11） |
 | M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (65 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
 | M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (65 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
-| M4-18 | UI 布局保留原版信息架构 | ☐ | | |
+| M4-18 | UI 布局保留原版信息架构 | ☑ | 原版屏幕→移植实现映射：`main_menu.sii`→`MainMenuScreen`（开始/设置/退出/关于+制作人员）、`intro.sii`→`IntroScreen`（背景/brand/fader 跳过）、`mission_selection.sii`→`MissionSelectScreen`（任务卡/等级/排名/时限/车辆/地图，12/页分页）、`ghud.sii`→`GameHudView`（Route/NextStop/Parking/Schedule/Passengers/Doors/Score/Message 八行信息架构）、`options*.sii`→`OptionsScreen`（显示/音频/语言/操控四页）、`loading`→`LoadingScreen`、`pointer/scroll/tooltip` 由 Godot 焦点/滚动替代、`ui_map`→`RouteMapOverlay`、结算/高分榜→`ResultOverlay`/`HighScoreOverlay`；原版 3D portal/UiMap 贴图与 LED 位图字体未移植（记为偏差）。证据：M1–M4 各预览自检 + 截图矩阵（`recon/ui-notes/out/`） | M5 完成（2026-11-11） |
 
 ### 4.3 音频
 
