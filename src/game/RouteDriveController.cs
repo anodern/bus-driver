@@ -865,14 +865,21 @@ public partial class RouteDriveController : Node {
         return rank >= 0;
     }
 
-    /// <summary>Label for a stop index, e.g. "490 (A_invisible-route-start)" (data-driven, never guessed).</summary>
+    /// <summary>
+    /// Label for a stop index, e.g. "490 (A_invisible-route-start)" (data-driven, never guessed).
+    /// The display name is localised through the bus-stop catalog (key <c>ui_bus_stop&lt;stopID&gt;</c>,
+    /// M5); the original <c>bus_stop.def</c> name is the fallback when the key is missing.
+    /// </summary>
     public string StopLabel(int stopIndex) {
         if (stopIndex < 0 || stopIndex >= Route.StopCount) {
             return "-";
         }
 
         RouteStopDefinition stop = Route.Stops[stopIndex];
-        string name = string.IsNullOrWhiteSpace(stop.BusStopDefName) ? "bus stop" : stop.BusStopDefName;
+        string fallback = string.IsNullOrWhiteSpace(stop.BusStopDefName) ? "bus stop" : stop.BusStopDefName;
+        string name = L10n.Instance is { Ready: true } l10n
+            ? l10n.Tr($"ui_bus_stop{stop.StopId}", fallback)
+            : fallback;
         return $"{stop.StopId} ({name})";
     }
 

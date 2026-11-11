@@ -113,6 +113,8 @@ public partial class UiSmokeTestScene : Control {
             CheckAudioBuses();
             await CheckMissionSelectAndLaunchAsync();
             await CheckLocalizationAsync();
+            await CheckLocalePersistenceAsync();
+            await CheckScreensAcrossLocalesAsync();
 
             // Give the capture frame a chance to happen before quitting.
             if (!string.IsNullOrEmpty(_capturePath)) {
@@ -353,6 +355,87 @@ public partial class UiSmokeTestScene : Control {
             UiL10n.SetLocale(original);
             await NextFrames(1);
         }
+
+        // M5: pseudo-localisation is opt-in through the environment (capture matrix). It must wrap
+        // every translated string in visible brackets so expansion/overflow problems become obvious.
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_UI_PSEUDO") == "1") {
+            string pseudo = UiL10n.Tr("ui_play", "Play");
+            Check("pseudo-localisation wraps text",
+                pseudo.Contains('⟦') && pseudo.Contains('⟧'), pseudo);
+        }
+    }
+
+    /// <summary>
+    /// M5: the <c>g_lang</c> cvar follows <see cref="UiL10n.SetLocale"/> (write) and returns to the
+    /// previous value when restored — the round trip the options/language page relies on.
+    /// </summary>
+    async Task CheckLocalePersistenceAsync() {
+        L10n? l10n = L10n.Instance;
+        var session = DebugConsole.Instance?.Session;
+        if (l10n == null || !l10n.Ready || session == null) {
+            Check("g_lang round-trip skipped (no L10n/console session)", true, "no session");
+            return;
+        }
+
+        string original = l10n.Locale;
+        bool switched = UiL10n.SetLocale("zh_cn");
+        await NextFrames(1);
+        Check("g_lang cvar follows SetLocale('zh_cn')",
+            switched && session.Cvars.GetString("g_lang") == "zh_cn",
+            $"g_lang={session.Cvars.GetString("g_lang")}");
+
+        UiL10n.SetLocale(original);
+        await NextFrames(1);
+        Check("g_lang cvar restored after locale restore",
+            session.Cvars.GetString("g_lang") == original,
+            $"g_lang={session.Cvars.GetString("g_lang")} original={original}");
+    }
+
+    /// <summary>
+    /// M5: every supported locale can instantiate the registered screens (menu, options, mission
+    /// select, loading) without exceptions and each screen reports itself built.
+    /// </summary>
+    async Task CheckScreensAcrossLocalesAsync() {
+        UiRouter? router = _root?.Router;
+        L10n? l10n = L10n.Instance;
+        if (router == null || l10n == null || !l10n.Ready) {
+            Check("screens across locales skipped (no router/L10n)", true, "no router/L10n");
+            return;
+        }
+
+        string original = l10n.Locale;
+        string[] screens = {
+            MainMenuScreen.ScreenKey,
+            OptionsScreen.ScreenKey,
+            MissionSelectScreen.ScreenKey,
+            LoadingScreen.ScreenKey,
+        };
+        int instantiations = 0;
+        foreach (string locale in l10n.SupportedLocales) {
+            if (string.IsNullOrEmpty(locale)) {
+                continue;
+            }
+            UiL10n.SetLocale(locale);
+            await NextFrames(1);
+            bool allOk = true;
+            foreach (string screen in screens) {
+                bool shown = router.ShowByName(screen);
+                await NextFrames(1);
+                bool built = router.Current != null && router.Current.IsBuilt
+                             && router.Current.ScreenName == screen;
+                allOk &= shown && built;
+                instantiations++;
+            }
+            Check($"screens instantiate under '{locale}'", allOk, $"locale={locale}");
+        }
+
+        router.ShowByName(MainMenuScreen.ScreenKey);
+        if (!string.IsNullOrEmpty(original)) {
+            UiL10n.SetLocale(original);
+        }
+        await NextFrames(1);
+        Check("screens instantiate across all locales",
+            instantiations >= screens.Length * 2, $"{instantiations} instantiations");
     }
 
     /// <summary>M1 audio: real Master/Music/SFX bus layout, Master stays at 0 dB, MusicPlayer hosted.</summary>
