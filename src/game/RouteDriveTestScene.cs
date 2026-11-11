@@ -12,6 +12,8 @@ using BusDriver.Core.Game;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Traffic;
 using BusDriver.Traffic.Dev.Map;
+using BusDriver.UI.Map;
+using BusDriver.UI.Pause;
 using BusDriver.Vehicle;
 using BusDriver.World;
 using Godot;
@@ -295,6 +297,13 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
+
+        // M3 UI: the route-map overlay reads the same controller (g_show_map / M toggle it) and the
+        // pause overlay installs the Esc handler once per gameplay scene (docs/ui-development-plan.md §5 M3).
+        var mapOverlay = new RouteMapOverlay { Name = "RouteMapOverlay" };
+        AddChild(mapOverlay);
+        mapOverlay.SetController(_controller);
+        PauseMenuOverlay.Ensure();
 
         string? debugDock = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_DEBUG_DOCK");
         if (int.TryParse(debugDock, out int dockStop) && dockStop > 0 && dockStop < _route.StopCount) {
