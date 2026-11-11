@@ -128,6 +128,9 @@ public partial class TrafficIntegrationTestScene : Node3D {
                                             $"samples={_director.GraphSampleCount})");
         Check(_director.RenderPool is not null, "render pool created");
         Check(_director.PhysicsBridge is not null, "physics bridge created");
+        // 接管保留/租约/瞬移这几段检查不能被恢复逻辑抢先执行：先把恢复延时拉到很大，
+        // RunRecoveryAsync 里再降到 0.1 s 做恢复专项。
+        _director.RecoverDelaySeconds = 1000f;
 
         PickAnchor();
         _player.GlobalPosition = _anchor;
@@ -266,6 +269,7 @@ public partial class TrafficIntegrationTestScene : Node3D {
             $"recycled={_director.PhysicsBridge.RecycledShellCount})");
         if (target >= 0) {
             await RunTakeoverAsync(target);
+            await RunRecoveryAsync(target);
         }
 
         // ---------------------------------------------------------------- 5) 收尾
@@ -407,6 +411,169 @@ public partial class TrafficIntegrationTestScene : Node3D {
             _player.GlobalPosition = away - new Vector3(1100f, 0f, 0f);
             await WaitFramesAsync(120, () => false, "back near incident region", quiet: true);
         }
+    }
+
+    /// <summary>
+    /// 恢复行驶回归（m00897）：撞车后残骸若一段时间没被继续阻挡，Director 应把它自动驾驶回最近车道，
+    /// 再经核心 rejoin 交还交通模拟、重新像普通 AI 车一样行驶。物理侧必须已退出接管
+    /// （<c>TryExitPhysicsOwned</c>，见 TrafficPhysicsBridgeTestScene T11），否则车道位姿命令永远被拒。
+    /// </summary>
+    private async Task RunRecoveryAsync(int target) {
+        TrafficPhysicsBridge bridge = _director.PhysicsBridge!;
+        // 撞车探针必须离开：它压在壳上会持续产生非地面接触，恢复门槛会一直等它走开。
+        if (_probe is not null && IsInstanceValid(_probe)) {
+            _probe.QueueFree();
+            _probe = null;
+        }
+        await WaitFramesAsync(10, () => false, "takeover probe removed", quiet: true);
+
+        // 残骸先被路面摩擦停稳（生产恢复门槛要求近静止；这里只等，不改状态）。
+        int settledFrames = 0;
+        for (int i = 0; i < 600 && settledFrames < 30; i++) {
+            if (bridge.GetShellBody(target) is not { } body) {
+                break;
+            }
+            Vector3 v = body.LinearVelocity;
+            Vector3 w = body.AngularVelocity;
+            bool quiet = new Vector2(v.X, v.Z).Length() <= _director.RecoverMaxSpeedMs + 0.5f
+                         && w.Length() <= _director.RecoverMaxAngularSpeed + 0.5f;
+            settledFrames = quiet ? settledFrames + 1 : 0;
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+
+        // 把残骸横向推离车道 ≥1.2 m：只有真正偏离车道时才需要"自主机动回车道"（可能含倒车），
+        // 否则恢复退化成原地 rejoin（轨迹 0 段），测试不到机动执行路径。
+        if (bridge.GetShellBody(target) is { } wreckBody && _director.LaneGraph is { } graph) {
+            var wreckVec = new Vec3(wreckBody.GlobalPosition.X, wreckBody.GlobalPosition.Y,
+                                    wreckBody.GlobalPosition.Z);
+            int wreckLane = graph.FindNearestLane(wreckVec, 60f);
+            float lateralBefore = 0f;
+            if (wreckLane >= 0) {
+                _director.World!.Lanes.TryProject(wreckLane, wreckVec, out _, out lateralBefore, out _);
+            }
+            if (wreckLane >= 0 && Mathf.Abs(lateralBefore) < 1.2f) {
+                Vector3 side = wreckBody.GlobalBasis.X.Normalized();
+                side.Y = 0f;
+                side = side.LengthSquared() > 1e-4f ? side.Normalized() : Vector3.Right;
+                var shove = new RigidBody3D {
+                    Name = "ShoveProbe",
+                    Mass = 2500f,
+                    CanSleep = false,
+                    ContactMonitor = true,
+                    MaxContactsReported = 8,
+                    ContinuousCd = true,
+                    CollisionLayer = WorldPhysicsLayers.Vehicle,
+                    CollisionMask = WorldPhysicsLayers.Traffic,
+                };
+                shove.AddChild(new CollisionShape3D {
+                    Name = "ShoveShape",
+                    Shape = new BoxShape3D { Size = new Vector3(2f, 1.5f, 2f) },
+                });
+                AddChild(shove);
+                shove.GlobalPosition = wreckBody.GlobalPosition
+                                       + side * 3f + Vector3.Up * 0.6f;
+                shove.LinearVelocity = -side * 9f;
+                GD.Print($"TrafficIntegrationTest: shove wreck off lane (lane={wreckLane} " +
+                         $"lateralBefore={lateralBefore:F2} m side=({side.X:F2},{side.Z:F2}))");
+                for (int i = 0; i < 90; i++) {
+                    await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                    if (bridge.GetShellBody(target) is { } b) {
+                        var p = new Vec3(b.GlobalPosition.X, b.GlobalPosition.Y, b.GlobalPosition.Z);
+                        if (_director.World!.Lanes.TryProject(wreckLane, p, out _, out float lat, out _)
+                            && Mathf.Abs(lat) > 1.2f) {
+                            break;
+                        }
+                    }
+                }
+                if (IsInstanceValid(shove)) {
+                    shove.QueueFree();
+                }
+                // 推完再等残骸重新停稳。
+                settledFrames = 0;
+                for (int i = 0; i < 400 && settledFrames < 30; i++) {
+                    if (bridge.GetShellBody(target) is not { } body) {
+                        break;
+                    }
+                    Vector3 v = body.LinearVelocity;
+                    Vector3 w = body.AngularVelocity;
+                    bool quiet = new Vector2(v.X, v.Z).Length() <= _director.RecoverMaxSpeedMs + 0.5f
+                                 && w.Length() <= _director.RecoverMaxAngularSpeed + 0.5f;
+                    settledFrames = quiet ? settledFrames + 1 : 0;
+                    await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                }
+            }
+        }
+
+        // 记录扰动后残骸相对车道的横向偏移：>1.2 m 时恢复必须真的执行机动（ActiveRecoveryCount 增长），
+        // 而不是原地 rejoin（轨迹 0 段）。
+        float lateralAfter = 0f;
+        if (bridge.GetShellBody(target) is { } afterBody && _director.LaneGraph is { } afterGraph) {
+            var afterVec = new Vec3(afterBody.GlobalPosition.X, afterBody.GlobalPosition.Y,
+                                    afterBody.GlobalPosition.Z);
+            int afterLane = afterGraph.FindNearestLane(afterVec, 60f);
+            if (afterLane >= 0) {
+                _director.World!.Lanes.TryProject(afterLane, afterVec, out _, out lateralAfter, out _);
+            }
+        }
+
+        // 自检不能等 4 s 生产延时：只缩短延时/清场时间，速度、直立、间距等门槛保持生产值。
+        _director.RecoverDelaySeconds = 0.1f;
+        _director.RecoverClearSeconds = 0.1f;
+        GD.Print($"TrafficIntegrationTest: recovery armed (delay={_director.RecoverDelaySeconds:F2}s " +
+                 $"settleFrames={settledFrames} planned={_director.RecoveryPlannedTotal} " +
+                 $"completed={_director.RecoveryCompletedTotal} active={_director.ActiveRecoveryCount} " +
+                 $"incident={_director.IncidentCarCount})");
+
+        int completedBefore = _director.RecoveryCompletedTotal;
+        int maneuverBefore = _director.RecoveryManeuverSegments;
+        int maxActive = 0;
+        int waitedFrames = 0;
+        while (waitedFrames < 1800) {
+            maxActive = Math.Max(maxActive, _director.ActiveRecoveryCount);
+            if (_director.RecoveryCompletedTotal > completedBefore
+                || _director.RecoveryGiveUpRecycles > 0) {
+                break;
+            }
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            PumpChunks();
+            waitedFrames++;
+        }
+        bool completed = _director.RecoveryCompletedTotal > completedBefore;
+        Check(completed, $"wreck recovered and rejoined the simulation " +
+                         $"(planned={_director.RecoveryPlannedTotal} " +
+                         $"planFailures={_director.RecoveryPlanFailures} " +
+                         $"blockedAborts={_director.RecoveryBlockedAborts} " +
+                         $"completed={_director.RecoveryCompletedTotal} " +
+                         $"giveUp={_director.RecoveryGiveUpRecycles} maxActive={maxActive} " +
+                         $"incidentCars={_director.IncidentCarCount} frames={waitedFrames})");
+        if (!completed) {
+            return;
+        }
+        Check(_director.RecoveryManeuverSegments > maneuverBefore,
+            $"off-lane wreck was driven back with a planned manoeuvre " +
+            $"(segments {maneuverBefore}->{_director.RecoveryManeuverSegments}, " +
+            $"lateralAfter={lateralAfter:F2} m, maxActiveRecovery={maxActive})");
+        Check(_director.IncidentCarCount == 0,
+            $"no incident cars left after recovery (incident={_director.IncidentCarCount})");
+        _director.TryGetCarInfo(target, out string name, out bool incident, out bool hasShell);
+        Check(!incident && _director.VehicleCount > 0,
+            $"rejoined car is a normal traffic entity again (id={target} name={name} " +
+            $"incident={incident} hasShell={hasShell} vehicles={_director.VehicleCount})");
+        Check(bridge.GetPhase(target) != TrafficShellPhase.PhysicsOwned,
+            $"shell is back to lane control after rejoin (phase={bridge.GetPhase(target)})");
+
+        // 交还后必须重新被交通模拟驱动：壳位姿命令重新生效，车辆重新位移。
+        Vector3? startPos = bridge.GetShellBody(target)?.GlobalPosition;
+        float moved = 0f;
+        await WaitFramesAsync(240, () => {
+            if (bridge.GetShellBody(target) is not { } body || startPos is null) {
+                return false;
+            }
+            moved = new Vector2(body.GlobalPosition.X - startPos.Value.X,
+                                body.GlobalPosition.Z - startPos.Value.Z).Length();
+            return moved > 0.5f;
+        }, "rejoined car drives again");
+        Check(moved > 0.5f, $"rejoined car moves again (moved={moved:F2} m in ≤240 frames)");
     }
 
     /// <summary>

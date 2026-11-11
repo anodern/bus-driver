@@ -408,6 +408,30 @@ public sealed class TrafficWorld {
             }
         }
 
+        // Rejoins: a latched incident that the Director's recovery maneuver brought back onto a lane
+        // returns to normal integration. Only Incident vehicles qualify (duplicates are stale requests).
+        // No gap/occupancy check here: the wreck still occupies its old lane span in BuildOccupancy, so
+        // the caller (Director) validated spacing/clearance against other bodies before submitting.
+        if (input.Rejoins is not null && input.RejoinCount > 0) {
+            int rejoinCount = Math.Min(input.RejoinCount, input.Rejoins.Length);
+            for (int i = 0; i < rejoinCount; i++) {
+                ref readonly RejoinRequest request = ref input.Rejoins[i];
+                if (!request.Id.IsValid) {
+                    continue;
+                }
+                if (!_vehicles.TryFind(request.Id, out int slot)) {
+                    _stats.StaleRequests++;
+                    continue;
+                }
+                if (_vehicles.State[slot] != TrafficEntityState.Incident) {
+                    // Already active/retiring: idempotent no-op (or a bogus request on a normal car).
+                    _stats.StaleRequests++;
+                    continue;
+                }
+                Rejoin(slot, request.LaneId, request.S, request.Speed);
+            }
+        }
+
         // Pending despawns queued through the API.
         for (int i = 0; i < _pendingDespawnCount; i++) {
             RetireIfPresent(_pendingDespawns[i], TrafficRecycleReason.DespawnRequest);
@@ -422,6 +446,57 @@ public sealed class TrafficWorld {
         }
         _stats.Spawned = _pendingSpawns;
         _pendingSpawns = 0;
+    }
+
+    /// <summary>
+    /// 事故车回到车道模拟：恢复 Active 状态、清掉接管标志与候选/路口暂存，重算位姿并发 Rejoined 事件。
+    /// 只改结构数据（不写快照），随后同一 tick 的 BuildOccupancy 会按新位置建立占用。
+    /// </summary>
+    private void Rejoin(int slot, int lane, float s, float speed) {
+        if (lane < 0 || lane >= _lanes.LaneCount || !_lanes.LaneUsable[lane]) {
+            _stats.StaleRequests++;
+            return;
+        }
+        float laneLength = _lanes.LaneLength[lane];
+        float length = _vehicles.Length[slot];
+        if (!(laneLength > length)) {
+            _stats.StaleRequests++;
+            return;
+        }
+        float half = length * 0.5f;
+        float centre = TrafficMath.Clamp(s, half, laneLength - half);
+        float frontS = centre + half;
+
+        _vehicles.State[slot] = TrafficEntityState.Active;
+        _vehicles.Flags[slot] = TrafficPoseFlags.Lane;
+        _vehicles.Speed[slot] = TrafficMath.SanitizeSpeed(speed, _settings.MaxSpeed);
+        _vehicles.Accel[slot] = 0f;
+        _vehicles.FrontLane[slot] = lane;
+        _vehicles.FrontS[slot] = frontS;
+        _vehicles.PrevLaneHint[slot] = -1;
+        _vehicles.IntentSuccessor[slot] = _lanes.ChooseSuccessor(lane, -1);
+        _vehicles.JunctionHeld[slot] = -1;
+        _vehicles.JunctionRequestTick[slot] = -1;
+        _vehicles.CandidateJunction[slot] = -1;
+        _vehicles.CandLane[slot] = lane;
+        _vehicles.CandFrontS[slot] = frontS;
+        _vehicles.CandPrevLane[slot] = -1;
+        _vehicles.CandSpeed[slot] = _vehicles.Speed[slot];
+        _vehicles.CandAccel[slot] = 0f;
+        _vehicles.CandAdvance[slot] = 0f;
+        _vehicles.CandLeaderDist[slot] = float.PositiveInfinity;
+        _vehicles.CandLeaderSpeed[slot] = 0f;
+        _vehicles.CandBarrierDist[slot] = float.PositiveInfinity;
+        _vehicles.CandReason[slot] = (byte)TrafficBlockReason.None;
+        _vehicles.CandValid[slot] = true;
+
+        ComputePose(slot, out Vec3 position, out Vec3 forward, out int centreLane, out float centreS);
+        _vehicles.CentreLane[slot] = centreLane;
+        _vehicles.CentreS[slot] = centreS;
+        _vehicles.Position[slot] = position;
+        _vehicles.Forward[slot] = forward;
+
+        Emit(TrafficEventKind.Rejoined, _vehicles.GetId(slot), lane, centre, 0);
     }
 
     private void RetireIfPresent(in TrafficId id, TrafficRecycleReason reason) {

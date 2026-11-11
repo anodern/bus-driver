@@ -53,7 +53,9 @@ public readonly record struct TrafficShellState(
     Vector3 AngularVelocity,
     int ContactFrames,
     int LatchFrame,
-    int WritesAfterLatch);
+    int WritesAfterLatch,
+    int OwnedBlockedFrames,
+    int LastOwnedBlockedFrame);
 
 /// <summary>
 /// 生产级 AI 交通物理桥接（task-7）。
@@ -121,6 +123,12 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     /// <summary>查询 clear 之后仍追加的固定安全余量（米），吸收 Jolt 求解器 margin。</summary>
     public const float SpawnSolverPaddingMeters = 0.01f;
 
+    /// <summary>
+    /// 恢复路径位姿查询时沿 +Y 抬高壳盒的距离（米）。事故车静止时壳盒底面恰好压在路面上
+    /// （轮腔已被路面"吃掉"），不抬高会被 Road/Terrain 命中，永远判不出 clear。
+    /// </summary>
+    public const float RecoveryClearanceLiftMeters = 0.06f;
+
     /// <summary>均质盒惯量（kg·m²）。Godot/Jolt 在未显式设置时也会算，这里显式设置保证与 <paramref name="massKg"/> 一致。</summary>
     public static Vector3 BoxInertia(float massKg, Vector3 size) {
         float x = size.X;
@@ -181,6 +189,12 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
     public int MissingShellCommandCount { get; private set; }
     public int IncidentCount { get; private set; }
     public int PendingIncidentCount => _pendingIncidents.Count;
+
+    /// <summary>恢复逻辑把壳从事故刚体切回车道运动学的次数（诊断/测试）。</summary>
+    public int OwnedExitCount { get; private set; }
+
+    /// <summary>恢复路径位姿被判为"被挡住"的次数（诊断/测试）。</summary>
+    public int RecoveryPoseUnclearCount { get; private set; }
 
     /// <summary>当前存活壳的 ID（升序，主线程快照）。</summary>
     public IReadOnlyList<int> ShellIds => _shellIds;
@@ -548,6 +562,95 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
         return float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
     }
 
+    /// <summary>
+    /// 恢复：把已锁存的壳切回车道运动学（<see cref="TrafficPhysicsShell.ExitPhysicsOwned"/>）。
+    /// 只接受同一 generation 且当前确实处于物理接管的壳；调用方必须先确认残骸已停稳且位姿不穿插。
+    /// </summary>
+    public bool TryExitPhysicsOwned(int id, int generation) {
+        if (!_shells.TryGetValue(id, out TrafficPhysicsShell? shell) || !IsInstanceValid(shell)) {
+            return false;
+        }
+        if (shell.Generation != generation || !shell.PhysicsOwned) {
+            return false;
+        }
+        shell.ExitPhysicsOwned();
+        OwnedExitCount++;
+        return true;
+    }
+
+    /// <summary>
+    /// 恢复机动路径检查：该位姿是否会让壳盒撞上建筑/车辆/其它交通壳。
+    ///
+    /// <para>与 <see cref="IsSpawnPoseClear"/> 的区别：壳盒沿 +Y 抬高
+    /// <see cref="RecoveryClearanceLiftMeters"/>，并忽略 Road 层与 <c>terrain_*</c> 地面命中
+    /// （事故车本来就贴着路面行驶/滑行，地面不是阻挡）；只把建筑碰撞、车辆、其它交通壳算作阻挡。
+    /// 排除 <paramref name="ownShellId"/> 自己的刚体，否则查询永远命中自身。</para>
+    /// </summary>
+    public bool IsRecoveryPoseClear(TrafficModelInfo info, in TrafficPoseSnapshot pose, int ownShellId,
+                                    out string reason) {
+        reason = "clear";
+        PhysicsDirectSpaceState3D? space = GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            reason = "no physics space";
+            RecoveryPoseUnclearCount++;
+            return false;
+        }
+        ResolveShellBox(info, out Vector3 size, out Vector3 center);
+        var basis = new Basis(pose.Rotation);
+        var query = new PhysicsShapeQueryParameters3D {
+            Shape = new BoxShape3D { Size = size },
+            Transform = new Transform3D(basis,
+                pose.Position + basis * center + Vector3.Up * RecoveryClearanceLiftMeters),
+            CollisionMask = WorldPhysicsLayers.Road | WorldPhysicsLayers.Terrain
+                            | WorldPhysicsLayers.Vehicle | WorldPhysicsLayers.Traffic,
+            CollideWithAreas = false,
+        };
+        if (ownShellId >= 0 && _shells.TryGetValue(ownShellId, out TrafficPhysicsShell? own) &&
+            IsInstanceValid(own)) {
+            query.Exclude = new Godot.Collections.Array<Rid> { own.GetRid() };
+        }
+
+        Godot.Collections.Array<Godot.Collections.Dictionary> hits = space.IntersectShape(query, 8);
+        if (hits.Count == 0) {
+            return true;
+        }
+
+        var builder = new System.Text.StringBuilder();
+        int blocking = 0;
+        for (int i = 0; i < hits.Count; i++) {
+            Godot.Collections.Dictionary hit = hits[i];
+            string colliderName = "?";
+            uint layer = 0;
+            if (hit.TryGetValue("collider", out Variant collider) &&
+                collider.AsGodotObject() is CollisionObject3D body) {
+                colliderName = body.Name.ToString();
+                layer = body.CollisionLayer;
+            }
+            // 地面不是阻挡：路面层与 terrain_* 静态地形都允许接触。
+            if (layer == WorldPhysicsLayers.Road) {
+                continue;
+            }
+            if (layer == WorldPhysicsLayers.Terrain &&
+                colliderName.StartsWith("terrain_", StringComparison.Ordinal)) {
+                continue;
+            }
+            if (blocking > 0) {
+                builder.Append(", ");
+            }
+            builder.Append("layer=").Append(layer)
+                .Append(' ').Append(ClassifySpawnOverlap(layer, colliderName))
+                .Append(" name=").Append(colliderName);
+            blocking++;
+        }
+
+        if (blocking == 0) {
+            return true;   // 只有地面接触
+        }
+        reason = $"{blocking} blocking overlap(s): {builder}";
+        RecoveryPoseUnclearCount++;
+        return false;
+    }
+
     /// <summary>壳盒尺寸/中心（与 <see cref="SpawnShell"/> 使用同一套退化规则）。</summary>
     public static void ResolveShellBox(TrafficModelInfo info, out Vector3 size, out Vector3 center) {
         size = info.CollisionShellSize;
@@ -634,7 +737,8 @@ public sealed partial class TrafficPhysicsBridge : Node3D {
             shell.VehicleName, shell.Mass,
             shell.GlobalPosition, shell.GlobalBasis.GetRotationQuaternion(),
             shell.LinearVelocity, shell.AngularVelocity,
-            shell.ContactFrames, shell.LatchFrame, shell.WritesAfterLatch);
+            shell.ContactFrames, shell.LatchFrame, shell.WritesAfterLatch,
+            shell.OwnedBlockedFrames, shell.LastOwnedBlockedFrame);
         return true;
     }
 

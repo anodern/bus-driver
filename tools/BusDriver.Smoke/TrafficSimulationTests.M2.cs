@@ -22,6 +22,7 @@ internal static partial class TrafficSimulationTests {
         TestExitBlocked();
         TestSuddenObstacle();
         TestIncidentLatch();
+        TestIncidentRejoin();
         TestStaleEventAfterSwapRemove();
         TestLongRun500();
     }
@@ -539,6 +540,80 @@ internal static partial class TrafficSimulationTests {
         Step(world, 121, ref input);
         Check("retired-removed", world.VehicleCount == 2, $"count={world.VehicleCount}");
         Check("stale-resolve", !world.TryGetId(a, out _), "old serial no longer resolves");
+    }
+
+    private static void TestIncidentRejoin() {
+        Console.WriteLine("[incident-rejoin]");
+        TrafficWorld world = new(SyntheticGraphs.Straight(2000f), NewSettings());
+        int wreck = SpawnAt(world, 0, 100f, 10f);
+        int other = SpawnAt(world, 0, 400f, 10f);
+        TrafficId wreckId = HandleOf(world, wreck);
+        TrafficTickInput input = TrafficTickInput.Create();
+        input.Incidents = new[] { new IncidentRequest { Id = wreckId, ImpactSpeed = 12f } };
+        input.IncidentCount = 1;
+        Step(world, 0, ref input);
+        input.IncidentCount = 0;
+
+        bool latched = TrySlotOf(world, wreck, out int slot)
+                       && world.Vehicles.State[slot] == TrafficEntityState.Incident;
+        Check("rejoin-setup-latched", latched, $"state={(latched ? "Incident" : "unexpected")}");
+        if (!latched) {
+            return;
+        }
+
+        // Rejoining an entity that is not incident must be rejected as stale, not silently applied.
+        TrafficTickInput staleInput = TrafficTickInput.Create();
+        staleInput.Rejoins = new[] { new RejoinRequest { Id = HandleOf(world, other), LaneId = 0, S = 120f } };
+        staleInput.RejoinCount = 1;
+        TrafficTickOutput staleOutput = Step(world, 1, ref staleInput);
+        Check("rejoin-rejects-active-entity", staleOutput.Stats.StaleRequests == 1,
+            $"staleRequests={staleOutput.Stats.StaleRequests}");
+
+        // The real rejoin: put the wreck back on lane 0, 50 m ahead of where it was frozen.
+        TrafficTickInput rejoinInput = TrafficTickInput.Create();
+        rejoinInput.Rejoins = new[] { new RejoinRequest { Id = wreckId, LaneId = 0, S = 150f, Speed = 0f } };
+        rejoinInput.RejoinCount = 1;
+        TrafficTickOutput rejoinOutput = Step(world, 2, ref rejoinInput);
+        int rejoinEvents = 0;
+        for (int e = 0; e < rejoinOutput.EventCount; e++) {
+            if (world.Events[e].Kind == TrafficEventKind.Rejoined && world.Events[e].Id.Equals(wreckId)) {
+                rejoinEvents++;
+            }
+        }
+        bool active = TrySlotOf(world, wreck, out slot)
+                      && world.Vehicles.State[slot] == TrafficEntityState.Active;
+        TrafficPoseFlags flags = active ? world.Vehicles.Flags[slot] : TrafficPoseFlags.None;
+        float speed = active ? world.Vehicles.Speed[slot] : float.NaN;
+        bool poseAtLane = world.TryGetPose(wreckId, out PoseSnapshot pose) && MathF.Abs(pose.Position.z - 150f) < 0.01f;
+        Check("rejoin-single-event", rejoinEvents == 1, $"rejoinEvents={rejoinEvents}");
+        Check("rejoin-active", active, $"state={(active ? "Active" : "incident/missing")}");
+        Check("rejoin-clears-takeover-flag", active && (flags & TrafficPoseFlags.CollisionTakeover) == 0,
+            $"flags={flags}");
+        Check("rejoin-pose-on-lane", poseAtLane, $"pose={(poseAtLane ? "z=150" : "off")} speed={speed:F2}");
+        Check("rejoin-starts-from-rest", active && MathF.Abs(speed) < 0.2f, $"speed={speed:F3}");
+
+        // Once rejoined the car accelerates like any other vehicle instead of staying frozen.
+        TrafficTickInput steady = TrafficTickInput.Create();
+        for (int tick = 3; tick < 63; tick++) {
+            Step(world, tick, ref steady);
+        }
+        bool accelerating = TrySlotOf(world, wreck, out slot) && world.Vehicles.Speed[slot] > 1f;
+        float resumedSpeed = TrySlotOf(world, wreck, out slot) ? world.Vehicles.Speed[slot] : float.NaN;
+        Check("rejoin-resumes-driving", accelerating, $"v={resumedSpeed:F3} (>1)");
+
+        // Re-rejoining an active entity is a no-op stale request (idempotence guard).
+        TrafficTickInput secondRejoin = TrafficTickInput.Create();
+        secondRejoin.Rejoins = new[] { new RejoinRequest { Id = wreckId, LaneId = 0, S = 160f } };
+        secondRejoin.RejoinCount = 1;
+        TrafficTickOutput secondOutput = Step(world, 63, ref secondRejoin);
+        Check("rejoin-rejects-second-time", secondOutput.Stats.StaleRequests == 1,
+            $"staleRequests={secondOutput.Stats.StaleRequests}");
+
+        Check("rejoin-then-despawn", world.RequestDespawn(wreckId), "RequestDespawn accepted after rejoin");
+        TrafficTickInput final = TrafficTickInput.Create();
+        Step(world, 64, ref final);
+        Check("rejoin-despawn-removes", world.TryGetId(wreck, out _) == false && world.VehicleCount == 1,
+            $"count={world.VehicleCount}");
     }
 
     private static void TestStaleEventAfterSwapRemove() {

@@ -74,6 +74,8 @@ public enum TrafficEventKind : byte {
     BlockedByObstacle = 5,
     JunctionGranted = 6,
     JunctionDenied = 7,
+    /// <summary>事故车恢复：车辆从 <see cref="TrafficEntityState.Incident"/> 回到 Active（具名恢复事件）。</summary>
+    Rejoined = 8,
 }
 
 public enum JunctionSignalState : byte {
@@ -237,6 +239,23 @@ public struct IncidentRequest {
     public float ImpactSpeed;
 }
 
+/// <summary>
+/// 事故车恢复请求：把一辆已锁存（<see cref="TrafficEntityState.Incident"/>）的车辆放回车道模拟。
+///
+/// <para>由 Director 在运动学壳完成"回车道机动"后提交（见 docs/ai-traffic-p4-recovery.md）。
+/// 核侧只做几何校验（lane 存在/可用、车道够长、纵向位置夹取），<b>不做间距/占用校验</b>：事故车仍
+/// 占着原车道的占用 span（<c>BuildOccupancy</c> 把 Incident 当静止车），用占用表检查必然自我阻挡。
+/// 间距由调用方在提交前自行检查（Director 用 OBB 间距 + 物理形状查询）。</para>
+/// </summary>
+public struct RejoinRequest {
+    public TrafficId Id;
+    public int LaneId;
+    /// <summary>车辆中心在 lane 上的纵向位置（米）；核侧夹取到 [半车长, laneLength − 半车长]。</summary>
+    public float S;
+    /// <summary>恢复瞬间的速度（m/s，通常为 0）；核侧按 <see cref="TrafficSimSettings.MaxSpeed"/> 清洗。</summary>
+    public float Speed;
+}
+
 public struct JunctionSignal {
     public int JunctionId;
     public JunctionSignalState State;
@@ -257,6 +276,9 @@ public struct TrafficTickInput {
     public int ObstacleCount;
     public IncidentRequest[] Incidents;
     public int IncidentCount;
+    /// <summary>事故车回车道请求（只接受 <see cref="TrafficEntityState.Incident"/> 的 id）。</summary>
+    public RejoinRequest[] Rejoins;
+    public int RejoinCount;
     public TrafficId[] Despawns;
     public int DespawnCount;
     public JunctionSignal[] Signals;
@@ -271,6 +293,7 @@ public struct TrafficTickInput {
         PlayerPosition = new Vec3(0f, 0f, -1000000f),
         Obstacles = Array.Empty<ObstacleSnapshot>(),
         Incidents = Array.Empty<IncidentRequest>(),
+        Rejoins = Array.Empty<RejoinRequest>(),
         Despawns = Array.Empty<TrafficId>(),
         Signals = Array.Empty<JunctionSignal>(),
     };

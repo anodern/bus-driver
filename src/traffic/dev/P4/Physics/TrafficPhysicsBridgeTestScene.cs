@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using BusDriver.Core;
+using BusDriver.Core.traffic.simulation;
 using BusDriver.World;
 using Godot;
 
@@ -23,6 +24,8 @@ namespace BusDriver.Traffic.Dev.P4;
 ///   T7 质量极大对照：1e6 kg 壳可被检测器识别为"无限质量墙"（非合格路线，仅诊断）
 ///   T8 回收：DespawnAll 后 RigidBody3D 节点数归零
 ///   T9 连续两次锁存/重建安全（同 id 两个 generation）
+///   T10 接管后残骸被路面摩擦刹住（不再无限滑行）、渲染模型抬回轮平面（轮胎不陷地）
+///   T11 退出接管：同一 body 切回车道运动学、命令重新生效、渲染过渡回车道插值
 /// </summary>
 public partial class TrafficPhysicsBridgeTestScene : Node3D {
     private const float Dt = 1f / 60f;
@@ -101,6 +104,7 @@ public partial class TrafficPhysicsBridgeTestScene : Node3D {
         await TestT8_RecycleAsync();
         await TestT9_TwoLatchesAsync();
         await TestT10_LatchedWreckDeceleratesAsync();
+        await TestT11_ExitPhysicsOwnedAsync();
 
         int rb = CountDescendants<RigidBody3D>(this);
         Check("world", "no-rigid-bodies-left", rb == 0, $"RigidBody3D descendants at end = {rb}");
@@ -761,6 +765,135 @@ public partial class TrafficPhysicsBridgeTestScene : Node3D {
 
         pool.Release(10);
         pool.QueueFree();
+    }
+
+    // ================================================================== T11
+
+    /// <summary>
+    /// T11 退出物理接管（核心 rejoin 的物理侧）：<see cref="TrafficPhysicsShell.ExitPhysicsOwned"/>
+    /// 必须把同一个 body 切回车道运动学——接触材质回到 zero-friction（否则车道位姿写入会被地面摩擦
+    /// 拖住）、<c>CustomIntegrator</c> 恢复、允许休眠关掉——之后同一 generation 的位姿命令重新生效，
+    /// 这样 Director 才能把残骸开回车道。渲染侧 <see cref="TrafficRenderPool.ResumeLaneControl"/>
+    /// 必须把视觉从残骸直写平滑交回车道插值，而不是永久停在 <c>DrivenByPhysics</c>。
+    /// </summary>
+    private async Task TestT11_ExitPhysicsOwnedAsync() {
+        TrafficPhysicsBridge bridge = NewBridge("Bridge_T11");
+        Vector3 size = _info!.CollisionShellSize;
+        Vector3 center = _info.HasCollisionShell ? _info.CollisionShellCenter : Vector3.Zero;
+        float bodyY = 0.02f - (center.Y - size.Y * 0.5f);
+        Vector3 start = new(0f, bodyY, 0f);
+        TrafficPhysicsShell? shell = bridge.SpawnShell(11, 1, _info!, new TrafficPoseSnapshot(
+            start, Quaternion.Identity, Vector3.Zero, Vector3.Zero));
+        Check("T11", "shell-spawned", shell != null, shell == null ? "SpawnShell returned null" : "id=11 gen=1");
+        if (shell == null) {
+            await CloseAsync(bridge);
+            return;
+        }
+
+        // 锁存：与 T10 同法，用玩家盒压住壳顶 3 cm（只关心状态切换，不关心滑行距离）。
+        float shellTopY = start.Y + center.Y + size.Y * 0.5f;
+        RigidBody3D press = CreatePlayer(
+            new Vector3(start.X, shellTopY + PlayerSize.Y * 0.5f - 0.03f, start.Z),
+            Vector3.Zero, gravity: 0f);
+        int waited = 0;
+        while (!shell.PhysicsOwned && waited < 60) {
+            bridge.TryApplyPoseCommand(11, 1, new TrafficPoseSnapshot(
+                start, Quaternion.Identity, Vector3.Zero, Vector3.Zero));
+            await NextFrame();
+            waited++;
+        }
+        await NextFrame();   // 等 ShellLatched 在锁存帧的 _PhysicsProcess 派发
+        press.QueueFree();
+        await NextFrame();
+        Check("T11", "latched-by-press", shell.PhysicsOwned,
+            $"owned={shell.PhysicsOwned} latchFrame={shell.LatchFrame} waited={waited} frames");
+        if (!shell.PhysicsOwned) {
+            await CloseAsync(bridge, press);
+            return;
+        }
+
+        bool rejectedWhileOwned = !bridge.TryApplyPoseCommand(11, 1, new TrafficPoseSnapshot(
+            start, Quaternion.Identity, Vector3.Zero, Vector3.Zero));
+        Check("T11", "commands-rejected-while-owned", rejectedWhileOwned && bridge.IsPhysicsOwned(11),
+            $"accepted={!rejectedWhileOwned} owned={bridge.IsPhysicsOwned(11)} " +
+            $"ownedCommandAttempts={shell.OwnedCommandAttempts}");
+
+        Check("T11", "wrong-generation-exit-rejected",
+            !bridge.TryExitPhysicsOwned(11, 999) && bridge.IsPhysicsOwned(11),
+            $"owned={bridge.IsPhysicsOwned(11)} exits={bridge.OwnedExitCount} " +
+            "(代次不符的退出请求必须被拒绝，否则误重连旧车会破坏接管契约)");
+
+        int exitsBefore = bridge.OwnedExitCount;
+        bool exited = bridge.TryExitPhysicsOwned(11, 1);
+        await NextFrame();
+        float frictionAfter = shell.PhysicsMaterialOverride?.Friction ?? -1f;
+        Check("T11", "exit-restores-lane-control",
+            exited && !shell.PhysicsOwned && bridge.GetPhase(11) == TrafficShellPhase.Kinematic,
+            $"exit={exited} owned={shell.PhysicsOwned} phase={bridge.GetPhase(11)}");
+        Check("T11", "exit-restores-frictionless", Mathf.Abs(frictionAfter) < 1e-4f,
+            $"friction={frictionAfter:F3} (车道运动学必须回到 0；残留摩擦会拖住位姿写入)");
+        Check("T11", "exit-restores-integrator", shell.CustomIntegrator && !shell.CanSleep,
+            $"customIntegrator={shell.CustomIntegrator} canSleep={shell.CanSleep} gravityScale={shell.GravityScale}");
+        Check("T11", "exit-counted",
+            bridge.OwnedExitCount == exitsBefore + 1 && shell.PhysOwnedExits == 1,
+            $"bridgeExits={bridge.OwnedExitCount} shellExits={shell.PhysOwnedExits}");
+        Check("T11", "exit-twice-rejected",
+            !bridge.TryExitPhysicsOwned(11, 1) && bridge.OwnedExitCount == exitsBefore + 1,
+            $"exitCount={bridge.OwnedExitCount} owned={bridge.IsPhysicsOwned(11)}");
+
+        // 交还后同一 generation 的命令必须重新生效（Director 靠它把残骸开回车道）。
+        Vector3 laneTarget = new(0f, bodyY, 6f);
+        bool accepted = bridge.TryApplyPoseCommand(11, 1, new TrafficPoseSnapshot(
+            laneTarget, Quaternion.Identity, new Vector3(0f, 0f, 2f), Vector3.Zero));
+        await NextFrame();
+        await NextFrame();
+        Check("T11", "commands-accepted-after-exit",
+            accepted && Mathf.Abs(shell.GlobalPosition.Z - laneTarget.Z) < 0.2f,
+            $"accepted={accepted} z={shell.GlobalPosition.Z:F3} target={laneTarget.Z:F1}");
+        if (bridge.TryGetState(11, out TrafficShellState state)) {
+            Check("T11", "owned-blocked-counters-readable",
+                state.OwnedBlockedFrames >= 0 && state.LastOwnedBlockedFrame >= -1,
+                $"ownedBlockedFrames={state.OwnedBlockedFrames} " +
+                $"lastOwnedBlockedFrame={state.LastOwnedBlockedFrame} latchFrame={state.LatchFrame}");
+        } else {
+            Check("T11", "owned-blocked-counters-readable", false, "shell state unreadable after exit");
+        }
+
+        // 渲染侧：残骸直写 → ResumeLaneControl 过渡回车道插值（0.2 s 后收敛到车道目标附近）。
+        var pool = new TrafficRenderPool { BuildHighDetail = false, BuildLowDetail = false };
+        AddChild(pool);
+        pool.Configure(new[] { _info });
+        pool.Acquire(11, _info, new Transform3D(Basis.Identity, Vector3.Zero));
+        Vector3 wreckOrigin = shell.GlobalPosition;
+        pool.ApplyShellTransform(11, new Transform3D(shell.GlobalBasis, wreckOrigin));
+        Transform3D? driven = pool.GetVisualTransform(11);
+        Check("T11", "render-follows-wreck",
+            driven is { } d1 && (d1.Origin - wreckOrigin).Length() < 0.05f,
+            $"visual={driven?.Origin.ToString() ?? "null"} wreck={wreckOrigin} ");
+
+        bool resumed = pool.ResumeLaneControl(11, 0.2f);
+        Vector3 lanePosePos = laneTarget + new Vector3(0f, 0f, 4f);
+        var lanePose = new PoseSnapshot {
+            Id = 11,
+            Generation = 1,
+            Position = new Vec3(lanePosePos.X, lanePosePos.Y, lanePosePos.Z),
+            Forward = new Vec3(0f, 0f, 1f),
+            Up = new Vec3(0f, 1f, 0f),
+            Speed = 2f,
+        };
+        for (int i = 0; i < 24; i++) {
+            pool.SyncPose(lanePose, _info, 10f);
+            await NextFrame();
+        }
+        Transform3D? blended = pool.GetVisualTransform(11);
+        Check("T11", "render-resumes-lane-control",
+            resumed && blended is { } d2 && (d2.Origin - lanePosePos).Length() < 0.35f,
+            $"resumed={resumed} visual={blended?.Origin.ToString() ?? "null"} lane={lanePosePos} " +
+            "(过渡结束后必须回到车道位姿，不能停在残骸处)");
+        pool.Release(11);
+        pool.QueueFree();
+
+        await CloseAsync(bridge);
     }
 
     // ================================================================== helpers

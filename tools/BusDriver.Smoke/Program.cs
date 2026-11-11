@@ -44,6 +44,10 @@ internal static class Program {
             return TrafficSimulationCommands.RunTrafficSimTests() == 0 ? 0 : 6;
         }
 
+        if (args.Length > 0 && args[0] == "--traffic-recovery-tests") {
+            return TrafficSimulationCommands.RunTrafficRecoveryTests() == 0 ? 0 : 7;
+        }
+
         if (args.Length > 0 && args[0] == "--map-feature-probe") {
             GamePaths.MountGameData();
             if (!GamePaths.ValidateBase(out _)) {

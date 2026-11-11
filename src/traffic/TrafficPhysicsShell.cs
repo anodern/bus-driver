@@ -69,6 +69,15 @@ public partial class TrafficPhysicsShell : RigidBody3D {
     /// </summary>
     public int BodyEnteredSignals { get; private set; }
 
+    /// <summary>
+    /// 物理接管期间（<see cref="PhysicsOwned"/>）检测到非地面接触的物理帧数。恢复逻辑用它判断
+    /// "最近一段时间是否被别的车/建筑挡住"：只统计非地面接触，贴地滑行/贴地静止不会算作被挡。
+    /// </summary>
+    public int OwnedBlockedFrames { get; private set; }
+
+    /// <summary>最近一次物理接管期间的非地面接触帧（-1 = 从未）。</summary>
+    public int LastOwnedBlockedFrame { get; private set; } = -1;
+
     public float ShellMassKg { get; private set; }
     public Vector3 ShellHalfExtents { get; private set; }
 
@@ -191,6 +200,12 @@ public partial class TrafficPhysicsShell : RigidBody3D {
             }
             nonGroundContacts++;
             if (PhysicsOwned) {
+                // 接管期间只统计"被什么挡着"的帧（每物理帧最多记一次）；恢复逻辑读它判断能否起步。
+                int frame = (int)Engine.GetPhysicsFrames();
+                if (LastOwnedBlockedFrame != frame) {
+                    OwnedBlockedFrames++;
+                    LastOwnedBlockedFrame = frame;
+                }
                 continue;
             }
             latchContacts++;
@@ -300,6 +315,34 @@ public partial class TrafficPhysicsShell : RigidBody3D {
 
         Owner?.OnShellLatched(this);
     }
+
+    /// <summary>
+    /// 恢复：把壳从"事故刚体"切回"车道运动学"（与 <see cref="EnterPhysicsOwned"/> 反向的安全点切换）。
+    /// 同一 body/shape/mass 只切积分模式/材质：<c>CustomIntegrator=true</c> 屏蔽重力、friction 归零、
+    /// <c>CanSleep=false</c>，随后由 Director 逐 tick 重新下发车道位姿。物理位姿在切回后的第一帧
+    /// 才被车道目标覆盖；调用方必须先确认车已停稳、且当前位姿不与其它碰撞体穿插。
+    /// </summary>
+    public void ExitPhysicsOwned() {
+        if (!PhysicsOwned) {
+            return;
+        }
+        PhysicsOwned = false;
+        PendingIncident = null;
+        _hasTarget = false;
+        CustomIntegrator = true;
+        GravityScale = 1f;
+        PhysicsMaterialOverride = new PhysicsMaterial { Friction = 0f, Bounce = 0f };
+        CanSleep = false;
+        Sleeping = false;
+        LinearVelocity = Vector3.Zero;
+        AngularVelocity = Vector3.Zero;
+        PhysOwnedExits++;
+        GD.Print($"[TrafficPhysics] shell#{ShellId} {VehicleName} exit physics takeover @f=" +
+                 $"{Engine.GetPhysicsFrames()} (custom_integrator=true, friction=0, kinematic lane control)");
+    }
+
+    /// <summary>切回车道运动学的次数（诊断/测试）。</summary>
+    public int PhysOwnedExits { get; private set; }
 
     /// <summary>桥接层因代次过期拒绝一条命令（诊断计数）。</summary>
     internal void NotifyRejected() {

@@ -11,7 +11,7 @@ P0 实测确认的唯一合法接管路线已在生产类里实现：**车道运
 一旦有接触立即锁存 `PhysicsOwned`、本帧起不再写任何位姿/速度、同时置 `CustomIntegrator=false`（同一 body/shape/mass/惯量，
 不重建不二次接管），并向 Director 派发 `TrafficIncidentRequest`。**
 
-无头回归 `TrafficPhysicsBridgeTest PASS`：**checks=68 failed=0**，exit 0，两次连续运行输出逐字相同；
+无头回归 `TrafficPhysicsBridgeTest PASS`：**checks=81 failed=0**，exit 0，两次连续运行输出逐字相同；
 20 km/h 正撞壳终速 `-5.2027 m/s`（与 P0 基线 `-5.2440` 差 0.8%、与完全非弹性理论 `-4.9383` 差 5.4%），
 动量守恒误差 `0.00%`，锁存后 61 次写命令全部被拒且 `WritesAfterLatch=0`。
 
@@ -77,6 +77,8 @@ public readonly record struct TrafficShellState(
 | `bool IsSpawnPoseClear(TrafficModelInfo info, in TrafficPoseSnapshot pose, out string reason)` | **出生过滤**：以该车型壳盒做 shape query（mask=`Road\|Terrain\|Vehicle\|Traffic`），判断位姿是否与任何碰撞体相交（含 Terrain 层建筑，`reason` 会分类 `road` / `terrain` / `terrain-layer-static(building-or-prop)` / `vehicle` / `traffic`）；纯查询 |
 | `bool TryProbeWreckGround(Vector3 shellOrigin, out float groundY)` | **事故车视觉贴地探测**：从 `shellOrigin + Up*WreckGroundProbeUpMeters(0.8)` 向下 `WreckGroundProbeDownMeters(2.6)` 打 Road\|Terrain 射线；Director 把命中地面交给渲染池抬模型（见 §3.3 第 7 条）。纯查询 |
 | `static void ResolveShellBox(TrafficModelInfo info, out Vector3 size, out Vector3 center)` | 壳盒尺寸/中心（与 `SpawnShell` 同一套退化规则）；渲染池算"轮腔"共用 |
+| `bool TryExitPhysicsOwned(int id, int generation)` | **恢复机动入口**：把壳从 Jolt 接管切回车道运动学（与 `EnterPhysicsOwned` 对称）；代次必须匹配，成功后同一代次的 `TryApplyPoseCommand` 重新生效；成功 `OwnedExitCount++`（见 `docs/ai-traffic-p4-recovery.md`） |
+| `bool IsRecoveryPoseClear(TrafficModelInfo info, in TrafficPoseSnapshot pose, int ownShellId, out string reason)` | **恢复机动 clearance**：壳盒 shape query（抬高 `RecoveryClearanceLiftMeters=0.06 m`、`Exclude` 自身 RID），忽略 Road 层与 `terrain_*` 地面命中，只把建筑/车辆/其它交通壳算阻挡；失败计 `RecoveryPoseUnclearCount` |
 | `bool AutoSnapSpawnToGround { get; set; }` | 默认 `false`；为 `true` 时 `SpawnShell` 内部先自动 `TryResolveSpawnPose`（生产建议显式调用，便于拿到 `reason` 与计数） |
 | `float SpawnGroundClearanceMeters { get; set; }` | 出生落地余量（米），默认 `0.04` |
 | `bool DespawnShell(int id)` | 回收（`QueueFree`）；返回是否找到；**必须在主线程非物理回调中调用**（Director `_PhysicsProcess`/tick 里） |
@@ -88,7 +90,7 @@ public readonly record struct TrafficShellState(
 | `bool TryDequeueIncident(out TrafficIncidentRequest incident)` | 轮询式消费锁存事件（与 `ShellLatched` 二选一） |
 | `IReadOnlyList<int> ShellIds` | 存活壳 ID（升序快照） |
 | `static Vector3 BoxInertia(float massKg, Vector3 size)` | 均质盒惯量，壳内部使用 |
-| 计数 | `SpawnedShellCount`、`RecycledShellCount`、`ActiveShellCount`、`AcceptedCommandCount`、`RejectedStaleGenerationCount`、`RejectedOwnedCommandCount`、`MissingShellCommandCount`、`IncidentCount`、`PendingIncidentCount`、`LiveRigidBodyCount`（诊断/断言用） |
+| 计数 | `SpawnedShellCount`、`RecycledShellCount`、`ActiveShellCount`、`AcceptedCommandCount`、`RejectedStaleGenerationCount`、`RejectedOwnedCommandCount`、`MissingShellCommandCount`、`IncidentCount`、`PendingIncidentCount`、`LiveRigidBodyCount`、`OwnedExitCount`、`RecoveryPoseUnclearCount`（诊断/断言用） |
 | 出生计数 | `SpawnPoseResolvedCount`、`SpawnPoseResolveFailedCount`、`SpawnPenetrationPreventedCount`、`SpawnPoseUnclearCount`、`SpawnSolverLiftMaxMeters`、`SpawnSolverLiftTotalMeters`（诊断/调参用，不影响物理） |
 
 `TrafficPhysicsShell` 暴露给 Director 的只读诊断：`PhysicsOwned`、`ShellId`、`Generation`、`VehicleName`、
@@ -96,7 +98,11 @@ public readonly record struct TrafficShellState(
 `LatchPosition`、`LatchLinearVelocity`、`InitialOverlapDetected`、`InitialOverlapDiagnostic`、
 `AppliedCommands`、`WritesAfterLatch`（不变量恒 0：锁存后真的写了位姿/速度的次数）、
 `OwnedCommandAttempts`（锁存后外部仍尝试下发被拒的次数）、`RejectedCommands`、`Mass`（刚体质量）、`ShellMassKg`、`ShellHalfExtents`、
-`BodyEnteredSignals`（收到的 `BodyEntered` 信号数；只用于诊断日志每个壳打印一次，锁存与它无关）。
+`BodyEnteredSignals`（收到的 `BodyEntered` 信号数；只用于诊断日志每个壳打印一次，锁存与它无关）、
+`PhysOwnedExits`（`ExitPhysicsOwned` 次数）、`OwnedBlockedFrames` / `LastOwnedBlockedFrame`
+（接管期间的非地面接触帧数 / 最近一帧；物理帧号，供 Director 判断"最近是否还被挡住"）、
+`ExitPhysicsOwned()`（恢复机动前把同一 body 切回运动学：`PhysicsOwned=false`、`CustomIntegrator=true`、
+`CanSleep=false`、`friction=0`、速度清零；见 `docs/ai-traffic-p4-recovery.md` §7.1）。
 
 ### 1.3 生命周期与调用序列（Director 视角）
 
@@ -161,7 +167,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 # 末行：TrafficPhysicsBridgeTest PASS / FAIL；退出码 0/1（GetTree().Quit）
 ```
 
-结果：**checks=68 failed=0，exit 0**；连续两次运行 `[TrafficPhysicsTest]` 输出逐字相同（固定 fps/位姿/无随机项）；
+结果：**checks=81 failed=0，exit 0**；连续两次运行 `[TrafficPhysicsTest]` 输出逐字相同（固定 fps/位姿/无随机项）；
 全程无 `ERROR:`/`SCRIPT ERROR:`，退出时无 `ObjectDB instances leaked`（对比 P0 场景的泄漏噪音）。
 
 ### 3.2 实测结果（关键数值）
@@ -182,6 +188,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 | T9 连续两次锁存/重建 | 两次锁存均派发；重建后旧壳不共存、旧代次被拒 | 第一次 latch f=555（dispatch 555）；Despawn 后 `liveRigidBodyCount=0`、`GetShell(9)=null`；重建 gen2 后 `liveRigidBodyCount=1`、`oldShellValid=False`、`getShellBodyIsGen2=True`；第二次 latch f=562，`generations=[1,2]`、`dispatchFrames=[555,562]` |
 | T10 锁存后残骸被路面刹住（投诉回归） | 运动学阶段 friction=0；锁存后 friction>0.5、`CanSleep`；8 m/s 起滑后减速并停住，滑行距离有界；锁存后不再写入 | 锁存时 friction `0.000→0.750`、`canSleep=true`；锁存瞬间水平速度 8.00 m/s，90 帧后 0.00 m/s、240 帧后 0.00 m/s，XZ 滑行 **3.90 m**（合成 μ≈sqrt(0.75×1.0)=0.87，理论 8²/(2µg)=3.75 m）；`writesAfterLatch=0`。修复前同一用例：friction 0.000、240 帧仍 8.00 m/s、滑行 32.00 m（无限滑行） |
 | T10 残骸视觉贴地（投诉回归） | 向下探测命中地面；刚体原点确实沉到路面下方（=轮腔）；渲染模型抬回轮平面；抬升量≈轮腔 | `probeHit=True groundY=0.000`；壳原点 `y=-0.223`、cavity=0.223；`visualY=-0.000`（修复前 = 刚体原点 -0.223，轮胎陷地）；`lift=0.223` |
+| T11 退出物理接管（恢复行驶入口） | `TryExitPhysicsOwned` 后壳回运动学、位姿命令重新生效、渲染能切回车道控制；错代次/二次退出被拒 | 锁存期间命令被拒（`ownedCommandAttempts=1`）；错代次退出被拒；exit 后 `owned=False phase=Kinematic`、friction `0.750→0.000`、`customIntegrator=True canSleep=False`、`OwnedExitCount/PhysOwnedExits=1`；二次退出被拒；退出后同代次命令生效（`z=6.000`）；`ownedBlockedFrames=1 lastOwnedBlockedFrame=814 latchFrame=813`；渲染 `ResumeLaneControl(0.2 s)` 收敛 `visual z=10.0` |
 | 收尾 | 场景结束无遗留刚体 | `RigidBody3D descendants at end = 0` |
 
 ### 3.3 本轮新确认的引擎行为（写实现时要记住）
@@ -213,6 +220,12 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
    Director 每 tick 对事故车向下探测 Road|Terrain（`TryProbeWreckGround`，起点刚体原点上方 0.8 m、下探 2.6 m），
    渲染池把模型沿世界 +Y 抬 `clamp(地面Y − 刚体原点Y, 0, 轮腔)`。抬升量随下落连续变化，所以锁存瞬间不跳位；
    翻车（原点高于地面）时 clamp 到 0，不做任何抬升。
+8. **`ExitPhysicsOwned` 是接管契约的对称出口（恢复行驶入口）**：`TryApplyPoseCommand` 在 `PhysicsOwned` 时
+   永远返回 false，所以"把残骸开回车道"之前必须先把同一 body/shape/mass 切回运动学
+   （`CustomIntegrator=true`、`CanSleep=false`、接触摩擦回 0、速度清零）。退出后**旧 generation 仍有效**，
+   同代次位姿命令立即重新生效；但同一代次的第二次退出必须被拒（防重复调用/误重连）。
+   Director 在规划成功、下发机动前退出，`CompleteRecovery` 里再做幂等兜底；机动全程还是原来的壳，
+   所以 rejoin 后不需要重建刚体，视觉上就是这辆车自己开回车道（详见 `docs/ai-traffic-p4-recovery.md`）。
 
 ### 3.4 与 P0 基线差异的解释
 
@@ -244,7 +257,7 @@ dotnet build "Bus Driver.csproj"                        # 0 error 硬门槛
 7. **`OwnedCommandAttempts` vs 桥接计数**：桥接拒绝（`RejectedOwnedCommandCount`）和壳内拒绝（`OwnedCommandAttempts`）
    都计数；`TryApplyPoseCommand` 走桥接路径时壳内计数也会 +1（两次计数同一次尝试），排查时不要相加。
 8. **性能**：每壳一个 `RigidBody3D`+`BoxShape3D`；未做远超视距的分帧创建（Director/Map 负责节流）。
-   本场景 5 壳 + 68 断言约 3 s（含 2 s 引擎启动；T10 再加约 300 个物理帧，锁存后 240 帧观察残骸）。
+   本场景 5 壳 + 81 断言约 4 s（含 2 s 引擎启动；T10 再加约 300 个物理帧，锁存后 240 帧观察残骸）。
 9. **出生位姿求解只覆盖单盒壳**（task-13）：`TryResolveSpawnPose`/`IsSpawnPoseClear` 只查 `CollisionShellSize`
    的单 BoxShape；多盒/LOD 碰撞体需扩展。只防"出生即重叠"，不防"路线把运动学壳开进建筑"（见 §7.2/§7.5）。
 10. **事故车视觉贴地只做竖直探测**（投诉回归）：抬升量取自壳原点正下方一条 Road|Terrain 射线，沿世界 +Y 抬
@@ -449,7 +462,7 @@ Director 可在 `SpawnShell` 前用它做最后一道检查（新壳位姿与既
 ```bash
 dotnet build "Bus Driver.csproj"     # 0 error
 EXE="D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-beta1_mono_win64_console.exe"
-"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn   # checks=68 failed=0
+"$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsBridgeTest.tscn   # checks=81 failed=0
 "$EXE" --path . --headless --fixed-fps 60 scenes/dev/TrafficPhysicsRealMapTest.tscn  # checks=36 failed=0
 ```
 

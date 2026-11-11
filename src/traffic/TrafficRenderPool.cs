@@ -124,6 +124,13 @@ public partial class TrafficRenderPool : Node3D {
         public Quaternion TargetRotation;
         public float PoseAge;
         public float TickInterval = 1f / 30f;
+
+        /// <summary>恢复接管后从残骸位姿平滑过渡回车道位姿（<see cref="ResumeLaneControl"/>）。</summary>
+        public bool BlendActive;
+        public Vector3 BlendFromPosition;
+        public Quaternion BlendFromRotation;
+        public float BlendRemaining;
+        public float BlendTotal;
     }
 
     private readonly Dictionary<int, CarVisual> _visuals = new();
@@ -176,6 +183,8 @@ public partial class TrafficRenderPool : Node3D {
         visual.PrevRotation = transform.Basis.GetRotationQuaternion();
         visual.TargetRotation = visual.PrevRotation;
         visual.PoseAge = 0f;
+        visual.BlendActive = false;
+        visual.BlendRemaining = 0f;
         visual.FrontWheelAngle = 0f;
         visual.RearWheelAngle = 0f;
         visual.HasLastWheelPosition = false;
@@ -185,6 +194,26 @@ public partial class TrafficRenderPool : Node3D {
         _visuals[serialId] = visual;
     }
 
+    /// <summary>
+    /// 恢复：把视觉从"物理残骸直写"切回车道插值。记录当前（残骸）位姿为过渡起点，
+    /// 用 <paramref name="blendSeconds"/> 平滑滑到下一 tick 的车道目标，避免视觉瞬间跳回车道。
+    /// 物理侧必须已经 <see cref="TrafficPhysicsBridge.TryExitPhysicsOwned"/>，否则下一 tick 会被再次直写。
+    /// </summary>
+    public bool ResumeLaneControl(int serialId, float blendSeconds = 0.25f) {
+        if (!_visuals.TryGetValue(serialId, out CarVisual? visual) || !visual.DrivenByPhysics) {
+            return false;
+        }
+        visual.DrivenByPhysics = false;
+        visual.BlendFromPosition = visual.Root.GlobalPosition;
+        visual.BlendFromRotation = visual.Root.GlobalBasis.GetRotationQuaternion();
+        visual.BlendTotal = Mathf.Max(0f, blendSeconds);
+        visual.BlendRemaining = visual.BlendTotal;
+        visual.BlendActive = visual.BlendTotal > 0f;
+        // 下一 tick 的 SyncPose 直接以车道位姿为起点，过渡由 BlendFrom → 插值目标完成。
+        visual.HasPose = false;
+        return true;
+    }
+
     /// <summary>车回收时调用：节点进空闲栈（同款复用）。</summary>
     public void Release(int serialId) {
         if (!_visuals.TryGetValue(serialId, out CarVisual? visual)) {
@@ -192,6 +221,8 @@ public partial class TrafficRenderPool : Node3D {
         }
         _visuals.Remove(serialId);
         visual.DrivenByPhysics = false;
+        visual.BlendActive = false;
+        visual.BlendRemaining = 0f;
         visual.Root.Visible = false;
         // 回收到空闲栈前先归零档位，否则 Near/Mid/Hidden 计数会滞留（Describe()/调试统计失真）。
         SetTier(visual, Tier.Hidden);
@@ -575,6 +606,18 @@ public partial class TrafficRenderPool : Node3D {
             }
             Vector3 position = visual.PrevPosition.Lerp(visual.TargetPosition, alpha);
             Quaternion rotation = visual.PrevRotation.Slerp(visual.TargetRotation, alpha);
+            if (visual.BlendActive) {
+                visual.BlendRemaining -= dt;
+                float t = visual.BlendTotal <= 0.0001f
+                    ? 1f
+                    : Mathf.Clamp(1f - visual.BlendRemaining / visual.BlendTotal, 0f, 1f);
+                float smooth = t * t * (3f - 2f * t);   // smoothstep：起止都无速度跳变
+                position = visual.BlendFromPosition.Lerp(position, smooth);
+                rotation = visual.BlendFromRotation.Slerp(rotation, smooth);
+                if (visual.BlendRemaining <= 0f) {
+                    visual.BlendActive = false;
+                }
+            }
             var basis = new Basis(rotation);
             visual.Root.GlobalTransform = new Transform3D(basis, position);
             UpdateWheelSpin(visual, basis, position);

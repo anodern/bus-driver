@@ -135,6 +135,11 @@ WorldChunkManager ──ChunkBeforeUnload──┐
 - `CommandsAfterLatch` 必须恒为 0（回归断言）。
 - 实测量化（集成测试）：`shellSpawn resolve=1 resolveFail=0 unclear=0 ok=1 bridgeSpawned=1`；
   `SpawnedShellCount == ShellSpawnTotal + RecycledShellCount`（拒绝路径不刷新壳）。
+- **恢复行驶（B 方案，2026-11-11）**：`Incident` 后若停稳（线速度 <0.5 m/s）、最近 1 s 没被挡、车体近似直立，
+  且仍在本车道 12 m 内，Director 会在**运动学壳**上规划前进/倒车机动（混合 A*，支持倒车/三点掉头）把残骸
+  开回本车道；到点 `ExitPhysicsOwned` + `TrafficTickInput.Rejoins` 把**同一辆车**交还车道模拟
+  （不是回收重生）。翻车、离车道太远或持续被挡则按 45 s / 3 次上限回收。参数、planner、壳/桥接/渲染契约
+  与回归见 `docs/ai-traffic-p4-recovery.md`。
 
 ### 2.7 事故车区块保留（`AcquirePhysicsRegion`）
 
@@ -478,7 +483,9 @@ RouteDriveTest PASS
 |------|------|------|
 | 主工程构建 | `dotnet build "Bus Driver.csproj"` | 0 错误 |
 | Smoke 构建 | `dotnet build tools/BusDriver.Smoke/BusDriver.Smoke.csproj` | 0 错误 |
-| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=93**，exit 0 |
+| P4 集成回归 | `--headless --fixed-fps 60 scenes/dev/TrafficIntegrationTest.tscn` | **PASS checks=100**（含"物理推离车道 → 规划 4 段机动 → rejoin → 再行驶"），exit 0 |
+| 事故恢复 planner | `dotnet run --project tools/BusDriver.Smoke -- --traffic-recovery-tests` | **PASS 28/28 checks**，exit 0 |
+| 事故恢复核心 | `dotnet run --project tools/BusDriver.Smoke -- --traffic-sim-tests` | **PASS 124/124 checks**（含 `TestIncidentRejoin`），exit 0 |
 | 任务场景交通（开） | `BUSDRIVER_ROUTE_SELFTEST=1` + `RouteDriveTest.tscn`（schoolbus2） | **PASS**，exit 0（traffic 段：attached 0 帧、lanes=5779、nearestLane=23 m、live=8） |
 | 任务场景交通（关） | 同上 + `BUSDRIVER_TRAFFIC=0` | **PASS**，exit 0（dormant + skipped） |
 | 任务场景换线 | `BUSDRIVER_ROUTE_SELFTEST_SWITCH=schoolbus3` | **PASS**，exit 0（重载后 attachment 重新 attach，nearestLane=38 m） |
@@ -518,6 +525,10 @@ RouteDriveTest PASS
 14. **事故车视觉贴地是竖直射线近似**：只从壳原点向下探 Road|Terrain、沿世界 +Y 抬最多一个轮腔
     （见 §2.8），不做地形法线对齐，也不检测残骸是否压在另一辆事故车/道具顶上；坡面与台阶边缘误差上限
     约一个轮腔，翻车姿态按 clamp 不抬升。
+15. **事故车恢复是运动学机动**：只处理"停稳且仍在本车道附近"的残骸（横向 ≤12 m、直立 `up.Y≥0.85`、
+    最近 1 s 无非地面接触）；翻车/撞飞过远/持续被挡则 45 s 后仍走回收。机动在运动学壳上执行
+    （期间短暂不参与物理锁存），rejoin 不做间距校验、交还速度恒 0，细节与限制见
+    `docs/ai-traffic-p4-recovery.md` §9。
 
 ## 9. 实现陷阱备忘
 

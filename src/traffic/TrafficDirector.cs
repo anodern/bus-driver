@@ -4,6 +4,7 @@ using System.Diagnostics;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.traffic.graph;
+using BusDriver.Core.traffic.recovery;
 using BusDriver.Core.traffic.simulation;
 using BusDriver.World;
 using Godot;
@@ -75,6 +76,31 @@ public partial class TrafficDirector : Node3D {
 
     [Export] public float StuckDespawnSeconds = 20f;
     [Export] public int Seed = 20251024;
+
+    // ---------------------------------------------------------------- 事故车恢复（B 方案）
+
+    /// <summary>
+    /// 事故车恢复总开关：被撞锁存后若停稳、没被挡且仍直立，就把车（运动学壳）自主开/倒回最近车道，
+    /// 再发 rejoin 交还给车道模拟（<c>BUSDRIVER_TRAFFIC_RECOVER=0</c> 可关闭）。
+    /// </summary>
+    [Export] public bool RecoveryEnabled = true;
+    /// <summary>锁存后至少等这么久（秒）才开始尝试恢复（给残骸滑行/翻滚留出时间）。</summary>
+    [Export] public float RecoverDelaySeconds = 4f;
+    /// <summary>恢复判定前要求"最近这段时间没有非地面接触"（被别的车/建筑挡住时不起步）。</summary>
+    [Export] public float RecoverClearSeconds = 1f;
+    /// <summary>开始恢复的速度上限：壳线速度 &lt; 该值、角速度 &lt; <see cref="RecoverMaxAngularSpeed"/> 才起步。</summary>
+    [Export] public float RecoverMaxSpeedMs = 0.5f;
+    [Export] public float RecoverMaxAngularSpeed = 1.0f;
+    /// <summary>回车道机动的巡航速度（米/秒）。</summary>
+    [Export] public float RecoverManeuverSpeedMs = 2f;
+    /// <summary>rejoin 后视觉从残骸位姿过渡到车道位姿的时长（秒）。</summary>
+    [Export] public float RecoverBlendSeconds = 0.25f;
+    /// <summary>每辆事故车最多尝试恢复的次数；超过后交给 <see cref="RecoverGiveUpDespawnSeconds"/> 兜底回收。</summary>
+    [Export] public int RecoverMaxAttempts = 3;
+    /// <summary>残骸离自己车道中心线的横向偏差超过该值就放弃恢复（被撞下路基/撞进建筑，交给最终回收）。</summary>
+    [Export] public float RecoverMaxLateralMeters = 12f;
+    /// <summary>恢复多次失败后，事故车在场上保留这么久（秒）就回收，避免永久堵住车道。</summary>
+    [Export] public float RecoverGiveUpDespawnSeconds = 45f;
 
     [Export] public bool CreatePhysicsShells = true;
     /// <summary>把玩家车身作为障碍喂给核（AI 会为玩家刹车/停车）。</summary>
@@ -158,6 +184,33 @@ public partial class TrafficDirector : Node3D {
     }
     public int ChunkUnloadRecycles { get; private set; }
     public int StuckRecycles { get; private set; }
+
+    // --- 事故恢复（B 方案）统计 ---
+    /// <summary>成功规划出"回车道"机动的次数。</summary>
+    public int RecoveryPlannedTotal { get; private set; }
+
+    /// <summary>已下发机动的轨迹段总数（&gt;0 表示真的规划了"开/倒回车道"的路径，而不是原地 rejoin）。</summary>
+    public int RecoveryManeuverSegments { get; private set; }
+    /// <summary>规划失败（离车道太远/投不到本车道/次数用尽/位置被挡）的次数。</summary>
+    public int RecoveryPlanFailures { get; private set; }
+    /// <summary>机动被挡超过阈值的放弃次数。</summary>
+    public int RecoveryBlockedAborts { get; private set; }
+    /// <summary>完成机动并成功 rejoin 交还模拟的次数。</summary>
+    public int RecoveryCompletedTotal { get; private set; }
+    /// <summary>恢复失败多次后兜底回收的事故车数量。</summary>
+    public int RecoveryGiveUpRecycles { get; private set; }
+    /// <summary>当前正在执行恢复机动的车数。</summary>
+    public int ActiveRecoveryCount {
+        get {
+            int count = 0;
+            foreach (KeyValuePair<int, CarState> pair in _cars) {
+                if (pair.Value.Recovery is not null) {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
     /// <summary>该 lane 上已有本 Director 生成的车，跳过（避免同一车道重复撒点）。</summary>
     public int SpawnRejectsLaneOccupied { get; private set; }
     /// <summary>出生点与已有车的 OBB 间距不足（纵向 &lt;6.5 m 且横向 &lt;2.4 m 才算冲突）。</summary>
@@ -199,6 +252,29 @@ public partial class TrafficDirector : Node3D {
         public bool Released;
         /// <summary>事故车持有的区块保留租约（防止物理壳下方的区块被流式卸载，导致车辆掉进虚空）。</summary>
         public WorldChunkManager.PhysicsRegionLease? Lease;
+
+        // --- 事故恢复状态机（B 方案：运动学回车道 → rejoin 交还模拟） ---
+        /// <summary>锁存后经过的秒数（恢复延时/兜底回收用）。</summary>
+        public float IncidentSeconds;
+        /// <summary>锁存时所在车道（用冻结的 pose.LaneId 投影，避免投到对向/邻车道）。</summary>
+        public int IncidentLane = -1;
+        /// <summary>已尝试恢复的次数。</summary>
+        public int RecoverAttempts;
+        /// <summary>当前正在执行的机动轨迹（null = 还没规划/等待条件）。</summary>
+        public RecoveryTrajectory? Recovery;
+        /// <summary>已沿轨迹执行的里程（米）。</summary>
+        public float RecoveryDistance;
+        /// <summary>当前机动速度（米/秒，含起步/收尾限速）。</summary>
+        public float RecoverySpeed;
+        /// <summary>当前机动被挡累计秒数（超过 0.5 s 放弃本次尝试）。</summary>
+        public float RecoveryBlockedSeconds;
+        /// <summary>rejoin 已提交、等核在下一 tick 把实体改回 Active（期间保持 Incident 语义，避免视觉回跳）。</summary>
+        public bool RejoinPending;
+        /// <summary>恢复完成后的视觉混合剩余时间（秒）。</summary>
+        public float RecoveryBlendRemaining;
+        /// <summary>rejoin 交还后的车道 / 纵向位置（供断言/诊断）。</summary>
+        public int RecoveryLane = -1;
+        public float RecoveryS;
     }
 
     private readonly Dictionary<int, CarState> _cars = new();
@@ -240,7 +316,9 @@ public partial class TrafficDirector : Node3D {
     private readonly ObstacleSnapshot[] _obstacles = new ObstacleSnapshot[4];
     private readonly IncidentRequest[] _incidents = new IncidentRequest[64];
     private readonly TrafficId[] _despawns = new TrafficId[64];
+    private readonly RejoinRequest[] _rejoins = new RejoinRequest[16];
     private readonly List<TrafficId> _despawnQueue = new();
+    private int _rejoinCount;
     private readonly List<IncidentRequest> _pendingIncidents = new();
 
     private float _accumulator;
@@ -258,6 +336,7 @@ public partial class TrafficDirector : Node3D {
         _input.Obstacles = _obstacles;
         _input.Incidents = _incidents;
         _input.Despawns = _despawns;
+        _input.Rejoins = _rejoins;
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -292,6 +371,11 @@ public partial class TrafficDirector : Node3D {
         string max = OS.GetEnvironment("BUSDRIVER_TRAFFIC_MAX");
         if (!string.IsNullOrEmpty(max) && int.TryParse(max, out int parsed) && parsed > 0) {
             MaxVehicles = parsed;
+        }
+        string recover = OS.GetEnvironment("BUSDRIVER_TRAFFIC_RECOVER");
+        if (!string.IsNullOrEmpty(recover)) {
+            RecoveryEnabled = recover.Trim() != "0" &&
+                              !recover.Trim().Equals("false", StringComparison.OrdinalIgnoreCase);
         }
         if (!Enabled && !_loggedDisabled) {
             _loggedDisabled = true;
@@ -623,6 +707,7 @@ public partial class TrafficDirector : Node3D {
         _input.ObstacleCount = FillObstacles();
         _input.IncidentCount = incidentCount;
         _input.DespawnCount = despawnCount;
+        _input.RejoinCount = _rejoinCount;
         if (_signalController is { SignalCount: > 0 }) {
             _simTime += dt;
             _signalController.Update(_simTime);
@@ -635,6 +720,8 @@ public partial class TrafficDirector : Node3D {
         var watch = Stopwatch.StartNew();
         TrafficTickOutput output = world.Tick(_input, dt);
         watch.Stop();
+        // rejoin 请求已在下发这一 tick 前写入核输入；清空计数，等 SyncCars 在下一 tick 重新提交。
+        _rejoinCount = 0;
         LastTickMs = (float)watch.Elapsed.TotalMilliseconds;
         _tickMsRing[_tickMsNext] = LastTickMs;
         _tickMsNext = (_tickMsNext + 1) % _tickMsRing.Length;
@@ -772,15 +859,37 @@ public partial class TrafficDirector : Node3D {
             car.LastSpeed = pose.Speed;
 
             if (car.Incident) {
-                // 事故车：位姿由物理壳决定，Director 不下发命令。
-                if (_bridge is not null && _bridge.TryGetState(pose.Id, out TrafficShellState state)) {
-                    // 壳盒不含轮子，落地后刚体原点沉到路面下方一个轮腔；把探测到的地面交给渲染池，
-                    // 由它把模型连续抬回轮平面（否则轮胎/车体陷进地面）。
-                    bool hasGround = _bridge.TryProbeWreckGround(state.Position, out float groundY);
-                    _renderPool?.ApplyShellTransform(pose.Id,
-                        new Transform3D(QuaternionToBasis(state.Rotation), state.Position), hasGround, groundY);
+                if (car.IncidentLane < 0) {
+                    car.IncidentLane = pose.LaneId;
                 }
-                if (distance > IncidentDespawnDistance) {
+                car.IncidentSeconds += dt;
+                // 事故车：位姿由物理壳决定，Director 不下发普通命令（恢复机动除外）。
+                if (_bridge is not null && _bridge.TryGetState(pose.Id, out TrafficShellState state)) {
+                    if (!car.RejoinPending) {
+                        // 壳盒不含轮子，落地后刚体原点沉到路面下方一个轮腔；把探测到的地面交给渲染池，
+                        // 由它把模型连续抬回轮平面（否则轮胎/车体陷进地面）。
+                        bool hasGround = _bridge.TryProbeWreckGround(state.Position, out float groundY);
+                        _renderPool?.ApplyShellTransform(pose.Id,
+                            new Transform3D(QuaternionToBasis(state.Rotation), state.Position), hasGround, groundY);
+                        UpdateIncidentRecovery(car, pose, state, dt);
+                    }
+                }
+                // rejoin 已被核接受（flags 清掉 CollisionTakeover）→ 事故车回到普通车流。
+                if (car.RejoinPending && (pose.Flags & TrafficPoseFlags.CollisionTakeover) == 0) {
+                    car.Incident = false;
+                    car.RejoinPending = false;
+                    car.Lane = car.RecoveryLane;
+                    if (car.Lane >= 0 && !LaneOccupants.ContainsKey(car.Lane)) {
+                        LaneOccupants[car.Lane] = car.Id.Id;
+                    }
+                    ReleaseIncidentLease(car);
+                    RecoveryCompletedTotal++;
+                    GD.Print($"TrafficDirector: recovery complete id={pose.Id} lane={car.RecoveryLane} " +
+                             $"s={car.RecoveryS:F1} attempts={car.RecoverAttempts} " +
+                             $"(driver resumes lane simulation)");
+                    continue;
+                }
+                if (car.Incident && distance > IncidentDespawnDistance) {
                     RequestRecycle(pose.Id, chunkUnload: false);
                 }
                 continue;
@@ -831,6 +940,247 @@ public partial class TrafficDirector : Node3D {
                 car.StuckSeconds = 0f;
             }
         }
+    }
+
+    // ------------------------------------------------------------------ incident recovery
+
+    /// <summary>
+    /// 事故车恢复（B 方案）：锁存后若停稳、没被挡、仍直立，就在运动学壳上规划一段
+    /// "开/倒回本车道"的机动，逐 tick 执行，到点后 <c>ExitPhysicsOwned</c> + 发 <see cref="RejoinRequest"/>
+    /// 把同一辆车交还给车道模拟（不是回收重生，视觉上就是这辆车自己开回车道）。
+    ///
+    /// <para>起步门槛：距锁存 ≥ <see cref="RecoverDelaySeconds"/>、壳线速度/角速度足够小、
+    /// 最近 <see cref="RecoverClearSeconds"/> 内没有非地面接触（被别的车/建筑挡住就等）、
+    /// 车体近似直立、残骸投影到冻结车道的横向偏差 ≤ <see cref="RecoverMaxLateralMeters"/>。</para>
+    /// </summary>
+    private void UpdateIncidentRecovery(CarState car, in PoseSnapshot pose, in TrafficShellState state, float dt) {
+        if (!RecoveryEnabled || _bridge is null || car.Released) {
+            return;
+        }
+        if (car.RejoinPending) {
+            return;   // 等核在下一 tick 接受 rejoin
+        }
+
+        if (car.Recovery is not null) {
+            ExecuteRecovery(car, pose, dt);
+            return;
+        }
+
+        if (car.RecoverAttempts >= RecoverMaxAttempts) {
+            if (car.IncidentSeconds >= RecoverGiveUpDespawnSeconds) {
+                RecoveryGiveUpRecycles++;
+                GD.Print($"TrafficDirector: recovery gave up id={pose.Id} attempts={car.RecoverAttempts} " +
+                         $"incident={car.IncidentSeconds:F0}s -> recycle wreck");
+                RequestRecycle(pose.Id, chunkUnload: false);
+            }
+            return;
+        }
+
+        if (car.IncidentSeconds < RecoverDelaySeconds) {
+            return;
+        }
+        if (state.LinearVelocity.Length() > RecoverMaxSpeedMs ||
+            state.AngularVelocity.Length() > RecoverMaxAngularSpeed) {
+            return;
+        }
+        int physicsFrame = (int)Engine.GetPhysicsFrames();
+        int clearFrames = Mathf.RoundToInt(RecoverClearSeconds * 60f);
+        if (state.LastOwnedBlockedFrame >= 0 && physicsFrame - state.LastOwnedBlockedFrame < clearFrames) {
+            return;   // 最近还被别的车/建筑顶着，先等
+        }
+        if ((state.Rotation * Vector3.Up).Y < 0.85f) {
+            return;   // 翻车/侧躺不自动恢复
+        }
+        TryBeginRecovery(car, pose, state);
+    }
+
+    private void TryBeginRecovery(CarState car, in PoseSnapshot pose, in TrafficShellState state) {
+        int lane = car.IncidentLane >= 0 ? car.IncidentLane : pose.LaneId;
+        if (lane < 0 || lane >= _world!.Lanes.LaneCount) {
+            FailRecoveryAttempt(car, pose.Id, $"no usable incident lane (lane={lane})");
+            return;
+        }
+
+        LaneTable lanes = _world!.Lanes;
+        var wreck = new Vec3(state.Position.X, state.Position.Y, state.Position.Z);
+        if (!lanes.TryProject(lane, wreck, out float s, out float lateral, out _)) {
+            FailRecoveryAttempt(car, pose.Id, "wreck does not project onto incident lane");
+            return;
+        }
+        if (Mathf.Abs(lateral) > RecoverMaxLateralMeters) {
+            FailRecoveryAttempt(car, pose.Id, $"wreck {lateral:F1} m off its lane (limit {RecoverMaxLateralMeters:F1})");
+            return;
+        }
+
+        float halfLength = Mathf.Max(1f, car.Asset.BodySize.Z * 0.5f);
+        float laneLength = lanes.LaneLength[lane];
+        float targetS = Mathf.Clamp(s, halfLength, Mathf.Max(halfLength, laneLength - halfLength));
+        if (!lanes.TryGetFrame(lane, targetS, out Vec3 goalPosition, out Vec3 goalForward)) {
+            FailRecoveryAttempt(car, pose.Id, "lane frame unavailable at target S");
+            return;
+        }
+
+        // 计划在"轮平面"里做：残骸刚体原点沉在路面下 cavity，先抬回轮平面，机动结束交还时
+        // 车道位姿也正好在这个平面，不会在 rejoin 瞬间跳一下。
+        float cavity = TrafficRenderPool.WheelClearance(car.Asset);
+        Vector3 startPosition = state.Position + Vector3.Up * cavity;
+        Basis wreckBasis = QuaternionToBasis(state.Rotation);
+        float startHeading = HeadingFromForward(-wreckBasis.Z);
+        float goalHeading = HeadingFromForward(new Vector3(goalForward.x, goalForward.y, goalForward.z));
+        var startPose = new RecoveryPose(new Vec3(startPosition.X, startPosition.Y, startPosition.Z), startHeading);
+        var goalPose = new RecoveryPose(goalPosition, goalHeading);
+
+        // 起步位姿本身不能嵌在建筑/别的车里（否则机动第一步就穿模）。
+        var startSnapshot = new TrafficPoseSnapshot(startPosition,
+            RotationFrom(-wreckBasis.Z, Vector3.Up).GetRotationQuaternion(), Vector3.Zero, Vector3.Zero);
+        if (!_bridge!.IsRecoveryPoseClear(car.Asset, startSnapshot, pose.Id, out string startReason)) {
+            FailRecoveryAttempt(car, pose.Id, $"wreck pose blocked ({startReason})");
+            return;
+        }
+
+        float wheelbase = Mathf.Max(2f, car.Asset.BodySize.Z * 0.55f);
+        if (!TrafficRecoveryPlanner.TryPlan(startPose, goalPose, wheelbase,
+                TrafficRecoveryPlanner.DefaultMaxSteerRadians, out RecoveryTrajectory trajectory)) {
+            FailRecoveryAttempt(car, pose.Id, "planner found no manoeuvre");
+            return;
+        }
+
+        // 机动在运动学壳上执行：必须先退出物理接管，否则同一 generation 的位姿命令全被拒
+        // （TryApplyPoseCommand 在 PhysicsOwned 时直接返回 false）。重试时壳可能已经退出过。
+        if (_bridge!.IsPhysicsOwned(pose.Id) && !_bridge.TryExitPhysicsOwned(pose.Id, car.ShellGeneration)) {
+            FailRecoveryAttempt(car, pose.Id, "wreck still physics-owned (cannot drive it)");
+            return;
+        }
+
+        car.Recovery = trajectory;
+        car.RecoveryDistance = 0f;
+        car.RecoverySpeed = 0f;
+        car.RecoveryBlockedSeconds = 0f;
+        car.RecoverAttempts++;
+        RecoveryPlannedTotal++;
+        RecoveryManeuverSegments += trajectory.Count;
+        GD.Print($"TrafficDirector: recovery planned id={pose.Id} {car.Asset.VehicleName} lane={lane} " +
+                 $"lateral={lateral:F1} m distance={trajectory.TotalDistance:F1} m " +
+                 $"segments={trajectory.Count} attempts={car.RecoverAttempts}");
+    }
+
+    private void ExecuteRecovery(CarState car, in PoseSnapshot pose, float dt) {
+        RecoveryTrajectory trajectory = car.Recovery!;
+        float remaining = trajectory.TotalDistance - car.RecoveryDistance;
+        if (remaining <= 0.02f) {
+            CompleteRecovery(car, pose);
+            return;
+        }
+
+        // 起步/收尾限速：不超过 RecoverManeuverSpeedMs，临近终点按减速度收油。
+        const float accel = 2f;
+        const float brake = 1.2f;
+        float targetSpeed = Mathf.Min(RecoverManeuverSpeedMs, Mathf.Sqrt(2f * brake * remaining));
+        if (car.RecoverySpeed < targetSpeed) {
+            car.RecoverySpeed = Mathf.Min(targetSpeed, car.RecoverySpeed + accel * dt);
+        } else {
+            car.RecoverySpeed = Mathf.Max(targetSpeed, car.RecoverySpeed - accel * dt);
+        }
+        car.RecoverySpeed = Mathf.Max(0.3f, car.RecoverySpeed);
+        car.RecoveryDistance = Mathf.Min(trajectory.TotalDistance,
+            car.RecoveryDistance + car.RecoverySpeed * dt);
+
+        trajectory.SampleAt(car.RecoveryDistance, out Vec3 samplePosition, out Vec3 sampleForward,
+            out RecoveryGear gear);
+
+        Vector3 forward = new(sampleForward.x, sampleForward.y, sampleForward.z);
+        Vector3 position = new(samplePosition.x, stateGroundY(samplePosition, samplePosition.y),
+            samplePosition.z);
+        Vector3 signedVelocity = forward * (gear == RecoveryGear.Reverse ? -car.RecoverySpeed : car.RecoverySpeed);
+        var target = new TrafficPoseSnapshot(position,
+            RotationFrom(forward, Vector3.Up).GetRotationQuaternion(), signedVelocity, Vector3.Zero);
+
+        if (!_bridge!.IsRecoveryPoseClear(car.Asset, target, pose.Id, out string reason)) {
+            car.RecoveryBlockedSeconds += dt;
+            if (car.RecoveryBlockedSeconds > 0.5f) {
+                AbortRecovery(car, pose.Id, $"blocked ({reason})");
+            }
+            return;
+        }
+        car.RecoveryBlockedSeconds = 0f;
+
+        if (!_bridge.TryApplyPoseCommand(pose.Id, car.ShellGeneration, target)) {
+            AbortRecovery(car, pose.Id, "pose command rejected (shell lost or re-latched)");
+            return;
+        }
+        // 运动学壳下一物理帧才到目标，渲染这一帧直接用计划位姿（同 tick 更跟手）；轮平面已贴地。
+        _renderPool?.ApplyShellTransform(pose.Id,
+            new Transform3D(RotationFrom(forward, Vector3.Up), position), true, position.Y);
+    }
+
+    /// <summary>机动执行时采样点的地面高度（路平面）；探测失败退回计划平面高度。</summary>
+    private float stateGroundY(in Vec3 sample, float fallback) {
+        if (_bridge is null) {
+            return fallback;
+        }
+        var probe = new Vector3(sample.x, fallback + 1f, sample.z);
+        return _bridge.TryProbeWreckGround(probe, out float groundY) ? groundY : fallback;
+    }
+
+    private void CompleteRecovery(CarState car, in PoseSnapshot pose) {
+        RecoveryTrajectory trajectory = car.Recovery!;
+        int lane = car.IncidentLane >= 0 ? car.IncidentLane : pose.LaneId;
+        if (lane < 0) {
+            AbortRecovery(car, pose.Id, "lost incident lane before rejoin");
+            return;
+        }
+        trajectory.SampleAt(trajectory.TotalDistance, out Vec3 endPosition, out _, out _);
+        LaneTable lanes = _world!.Lanes;
+        Vec3 endVec = endPosition;
+        if (!lanes.TryProject(lane, endVec, out float s, out _, out _)) {
+            AbortRecovery(car, pose.Id, "end pose does not project onto lane");
+            return;
+        }
+        // 机动开始时已退出物理接管；这里兜底（例如刚起步就被 abort 的路径）。
+        if (_bridge!.IsPhysicsOwned(pose.Id)) {
+            _bridge.TryExitPhysicsOwned(pose.Id, car.ShellGeneration);
+        }
+        if (_rejoinCount < _rejoins.Length) {
+            _rejoins[_rejoinCount++] = new RejoinRequest {
+                Id = car.Id,
+                LaneId = lane,
+                S = s,
+                Speed = 0f,
+            };
+        }
+        _renderPool?.ResumeLaneControl(pose.Id, RecoverBlendSeconds);
+        car.RejoinPending = true;
+        car.RecoveryLane = lane;
+        car.RecoveryS = s;
+        car.Recovery = null;
+        car.RecoveryDistance = 0f;
+        car.RecoverySpeed = 0f;
+        car.RecoveryBlockedSeconds = 0f;
+    }
+
+    private void AbortRecovery(CarState car, int id, string reason) {
+        RecoveryBlockedAborts++;
+        GD.Print($"TrafficDirector: recovery aborted id={id} attempt={car.RecoverAttempts} reason={reason}");
+        car.Recovery = null;
+        car.RecoveryDistance = 0f;
+        car.RecoverySpeed = 0f;
+        car.RecoveryBlockedSeconds = 0f;
+        // 壳仍是物理接管状态：保持残骸，等下一次尝试或最终回收。
+    }
+
+    private void FailRecoveryAttempt(CarState car, int id, string reason) {
+        RecoveryPlanFailures++;
+        car.RecoverAttempts++;
+        if (car.RecoverAttempts <= 3 || car.RecoverAttempts % 10 == 0) {
+            GD.Print($"TrafficDirector: recovery check failed id={id} attempts={car.RecoverAttempts} reason={reason}");
+        }
+    }
+
+    private static float HeadingFromForward(Vector3 forward) {
+        if (forward.LengthSquared() < 1e-6f) {
+            return 0f;
+        }
+        return Mathf.Atan2(forward.X, forward.Z);
     }
 
     /// <summary>
