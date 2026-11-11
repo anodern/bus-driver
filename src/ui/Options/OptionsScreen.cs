@@ -181,8 +181,13 @@ public partial class OptionsScreen : UiScreen {
 
         var outer = new MarginContainer { Name = "OuterMargin" };
         outer.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        outer.AddThemeConstantOverride("margin_left", Metrics.Px(120f));
-        outer.AddThemeConstantOverride("margin_right", Metrics.Px(120f));
+        // Narrow viewports (e.g. 1024×768) render at the 0.75 minimum scale, so the fixed 120-design
+        // side margins would leave less width than the page's row minimum and push the screen a few
+        // pixels past the right edge (M5 capture matrix). Tighten the gutters below 1500 design px.
+        float designWidth = Metrics.ViewportSize.X / Mathf.Max(Metrics.Scale, 0.01f);
+        int sideMargin = designWidth < 1500f ? 64 : 120;
+        outer.AddThemeConstantOverride("margin_left", Metrics.Px(sideMargin));
+        outer.AddThemeConstantOverride("margin_right", Metrics.Px(sideMargin));
         outer.AddThemeConstantOverride("margin_top", Metrics.Px(56f));
         outer.AddThemeConstantOverride("margin_bottom", Metrics.Px(48f));
         AddChild(outer);

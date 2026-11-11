@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Godot;
 using BusDriver.Core.I18n;
 using BusDriver.UI.Options;
+using BusDriver.UI.Options.Dev;
 
 namespace BusDriver.UI.Dev;
 
@@ -30,6 +31,7 @@ public partial class UiOptionsPreviewScene : Control {
     public const string CaptureFramesEnv = "BUSDRIVER_UI_CAPTURE_FRAMES";
     public const string CaptureScreenEnv = "BUSDRIVER_UI_CAPTURE_SCREEN";
     public const string CaptureLocaleEnv = "BUSDRIVER_UI_CAPTURE_LOCALE";
+    public const string AuditEnv = OptionsLayoutAudit.AuditEnv;
 
     readonly List<string> _failures = new();
     int _checks;
@@ -38,6 +40,8 @@ public partial class UiOptionsPreviewScene : Control {
     UiRoot? _root;
     OptionsScreen? _screen;
     bool _selftest;
+    bool _audit;
+    int _auditOverflows;
     bool _finished;
     string _capturePath = string.Empty;
     int _captureFrame = 30;
@@ -53,6 +57,7 @@ public partial class UiOptionsPreviewScene : Control {
         MouseFilter = MouseFilterEnum.Ignore;
 
         _selftest = EnvFlag(SelftestEnv);
+        _audit = EnvFlag(AuditEnv);
         _capturePath = (System.Environment.GetEnvironmentVariable(CaptureEnv) ?? string.Empty).Trim();
         _captureFrame = ParseInt(System.Environment.GetEnvironmentVariable(CaptureFramesEnv), 30);
         _tab = OptionsScreen.ParseTab(System.Environment.GetEnvironmentVariable(TabEnv));
@@ -76,7 +81,7 @@ public partial class UiOptionsPreviewScene : Control {
         _root = new UiRoot { Name = "UiRoot" };
         AddChild(_root);
 
-        if (!_selftest && string.IsNullOrEmpty(_capturePath)) {
+        if (!_selftest && !_audit && string.IsNullOrEmpty(_capturePath)) {
             return; // Interactive mode: show the options screen with no automation.
         }
         _ = RunAsync();
@@ -119,6 +124,10 @@ public partial class UiOptionsPreviewScene : Control {
 
             if (_selftest) {
                 await RunChecksAsync(shown);
+            }
+
+            if (_audit) {
+                RunAudit();
             }
 
             if (!string.IsNullOrEmpty(_capturePath)) {
@@ -246,6 +255,29 @@ public partial class UiOptionsPreviewScene : Control {
         }
     }
 
+    // ---------------------------------------------------------------- layout audit
+
+    /// <summary>Runs the dev-only overflow audit against the currently shown options page.</summary>
+    void RunAudit() {
+        if (_screen == null) {
+            _failures.Add("options screen missing for layout audit");
+            _auditOverflows = 1;
+            return;
+        }
+
+        Vector2 viewport = GetViewport().GetVisibleRect().Size;
+        GD.Print($"[ui-options-audit] viewport={viewport.X:0}x{viewport.Y:0} " +
+                 $"tab={_tab} locale={UiL10n.Locale}");
+
+        List<OptionsLayoutAudit.Finding> findings = OptionsLayoutAudit.Run(_screen);
+        foreach (OptionsLayoutAudit.Finding finding in findings) {
+            GD.Print($"[ui-options-audit] {finding.Kind} :: {finding.Path} :: {finding.Detail}");
+        }
+
+        _auditOverflows = findings.Count;
+        GD.Print($"UiOptionsAudit {(_auditOverflows == 0 ? "PASS" : "FAIL")} ({_auditOverflows} overflows)");
+    }
+
     // ---------------------------------------------------------------- capture / completion
 
     /// <summary>Puts the player's locale back after a capture-only run switched it for the screenshot.</summary>
@@ -289,6 +321,13 @@ public partial class UiOptionsPreviewScene : Control {
             return;
         }
         _finished = true;
+
+        if (_audit && !_selftest) {
+            RestoreOriginalLocale();
+            bool captured = string.IsNullOrEmpty(_capturePath) || _captured;
+            GetTree().Quit(_auditOverflows == 0 && captured ? 0 : 1);
+            return;
+        }
 
         if (!_selftest) {
             RestoreOriginalLocale();
