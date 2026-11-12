@@ -263,6 +263,15 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
 
+**S0 更新（2026-11-12，规则目录与账本重构）**：
+
+- `ScoreEvent` 扩展为原版完整 `0x00`–`0x16` 共 23 个事件；`ScoreEventCatalog`（`src/core/game/ScoreEvent.cs`）给每条规则标注分值、变量分缩放、质量比例、冷却、一次性、条件与证据等级（`observed` / `inference` / `unknown`）。`0x04` / `0x0D` / `0x10` / `0x15` 仍为 `unknown`（发出点未取证），只提供变量分入口，不伪造触发条件。
+- `MissionScoringPolicy`（`src/core/game/MissionScoringPolicy.cs`）实现线路过滤：公交线全放行；监狱线按原版 `0x4E2FC0` 的 22 字节索引表只放行 `0x06 / 0x0A / 0x0D / 0x10` 与 `>0x15`，其余事件记入日志 `Accepted=false, Reason="policy"`。`RouteSession` 按 `Route.ControllerKind` 选策略（未知按公交线）。
+- `ScoreLedger` 主入口改为 `AddEvent(ScoreEvent, float value, bool conditionMet = true)`，按目录结算并写 `ScoreLogEntry`（事件、带符号分值、时刻、是否接受、拒绝原因），同时维护每事件次数/累计分；`0x07` 的 5 s 冷却实现在账本内（`0x0C` 的 5 s actor 锁定属事件源层，S1 接入，账本规则未加冷却）。保留 `AddEvent(ScoreEvent, int repeat = 1)` 兼容旧调用点。
+- 最终分贯通：`RouteDebriefing.FinalScore`、`RouteDriveController.FinalScore`、结算覆盖层与 HUD 分数行统一使用 `FinalScore`（修复此前用 `0..1` 质量分显示成 `0/1` 的 bug）；`RouteDriveTest` 自检新增端到端断言（结算文本、`ResultView.FinalScore`、HUD 快照一致）。
+- 事件源仍未接入（S1）：`0x00/0x01/0x07/0x09/0x0B/0x0C/0x0E/0x0F` 等仍无运行时触发点；评级与分类明细留 S2。
+- 验证：`--scoring-tests` 255 checks、`--route-session-tests` 89 checks、默认 Smoke（含 Scoring 255）与 `RouteDriveTest` 自检全部 PASS；完整目标/里程碑见 [`docs/scoring-development-plan.md`](./scoring-development-plan.md)。
+
 ### 7.4 任务结果持久化（2026-10-24 首版，按原版 high-score 取证实现）
 
 原版每个任务一个存档文件：`/home/save/<mission>.sii`（样本 `Documents/Bus Driver/save/schoolbus2.sii`，830 B）。文档为 `SiiNunit`，内含一个 `high_score_data_table`（`data_table: 6` + 6 个 `data_table[i]` 指针）与 6 个 `high_score_data` unit（`player_name` / `time` / `score`）；unit 头 `class : _nameless.XXXXXXXX.XXXXXXXX`，属性行前 1 空格，空串写 `""`，CRLF 行尾。
