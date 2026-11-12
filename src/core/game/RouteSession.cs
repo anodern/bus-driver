@@ -20,6 +20,8 @@ public enum RouteSessionEventType {
     SegmentLate,
     WrongStop,
     MissionFinished,
+    /// <summary>Collision/accident reported by the physics layer (original event 0x0C).</summary>
+    Collision,
 }
 
 public sealed class RouteSessionEvent {
@@ -55,7 +57,23 @@ public sealed class StopArrivalResult {
 /// like the original.</para>
 /// </summary>
 public sealed class RouteSession {
+    /// <summary>
+    /// Collision lock (s) after an accepted 0x0C collision: the original sets
+    /// <c>[actor+0x1A8] = -5.0</c> so the same actor cannot be scored again for 5 s.
+    /// </summary>
+    public const float CollisionLockSeconds = 5f;
+
+    /// <summary>
+    /// Minimum impact speed (m/s) for a physics contact to count as a collision. The original
+    /// collision branch compares a 0.1 double (0x6AB188) whose unit is not proven; this project
+    /// treats it as m/s (the physics bridge reports relative body speed).
+    /// </summary>
+    public const float MinCollisionImpactSpeedMs = 0.1f;
+
     readonly List<RouteSessionEvent> _events = [];
+    /// <summary>Wrong-stop reports per stop index; 0x00 scores -100 × this count (per-stop counter).</summary>
+    readonly int[] _wrongStopCounts;
+    float _collisionLockRemaining;
 
     public RouteDefinition Route { get; }
     public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
@@ -74,6 +92,9 @@ public sealed class RouteSession {
     /// <summary>Mission score ledger, filtered by the route's controller type (bus-lane vs prison).</summary>
     public ScoreLedger Score { get; }
     public IReadOnlyList<RouteSessionEvent> Events => _events;
+
+    /// <summary>Seconds left before another 0x0C collision can be scored (0 = unlocked).</summary>
+    public float CollisionLockRemainingSeconds => _collisionLockRemaining;
 
     public bool IsFinished => Phase == RouteSessionPhase.Finished;
     public RouteStopDefinition? CurrentTargetStop =>
@@ -96,6 +117,7 @@ public sealed class RouteSession {
             throw new MissionDataException(route.MissionId, "data_table", "线路没有站点，无法开始任务");
         }
         PassengerCapacity = passengerCapacity is > 0 ? passengerCapacity.Value : Math.Max(route.VehicleCapacity, 0);
+        _wrongStopCounts = new int[route.Stops.Length];
         NextStopIndex = route.Stops.Length > 1 ? 1 : 0;
         // The original selects the add_score implementation from the mission controller type; the
         // prison controller filters most event ids before they reach the base dispatcher.
@@ -123,6 +145,9 @@ public sealed class RouteSession {
         }
         ElapsedSeconds += deltaSeconds;
         Score.Tick(deltaSeconds, speedMetersPerSecond);
+        if (_collisionLockRemaining > 0f) {
+            _collisionLockRemaining = MathF.Max(0f, _collisionLockRemaining - deltaSeconds);
+        }
 
         if (Phase != RouteSessionPhase.EnRoute || !TimetableActive || SegmentRemainingSeconds <= 0f) {
             return;
@@ -164,6 +189,10 @@ public sealed class RouteSession {
         }
         if (stopIndex != NextStopIndex) {
             result.RejectReason = $"不是当前目标站（目标 {NextStopIndex}）";
+            int penalty = ReportWrongStop(stopIndex);
+            if (penalty != 0) {
+                result.RejectReason += $"；误停罚分 {penalty}";
+            }
             Raise(RouteSessionEventType.WrongStop, stopIndex, result.RejectReason);
             return result;
         }
@@ -196,6 +225,50 @@ public sealed class RouteSession {
         Raise(RouteSessionEventType.StopArrived, stopIndex,
             $"到达第 {stopIndex + 1}/{Route.StopCount} 站（{stop.StopId}）");
         return result;
+    }
+
+    /// <summary>
+    /// Reports a physics collision with <paramref name="impactSpeedMetersPerSecond"/> and applies the
+    /// original event 0x0C (-100, quality -0.2/-0.4). The original's 5 s actor lock
+    /// (<c>[actor+0x1A8] = -5.0</c>) is modelled here: after an accepted hit no further collision is
+    /// scored until <see cref="CollisionLockSeconds"/> elapse. The prison controller drops 0x0C, so the
+    /// call returns false on those routes (the lock is only armed by an accepted event).
+    /// </summary>
+    /// <returns>True when the collision was scored.</returns>
+    public bool ReportCollision(float impactSpeedMetersPerSecond) {
+        if (Phase == RouteSessionPhase.Finished) {
+            return false;
+        }
+        if (_collisionLockRemaining > 0f) {
+            return false;
+        }
+        if (impactSpeedMetersPerSecond < MinCollisionImpactSpeedMs) {
+            return false;
+        }
+
+        bool accepted = Score.AddEvent(ScoreEvent.Collision, 0f);
+        if (accepted) {
+            _collisionLockRemaining = CollisionLockSeconds;
+        }
+        Raise(RouteSessionEventType.Collision, NextStopIndex,
+            accepted
+                ? $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：事故罚分 -100"
+                : $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：本线路不计分");
+        return accepted;
+    }
+
+    /// <summary>
+    /// Counts a wrong-stop report for <paramref name="stopIndex"/> and applies the original variable
+    /// stop penalty (0x00: -100 × the per-stop report count). Returns the applied points (≤ 0, 0 when
+    /// the route's scoring policy filters the event, e.g. prison).
+    /// </summary>
+    int ReportWrongStop(int stopIndex) {
+        if (stopIndex < 0 || stopIndex >= _wrongStopCounts.Length) {
+            return 0;
+        }
+        int count = ++_wrongStopCounts[stopIndex];
+        bool accepted = Score.AddEvent(ScoreEvent.VariableStopPenalty, (float)count);
+        return accepted ? ScoreEventCatalog.Get(ScoreEvent.VariableStopPenalty).PointsFor(count) : 0;
     }
 
     /// <summary>Completes the stop service; called by the controller when boarding/alighting is done

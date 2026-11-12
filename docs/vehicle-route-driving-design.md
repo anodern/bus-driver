@@ -263,6 +263,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
 
+**S1 更新（2026-11-12，事件源接入·部分）**：
+
+- 错误停站 `0x00`：`RouteSession.ArriveAtStop` 的非目标站分支按「每站计数」下发变量分（同一站第 1/2/3 次 `−100/−200/−300`，不同站独立）；事件 `WrongStop` 照常抛出、进度不变，拒绝原因追加「误停罚分 N」。监狱线策略过滤该事件（只报不扣）。
+- 碰撞 `0x0C`：`VehicleController` 打开 `ContactMonitor`；`RouteDriveController` 订阅 `BodyEntered`，仅统计 AI 交通层刚体，以两体相对速度调用 `RouteSession.ReportCollision`（`Finished` 拒绝、`0.1 m/s` 门槛、5 s 锁定后再次可计分；账本 `−100` + 质量 `0.2/0.4`）。HUD 以 `LastMessage` 提示。
+- 仍未接入：交通违规 `0x0E` / 遵守规则 `0x0F`（缺「红绿灯状态 → 玩家越线」映射）；`0x01/0x03/0x07/0x09/0x0B` 触发条件仍为 inference/unknown。
+- 验证：`--scoring-tests` 287 checks、`--route-session-tests` 89 checks、默认 Smoke（Scoring 287）与 `RouteDriveTest` 自检（`score display: final score 220`）全部 PASS。
+
 **S0 更新（2026-11-12，规则目录与账本重构）**：
 
 - `ScoreEvent` 扩展为原版完整 `0x00`–`0x16` 共 23 个事件；`ScoreEventCatalog`（`src/core/game/ScoreEvent.cs`）给每条规则标注分值、变量分缩放、质量比例、冷却、一次性、条件与证据等级（`observed` / `inference` / `unknown`）。`0x04` / `0x0D` / `0x10` / `0x15` 仍为 `unknown`（发出点未取证），只提供变量分入口，不伪造触发条件。

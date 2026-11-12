@@ -517,7 +517,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 **验收**：各选 1 条公交线 + 1 条监狱线，从头到尾完成，评分与原版规则一致（用原版存档/录像对照）。
 
-> **评分进度（2026-11-12，S0 完成）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。验证：`--scoring-tests` 255 checks、`--route-session-tests` 89 checks、默认 Smoke、`RouteDriveTest` 自检（新增最终分端到端断言）与 UI 自检全 PASS。仍缺：事件源接入（碰撞/违规/遵守/冲站，S1）、分类明细与评级（S2）、监狱线装配（S4）、原版金标对照（S5）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
+> **评分进度（2026-11-12，S0 完成 / S1 部分完成）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。S1 接入错误停站 `0x00`（每站计数 ×`−100`，同站升级）与碰撞 `0x0C`（仅 AI 交通层刚体、`0.1 m/s` 门槛、5 s 锁定、质量 `0.2/0.4`），HUD 给出提示。验证：`--scoring-tests` 287 checks、`--route-session-tests` 89 checks、默认 Smoke、`RouteDriveTest` 自检（最终分 220）与 UI 自检全 PASS。仍缺：交通违规/遵守事件（`0x0E/0x0F`，需先补证红绿灯→越线映射，S1）、分类明细与评级（S2）、监狱线装配（S4）、原版金标对照（S5）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
 
 ---
 

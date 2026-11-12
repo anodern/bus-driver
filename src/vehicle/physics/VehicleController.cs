@@ -479,6 +479,10 @@ public partial class VehicleController : RigidBody3D {
         CenterOfMass = Preset.CenterOfMass;
         CanSleep = false;
         ContinuousCd = true;
+        // Body contact signals feed route collision scoring (original add_score event 0x0C); the route
+        // controller subscribes to BodyEntered and only counts bodies on the Traffic layer.
+        ContactMonitor = true;
+        MaxContactsReported = 4;
         // Damping is a *numerical* stabiliser, not the aero drag model (ApplyAeroDrag handles that).
         // Godot combines the body damp with the project default (0.1), which silently capped heavy
         // vehicles at ~30 km/h and damped yaw. Replace mode keeps only the small values below.

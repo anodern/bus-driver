@@ -5,6 +5,7 @@ using BusDriver.Core;
 using BusDriver.Core.Game;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Vehicle;
+using BusDriver.World;
 using Godot;
 
 namespace BusDriver.Game;
@@ -86,6 +87,7 @@ public partial class RouteDriveController : Node {
     int _lastWrongStop = -1;
     bool _closingDoors;
     bool _serviceParkingBrakeOwned;
+    VehicleController? _contactVehicle;
 
     // ---- P3 energy tracking / depot charging / session persistence ------------------------------
     /// <summary>Environment switch for the end-of-route depot charge ("0"/"false" disables it).</summary>
@@ -237,6 +239,7 @@ public partial class RouteDriveController : Node {
     public void Configure(RouteDefinition route, VehicleController vehicle) {
         Route = route ?? throw new ArgumentNullException(nameof(route));
         Vehicle = vehicle ?? throw new ArgumentNullException(nameof(vehicle));
+        AttachVehicleContactScoring();
         Session = new RouteSession(route);
         Session.Start();
         EnergySavePath = ResolveEnergySavePath(route.MissionId);
@@ -257,6 +260,42 @@ public partial class RouteDriveController : Node {
     /// </summary>
     public void SetVehicleForDebug(VehicleController vehicle) {
         Vehicle = vehicle ?? throw new ArgumentNullException(nameof(vehicle));
+        AttachVehicleContactScoring();
+    }
+
+    /// <summary>
+    /// Subscribes the driven vehicle's contact signals to collision scoring (original 0x0C). The body
+    /// has <c>ContactMonitor</c> enabled in <see cref="VehicleController.ConfigureBody"/>; only bodies
+    /// on the AI-traffic layer count, so road/terrain contacts and trailers are ignored.
+    /// </summary>
+    void AttachVehicleContactScoring() {
+        if (_contactVehicle != null && GodotObject.IsInstanceValid(_contactVehicle)) {
+            _contactVehicle.BodyEntered -= OnVehicleBodyEntered;
+        }
+        _contactVehicle = Vehicle;
+        _contactVehicle.BodyEntered += OnVehicleBodyEntered;
+    }
+
+    void OnVehicleBodyEntered(Node body) {
+        if (Session == null || body is not RigidBody3D other) {
+            return;
+        }
+        if ((other.CollisionLayer & WorldPhysicsLayers.Traffic) == 0) {
+            return;
+        }
+
+        float relativeSpeed = (Vehicle.LinearVelocity - other.LinearVelocity).Length();
+        if (Session.ReportCollision(relativeSpeed)) {
+            LastMessage = $"Collision with traffic: -100 ({relativeSpeed:0.0} m/s)";
+            GD.Print($"RouteDriveController: collision, score {Session.Score.FinalScore}");
+        }
+    }
+
+    public override void _ExitTree() {
+        if (_contactVehicle != null && GodotObject.IsInstanceValid(_contactVehicle)) {
+            _contactVehicle.BodyEntered -= OnVehicleBodyEntered;
+        }
+        _contactVehicle = null;
     }
 
     public override void _PhysicsProcess(double delta) {

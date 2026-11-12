@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成，S1–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -51,13 +51,16 @@
 
 | 事件 | 分值 | 触发点 | 备注 |
 |---|---|---|---|
-| `0x05` 到站 | `+100` | `RouteSession.ArriveAtStop` | 当前唯一到站计分路径 |
+| `0x05` 到站 | `+100` | `RouteSession.ArriveAtStop` | 公交线到站计分路径 |
+| `0x06` 到站（监狱线） | `+100` | `RouteSession.ArriveAtStop` | 监狱线策略下替代 `0x05` |
 | `0x02` 分段晚点 | `−80` | `RouteSession` 分段倒计时归零 | 每段只罚一次 |
+| `0x00` 错误停站 | `−100 × 站点计数` | `RouteSession.ArriveAtStop`（非目标站） | S1：`_wrongStopCounts[stopIndex]` 每报一次 +1，同一站升级为 `−200/−300…` |
+| `0x0C` 碰撞 | `−100`（质量 `0.2/0.4`） | `RouteDriveController.OnVehicleBodyEntered` → `RouteSession.ReportCollision` | S1：仅 AI 交通层刚体；5 s 锁定；监狱线策略过滤 |
 | `0x11`–`0x14` 里程 | `+15/+40/+90/+170` | `ScoreLedger.Tick` 内部里程节拍 | 当前固定授予 `0x14` |
 
 ### 3.3 账本已有规则、但**没有触发源**
 
-`0x0C` 碰撞 `−100`（质量比例 `0.2/0.4`）、`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）、`0x0F` 遵守规则 `+30` 已写入账本 `switch`，但 `src/game`、`src/traffic` 层没有任何调用点；其余事件号甚至未进入 `ScoreEvent` 枚举。
+`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本，但 `src/game`、`src/traffic` 层仍无调用点：红绿灯状态（`TrafficSignalController`）到「玩家是否在红灯越过停止线」的映射尚未取证，未接入。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10`、`0x15` 的触发条件仍是 inference/unknown，留给后续 S1 阶段（不得凭猜测接线）。
 
 ### 3.4 结算 / 存档 / UI
 
@@ -67,7 +70,7 @@
 
 ### 3.5 缺口（按优先级）
 
-> **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3、4、5 仍开放，分别由 S1 / S2 / S5 承接。
+> **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 部分关闭（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则仍开放，见 §6.2）；缺口 4、5 仍开放，分别由 S2 / S5 承接。
 
 1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
 2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
@@ -181,7 +184,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | 里程碑 | 主题 | 状态 | 关键产出 |
 |---|---|---|---|
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
-| S1 | 事件源接入 | 计划 | 碰撞 / 违规 / 遵守 / 错误站 / 冲站 / 交通轻罚的端到端触发 |
+| S1 | 事件源接入 | **部分完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`；交通 `0x0E`/`0x0F` 待接入） | 碰撞 / 错误站端到端触发 + 5 s 锁定 |
 | S2 | 结算与评级 | 计划 | 分类明细、评级映射（或 project-defined 标注）、结算 UI |
 | S3 | 存档 / 榜单完善 | 计划 | time / 评级 / 明细字段兼容与旧档读取 |
 | S4 | 监狱线评测 | 计划 | `RouteAssembler` 装配 prison 线路、策略实测、专属结算 |
@@ -240,14 +243,47 @@ $env:BUSDRIVER_UI_HUD_SELFTEST=1
 > 注：两个 UI 自检依赖英文默认文案，若用户目录 `Documents/Bus Driver/config.cfg` 持久化了 `g_lang "zh_cn"`，断言会因语言不同失败（既有测试脆弱点，非 S0 引入）。跑自检时应隔离配置目录，例如 `BUSDRIVER_CONSOLE_HOME=$(mktemp -d)`。
 
 
-### 6.2 S1：事件源接入
+### 6.2 S1：事件源接入（部分完成，2026-11-12）
 
-- 碰撞 `0x0C`：`src/game` 车辆碰撞检测 → 账本，含 5 s 锁定（冷却在账本内，事件源只报事件）。
-- 交通违规 `0x0E` / 遵守规则 `0x0F`：`src/traffic` 信号与道路规则状态分支。
-- 错误站 / 冲站：`0x00`（变量 × `−100`）、`0x01`（一次性 `−90`）、`0x0B`（`−5`）。
-- 交通轻罚：`0x07`（5 s 冷却）、`0x09`（`+10`）。
-- **产出**：各事件源的调用点、账本条件接线、`ScoringTests` 扩充。
-- **验收**：每条事件一条端到端无头测试（构造事件源状态 → 账本日志出现对应条目且 `Points` 正确），HUD 显示对应提示；`--scoring-tests` PASS。
+**已接入**
+
+- **错误停站 `0x00`**：`RouteSession.ArriveAtStop` 在「不是当前目标站」分支调用 `ReportWrongStop`，按 `_wrongStopCounts[stopIndex]` 递增的每站计数下发变量分（`value = 计数`，`0x00` 规则 `VariableScale = −100`，即同一站第 2 次 `−200`、第 3 次 `−300`；不同站独立计数）。拒绝原因追加「误停罚分 −100」；`RouteSessionEventType.WrongStop` 仍照常抛出，进度不变。监狱线策略下账本过滤 `0x00`，只报事件不扣分。
+- **碰撞 `0x0C`**：`VehicleController.ConfigureBody` 打开 `ContactMonitor`（`MaxContactsReported = 4`）；`RouteDriveController.Configure` / `SetVehicleForDebug` 订阅 `BodyEntered`，只统计碰撞层含 `WorldPhysicsLayers.Traffic` 的刚体，用两体相对速度调用 `RouteSession.ReportCollision`。会话侧：`Finished` 拒绝、低于 `MinCollisionImpactSpeedMs = 0.1 m/s` 拒绝、5 s `CollisionLockSeconds` 锁定（对应原版 `[actor+0x1A8] = −5.0`，锁定只由被接受的事件武装）、接受后账本按 `−100` + 质量 `0.2/0.4` 记账并抛 `RouteSessionEventType.Collision`。HUD 通过 `LastMessage` 提示。
+- 为兼容既有 `AddEvent(ScoreEvent)` 调用点，变量事件显式传 `float`（`(float)count` / `0f`），避免解析到 `int repeat` 兼容重载。
+
+**待接入（仍未通过验收）**
+
+- 交通违规 `0x0E` / 遵守规则 `0x0F`：先补证「红绿灯状态 → 玩家越过停止线」的几何/状态映射，再接线；目前 `TrafficSignalController` 只提供灯色，没有玩家违规判定。
+- `0x01` 冲站、`0x03`、`0x07` 交通灯轻罚、`0x09`、`0x0B` 轻罚：触发条件仍为 inference/unknown，保持中立。
+
+**验收门槛（可执行）**
+
+```powershell
+dotnet build "Bus Driver.csproj"
+dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
+dotnet run --project tools/BusDriver.Smoke -- --route-session-tests
+dotnet run --project tools/BusDriver.Smoke
+$env:BUSDRIVER_ROUTE_SELFTEST=1
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/RouteDriveTest.tscn
+```
+
+**断言清单**
+
+- `ScoringTests` 新增 `event sources: wrong stop`：首报 `−100` / 同站升级 `−200`（累计 `−300`）/ 换站独立 `−100`（累计 `−400`）/ `FinalScore == −400`；消息含「误停罚分 −100」；进度不变且抛 `WrongStop` 事件；监狱线策略下 `PenaltyPoints == 0` 但仍抛事件。
+- `ScoringTests` 新增 `event sources: collision`：阈值下拒绝；首次接受 `−100`、武装 5 s 锁；锁内拒绝且分值不变；4.9 s 仍锁、5.1 s 解锁后再次接受（`−200`）；两次碰撞后质量 `A≈0.61 / B≈0.21`（0.2/0.4 比例 + 5.1 s 的 `+0.002/s` 增长）；`Finished` 后拒绝；监狱线 `−0` 且不武装锁。
+- 既有 `RouteSessionTests`（89 checks）、默认 Smoke、`RouteDriveTest` 最终分 `220` 不回归。
+
+**验收结果（2026-11-12，全部实跑）**
+
+| 验收项 | 命令 | 结果 |
+|---|---|---|
+| 构建 | `dotnet build "Bus Driver.csproj" -v q --nologo` | 0 errors / 481 warnings |
+| 规则单测 | `--scoring-tests` | `checks=287, failures=0`，`ScoringTests PASS`，exit 0（S0 为 255，新增 32 项事件源断言） |
+| 线路会话回归 | `--route-session-tests` | `checks=89, failures=0`，`RouteSessionTests PASS`，exit 0 |
+| 默认 Smoke | 无参数 | MissionData 135 / RouteSession 89 / Scoring 287 / SaveData 82 全 PASS，`FsSmokeRunner OK`，exit 0 |
+| 线路端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`，exit 0；`score display: final score 220 (result='Score: 220', hud=220)` |
+
+> 注：碰撞阈值 `0.1` 取自原版碰撞分支比较的 double 常量（`0x6AB188`，单位未取证）；本项目按 m/s 解释，属于 `inference`，文档不宣称与原版一致。
 
 ### 6.3 S2：结算与评级
 

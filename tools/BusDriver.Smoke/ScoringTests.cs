@@ -29,6 +29,8 @@ internal static class ScoringTests {
         Checked("conditional events", ConditionalEvents);
         Checked("prison policy filter", PrisonPolicy);
         Checked("route session wiring", RouteSessionWiring);
+        Checked("event sources: wrong stop", EventSourcesWrongStop);
+        Checked("event sources: collision", EventSourcesCollision);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -383,6 +385,99 @@ internal static class ScoringTests {
             $"{busSession.GetDebriefing().FinalScore}");
     }
 
+    // ---------------------------------------------------------------- 9b. event sources (S1)
+
+    static void EventSourcesWrongStop() {
+        RouteDefinition route = SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10, 10], dwell: [0, 0, 0]);
+        var session = new RouteSession(route, passengerCapacity: 10);
+        session.Start();
+        StopArrivalResult wrong = session.ArriveAtStop(2);
+        Check("wrong stop rejected", !wrong.Accepted);
+        Check("wrong stop penalty -100", session.Score.PenaltyPoints == 100,
+            $"{session.Score.PenaltyPoints}");
+        Check("wrong stop uses 0x00", session.Score.GetEventCount(ScoreEvent.VariableStopPenalty) == 1,
+            $"{session.Score.GetEventCount(ScoreEvent.VariableStopPenalty)}");
+        CheckContains("wrong stop reason carries penalty", wrong.RejectReason, "误停罚分 -100");
+        Check("wrong stop does not advance", session.NextStopIndex == 1 && session.Phase == RouteSessionPhase.EnRoute,
+            $"next={session.NextStopIndex}, phase={session.Phase}");
+        Check("wrong stop raises session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.WrongStop));
+
+        // The per-stop counter escalates: the same stop reported again scores -200 (total -300).
+        session.ArriveAtStop(2);
+        Check("second wrong stop escalates to -200", session.Score.PenaltyPoints == 300,
+            $"{session.Score.PenaltyPoints}");
+        // A different stop has its own counter (-100, total -400).
+        session.ArriveAtStop(0);
+        Check("other stop has independent counter", session.Score.PenaltyPoints == 400,
+            $"{session.Score.PenaltyPoints}");
+        Check("wrong stop final score", session.Score.FinalScore == -400, $"{session.Score.FinalScore}");
+
+        RouteDefinition prisonRoute = SyntheticRoute(MissionControllerKind.Prison, drive: [10, 10, 10], dwell: [0, 0, 0]);
+        var prison = new RouteSession(prisonRoute, passengerCapacity: 10);
+        prison.Start();
+        prison.ArriveAtStop(2);
+        Check("prison wrong stop filtered by policy", prison.Score.PenaltyPoints == 0,
+            $"{prison.Score.PenaltyPoints}");
+        Check("prison still reports wrong stop",
+            prison.Events.Any(e => e.Type == RouteSessionEventType.WrongStop));
+    }
+
+    static void EventSourcesCollision() {
+        RouteDefinition route = SyntheticRoute(MissionControllerKind.BusLane, drive: [1000, 1000], dwell: [0, 0]);
+        var session = new RouteSession(route, passengerCapacity: 10);
+        session.Start();
+        // Fill both quality meters (they grow +0.002/s and start empty) without ever expiring the
+        // segment countdown (1000 s legs) or covering mileage (speed 0).
+        session.Tick(600f, 0f);
+
+        Check("collision below threshold ignored", !session.ReportCollision(RouteSession.MinCollisionImpactSpeedMs * 0.5f));
+        Check("collision accepted", session.ReportCollision(5f));
+        Check("collision penalty -100", session.Score.PenaltyPoints == 100, $"{session.Score.PenaltyPoints}");
+        Check("collision uses 0x0C", session.Score.GetEventCount(ScoreEvent.Collision) == 1,
+            $"{session.Score.GetEventCount(ScoreEvent.Collision)}");
+        CheckNear("collision arms 5 s lock", RouteSession.CollisionLockSeconds,
+            session.CollisionLockRemainingSeconds, 1e-3f);
+        Check("collision within lock rejected", !session.ReportCollision(8f));
+        Check("collision penalty unchanged in lock", session.Score.PenaltyPoints == 100,
+            $"{session.Score.PenaltyPoints}");
+
+        session.Tick(4.9f, 0f);
+        Check("collision lock still armed at 4.9 s", session.CollisionLockRemainingSeconds > 0f,
+            $"{session.CollisionLockRemainingSeconds}");
+        Check("collision rejected at 4.9 s", !session.ReportCollision(8f));
+        session.Tick(0.2f, 0f);
+        Check("collision lock expired after 5.1 s", session.CollisionLockRemainingSeconds == 0f,
+            $"{session.CollisionLockRemainingSeconds}");
+        Check("collision accepted after lock", session.ReportCollision(8f));
+        Check("second collision penalty -200", session.Score.PenaltyPoints == 200,
+            $"{session.Score.PenaltyPoints}");
+        Check("two collision session events",
+            session.Events.Count(e => e.Type == RouteSessionEventType.Collision) == 2,
+            $"{session.Events.Count(e => e.Type == RouteSessionEventType.Collision)}");
+        // Quality ratios come from the 0x0C rule (0.2 on A, 0.4 on B); the 5.1 s tick also grows both
+        // quality meters by 0.002/s, hence the 1e-2 tolerance.
+        CheckNear("collision quality A 0.61", 0.61f, session.Score.QualityA, 1e-2f);
+        CheckNear("collision quality B 0.21", 0.21f, session.Score.QualityB, 1e-2f);
+
+        // Finished sessions ignore further collisions.
+        session.ArriveAtStop(1);
+        session.CompleteStop();
+        Check("collision session finished", session.Phase == RouteSessionPhase.Finished,
+            $"{session.Phase}");
+        Check("collision ignored after finish", !session.ReportCollision(9f));
+
+        RouteDefinition prisonRoute = SyntheticRoute(MissionControllerKind.Prison, drive: [10, 10], dwell: [0, 0]);
+        var prison = new RouteSession(prisonRoute, passengerCapacity: 10);
+        prison.Start();
+        Check("prison collision filtered", !prison.ReportCollision(5f));
+        Check("prison collision no penalty", prison.Score.PenaltyPoints == 0,
+            $"{prison.Score.PenaltyPoints}");
+        Check("prison collision does not arm lock", prison.CollisionLockRemainingSeconds == 0f);
+        Check("prison collision event reported",
+            prison.Events.Any(e => e.Type == RouteSessionEventType.Collision));
+    }
+
     // ---------------------------------------------------------------- 10. final score
 
     static void FinalScoreAndClamp() {
@@ -545,6 +640,14 @@ internal static class ScoringTests {
         if (!condition) {
             _failures++;
             Console.Error.WriteLine($"  FAIL {label}{(detail == null ? "" : $": {detail}")}");
+        }
+    }
+
+    static void CheckContains(string label, string actual, string expected) {
+        _checks++;
+        if (actual == null || !actual.Contains(expected, StringComparison.Ordinal)) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: '{actual}' does not contain '{expected}'");
         }
     }
 
