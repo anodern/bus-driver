@@ -1,0 +1,120 @@
+# 评分对等报告（Scoring Parity Report）
+
+> 状态：**S5 部分完成（2026-11-12）**——事件级对照与实现状态表已完成；原版「同一任务同一操作序列」的逐事件金标对照**尚未执行**（缺少原版运行录像/可复现的操作脚本）。本文不把 `inference` 当 `observed`，也不把未执行的金标比对写成已通过。
+>
+> 关联文档：[`scoring-development-plan.md`](./scoring-development-plan.md)（目标与 S0–S5 里程碑）、[`scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)（23 事件取证）、[`busdriver-exe-recon.md`](./busdriver-exe-recon.md) §3.9–3.15、[`parity-checklist.md`](./parity-checklist.md) M3-09/11/12/13/23。
+
+## 1. 方法与证据等级
+
+| 等级 | 含义 | 本报告中的用途 |
+|---|---|---|
+| `observed` | 反汇编/实机数据直接看到（常量、表、分支、真实存档） | 分值、质量比例、冷却、插入规则、`time` 空串等 |
+| `inference` | 由调用点/上下文推断，未逐条对照玩法 | 触发条件、事件语义、监狱线乘客补 0 |
+| `unknown` | 无证据，不实现也不冒充 | `0x04`/`0x15` 发出点、评级阈值比较、`_rand()` 分支 |
+
+结论标记：**已实现**（代码 + 测试断言）、**部分实现**（规则在目录/账本中，但无触发源）、**未实现**（无证据或有证据但未接入）。
+
+## 2. 事件分值对照（23 条）
+
+| 事件 | 原版分值 | 证据 | Godot 状态 | 说明 |
+|---|---|---|---|---|
+| `0x00` 可变误停 | `value × −100` | inference（中） | **已实现** | `RouteSession.ReportWrongStop` 按每站计数下发，同站升级 −100/−200…；监狱线过滤 |
+| `0x01` 一次性扣分 | `−90` | inference | 部分实现（目录/一次性标志） | 无触发源 |
+| `0x02` 晚点 | `−80` | inference（中高） | **已实现** | 分段倒计时归零只发一次 |
+| `0x03` 条件扣分 | `−40`（条件） | inference（低） | 部分实现（条件标志） | 无触发源；条件语义未取证 |
+| `0x04` 未暴露奖励 | `+100` | unknown | 部分实现（目录） | 发出点未知 |
+| `0x05` 到站 | `+100` | observed | **已实现** | 公交线到站 |
+| `0x06` 到站/换站 | `+100` | observed | **已实现** | 监狱线到站；监狱白名单放行 |
+| `0x07` 灯号/规则轻罚 | `−10`，5 s 冷却 | inference（低） | 部分实现（冷却在账本） | 无触发源 |
+| `0x08` actor 奖励 | `+20`，一次性 | observed | 部分实现（一次性标志） | 无触发源 |
+| `0x09` 交通奖励 | `+10` | inference（低） | 部分实现 | 无触发源 |
+| `0x0A` 自身状态轻罚 | `−10` | inference（低） | 部分实现 | 监狱线放行，无触发源 |
+| `0x0B` 轻罚 | `−5` | inference（中） | 部分实现 | 无触发源 |
+| `0x0C` 碰撞 | `−100`，质量 `0.2/0.4` | inference（中） | **已实现** | 玩家与 AI 交通刚体相对速度 > `0.1 m/s`、5 s 锁定；`Finished` 拒绝 |
+| `0x0D` 可变规则罚分 | `value`，质量 `0.3/0.5` | unknown | 部分实现（变量分入口） | 监狱线放行；发出点未知 |
+| `0x0E` 交通违规 | `−200`，质量 `0.1/0.05` | observed（分值）/ inference（中，触发） | 部分实现 | 无触发源（缺红绿灯状态→玩家越线映射） |
+| `0x0F` 遵守规则 | `+30` | observed | 部分实现 | 无触发源 |
+| `0x10` 可变规则奖励 | `value`，质量 `0.4/0.8` | unknown | 部分实现（变量分入口） | 监狱线放行 |
+| `0x11` 里程·无碰撞 | `+15` | observed | 部分实现（目录） | 当前里程节拍只授 `0x14` |
+| `0x12` 里程·无违规 | `+40` | observed | 部分实现（目录） | 同上 |
+| `0x13` 里程·无不满 | `+90` | observed | 部分实现（目录） | 同上 |
+| `0x14` 里程 | `+170` | observed | **已实现** | 累计 > `1609.344 m` 每任务一次（标志复位点 unknown） |
+| `0x15` 未暴露变量奖励 | `value` | unknown | 部分实现（变量分入口） | 发出点未知；`>0x15` 在监狱线转发 |
+| `0x16` 开门提示 | `0`（空操作） | observed | **已实现**（空操作 + 监狱转发） | 无分值影响 |
+
+统计：**已实现 6 条**（`0x00/0x02/0x05/0x06/0x0C/0x14`，另 `0x16` 为空操作）、**部分实现 16 条**、**未实现 0 条**（未取证的规则不做实现，故不列“未实现”冒充）。
+
+## 3. 质量分与汇总
+
+| 项 | 原版 | Godot | 证据/状态 |
+|---|---|---|---|
+| 质量分量 | `A/B` 每秒 `+0.002`，夹 `[0,1]` | 与之一致 | observed |
+| 比例扣减 | `0x0C` `0.2/0.4`；`0x0E` `0.1/0.05`；`0x0D` `0.3/0.5`；`0x10` `0.4/0.8` | 与之一致 | observed（比例值）/ inference（事件触发） |
+| 显示分 | `(A+B)×0.5` | 一致 | observed |
+| 罚分/奖励累计 | `+0x44/+0x48/+0x5c/+0x60` | `Penalty/Bonus` 累计与次数 | observed |
+| 最终分 | `clamp(奖励 − 罚分, −9999, 100000)`，写 `mission_data+0x68` | `ScoreLedger.FinalScore` 相同钳制，贯通 HUD/结算/存档 | observed |
+| 结算评级 | 阈值 `{2, 20, 200, 2000}`，比较点未取证 | 不实现、不伪造 | unknown |
+
+## 4. 准点分与里程
+
+| 项 | 原版 | Godot | 状态 |
+|---|---|---|---|
+| 缺 `time_limit`/`bonus_time_limit` | 打印警告、返回 0 | 返回 0 | observed |
+| `elapsed >= L+B` | 0 | 0 | observed |
+| 奖励曲线 | `ROUND(100·(1−q)^1.5)`，`q=clamp((elapsed−L)/B,0,1)` | `floor(100·pow(1−q,1.5)+0.5)`，airport1 实测 `275s→65`、`300s→35` | observed |
+| 里程节拍 | `acc > 1609.344` 时取首个启用维度，随后四维全置 1、`acc=0` | 累计 > `1609.344 m` 授 `0x14 +170` 一次 | 部分（维度优先级已按 recon 实现；标志复位点 unknown） |
+
+## 5. 线路策略（监狱线白名单）
+
+- 原版 `prison_mission_ctrl` 的 `add_score` 包装器（`0x4E2FC0`，vtable `0x69D408`）按 22 字节索引表只放行 `{0x06, 0x0A, 0x0D, 0x10}` 与 `>0x15`。
+- Godot `MissionScoringPolicies.Allows` 逐条实现该白名单；`--scoring-tests` 用新账本遍历 `0x00`–`0x16`，接受集合必须恰为 `{0x06,0x0A,0x0D,0x10,0x16}`（`0x16` 属转发空操作）。
+- 真实线路：`prison1/3/4` 装配通过；错误站与碰撞在监狱线不扣分但仍抛会话事件（行为与白名单一致）。
+
+## 6. 结算与存档
+
+| 项 | 原版 | Godot | 状态 |
+|---|---|---|---|
+| 结算行 | 乘客/用时/奖励/罚分/准点/分数百分比 | 6 行柴油 + 8 行电动（含能量）+ S2 六行分类明细（12 语言） | 部分（原版 `debriefing_data` 逐字段对照未做） |
+| 高分榜 | 每任务 `save/<mission>.sii`，6 槽 `player_name/time/score` | 相同格式解析/写入；插入规则按 `FUN_0049c110`；`time` 保持空串（实机样本 `anodern / "" / 2420`） | 已实现 |
+| 评级 | 阈值未取证 | 不写、不显示 | unknown |
+| 存档附加字段 | 三字段固定 | 不扩展（明细/评级仅运行时） | observed（实机样本） |
+
+## 7. 金标对照现状（S5 未完成部分）
+
+**已有金标**：原版实机存档 `C:/Users/anodern/Documents/Bus Driver/save/schoolbus2.sii`——玩家 `anodern`、`score 2420`、`time ""`。该值证明原版同任务可产生 2420 分，但**没有对应操作序列**，不能与本项目脚本化 `RouteDriveTest`（schoolbus2 自检 220 分）直接比较；两者驾驶行为不同，差值不能归因于评分规则。
+
+**缺口**：
+
+1. 原版任务运行录像或逐事件操作脚本（起步、停靠、开门、发车、违规/碰撞动作）——用于逐事件比对分值。
+2. 原版结算界面截图（乘客数/用时/奖励/罚分/准点/百分比）——用于结算行对照。
+3. 评级/等级显示截图——用于 `{2, 20, 200, 2000}` 语义定位。
+
+**可执行计划**：
+
+1. 录一条原版 `schoolbus2`（或 `airport1`）完整任务，记录每次到站时刻、晚点时刻、碰撞与最终分。
+2. 在本项目用同一操作序列（脚本输入或手动），导出 `--scoring-tests` 之外的会话事件日志（`ScoreLedger.Log` 已有 `Event/Points/ElapsedSeconds/Accepted/Reason`）。
+3. 按事件逐条比对，差异归入「规则错 / 触发时机错 / 数据差异」，更新本报告与 `parity-checklist`。
+
+## 8. 结论
+
+- 已取证的 **分值、质量比例、冷却、一次性、监狱白名单、准点分公式、里程节拍、存档格式与插入规则** 均已在引擎无关层实现并有测试；`ScoreEventCatalog` 的 `Evidence` 字段与本文一致。
+- **6 条事件已接入运行时触发源**（错误站、晚点、到站、碰撞、里程、空操作提示）；`0x0E/0x0F` 与其余 inference/unknown 事件仍无触发源或被有意留空。
+- **评级、`0x04`/`0x15` 发出点、`0x0D`/`0x10` 变量分语义、`_rand()` 分支、质量分内部衰减** 仍为 unknown，不冒充。
+- S5 的“逐事件金标比对”需要原版录像/操作序列，目前**未执行**；本报告只完成事件级对照与实现状态盘点。
+
+## 9. 复现命令
+
+```powershell
+dotnet build "Bus Driver.csproj"
+dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
+dotnet run --project tools/BusDriver.Smoke -- --route-session-tests
+dotnet run --project tools/BusDriver.Smoke -- --mission-tests
+dotnet run --project tools/BusDriver.Smoke -- --save-tests
+```
+
+Godot UI 回归（需隔离用户配置，见 `scoring-development-plan.md` §6.1）：
+
+```powershell
+$env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\bd-console-parity"
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/UiResultPreview.tscn
+```

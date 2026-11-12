@@ -1,12 +1,13 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
 > - [`docs/busdriver-exe-recon.md`](./busdriver-exe-recon.md) §3.9–3.15：评分容器、里程节拍、事件表、控制器主循环、准点分。
 > - [`docs/vehicle-route-driving-design.md`](./vehicle-route-driving-design.md) §7.3/§7.4：首版评分子集与 high-score 持久化。
 > - [`docs/parity-checklist.md`](./parity-checklist.md)：M3-09 / M3-11 / M3-12 / M3-13 / M3-23 对等验收项。
+> - [`docs/scoring-parity-report.md`](./scoring-parity-report.md)：S5 评分对等报告（23 事件证据等级与实现状态、金标缺口）。
 
 ## 1. 开发目标
 
@@ -193,7 +194,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | **已完成**（2026-11-12：旧档变体兼容、`time` 空串按实机样本定案、格式不扩展） | `--save-tests` 94 checks、原版形状文件写入保持旧行 |
 | S4 | 监狱线评测 | **部分完成**（2026-11-12：prison1/3/4 装配 + 策略端到端；专属结算行/玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据 66 项断言、策略白名单扫描 |
-| S5 | 对等验收 | 计划 | 原版录像 / 存档黄金对照、parity 勾选、对等报告 |
+| S5 | 对等验收 | **部分完成**（2026-11-12：事件级对等报告；金标比对缺原版录像/操作序列） | `docs/scoring-parity-report.md`、23 事件状态表、金标采集计划 |
 
 ### 6.1 S0：规则目录与账本重构（已完成，2026-11-12）
 
@@ -354,17 +355,26 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
 ```
 
-### 6.6 S5：对等验收
+### 6.6 S5：对等验收（部分完成，2026-11-12）
 
-- 原版录像 / 存档黄金对照：同一任务同一操作序列，逐事件比对分值。
-- 勾选 `docs/parity-checklist.md` 的 M3-09 / M3-11 / M3-12 / M3-13 / M3-23。
-- 每事件一条结论（`observed` / `inference` / 仍 `unknown`）。
-- **产出**：对等报告（预期 `docs/scoring-parity-report.md`）、parity 清单更新。
-- **验收**：对等报告逐事件有结论；全量回归：
+**已落地**
+
+- 新增 [`docs/scoring-parity-report.md`](./scoring-parity-report.md)：23 条事件逐条列出「原版分值 / 证据等级 / Godot 状态 / 说明」，并覆盖质量分比例、最终分钳制、准点分、里程节拍、监狱白名单、结算与存档字段。
+- 结论口径：**已实现 6 条**运行时事件（错误站 `0x00`、晚点 `0x02`、到站 `0x05/0x06`、碰撞 `0x0C`、里程 `0x14`，另 `0x16` 为空操作）、**部分实现 16 条**（规则在目录/账本，无触发源）、**未实现 0 条**（无证据者不冒充）。
+- 金标盘点：原版实机存档 `schoolbus2.sii` 给出一个真实最终分（`anodern / 2420 / time ""`），但没有对应操作序列，不能与本项目脚本化自检（schoolbus2 220 分）直接比较；报告第 7 节写明差值不可归因、并列出可执行的金标采集计划。
+- `docs/parity-checklist.md` M3-13 备注改为引用本报告（仍未勾选）。
+
+**未完成（阻塞点明确）**
+
+- 原版任务录像/操作序列缺失 → 无法做「同一任务同一操作序列逐事件比对」，M3-09/11/12/13/23 保持 ☐。
+- 原版结算界面与评级截图缺失 → 结算行逐字段对照、评级 `{2, 20, 200, 2000}` 语义仍 unknown。
+
+**验收命令**
 
 ```powershell
 dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
 dotnet run --project tools/BusDriver.Smoke -- --route-session-tests
+dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 dotnet run --project tools/BusDriver.Smoke -- --save-tests
 dotnet build "Bus Driver.csproj"
 ```
@@ -390,3 +400,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-12 | S0 | 计划立项：记录 23 事件表、现状缺口、目标架构、S0–S5 里程碑与验收门槛 |
 | 2026-11-12 | S1/S2/S4 | S1 错误站 `0x00`/碰撞 `0x0C` 事件源接入；S2 结算分类明细 + 12 语言；S4 `prison1/3/4` 装配、稀疏乘客数组补 0、监狱策略真实线路端到端与白名单扫描；`--mission-tests` 201、`--scoring-tests` 303 |
 | 2026-11-12 | S3 | 存档/榜单完善：实机存档 `time: ""` 定案、存档格式不扩展、LF/BOM/未知 unit 旧档变体兼容、写入保持原版行；`--save-tests` 94 |
+| 2026-11-12 | S5 | 新增 `docs/scoring-parity-report.md`：23 事件逐条证据等级与实现状态、质量/准点/里程/白名单/存档对照、金标缺口与采集计划；parity M3-13 引用报告 |
