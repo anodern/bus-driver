@@ -1,0 +1,308 @@
+# 评分系统开发计划（Scoring System Development Plan）
+
+> 状态：**S0 已完成，S1–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
+> 关联文档：
+> - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
+> - [`docs/busdriver-exe-recon.md`](./busdriver-exe-recon.md) §3.9–3.15：评分容器、里程节拍、事件表、控制器主循环、准点分。
+> - [`docs/vehicle-route-driving-design.md`](./vehicle-route-driving-design.md) §7.3/§7.4：首版评分子集与 high-score 持久化。
+> - [`docs/parity-checklist.md`](./parity-checklist.md)：M3-09 / M3-11 / M3-12 / M3-13 / M3-23 对等验收项。
+
+## 1. 开发目标
+
+- **规则对等**：以原版 `busdriver.exe` 取证为准，实现 23 个 `add_score` 事件（`0x00`–`0x16`）的账本与触发语义。每条规则标注 `observed` / `inference` / `unknown` 三级证据；`unknown` 规则保持中立行为，**不得冒充已实现**。
+- **可观测**：每次计分产生可查询的事件日志（事件 id、分值、发生时刻、线路策略是否放行），供 HUD、结算与调试消费；日志是排障与对等验收的第一手数据。
+- **可测试**：核心账本纯引擎无关（`src/core/game`，禁止 `using Godot`），可通过 Smoke 无头运行；每条规则至少一条断言，不依赖 Godot 场景即可回归。
+- **可扩展**：线路类型策略（公交线 `bus_lane_mission_ctrl` / 监狱线 `prison_mission_ctrl`）在账本入口过滤，规则目录与策略解耦，为后续任务类型留扩展点。
+- **显示正确**：结算、高分榜、存档统一使用最终分 `FinalScore`（钳制 `[−9999, 100000]`）；质量分百分比只作为结算明细行，不再充当最终分。
+
+## 2. 范围与非目标
+
+**本阶段范围**
+
+- 事件规则目录：`0x00`–`0x16` 的分值、变量分缩放、质量比例、冷却、一次性与条件字段。
+- 账本策略：公交线全放行 / 监狱线白名单；冷却与一次性状态；事件日志与累计统计。
+- 结算与存档字段：`FinalScore` 贯通 `RouteDebriefing` → UI → 高分榜 → `save/<mission>.sii`。
+- HUD 与结算展示：分数行、结算明细分类行、最终分显示修复。
+- 无头测试与本文档。
+
+**非目标（本阶段不做）**
+
+- **不伪造 `unknown` 规则**：`0x04` / `0x15` 的发出点、评级阈值语义（原版 `vtable +0x40` 注册的 `{2, 20, 200, 2000}`）、`+0x78` / `+0x8c` 内部量的衰减语义，均不凭猜测补齐。
+- 不重做高分榜存储格式：`save/<mission>.sii` 的 `high_score_data_table` + 6 行 `high_score_data` 结构保持现状，只保证写入的是最终分。
+- 不实现监狱线完整玩法：S0 只做 `add_score` 白名单策略过滤与装配入口，监狱线任务内容、乘客/门联锁等留到 S4。
+- 不改车辆物理、交通 AI 或地图数据格式；事件源接入只新增调用点。
+
+## 3. 现状盘点（S0 前）
+
+### 3.1 已实现（`src/core/game`）
+
+| 能力 | 当前实现 |
+|---|---|
+| 质量分 | `QualityA` / `QualityB` 各 `0..1`，每秒 `+0.002`（`ScoreLedger.QualityGrowthPerSecond`），夹取 `[0,1]` |
+| 显示分 | `DisplayedScore = (QualityA + QualityB) / 2`；`DisplayedScorePercent` 四舍五入为 `0..100` 百分比 |
+| 累计统计 | `BonusPoints` / `BonusCount` / `PenaltyPoints` / `PenaltyCount`，罚分按正数累计（`FinalScore` 里做减法） |
+| 最终分 | `FinalScore = Clamp(BonusPoints − PenaltyPoints, −9999, 100000)`（原版 `mission_data+0x68`） |
+| 里程奖励 | 里程累加超过 `1609.344 m` 后首次授予 `0x14`（`+170`），并置「已授予」；原版维度顺序 `{0x14, 0x13, 0x12, 0x11}` 中取第一个未授予项，当前实现保守地每任务只授一次 |
+| 准点分 | `TimeLimitScore(elapsed, time_limit, bonus_time_limit)`：缺参返回 `0`；`elapsed ≥ L+B` 返回 `0`；否则 `q = clamp((elapsed−L)/B, 0, 1)`，结果 `floor(100·(1−q)^1.5 + 0.5)` |
+| 事件入口 | `AddEvent(ScoreEvent, int repeat = 1)`：固定分事件按 `switch` 记账 |
+
+### 3.2 已接线（有触发源）的计分事件
+
+| 事件 | 分值 | 触发点 | 备注 |
+|---|---|---|---|
+| `0x05` 到站 | `+100` | `RouteSession.ArriveAtStop` | 当前唯一到站计分路径 |
+| `0x02` 分段晚点 | `−80` | `RouteSession` 分段倒计时归零 | 每段只罚一次 |
+| `0x11`–`0x14` 里程 | `+15/+40/+90/+170` | `ScoreLedger.Tick` 内部里程节拍 | 当前固定授予 `0x14` |
+
+### 3.3 账本已有规则、但**没有触发源**
+
+`0x0C` 碰撞 `−100`（质量比例 `0.2/0.4`）、`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）、`0x0F` 遵守规则 `+30` 已写入账本 `switch`，但 `src/game`、`src/traffic` 层没有任何调用点；其余事件号甚至未进入 `ScoreEvent` 枚举。
+
+### 3.4 结算 / 存档 / UI
+
+- `RouteDebriefing` 生成 6 行英文明细（乘客 / 任务时间 / 驾驶奖励 / 驾驶惩罚 / 时限奖励 / 分数百分比）；电动任务追加 2 行能量明细。
+- 存档 `save/<mission>.sii` 的 6 槽高分榜已写入 `FinalScore`（`MissionSaveStore.RecordScore` → `HighScoreTable.Insert`）。
+- UI 已有 `GameHudView` 分数行（质量百分比 + bonus/penalty）与 `ResultOverlay` 结算面板。
+
+### 3.5 缺口（按优先级）
+
+> **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3、4、5 仍开放，分别由 S1 / S2 / S5 承接。
+
+1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
+2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
+3. **事件源未接入**：碰撞 / 交通违规 / 遵守规则 / 错误站 / 冲站等事件在 `src/game`、`src/traffic` 层没有调用点。
+4. **评级阈值未取证**：原版 `vtable +0x40` 注册 `{2, 20, 200, 2000}`，但入参在函数内未比较；结算无评级/分类明细。
+5. **对等验收未做**：原版录像/存档黄金对照缺失；`docs/parity-checklist.md` 的 M3-09 / M3-11 / M3-12 / M3-13 / M3-23 均未勾选。
+
+## 4. 证据来源与约定
+
+### 4.1 证据分级
+
+| 级别 | 定义 | 写入代码/文档的要求 |
+|---|---|---|
+| `observed` | 反汇编指令流、PE 字节、字符串或数据结构直接可见 | 可直接实现；文档标注地址（VA）或字段偏移 |
+| `inference` | 由条件、上下文或同类结构推断，未经运行验证 | 实现时保留注释与文档标注；验收时不得宣称「与原版一致」 |
+| `unknown` | 未取证 | 保持中立行为或抛出明确不支持；禁止编造规则 |
+
+原始反汇编与证据 JSON 只放 `recon/`（已 gitignore），不入库；本文只写事实、地址与常量。
+
+### 4.2 事件表（`add_score` 派发器 `FUN_004e0b70`，23 项）
+
+分值列为 `observed`（派发器事件表直读）；「情形证据」列指该事件在玩法中的语义映射等级。
+
+| event | 分值 | 附加行为（比例 / 冷却 / 一次性 / 条件） | 原版发出点（VA） | 情形证据 |
+|---|---|---|---|---|
+| `0x00` | `参数 × −100` | 变量罚分 | `0x49A313`（`FUN_0049a240`） | inference（中） |
+| `0x01` | `−90` | 一次性；用后把 `mission_data+0xC8` 清零 | `0x49A3DB`（`FUN_0049a240`） | inference（中） |
+| `0x02` | `−80` | 分段倒计时 `+0xE8` 归零时发 | `0x49A415`（`FUN_0049a240`） | inference（中高） |
+| `0x03` | `−40` | 仅当段索引 `this+0x40 ≥ 1`；比例 `0.1/0.1` | `0x4F72FF`（`FUN_004f7290`） | inference（低） |
+| `0x04` | `+100` | — | **未发现发出点** | unknown |
+| `0x05` | `+100` | 格式化为到站文案 `@@ui_great_next_stop_name@@` | `0x49A0DD`（`0x499EC0` 尾段） | inference（中） |
+| `0x06` | `+100` | 换站 / 检查点；发前先做站点进度归一化 | `0x4E336E`（`FUN_004e31a0`） | inference（中高） |
+| `0x07` | `−10` | 5 s 冷却：发后 `this+0x6C = 5.0` | `0x47707C`（`traffic.cpp`） | inference（低） |
+| `0x08` | `+20` | 同一 actor 只发一次（`actor+0x1A4` 记忆） | `0x4DF2D7`（`game_actor.cpp`） | inference（中） |
+| `0x09` | `+10` | 与 `mission_data+0xAC` 的浮点比较成立才发 | `0x477217`（`traffic.cpp`） | inference（低） |
+| `0x0A` | `−10` | 自身状态量 `+0x128` 与 `+0x140` 比较成立才发 | `0x4E36F3`（`FUN_004e35d0`） | inference（低） |
+| `0x0B` | `−5` | 轻罚；`[actor+0x64] == 0` 且控制器 `vtable +0x48` 返回 false | `0x4DE8F4`（`game_actor.cpp`） | inference（中） |
+| `0x0C` | `−100` | 比例 `0.2/0.4`；碰撞后写入 `actor+0x1A8 = −5.0`（5 s 锁定） | `0x4DD43C`（`FUN_004dd050`） | inference（中） |
+| `0x0D` | `参数`（变量分） | 比例 `0.3/0.5` | `0x4DF596`（`FUN_004df500`） | unknown |
+| `0x0E` | `−200` | 比例 `0.1/0.05` | `0x4DF1F9`（`FUN_004df050`） | inference（中） |
+| `0x0F` | `+30` | 与 `0x0E` 同函数的另一分支 | 同上 | inference（中） |
+| `0x10` | `参数`（变量分） | 比例 `0.4/0.8` | `0x47422C`（`traffic.cpp`） | inference（低） |
+| `0x11` | `+15` | 里程维度；`{0x14, 0x13, 0x12, 0x11}` 中取第一个未授予项 | 里程节拍 `FUN_004e1f80` | observed（号）/ inference（语义） |
+| `0x12` | `+40` | 同上 | `0x4E208E` | 同上 |
+| `0x13` | `+90` | 同上 | `0x4E208E` | 同上 |
+| `0x14` | `+170` | 同上；当前实现固定首授本项 | `0x4E208E` | 同上 |
+| `0x15` | `参数`（变量分） | — | **未发现发出点** | unknown |
+| `0x16` | `0` | 空操作；只用于开门文案 `@@ui_open_door_prefix/suffix@@` | `0x4E241D`（`FUN_004e2340`） | observed（号）/ inference（语义，高） |
+
+### 4.3 比例 / 变量分 / 冷却 / 一次性语义
+
+- **质量比例**：事件命中时把质量分量 `A`、`B` 各减去对应 `ratio` 并 clamp 到 `[0,1]`（原版 `FUN_004e1200` / `FUN_004e1390`；`0x03/0x0C/0x0E/0x0D/0x10` 各带两个 ratio，分别作用于 `A`、`B`）。`0x0D/0x10` 虽是变量加分事件，但同样扣减质量条——这是取证结果，不额外解释为奖励。
+- **变量分**：`0x00` 用第三 float 实参 `× −100`；`0x0D` / `0x10` / `0x15` 直接把实参作为分值参与累加，缩放系数 `unknown`，实现时必须把「变量分」与「固定分」区分开，`unknown` 部分不外推。
+- **冷却**：`0x07` 发后 5 s 冷却，S0 已落在账本 `CooldownSeconds`；`0x0C` 碰撞后的 5 s 锁定是事件源层的 actor 状态（`actor+0x1A8 = −5.0`，S1 接入），S0 的账本规则**未**给 `0x0C` 加冷却。两类状态各归其层，不互相冒充。
+- **一次性**：`0x01` 用后清 `+0xC8`；`0x08` 以 `actor+0x1A4` 记住已发对象；里程授予后四个维度标志全部置 1（当前实现只授一次）。
+- **条件**：`0x02`（`+0xE8 == 0`）、`0x03`（段索引 `≥ 1`）、`0x07`（`+0x6C < 0`）、`0x08`（标志与阈值 `±0.55`）、`0x0B`（`[actor+0x64] == 0` 且 `+0x48` 为 false）等条件都必须在账本或事件源中显式表达，不能靠调用频率模拟。
+
+### 4.4 监狱线策略（`observed`）
+
+第二个控制器（`vtable 0x69D408`，`add_score` 槽指向 `0x4E2FC0`；类名最终确证仍 `unknown`，`+0x30` 槽断言路径字符串为 `.\mission\prison_mission_ctrl.cpp`）的 `add_score` 包装器按 22 字节索引表（`0x4E2FF8`）过滤：
+
+- **只放行** `{0x06, 0x0A, 0x0D, 0x10}` 与 `event_id > 0x15`；
+- 其余 `0x00`–`0x15` **直接丢弃**，不进入派发器（不记分、不产生日志中的已接受记录）。
+
+S0 必须把该白名单实现为策略对象，并在日志中记录 `Accepted = false`，便于 S4 实测时对照原版。
+
+## 5. 目标架构
+
+### 5.1 数据流
+
+```text
+事件源
+ ├─ RouteSession（停靠、时刻表、错误站/冲站）          src/core/game
+ ├─ src/game 车辆状态（碰撞、驾驶行为）                 src/game
+ └─ src/traffic（信号、车道、交通违规/遵守）            src/traffic
+        │  AddEvent(event, value, conditionMet)
+        ▼
+MissionScoringPolicy（BusLine 全放行 / Prison 白名单）
+        ▼
+ScoreLedger（ScoreEventCatalog：固定分 / 变量缩放 / 质量比例 / 冷却 / 一次性）
+        ▼
+累计统计 + ScoreLogEntry 事件日志（事件、分值、时刻、是否放行）
+        ▼
+RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 高分榜
+```
+
+### 5.2 分层约束
+
+| 层 | 目录 | 约束 |
+|---|---|---|
+| 核心规则与账本 | `src/core/game` | 禁止 `using Godot`；可被 `tools/BusDriver.Smoke` 直接链接做无头测试 |
+| 事件源 | `src/game`、`src/traffic` | Godot 层，只负责检测与调用 `AddEvent`，不自行算分 |
+| UI | `src/ui/Hud`、`src/ui/Results` | 只读 `RouteDebriefing` / 快照，不重复计算分值与百分比 |
+
+### 5.3 目标 API（S0 已定）
+
+| API | 签名 / 字段 | 说明 |
+|---|---|---|
+| 账本构造 | `ScoreLedger(MissionScoringPolicy policy)` | 默认公交线策略；`RouteSession` 按 `RouteDefinition.ControllerKind` 选择策略 |
+| 事件入口 | `AddEvent(ScoreEvent ev, float value, bool conditionMet = true)` | 统一入口；`value` **无**默认值（避免与兼容重载 `AddEvent(ScoreEvent, int)` 产生歧义），变量分取 `value`，条件事件取 `conditionMet`；未经策略放行的事件记入日志但不变更统计 |
+| 规则目录 | `ScoreEventCatalog`（`ScoreEventRule`） | 每事件一条规则：`FixedPoints`（变量事件为 `null`）、`VariableScale`、`QualityRatioA/B`、`CooldownSeconds`、`Conditional`、`OncePerMission`、`Evidence` |
+| 日志 | `ScoreLogEntry(Event, Points, ElapsedSeconds, Accepted, Reason)` | 只追加、不可变；`Reason` 记录拒绝原因（`policy` / `condition` / `cooldown` / `once`） |
+| 最终分 | `FinalScore` | 口径不变：`Clamp(Σ奖励 − Σ罚分, −9999, 100000)`；结算、存档、高分榜统一使用 |
+| 结算 | `RouteDebriefing.FinalScore` + 分类明细行 | 新增字段；`DisplayedScore` / `DisplayedScorePercent` 保留为明细 |
+| 策略 | `MissionScoringPolicy` | `BusLine` 全放行；`Prison` 放行 `{0x06, 0x0A, 0x0D, 0x10}` 与 `id > 0x15` |
+
+> S0 之前 `AddEvent` 的签名是 `(ScoreEvent, int repeat = 1)`；S0 重构后主入口为 `(ScoreEvent, float value, bool conditionMet = true)`（`value` 无默认、`conditionMet` 默认 `true` 表示无附加条件），并保留 `repeat` 重载兼容既有调用点，`RouteSession` 逐步迁移到新入口。
+
+## 6. 里程碑
+
+| 里程碑 | 主题 | 状态 | 关键产出 |
+|---|---|---|---|
+| S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
+| S1 | 事件源接入 | 计划 | 碰撞 / 违规 / 遵守 / 错误站 / 冲站 / 交通轻罚的端到端触发 |
+| S2 | 结算与评级 | 计划 | 分类明细、评级映射（或 project-defined 标注）、结算 UI |
+| S3 | 存档 / 榜单完善 | 计划 | time / 评级 / 明细字段兼容与旧档读取 |
+| S4 | 监狱线评测 | 计划 | `RouteAssembler` 装配 prison 线路、策略实测、专属结算 |
+| S5 | 对等验收 | 计划 | 原版录像 / 存档黄金对照、parity 勾选、对等报告 |
+
+### 6.1 S0：规则目录与账本重构（已完成，2026-11-12）
+
+**改动点**
+
+- 新增/重构 `src/core/game/ScoreLedger.cs`：23 事件枚举、变量分、质量比例、冷却、一次性、策略过滤、`ScoreLogEntry` 日志与累计统计；`FinalScore` 与 `TimeLimitScore` 口径不变。
+- 新增规则目录与策略：`src/core/game/ScoreEvent.cs`（`ScoreEvent` 枚举、`ScoreEventRule`、`ScoreEventCatalog`）与 `src/core/game/MissionScoringPolicy.cs`（`MissionScoringPolicy` 枚举 + `MissionScoringPolicies` 白名单）。
+- `RouteSession` / `RouteDebriefing` 接线：按 `ControllerKind` 选策略；`RouteDebriefing` 增加 `FinalScore` 字段（分类明细字段留到 S2）。
+- UI 修复：`GameHudView`（`src/ui/Hud/GameHudView.cs:272` 一带）与 `ResultView`（`src/ui/Results/ResultView.cs:519` 一带）改用 `FinalScore`；质量百分比只留在明细行。
+- 新增 `tools/BusDriver.Smoke/ScoringTests.cs` 与 `Program.cs` 的 `--scoring-tests` 入口。
+- 本文档。
+
+**验收门槛（可执行）**
+
+```powershell
+# 1) 构建 0 errors
+dotnet build "Bus Driver.csproj"
+
+# 2) 新规则单测（Smoke 无头）
+dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
+# 断言：输出 "ScoringTests PASS"，exit code 0；覆盖 23 事件分值、质量比例、冷却、一次性、日志、策略
+
+# 3) 回归
+dotnet run --project tools/BusDriver.Smoke -- --route-session-tests
+# 断言：输出 "RouteSessionTests PASS"，exit code 0
+
+# 4) 结算 / HUD UI 自检
+$env:BUSDRIVER_UI_RESULT_SELFTEST=1
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/UiResultPreview.tscn
+$env:BUSDRIVER_UI_HUD_SELFTEST=1
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 scenes/dev/UiGameHudTest.tscn
+```
+
+**断言清单**
+
+- `ScoringTests`：连续 4 次 `0x05` 后 `FinalScore == 400`；碰撞 `0x0C` 后 `FinalScore` 减少 `100` 且 `QualityA/B` 各减 `0.2/0.4`；`Prison` 策略下 `0x05` 被拒（`Accepted=false`）而 `0x06` 通过；`0x16` 不改变任何统计。
+- `RouteSessionTests`：既有到站 / 晚点 / 里程断言不回归。
+- `UiResultPreview`：结算面板显示的分数等于 `FinalScore`（用 `400` 用例验证，不再出现 `0/1`）；`UiGameHudTest` 分数行同样断言。
+
+**验收结果（2026-11-12，全部实跑）**
+
+| 验收项 | 命令 | 结果 |
+|---|---|---|
+| 构建 | `dotnet build "Bus Driver.csproj" -v q --nologo` | 0 errors / 481 warnings（基线 480，增量来自前序未提交的交通工作；本次触碰的文件无新警告） |
+| 规则单测 | `dotnet run --project tools/BusDriver.Smoke -- --scoring-tests` | `checks=255, failures=0`，`ScoringTests PASS`，exit 0（新增 CLI 退出码 16） |
+| 线路会话回归 | `dotnet run --project tools/BusDriver.Smoke -- --route-session-tests` | `checks=89, failures=0`，`RouteSessionTests PASS`，exit 0 |
+| 默认 Smoke | `dotnet run --project tools/BusDriver.Smoke` | MissionData 135 / RouteSession 89 / Scoring 255 / SaveData 82 全 PASS，`FsSmokeRunner OK`，exit 0 |
+| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `scenes/dev/UiResultPreview.tscn` | `UiResultPreview PASS (75 checks)`，exit 0 |
+| HUD UI | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `scenes/dev/UiGameHudTest.tscn` | `UiGameHudTest PASS (41 checks)`，exit 0 |
+| 线路最终分端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `scenes/dev/RouteDriveTest.tscn` | `RouteDriveTest PASS`，exit 0；新增断言输出 `score display: final score 220 (result='Score: 220', hud=220)` |
+
+> 注：两个 UI 自检依赖英文默认文案，若用户目录 `Documents/Bus Driver/config.cfg` 持久化了 `g_lang "zh_cn"`，断言会因语言不同失败（既有测试脆弱点，非 S0 引入）。跑自检时应隔离配置目录，例如 `BUSDRIVER_CONSOLE_HOME=$(mktemp -d)`。
+
+
+### 6.2 S1：事件源接入
+
+- 碰撞 `0x0C`：`src/game` 车辆碰撞检测 → 账本，含 5 s 锁定（冷却在账本内，事件源只报事件）。
+- 交通违规 `0x0E` / 遵守规则 `0x0F`：`src/traffic` 信号与道路规则状态分支。
+- 错误站 / 冲站：`0x00`（变量 × `−100`）、`0x01`（一次性 `−90`）、`0x0B`（`−5`）。
+- 交通轻罚：`0x07`（5 s 冷却）、`0x09`（`+10`）。
+- **产出**：各事件源的调用点、账本条件接线、`ScoringTests` 扩充。
+- **验收**：每条事件一条端到端无头测试（构造事件源状态 → 账本日志出现对应条目且 `Points` 正确），HUD 显示对应提示；`--scoring-tests` PASS。
+
+### 6.3 S2：结算与评级
+
+- 结算分类明细：碰撞 / 违规 / 晚点 / 错误站 / 里程 / 时限分，各一行。
+- 评级阈值语义补证（原版 `{2, 20, 200, 2000}`）；若无法补证，文档显式标注为 **project-defined 映射**，不得写成原版行为。
+- `ResultView` 展示最终分 + 质量百分比明细。
+- **产出**：`RouteDebriefing` 明细字段、`DebriefingText` / `UiL10n` 文案、`ResultView` 布局。
+- **验收**：`BUSDRIVER_UI_RESULT_SELFTEST=1` 通过并断言明细行数 / 最终分；`--save-tests` 断言写入的 `score` 为 `FinalScore`。
+
+### 6.4 S3：存档 / 榜单完善
+
+- `time` 字段（原版语义未取证）与评级 / 明细字段的落盘策略：先保证新档可读、旧档不崩。
+- 旧档读取兼容与高分榜展示（`HighScoreOverlay` / `HighScoreView`）。
+- **产出**：`MissionSaveStore` / `HighScoreTable` 字段扩展与兼容测试。
+- **验收**：`--save-tests` PASS；`BUSDRIVER_HIGHSCORE_SELFTEST=1` 通过；旧样本 `save/<mission>.sii` 仍可解析。
+
+### 6.5 S4：监狱线
+
+- `RouteAssembler` 装配 prison 线路（`controller_type: prison_mission_ctrl`）。
+- 监狱策略实测：白名单放行 / 丢弃行为与原版 `0x4E2FC0` 一致。
+- 监狱线专属结算行与测试。
+- **产出**：prison 线路装配、`RouteSession` / `ScoringTests` 新用例。
+- **验收**：新增 prison 场景 / 无头测试 PASS；事件日志 `Accepted` 集合等于 `{0x06, 0x0A, 0x0D, 0x10}`。
+
+### 6.6 S5：对等验收
+
+- 原版录像 / 存档黄金对照：同一任务同一操作序列，逐事件比对分值。
+- 勾选 `docs/parity-checklist.md` 的 M3-09 / M3-11 / M3-12 / M3-13 / M3-23。
+- 每事件一条结论（`observed` / `inference` / 仍 `unknown`）。
+- **产出**：对等报告（预期 `docs/scoring-parity-report.md`）、parity 清单更新。
+- **验收**：对等报告逐事件有结论；全量回归：
+
+```powershell
+dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
+dotnet run --project tools/BusDriver.Smoke -- --route-session-tests
+dotnet run --project tools/BusDriver.Smoke -- --save-tests
+dotnet build "Bus Driver.csproj"
+```
+
+## 7. 风险与未决问题
+
+| # | 未决问题 | 影响 | 下一步取证方式 |
+|---|---|---|---|
+| R1 | 评级阈值 `{2, 20, 200, 2000}` 的入参比较未取证 | 结算评级无法声称与原版一致；S2 可能只能给 project-defined 映射 | `rea decompile <exe> 0x4e06e0 --snapshot <snap> --format json`；本地 `recon/ev-disasm.py disasm 0x4e06e0 0x4e07ff` 找比较点 |
+| R2 | `0x04`（`+100`）与 `0x15`（变量）发出点未知 | 两条规则无法接入触发源；文档中保持 `unknown` | 扩大 `+0x60` 虚调用扫描形态（函数指针表转发），`recon/ev-disasm.py scanvcall` + 人工复核 |
+| R3 | `0x00/0x01/0x07/0x08/0x09/0x0A/0x0B/0x0D/0x10` 触发条件仅为 inference | 事件源接入（S1）可能接错玩法情形 | 逐站点的录像对照 + `rea decompile` 调用者函数；确认后把置信度写回事件表 |
+| R4 | `FUN_00482610(mission_data, 分值, kind)` 的 `kind` 0/1/2 语义未知 | 奖励/罚分写入不同累加器的规则可能错 | `rea decompile 0x482610`；对照 `this+0x44/0x48/0x5c/0x60` 累加路径 |
+| R5 | `1609.344` 的物理单位（英里当量？）与 `mission_data+0x160` 字段名未定 | 里程节拍频率与原版可能不同 | 录像中统计里程与得分节拍；`rea decompile` 写入 `+0x160` 的调用点 |
+| R6 | `+0x78` / `+0x8c` 内部量的衰减语义未取证 | 质量分长期行为可能与原版偏差 | `recon/ev-disasm.py` 反汇编相关函数；录像长时间对照质量条 |
+| R7 | `_rand()` 取 ≤ `0.66` 阈值的分支语义未知（低分额外惩罚/提示） | 低质量时的隐藏扣分可能缺失 | 反汇编 `FUN_004ded70`；录像中低分场景对照 |
+| R8 | 监狱线玩法未装配 | S4 之前白名单只能单测，无法端到端验证 | S4 装配 `prison_mission_ctrl` 线路；先用现成任务 SII 验证装配链 |
+| R9 | `0x03` 的「段索引 `≥ 1`」与 `0x0C` 的 `0.1` 阈值比较对象未定位到结构字段 | 条件事件可能误触发或漏触发 | 分段反汇编 `FUN_004f7290` / `FUN_004dd050`；确认字段偏移后写入文档 |
+
+## 8. 变更记录
+
+| 日期 | 里程碑 | 变更 |
+|---|---|---|
+| 2026-11-12 | S0 | 计划立项：记录 23 事件表、现状缺口、目标架构、S0–S5 里程碑与验收门槛 |
