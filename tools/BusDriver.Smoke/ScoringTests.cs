@@ -1,0 +1,558 @@
+using System;
+using System.Linq;
+using BusDriver.Core.Game;
+
+namespace BusDriver.Smoke;
+
+/// <summary>
+/// Headless tests for the S0 scoring engine: the recovered original add_score table (0x00–0x16,
+/// see <see cref="ScoreEventCatalog"/>), the <see cref="ScoreLedger"/> dispatch rules (fixed and
+/// variable points, quality-meter ratios, 0x07 cooldown, one-shot guards, conditions, unknown ids),
+/// the per-controller <see cref="MissionScoringPolicies"/> filter (bus-lane vs prison), the
+/// route-session wiring, final-score clamping, the mileage tick, the event log, and the
+/// time-limit score regression.
+/// </summary>
+internal static class ScoringTests {
+    static int _checks;
+    static int _failures;
+
+    public static int Run() {
+        _checks = 0;
+        _failures = 0;
+        Console.WriteLine("=== ScoringTests ===");
+        Checked("catalog integrity", CatalogIntegrity);
+        Checked("fixed point values", FixedPointValues);
+        Checked("variable point values", VariablePointValues);
+        Checked("quality ratios", QualityRatios);
+        Checked("traffic light cooldown", TrafficLightCooldown);
+        Checked("once-per-mission guards", OncePerMissionGuards);
+        Checked("conditional events", ConditionalEvents);
+        Checked("prison policy filter", PrisonPolicy);
+        Checked("route session wiring", RouteSessionWiring);
+        Checked("final score and clamp", FinalScoreAndClamp);
+        Checked("mileage tick", MileageTick);
+        Checked("log timestamps and order", LogTimestampsAndOrder);
+        Checked("unknown event id", UnknownEventId);
+        Checked("time limit score regression", TimeLimitScoreRegression);
+
+        Console.WriteLine($"checks={_checks}, failures={_failures}");
+        if (_failures == 0) {
+            Console.WriteLine("ScoringTests PASS");
+            return 0;
+        }
+        Console.Error.WriteLine($"ScoringTests FAIL ({_failures})");
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- 1. catalog
+
+    static void CatalogIntegrity() {
+        System.Collections.Generic.IReadOnlyCollection<ScoreEventRule> rules = ScoreEventCatalog.Rules;
+        Check("rule count is 23", rules.Count == 23, $"{rules.Count}");
+        Check("min event id is 0x00", ScoreEventCatalog.MinEventId == 0x00, $"{ScoreEventCatalog.MinEventId:X2}");
+        Check("max event id is 0x16", ScoreEventCatalog.MaxEventId == 0x16, $"{ScoreEventCatalog.MaxEventId:X2}");
+
+        int[] ids = rules.Select(static rule => rule.EventId).ToArray();
+        Check("event ids are unique", ids.Distinct().Count() == ids.Length,
+            string.Join(",", ids.OrderBy(static id => id)));
+        int[] sorted = ids.OrderBy(static id => id).ToArray();
+        Check("event ids are contiguous 0x00..0x16",
+            sorted.SequenceEqual(Enumerable.Range(ScoreEventCatalog.MinEventId, 23)),
+            string.Join(",", sorted.Select(static id => id.ToString("X2"))));
+
+        ScoreEvent[] members = Enum.GetValues<ScoreEvent>();
+        Check("enum member count is 23", members.Length == 23, $"{members.Length}");
+
+        int unresolved = 0;
+        foreach (ScoreEvent scoreEvent in members) {
+            if (!ScoreEventCatalog.TryGet(scoreEvent, out ScoreEventRule rule)
+                || rule.Event != scoreEvent
+                || rule.EventId != (int)scoreEvent) {
+                unresolved++;
+            }
+        }
+        Check("TryGet resolves every enum member", unresolved == 0, $"{unresolved} unresolved");
+
+        int getFailures = 0;
+        foreach (ScoreEvent scoreEvent in members) {
+            try {
+                ScoreEventRule rule = ScoreEventCatalog.Get(scoreEvent);
+                if (rule.Event != scoreEvent) {
+                    getFailures++;
+                }
+            } catch (ArgumentOutOfRangeException) {
+                getFailures++;
+            }
+        }
+        Check("Get resolves every enum member", getFailures == 0, $"{getFailures} missing");
+
+        Check("IsKnownId rejects -1", !ScoreEventCatalog.IsKnownId(-1));
+        Check("IsKnownId rejects 0x17", !ScoreEventCatalog.IsKnownId(0x17));
+        Check("IsKnownId accepts 0x00 and 0x16",
+            ScoreEventCatalog.IsKnownId(0x00) && ScoreEventCatalog.IsKnownId(0x16));
+    }
+
+    // ---------------------------------------------------------------- 2. fixed points
+
+    static void FixedPointValues() {
+        // (event, expected signed points); 0x03 is Conditional (dispatch with conditionMet: true),
+        // 0x16 is the original no-op (door hint only, 0 points).
+        (ScoreEvent Event, int Points)[] expected = [
+            (ScoreEvent.MissedCheckpoint, -90),
+            (ScoreEvent.LateSegment, -80),
+            (ScoreEvent.SchedulePressure, -40),
+            (ScoreEvent.ArrivalRewardUnexposed, 100),
+            (ScoreEvent.StopArrived, 100),
+            (ScoreEvent.StopArrivedAlt, 100),
+            (ScoreEvent.TrafficLightPenalty, -10),
+            (ScoreEvent.ActorReward, 20),
+            (ScoreEvent.TrafficReward, 10),
+            (ScoreEvent.TrafficManeuverPenalty, -10),
+            (ScoreEvent.MinorPenalty, -5),
+            (ScoreEvent.Collision, -100),
+            (ScoreEvent.TrafficViolation, -200),
+            (ScoreEvent.TrafficRuleObeyed, 30),
+            (ScoreEvent.MileageNoCrash, 15),
+            (ScoreEvent.MileageNoOffence, 40),
+            (ScoreEvent.MileageNoUnhappy, 90),
+            (ScoreEvent.Mileage, 170),
+            (ScoreEvent.OpenDoorHint, 0),
+        ];
+        Check("fixed event case count", expected.Length == 19, $"{expected.Length}");
+
+        foreach ((ScoreEvent scoreEvent, int points) in expected) {
+            var ledger = new ScoreLedger();
+            bool accepted = ledger.AddEvent(scoreEvent, 0f, conditionMet: true);
+            Check($"{scoreEvent} accepted", accepted);
+            Check($"{scoreEvent} points == {points}",
+                ledger.GetEventPoints(scoreEvent) == points, $"{ledger.GetEventPoints(scoreEvent)}");
+            Check($"{scoreEvent} count == 1", ledger.GetEventCount(scoreEvent) == 1,
+                $"{ledger.GetEventCount(scoreEvent)}");
+            int bonus = points > 0 ? points : 0;
+            int penalty = points < 0 ? -points : 0;
+            Check($"{scoreEvent} accumulators",
+                ledger.BonusPoints == bonus && ledger.PenaltyPoints == penalty,
+                $"bonus={ledger.BonusPoints}, penalty={ledger.PenaltyPoints}");
+            Check($"{scoreEvent} log entry accepted",
+                ledger.Log.Count == 1 && ledger.Log[^1].Accepted && ledger.Log[^1].Points == points,
+                $"log={ledger.Log.Count}");
+        }
+    }
+
+    // ---------------------------------------------------------------- 3. variable points
+
+    static void VariablePointValues() {
+        var stopPenalty = new ScoreLedger();
+        Check("0x00 value 2.4 accepted", stopPenalty.AddEvent(ScoreEvent.VariableStopPenalty, 2.4f));
+        Check("0x00 value 2.4 points -240",
+            stopPenalty.GetEventPoints(ScoreEvent.VariableStopPenalty) == -240,
+            $"{stopPenalty.GetEventPoints(ScoreEvent.VariableStopPenalty)}");
+        Check("0x00 value 2.4 penalty 240", stopPenalty.PenaltyPoints == 240, $"{stopPenalty.PenaltyPoints}");
+        Check("0x00 value 2.4 bonus 0", stopPenalty.BonusPoints == 0, $"{stopPenalty.BonusPoints}");
+        Check("0x00 rule is variable", ScoreEventCatalog.Get(ScoreEvent.VariableStopPenalty).Variable);
+
+        var rulePenalty = new ScoreLedger();
+        Check("0x0D value -7 accepted", rulePenalty.AddEvent(ScoreEvent.VariableRulePenalty, -7f));
+        Check("0x0D value -7 points -7",
+            rulePenalty.GetEventPoints(ScoreEvent.VariableRulePenalty) == -7,
+            $"{rulePenalty.GetEventPoints(ScoreEvent.VariableRulePenalty)}");
+        Check("0x0D value -7 penalty 7", rulePenalty.PenaltyPoints == 7, $"{rulePenalty.PenaltyPoints}");
+
+        var ruleReward = new ScoreLedger();
+        Check("0x10 value 12 accepted", ruleReward.AddEvent(ScoreEvent.VariableRuleReward, 12f));
+        Check("0x10 value 12 points +12",
+            ruleReward.GetEventPoints(ScoreEvent.VariableRuleReward) == 12,
+            $"{ruleReward.GetEventPoints(ScoreEvent.VariableRuleReward)}");
+        Check("0x10 value 12 bonus 12", ruleReward.BonusPoints == 12, $"{ruleReward.BonusPoints}");
+
+        var unexposed = new ScoreLedger();
+        Check("0x15 value 3 accepted", unexposed.AddEvent(ScoreEvent.VariableRewardUnexposed, 3f));
+        Check("0x15 value 3 points +3",
+            unexposed.GetEventPoints(ScoreEvent.VariableRewardUnexposed) == 3,
+            $"{unexposed.GetEventPoints(ScoreEvent.VariableRewardUnexposed)}");
+
+        var rounded = new ScoreLedger();
+        Check("0x00 value 0.4 accepted", rounded.AddEvent(ScoreEvent.VariableStopPenalty, 0.4f));
+        Check("0x00 value 0.4 rounds away from zero to -40",
+            rounded.GetEventPoints(ScoreEvent.VariableStopPenalty) == -40,
+            $"{rounded.GetEventPoints(ScoreEvent.VariableStopPenalty)}");
+        Check("0x00 value 0.4 penalty 40", rounded.PenaltyPoints == 40, $"{rounded.PenaltyPoints}");
+    }
+
+    // ---------------------------------------------------------------- 4. quality ratios
+
+    static void QualityRatios() {
+        var ledger = new ScoreLedger();
+        ledger.Tick(1000f, 0f);
+        CheckNear("quality A clamped to 1", 1f, ledger.QualityA, 1e-5f);
+        CheckNear("quality B clamped to 1", 1f, ledger.QualityB, 1e-5f);
+
+        ledger.AddEvent(ScoreEvent.Collision, 0f);
+        CheckNear("collision subtracts 0.2 from A", 0.8f, ledger.QualityA, 1e-5f);
+        CheckNear("collision subtracts 0.4 from B", 0.6f, ledger.QualityB, 1e-5f);
+
+        ledger.AddEvent(ScoreEvent.TrafficViolation, 0f);
+        CheckNear("traffic violation subtracts 0.1 from A", 0.7f, ledger.QualityA, 1e-5f);
+        CheckNear("traffic violation subtracts 0.05 from B", 0.55f, ledger.QualityB, 1e-5f);
+
+        ledger.AddEvent(ScoreEvent.VariableRulePenalty, -7f);
+        CheckNear("variable rule penalty subtracts 0.3 from A", 0.4f, ledger.QualityA, 1e-5f);
+        CheckNear("variable rule penalty subtracts 0.5 from B", 0.05f, ledger.QualityB, 1e-5f);
+    }
+
+    // ---------------------------------------------------------------- 5. cooldown
+
+    static void TrafficLightCooldown() {
+        var ledger = new ScoreLedger();
+        Check("0x07 first dispatch accepted", ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
+        Check("0x07 first penalty 10", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
+        Check("0x07 immediate repeat rejected", !ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
+        Check("0x07 rejection reason cooldown", ledger.Log[^1].Reason == "cooldown", ledger.Log[^1].Reason);
+        Check("0x07 penalty unchanged while cooling", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
+
+        ledger.Tick(4.9f, 0f);
+        Check("0x07 still rejected after 4.9 s", !ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
+        Check("0x07 still cooldown reason", ledger.Log[^1].Reason == "cooldown", ledger.Log[^1].Reason);
+        Check("0x07 penalty still unchanged", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
+
+        ledger.Tick(0.2f, 0f);
+        Check("0x07 accepted after 5.1 s", ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
+        Check("0x07 penalty now 20", ledger.PenaltyPoints == 20, $"{ledger.PenaltyPoints}");
+        Check("0x07 accepted count 2", ledger.GetEventCount(ScoreEvent.TrafficLightPenalty) == 2,
+            $"{ledger.GetEventCount(ScoreEvent.TrafficLightPenalty)}");
+
+        int cooldownRules = ScoreEventCatalog.Rules.Count(static rule => rule.CooldownSeconds > 0f);
+        Check("only one rule has a cooldown", cooldownRules == 1, $"{cooldownRules}");
+        Check("0x07 cooldown is 5 s",
+            ScoreEventCatalog.Get(ScoreEvent.TrafficLightPenalty).CooldownSeconds == 5f,
+            $"{ScoreEventCatalog.Get(ScoreEvent.TrafficLightPenalty).CooldownSeconds}");
+    }
+
+    // ---------------------------------------------------------------- 6. once per mission
+
+    static void OncePerMissionGuards() {
+        var actor = new ScoreLedger();
+        Check("0x08 first dispatch accepted", actor.AddEvent(ScoreEvent.ActorReward, 0f));
+        Check("0x08 second dispatch rejected", !actor.AddEvent(ScoreEvent.ActorReward, 0f));
+        Check("0x08 rejection reason once", actor.Log[^1].Reason == "once", actor.Log[^1].Reason);
+        Check("0x08 bonus counted once", actor.BonusPoints == 20 && actor.BonusCount == 1,
+            $"{actor.BonusPoints}/{actor.BonusCount}");
+        Check("0x08 has exactly one accepted log entry",
+            actor.Log.Count(static entry =>
+                entry.Event == ScoreEvent.ActorReward && entry.Accepted) == 1);
+        Check("0x08 two log entries", actor.Log.Count == 2, $"{actor.Log.Count}");
+
+        var checkpoint = new ScoreLedger();
+        Check("0x01 first dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
+        Check("0x01 second dispatch rejected", !checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
+        Check("0x01 rejection reason once", checkpoint.Log[^1].Reason == "once", checkpoint.Log[^1].Reason);
+        Check("0x01 penalty counted once", checkpoint.PenaltyPoints == 90, $"{checkpoint.PenaltyPoints}");
+
+        int onceRules = ScoreEventCatalog.Rules.Count(static rule => rule.OncePerMission);
+        Check("exactly two once-per-mission rules", onceRules == 2, $"{onceRules}");
+    }
+
+    // ---------------------------------------------------------------- 7. conditional
+
+    static void ConditionalEvents() {
+        var ledger = new ScoreLedger();
+        Check("0x03 condition false rejected",
+            !ledger.AddEvent(ScoreEvent.SchedulePressure, 0f, conditionMet: false));
+        Check("0x03 condition rejection reason", ledger.Log[^1].Reason == "condition", ledger.Log[^1].Reason);
+        Check("0x03 rejected entry has 0 points", ledger.Log[^1].Points == 0, $"{ledger.Log[^1].Points}");
+        Check("0x03 condition false scores nothing",
+            ledger.PenaltyPoints == 0 && ledger.GetEventCount(ScoreEvent.SchedulePressure) == 0,
+            $"penalty={ledger.PenaltyPoints}, count={ledger.GetEventCount(ScoreEvent.SchedulePressure)}");
+
+        Check("0x03 condition true accepted",
+            ledger.AddEvent(ScoreEvent.SchedulePressure, 0f, conditionMet: true));
+        Check("0x03 condition true awards -40", ledger.PenaltyPoints == 40, $"{ledger.PenaltyPoints}");
+    }
+
+    // ---------------------------------------------------------------- 8. prison policy
+
+    static void PrisonPolicy() {
+        var prison = new ScoreLedger(MissionScoringPolicy.Prison);
+        Check("prison ledger policy", prison.Policy == MissionScoringPolicy.Prison);
+        Check("prison filters 0x05", !prison.AddEvent(ScoreEvent.StopArrived, 0f));
+        Check("prison 0x05 reason policy", prison.Log[^1].Reason == "policy", prison.Log[^1].Reason);
+        Check("prison forwards 0x06", prison.AddEvent(ScoreEvent.StopArrivedAlt, 0f));
+        Check("prison 0x06 awards +100", prison.BonusPoints == 100, $"{prison.BonusPoints}");
+        Check("prison forwards 0x0A", prison.AddEvent(ScoreEvent.TrafficManeuverPenalty, 0f));
+        Check("prison 0x0A awards -10", prison.PenaltyPoints == 10, $"{prison.PenaltyPoints}");
+        Check("prison forwards 0x0D", prison.AddEvent(ScoreEvent.VariableRulePenalty, -4f));
+        Check("prison 0x0D value -4 awards -4", prison.PenaltyPoints == 14, $"{prison.PenaltyPoints}");
+        Check("prison forwards 0x10", prison.AddEvent(ScoreEvent.VariableRuleReward, 6f));
+        Check("prison 0x10 value 6 awards +6", prison.BonusPoints == 106, $"{prison.BonusPoints}");
+        Check("prison filters 0x02", !prison.AddEvent(ScoreEvent.LateSegment, 0f));
+        Check("prison 0x02 reason policy", prison.Log[^1].Reason == "policy", prison.Log[^1].Reason);
+        Check("prison filters 0x0E", !prison.AddEvent(ScoreEvent.TrafficViolation, 0f));
+        Check("prison 0x0E reason policy", prison.Log[^1].Reason == "policy", prison.Log[^1].Reason);
+        Check("prison forwards 0x16", prison.AddEvent(ScoreEvent.OpenDoorHint, 0f));
+        Check("prison 0x16 is accepted with 0 points",
+            prison.Log[^1].Accepted && prison.Log[^1].Points == 0
+            && prison.GetEventPoints(ScoreEvent.OpenDoorHint) == 0,
+            $"accepted={prison.Log[^1].Accepted}, points={prison.Log[^1].Points}");
+
+        int acceptedBusLane = 0;
+        foreach (ScoreEventRule rule in ScoreEventCatalog.Rules) {
+            var busLane = new ScoreLedger();
+            if (busLane.AddEvent(rule.Event, 0f, conditionMet: true)) {
+                acceptedBusLane++;
+            }
+        }
+        Check("bus-lane ledger allows all 23 events", acceptedBusLane == 23, $"{acceptedBusLane}");
+
+        Check("IsPrisonForwarded 0x06", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.StopArrivedAlt));
+        Check("IsPrisonForwarded 0x0A", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.TrafficManeuverPenalty));
+        Check("IsPrisonForwarded 0x0D", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.VariableRulePenalty));
+        Check("IsPrisonForwarded 0x10", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.VariableRuleReward));
+        Check("IsPrisonForwarded >0x15 (0x16)", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.OpenDoorHint));
+        Check("IsPrisonForwarded drops 0x00", !MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.VariableStopPenalty));
+        Check("IsPrisonForwarded drops 0x05", !MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.StopArrived));
+        Check("IsPrisonForwarded drops 0x0E", !MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.TrafficViolation));
+        Check("PrisonIndexTableLastEventId is 0x15",
+            MissionScoringPolicies.PrisonIndexTableLastEventId == 0x15,
+            $"{MissionScoringPolicies.PrisonIndexTableLastEventId:X2}");
+        Check("FromControllerKind maps Prison",
+            MissionScoringPolicies.FromControllerKind(MissionControllerKind.Prison) == MissionScoringPolicy.Prison);
+        Check("FromControllerKind maps BusLane",
+            MissionScoringPolicies.FromControllerKind(MissionControllerKind.BusLane) == MissionScoringPolicy.BusLine);
+        Check("FromControllerKind maps Unknown to BusLine",
+            MissionScoringPolicies.FromControllerKind(MissionControllerKind.Unknown) == MissionScoringPolicy.BusLine);
+    }
+
+    // ---------------------------------------------------------------- 9. route session wiring
+
+    static void RouteSessionWiring() {
+        RouteDefinition prisonRoute = SyntheticRoute(MissionControllerKind.Prison, drive: [5, 5], dwell: [0, 0]);
+        var prisonSession = new RouteSession(prisonRoute, passengerCapacity: 10);
+        Check("prison session selects prison policy",
+            prisonSession.Score.Policy == MissionScoringPolicy.Prison,
+            $"{prisonSession.Score.Policy}");
+        Check("prison session has 2 stops", prisonRoute.StopCount == 2, $"{prisonRoute.StopCount}");
+
+        prisonSession.Start();
+        Check("prison session en route", prisonSession.Phase == RouteSessionPhase.EnRoute,
+            $"{prisonSession.Phase}");
+        prisonSession.Tick(6f, 10f); // first segment countdown is 5 s
+        CheckNear("prison countdown expires", 0f, prisonSession.SegmentRemainingSeconds, 1e-3f);
+        Check("prison late flag", prisonSession.SegmentLate);
+        Check("prison late penalty filtered", prisonSession.Score.PenaltyPoints == 0,
+            $"{prisonSession.Score.PenaltyPoints}");
+        Check("prison late event not recorded",
+            prisonSession.Score.GetEventCount(ScoreEvent.LateSegment) == 0,
+            $"{prisonSession.Score.GetEventCount(ScoreEvent.LateSegment)}");
+        Check("prison late segment counter 0", prisonSession.Score.LateSegmentCount == 0,
+            $"{prisonSession.Score.LateSegmentCount}");
+
+        StopArrivalResult prisonArrival = prisonSession.ArriveAtStop(1);
+        Check("prison arrival accepted", prisonArrival.Accepted, prisonArrival.RejectReason);
+        Check("prison arrival bonus +100", prisonSession.Score.BonusPoints == 100,
+            $"{prisonSession.Score.BonusPoints}");
+        Check("prison arrival uses 0x06",
+            prisonSession.Score.GetEventCount(ScoreEvent.StopArrivedAlt) == 1,
+            $"{prisonSession.Score.GetEventCount(ScoreEvent.StopArrivedAlt)}");
+        Check("prison arrival does not use 0x05",
+            prisonSession.Score.GetEventCount(ScoreEvent.StopArrived) == 0,
+            $"{prisonSession.Score.GetEventCount(ScoreEvent.StopArrived)}");
+        RouteDebriefing prisonDebriefing = prisonSession.GetDebriefing();
+        Check("prison debriefing final score 100", prisonDebriefing.FinalScore == 100,
+            $"{prisonDebriefing.FinalScore}");
+        Check("prison debriefing bonus 100", prisonDebriefing.DrivingBonusPoints == 100,
+            $"{prisonDebriefing.DrivingBonusPoints}");
+        Check("prison debriefing arrived stops 1", prisonDebriefing.ArrivedStops == 1,
+            $"{prisonDebriefing.ArrivedStops}");
+
+        RouteDefinition busRoute = SyntheticRoute(MissionControllerKind.BusLane, drive: [5, 5], dwell: [0, 0]);
+        var busSession = new RouteSession(busRoute, passengerCapacity: 10);
+        Check("bus-lane session selects bus-lane policy",
+            busSession.Score.Policy == MissionScoringPolicy.BusLine,
+            $"{busSession.Score.Policy}");
+        busSession.Start();
+        StopArrivalResult busArrival = busSession.ArriveAtStop(1);
+        Check("bus-lane arrival accepted", busArrival.Accepted, busArrival.RejectReason);
+        Check("bus-lane arrival uses 0x05 +100",
+            busSession.Score.BonusPoints == 100
+            && busSession.Score.GetEventCount(ScoreEvent.StopArrived) == 1,
+            $"bonus={busSession.Score.BonusPoints}, count={busSession.Score.GetEventCount(ScoreEvent.StopArrived)}");
+        Check("bus-lane arrival does not use 0x06",
+            busSession.Score.GetEventCount(ScoreEvent.StopArrivedAlt) == 0,
+            $"{busSession.Score.GetEventCount(ScoreEvent.StopArrivedAlt)}");
+        Check("bus-lane debriefing final score 100", busSession.GetDebriefing().FinalScore == 100,
+            $"{busSession.GetDebriefing().FinalScore}");
+    }
+
+    // ---------------------------------------------------------------- 10. final score
+
+    static void FinalScoreAndClamp() {
+        var ledger = new ScoreLedger();
+        Check("0x14 mileage +170 accepted", ledger.AddEvent(ScoreEvent.Mileage, 0f));
+        Check("0x0E violation -200 accepted", ledger.AddEvent(ScoreEvent.TrafficViolation, 0f));
+        Check("final score is -30", ledger.FinalScore == -30, $"{ledger.FinalScore}");
+        Check("final bonus 170", ledger.BonusPoints == 170, $"{ledger.BonusPoints}");
+        Check("final penalty 200", ledger.PenaltyPoints == 200, $"{ledger.PenaltyPoints}");
+
+        var clamped = new ScoreLedger();
+        for (int i = 0; i < 60; i++) {
+            clamped.AddEvent(ScoreEvent.TrafficViolation, 0f);
+        }
+        Check("clamped penalty 12000", clamped.PenaltyPoints == 12000, $"{clamped.PenaltyPoints}");
+        Check("final score clamps to -9999", clamped.FinalScore == -9999, $"{clamped.FinalScore}");
+    }
+
+    // ---------------------------------------------------------------- 11. mileage
+
+    static void MileageTick() {
+        var ledger = new ScoreLedger();
+        ledger.Tick(1f, 1609.344f);
+        CheckNear("distance after first tick", 1609.344f, ledger.DistanceMeters, 1e-2f);
+        Check("exactly one tick distance grants no mileage", ledger.MileageBonusCount == 0,
+            $"{ledger.MileageBonusCount}");
+
+        ledger.Tick(1f, 1609.345f);
+        CheckNear("distance after second tick", 3218.689f, ledger.DistanceMeters, 1e-2f);
+        Check("mileage granted once", ledger.MileageBonusCount == 1, $"{ledger.MileageBonusCount}");
+        Check("mileage awarded event is 0x14", ledger.MileageAwardedEvent == 0x14,
+            $"0x{ledger.MileageAwardedEvent:X2}");
+        Check("mileage awards +170", ledger.GetEventPoints(ScoreEvent.Mileage) == 170,
+            $"{ledger.GetEventPoints(ScoreEvent.Mileage)}");
+        Check("mileage bonus points 170", ledger.BonusPoints == 170, $"{ledger.BonusPoints}");
+        Check("mileage count for 0x14 is 1", ledger.GetEventCount(ScoreEvent.Mileage) == 1,
+            $"{ledger.GetEventCount(ScoreEvent.Mileage)}");
+
+        ledger.Tick(1f, 2000f);
+        Check("mileage still one award", ledger.MileageBonusCount == 1, $"{ledger.MileageBonusCount}");
+        Check("mileage bonus unchanged", ledger.BonusPoints == 170, $"{ledger.BonusPoints}");
+
+        var quality = new ScoreLedger();
+        quality.Tick(10f, 0f);
+        CheckNear("quality before zero tick", 0.02f, quality.QualityA, 1e-5f);
+        float distanceBefore = quality.DistanceMeters;
+        quality.Tick(0f, 100f);
+        CheckNear("zero tick keeps quality", 0.02f, quality.QualityA, 1e-5f);
+        CheckNear("zero tick keeps distance", distanceBefore, quality.DistanceMeters, 1e-5f);
+        CheckNear("zero tick keeps elapsed clock", 10f, quality.ElapsedSeconds, 1e-5f);
+    }
+
+    // ---------------------------------------------------------------- 12. log
+
+    static void LogTimestampsAndOrder() {
+        var ledger = new ScoreLedger();
+        ledger.Tick(10f, 0f);
+        ledger.AddEvent(ScoreEvent.StopArrived, 0f);
+        Check("log has one entry after arrival", ledger.Log.Count == 1, $"{ledger.Log.Count}");
+        CheckNear("log elapsed is 10 s", 10f, ledger.Log[0].ElapsedSeconds, 1e-4f);
+
+        ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f);
+        Check("accepted 0x07 entry points -10", ledger.Log[^1].Accepted && ledger.Log[^1].Points == -10,
+            $"accepted={ledger.Log[^1].Accepted}, points={ledger.Log[^1].Points}");
+        ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f);
+        Check("rejected entry logged", !ledger.Log[^1].Accepted);
+        Check("rejected entry has 0 points", ledger.Log[^1].Points == 0, $"{ledger.Log[^1].Points}");
+        Check("log has three entries", ledger.Log.Count == 3, $"{ledger.Log.Count}");
+        Check("log order [0] = stop arrived", ledger.Log[0].Event == ScoreEvent.StopArrived);
+        Check("log order [1] = accepted 0x07",
+            ledger.Log[1].Event == ScoreEvent.TrafficLightPenalty && ledger.Log[1].Accepted);
+        Check("log order [2] = rejected 0x07",
+            ledger.Log[2].Event == ScoreEvent.TrafficLightPenalty && !ledger.Log[2].Accepted);
+    }
+
+    // ---------------------------------------------------------------- 13. unknown ids
+
+    static void UnknownEventId() {
+        var ledger = new ScoreLedger();
+        bool accepted = ledger.AddEvent((ScoreEvent)0x20, 0f);
+        Check("unknown new API returns false", !accepted);
+        Check("unknown id is logged", ledger.Log.Count == 1, $"{ledger.Log.Count}");
+        Check("unknown id reason", ledger.Log[^1].Reason == "unknown event id", ledger.Log[^1].Reason);
+        Check("unknown id has 0 points", ledger.Log[^1].Points == 0, $"{ledger.Log[^1].Points}");
+        Check("unknown id not counted", ledger.GetEventCount((ScoreEvent)0x20) == 0,
+            $"{ledger.GetEventCount((ScoreEvent)0x20)}");
+
+        bool threw = false;
+        try {
+            ledger.AddEvent((ScoreEvent)0x20);
+        } catch (ArgumentOutOfRangeException) {
+            threw = true;
+        }
+        Check("legacy API throws on unknown id", threw);
+    }
+
+    // ---------------------------------------------------------------- 14. time limit regression
+
+    static void TimeLimitScoreRegression() {
+        Check("time limit: no bonus window", ScoreLedger.TimeLimitScore(10f, 250, 0) == 0);
+        Check("time limit: at time_limit", ScoreLedger.TimeLimitScore(250f, 250, 100) == 100,
+            $"{ScoreLedger.TimeLimitScore(250f, 250, 100)}");
+        // q = 0.25 -> floor(100 * 0.75^1.5 + 0.5) = 65.
+        Check("time limit: quarter bonus window", ScoreLedger.TimeLimitScore(275f, 250, 100) == 65,
+            $"{ScoreLedger.TimeLimitScore(275f, 250, 100)}");
+        // q = 0.5 -> floor(100 * 0.5^1.5 + 0.5) = 35.
+        Check("time limit: mid bonus window", ScoreLedger.TimeLimitScore(300f, 250, 100) == 35,
+            $"{ScoreLedger.TimeLimitScore(300f, 250, 100)}");
+        Check("time limit: bonus exhausted", ScoreLedger.TimeLimitScore(350f, 250, 100) == 0,
+            $"{ScoreLedger.TimeLimitScore(350f, 250, 100)}");
+        Check("time limit: over total", ScoreLedger.TimeLimitScore(400f, 250, 100) == 0);
+
+        Check("time limit: missing time_limit", ScoreLedger.TimeLimitScore(10f, 0, 100) == 0);
+        Check("time limit: missing bonus_time_limit", ScoreLedger.TimeLimitScore(10f, 100, 0) == 0);
+    }
+
+    // ---------------------------------------------------------------- builders
+
+    static RouteDefinition SyntheticRoute(MissionControllerKind kind, int[] drive, int[] dwell) {
+        int count = drive.Length;
+        var stops = new RouteStopDefinition[count];
+        for (int i = 0; i < count; i++) {
+            stops[i] = new RouteStopDefinition {
+                Order = i,
+                StopId = (uint)(100 + i),
+                StopNum = (ushort)i,
+                PlannedDriveSeconds = drive[i],
+                PlannedDwellSeconds = dwell[i],
+                PlannedArrivalSeconds = 0,
+                PlannedDepartureSeconds = 0,
+                EnteringPassengers = 0,
+                MaxLeavingPassengers = 0,
+            };
+        }
+        return new RouteDefinition {
+            MissionId = kind == MissionControllerKind.Prison ? "synthetic-prison" : "synthetic-buslane",
+            ControllerType = MissionControllerTypes.ToText(kind),
+            ControllerKind = kind,
+            TimetableAvailable = true,
+            TimeLimit = 100,
+            BonusTimeLimit = 10,
+            Stops = stops,
+            VehicleCapacitySitting = 20,
+        };
+    }
+
+    // ---------------------------------------------------------------- assertions
+
+    static void Checked(string name, Action test) {
+        try {
+            test();
+        } catch (Exception ex) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL [{name}] unexpected {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    static void Check(string label, bool condition, string detail = null) {
+        _checks++;
+        if (!condition) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}{(detail == null ? "" : $": {detail}")}");
+        }
+    }
+
+    static void CheckNear(string label, float expected, float actual, float tolerance) {
+        _checks++;
+        if (Math.Abs(expected - actual) > tolerance) {
+            _failures++;
+            Console.Error.WriteLine($"  FAIL {label}: expected {expected}, actual {actual}");
+        }
+    }
+}

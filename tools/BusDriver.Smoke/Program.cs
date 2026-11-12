@@ -79,6 +79,10 @@ internal static class Program {
             return RouteSessionTests.RunStandalone() == 0 ? 0 : 9;
         }
 
+        if (args.Length > 0 && args[0] == "--scoring-tests") {
+            return ScoringTests.Run() == 0 ? 0 : 16;
+        }
+
         if (args.Length > 0 && args[0] == "--save-tests") {
             return SaveDataTests.RunStandalone() == 0 ? 0 : 10;
         }
@@ -258,6 +262,7 @@ internal static class Program {
 
         int missionUnit = 0;
         int sessionUnit = 0;
+        int scoringUnit = 0;
         int saveUnit = 0;
         try {
             GamePaths.MountGameData(args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null);
@@ -269,6 +274,7 @@ internal static class Program {
                 TerrainBoundaryValidator.Run(mbd);
                 missionUnit = MissionDataTests.Run();
                 sessionUnit = RouteSessionTests.Run();
+                scoringUnit = ScoringTests.Run();
                 saveUnit = SaveDataTests.Run();
             }
         } catch (Exception e) {
@@ -281,6 +287,10 @@ internal static class Program {
 
         if (sessionUnit != 0) {
             return 9;
+        }
+
+        if (scoringUnit != 0) {
+            return 16;
         }
 
         if (saveUnit != 0) {
