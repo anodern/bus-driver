@@ -270,6 +270,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 数据异常（inference，来自 shipped 数据）：三条监狱线的 `entering_passengers` 只有 1 项、`max_leaving_passengers` 0 项，而时刻表声明 13/11/8 站；`ResolveStopIntArray(..., allowShort: prison)` 把缺失逐站项补 0（不复制、不猜总量），公交线保持严格逐站校验。原版监狱控制器（`0x4E27F0`）的乘客/停站语义未取证，待对等验收核对。
 - 策略端到端：真实线路 `RouteSession` 以 `Prison` 策略运行——错误站被拒且不扣分、到站以 `0x06` `+100`、`0x0C` 碰撞不扣分；`ScoringTests` 全事件扫描锁定接受集合 `{0x06, 0x0A, 0x0D, 0x10, 0x16}`。
 - 未完成：监狱线专属结算行与乘客/停站玩法差异（未取证，不臆造）。
+- 端到端：`BUSDRIVER_ROUTE_MISSION=prison1` 跑 `RouteDriveTest` 自检 PASS（13 站服务、最终分 1200、`traffic rules approaches=379 crossings=4`，信号事件触发但被监狱白名单拒绝为 `accepted=False`）；监狱线能量/depot 断言按控制器跳过（原版监狱控制器无充电循环），`jail1` 出生位姿在地图网格前约 0.27 m 的已知问题记录于计划文档 §6.5。
 - 验证：`--mission-tests` 201 checks（新增真实监狱线路 66 项）、`--scoring-tests` 303 checks。
 
 **S2 更新（2026-11-12，结算分类明细·部分）**：
