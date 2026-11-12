@@ -317,6 +317,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 验证：`SaveDataTests` 82 项（样本结构解析、插入规则、文本往返、临时目录写读、缺失/损坏/非法 ID、玩家名 trim/空值 `NoName`、airport1 到达分 400 落盘、已保存任务列表/榜单摘要/行格式高亮）PASS；`RouteDriveTest` 自检断言“结算后出现名字输入提示、提交前存档不存在、提交 `selftest driver` 后文件存在且名字/分数/名次正确”，实测 `airport1.sii` 839 B 结构与样本一致，score 400、rank #1、player `selftest driver`。未实现/未取证：`~index~`、`save_meta_data`、`finished_missions`、评级/时间/乘客/违规的完整落盘、原版写盘触发点与 `time` 字段语义（玩家名为手动输入，已由用户确认）。
 
+**S3 更新（2026-11-12，存档/榜单完善·已完成）**：
+
+- `time` 字段定案：原版实机存档 `Documents/Bus Driver/save/schoolbus2.sii`（830 B、玩家 `anodern`、最终分 2420）写出的 `time` 是空串 `""`，故写入路径继续保持空 `time`，不自行编造时间编码；读取侧非空 `time` 原样保留并显示在榜单行末。
+- 存档格式**不扩展**：原版固定 `player_name`/`time`/`score` 三字段与六槽表；S2 结算明细与评级只存在于运行时/UI，不落盘，避免写出原版读不懂的字段。
+- 旧档兼容新增 12 项断言：CRLF 与 LF 行尾、UTF-8 BOM、表旁未知附加 unit 均可解析出六行；在真实原版形状文件上 `RecordScore` 后原 `anodern / 2420` 行保持不变、`time` 仍为空、新行同样写空 `time`、容量仍为 6；榜单行能显示非空 `time`。
+- 验证：`--save-tests` 94 checks PASS（原 82）；`BUSDRIVER_HIGHSCORE_SELFTEST=1` / `BUSDRIVER_UI_HIGHSCORE_SELFTEST=1` 读侧断言不变。
+
 ## 8. 世界加载与车辆生成
 
 线路元数据应在加载 MBD 时一次性提取，不依赖区块内的站点节点是否已生成。

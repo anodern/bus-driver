@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S3、S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -191,7 +191,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
 | S1 | 事件源接入 | **部分完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`；交通 `0x0E`/`0x0F` 待接入） | 碰撞 / 错误站端到端触发 + 5 s 锁定 |
 | S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
-| S3 | 存档 / 榜单完善 | 计划 | time / 评级 / 明细字段兼容与旧档读取 |
+| S3 | 存档 / 榜单完善 | **已完成**（2026-11-12：旧档变体兼容、`time` 空串按实机样本定案、格式不扩展） | `--save-tests` 94 checks、原版形状文件写入保持旧行 |
 | S4 | 监狱线评测 | **部分完成**（2026-11-12：prison1/3/4 装配 + 策略端到端；专属结算行/玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据 66 项断言、策略白名单扫描 |
 | S5 | 对等验收 | 计划 | 原版录像 / 存档黄金对照、parity 勾选、对等报告 |
 
@@ -315,12 +315,19 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (81 checks)`（新增 6 项：明细行数、文本重建、碰撞/误停/时限行） |
 | 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (41 checks)` |
 
-### 6.4 S3：存档 / 榜单完善
+### 6.4 S3：存档 / 榜单完善（已完成，2026-11-12）
 
-- `time` 字段（原版语义未取证）与评级 / 明细字段的落盘策略：先保证新档可读、旧档不崩。
-- 旧档读取兼容与高分榜展示（`HighScoreOverlay` / `HighScoreView`）。
-- **产出**：`MissionSaveStore` / `HighScoreTable` 字段扩展与兼容测试。
-- **验收**：`--save-tests` PASS；`BUSDRIVER_HIGHSCORE_SELFTEST=1` 通过；旧样本 `save/<mission>.sii` 仍可解析。
+**已落地**
+
+- **`time` 字段语义（按实机样本）**：原版真实存档 `Documents/Bus Driver/save/schoolbus2.sii`（830 B，玩家 `anodern`、最终分 2420）写出的 `time` 是空串 `""`，因此本项目的写入路径继续保持空 `time`（`MissionResultStore.TryRecordRouteResult` 传 `""`）；不自行编造时间编码。读取侧任何非空 `time` 原样保留并在榜单行末显示（`HighScoreBoard.FormatRows` 已有时间列）。
+- **落盘字段策略**：原版存档固定只有 `player_name` / `time` / `score` 三个字段，六槽 `high_score_data_table`。本项目**不扩展存档格式**——S2 的结算分类明细（碰撞/违规/晚点/误停/里程/时限）与未来评级只存在于运行时/结算 UI，不落盘，避免写出原版读不懂的字段；旧档只要三字段齐全即可继续读写。
+- **旧档兼容（新增 12 项断言）**：`SaveDataTests` 增加原版存档变体解析——CRLF 与 LF 行尾、UTF-8 BOM、表旁出现未知附加 unit（未来版本新增单元）都必须仍解析出六行；`RecordScore` 在真实原版形状的文件上插入新分时，原 `anodern / 2420` 行保持不动、`time` 仍为空，新行同样写空 `time`，六槽容量不变；榜单行能显示非空 `time`（如 `12:34`）。
+- **验收**：`--save-tests` → `checks=94, failures=0`（原 82，习惯基线增加 12 项）；`BUSDRIVER_HIGHSCORE_SELFTEST=1` 与 `BUSDRIVER_UI_HIGHSCORE_SELFTEST=1` 既有断言不变、仍 PASS（读侧未改动）。
+
+**未做（有意）**
+
+- 不把结果写入原版 `Documents/Bus Driver/save`；默认存档目录仍为工程内 `save/`（`BUSDRIVER_SAVE_DIR` 可覆盖），待格式完全验证后再谈迁移。
+- 不实现评级字段落盘（评级语义本身未取证，见 S2 未完成项）。
 
 ### 6.5 S4：监狱线（部分完成，2026-11-12）
 
@@ -382,3 +389,4 @@ dotnet build "Bus Driver.csproj"
 |---|---|---|
 | 2026-11-12 | S0 | 计划立项：记录 23 事件表、现状缺口、目标架构、S0–S5 里程碑与验收门槛 |
 | 2026-11-12 | S1/S2/S4 | S1 错误站 `0x00`/碰撞 `0x0C` 事件源接入；S2 结算分类明细 + 12 语言；S4 `prison1/3/4` 装配、稀疏乘客数组补 0、监狱策略真实线路端到端与白名单扫描；`--mission-tests` 201、`--scoring-tests` 303 |
+| 2026-11-12 | S3 | 存档/榜单完善：实机存档 `time: ""` 定案、存档格式不扩展、LF/BOM/未知 unit 旧档变体兼容、写入保持原版行；`--save-tests` 94 |

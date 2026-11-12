@@ -89,6 +89,9 @@ internal static class SaveDataTests {
         Checked("player name is trimmed and empty falls back to NoName", PlayerNameInput);
         Checked("saved missions list and board summaries", BoardReadsSavedMissions);
         Checked("board row format highlights the saved row", BoardRowFormat);
+        Checked("original save variants (LF endings, BOM, extra units)", OriginalSaveVariants);
+        Checked("recording preserves original rows and empty time", RecordPreservesOriginalRows);
+        Checked("board row shows a saved time value", BoardShowsTime);
 
         Console.WriteLine($"checks={_checks}, failures={_failures}");
         if (_failures == 0) {
@@ -256,6 +259,61 @@ internal static class SaveDataTests {
         Assert(lines[1].StartsWith("  2. " + HighScoreBoard.EmptyPlayerName + "  0"), $"empty row: '{lines[1]}'");
         string[] unhighlighted = HighScoreBoard.FormatRows(table);
         Assert(unhighlighted[0].StartsWith("  1. selftest driver  400"), $"no highlight: '{unhighlighted[0]}'");
+    }
+
+    static void BoardShowsTime() {
+        HighScoreTable table = HighScoreTable.CreateEmpty();
+        Assert(table.Insert(new HighScoreEntry("timed", "12:34", 300)) == 0, "insert timed row at rank 0");
+        string[] lines = HighScoreBoard.FormatRows(table);
+        Assert(lines[0].Contains("12:34", StringComparison.Ordinal), $"time column: '{lines[0]}'");
+        Assert(HighScoreBoard.FormatRows(table, highlightRow: 0)[0].StartsWith("> 1. timed  300  12:34"),
+            "time follows the score column");
+    }
+
+    /// <summary>
+    /// Compatibility with real save files: the original sample is CRLF-shaped, but the parser must
+    /// also take LF-only text (editors, older tools), a UTF-8 BOM (Windows tools) and unknown extra
+    /// units (a later game version may add units next to the score table; they must not break the
+    /// six-row parse).
+    /// </summary>
+    static void OriginalSaveVariants() {
+        HighScoreTable lf = HighScoreTable.Parse(OriginalShapeSample.Replace("\r\n", "\n"), "<lf>");
+        Assert(lf.Count == HighScoreTable.Capacity && lf[0].Score == 2420, "LF endings parse six rows");
+
+        HighScoreTable bom = HighScoreTable.Parse("\uFEFF" + OriginalShapeSample, "<bom>");
+        Assert(bom[0].PlayerName == "anodern" && bom[0].Score == 2420, "UTF-8 BOM parses");
+
+        string withExtraUnit = OriginalShapeSample.Replace(
+            "}\r\n\r\nhigh_score_data : _nameless.2428.3B88",
+            "}\r\n\r\nmission_debriefing : _nameless.0000.0001 {\r\n score: 123\r\n}\r\n\r\n" +
+            "high_score_data : _nameless.2428.3B88");
+        HighScoreTable extra = HighScoreTable.Parse(withExtraUnit, "<extra>");
+        Assert(extra.Count == HighScoreTable.Capacity && extra[0].Score == 2420,
+            "unknown extra unit is ignored");
+    }
+
+    /// <summary>
+    /// A save written by the original game (row 0: <c>anodern</c> / <c>time: ""</c> / 2420) stays
+    /// readable after our store inserts a new result: existing rows keep their player name and empty
+    /// time, and the new row also keeps the observed original empty <c>time</c>.
+    /// </summary>
+    static void RecordPreservesOriginalRows() {
+        using var scope = new TempDirectory();
+        File.WriteAllText(Path.Combine(scope.Path, "schoolbus2.sii"), OriginalShapeSample);
+        var store = new MissionSaveStore(scope.Path);
+
+        Assert(store.RecordScore("schoolbus2", "tester", "", 500) == 1, "500 inserts below 2420 at rank 1");
+        HighScoreTable table = store.Load("schoolbus2");
+        Assert(table[0].PlayerName == "anodern" && table[0].Score == 2420 && table[0].Time == "",
+            "original row 0 preserved");
+        Assert(table[1].PlayerName == "tester" && table[1].Score == 500 && table[1].Time == "",
+            "new row keeps observed empty time");
+        Assert(table.Count == HighScoreTable.Capacity, "capacity stays six");
+
+        Assert(store.RecordScore("schoolbus2", "winner", "", 5000) == 0, "5000 inserts at rank 0");
+        table = store.Load("schoolbus2");
+        Assert(table[0].PlayerName == "winner" && table[1].PlayerName == "anodern" && table[1].Score == 2420,
+            "old row shifts down and survives the rewrite");
     }
 
     static void MissingFileIsEmpty() {
