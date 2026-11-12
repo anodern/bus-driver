@@ -269,7 +269,7 @@ public partial class GameHudView : CanvasLayer {
             snapshot.HasSave = true;
             snapshot.SaveRank = controller.SaveRank;
             snapshot.HighScoreRows = GetHighScoreRows(controller);
-            snapshot.FinalScore = Mathf.RoundToInt(controller.Debriefing?.DisplayedScore ?? snapshot.FinalScore);
+            snapshot.FinalScore = controller.FinalScore;
         }
         return snapshot;
     }

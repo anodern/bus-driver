@@ -1406,6 +1406,65 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     // ------------------------------------------------------------------------------------------
+    // S0 scoring: final-score display (result overlay + game HUD view model)
+    // ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// S0: the result overlay and the game HUD view model must show the ledger final score
+    /// (Σbonus − Σpenalty), never the 0..1 quality score that used to leak into the panel as 0/1.
+    /// </summary>
+    int CheckFinalScoreDisplay() {
+        if (_controller == null || _routeHud == null) {
+            GD.PushError("RouteDriveTest self-test score display: controller or HUD missing");
+            return 1;
+        }
+
+        int failures = 0;
+        int expected = _controller.FinalScore;
+        if (expected != _controller.Session.Score.FinalScore) {
+            GD.PushError($"RouteDriveTest self-test score display: controller.FinalScore={expected} " +
+                         $"!= ledger {_controller.Session.Score.FinalScore}");
+            failures++;
+        }
+        if (_controller.Debriefing is not { } debriefing || debriefing.FinalScore != expected) {
+            GD.PushError($"RouteDriveTest self-test score display: debriefing FinalScore=" +
+                         $"{_controller.Debriefing?.FinalScore} != {expected}");
+            failures++;
+        }
+
+        ResultView? view = _resultOverlay?.View;
+        if (view == null) {
+            GD.PushError("RouteDriveTest self-test score display: result overlay view missing");
+            failures++;
+        } else {
+            if (view.FinalScore != expected) {
+                GD.PushError($"RouteDriveTest self-test score display: result view FinalScore=" +
+                             $"{view.FinalScore} != {expected}");
+                failures++;
+            }
+            string expectedDigits = expected.ToString(CultureInfo.InvariantCulture);
+            if (!view.ScoreText.Contains(expectedDigits, StringComparison.Ordinal)) {
+                GD.PushError($"RouteDriveTest self-test score display: result ScoreText='{view.ScoreText}' " +
+                             $"does not contain {expectedDigits}");
+                failures++;
+            }
+        }
+
+        var hudSnapshot = _routeHud.CaptureSnapshot(_controller);
+        if (hudSnapshot.FinalScore != expected) {
+            GD.PushError($"RouteDriveTest self-test score display: HUD snapshot FinalScore=" +
+                         $"{hudSnapshot.FinalScore} != {expected}");
+            failures++;
+        }
+
+        if (failures == 0) {
+            GD.Print($"RouteDriveTest self-test score display: final score {expected} " +
+                     $"(result='{view?.ScoreText}', hud={hudSnapshot.FinalScore})");
+        }
+        return failures;
+    }
+
+    // ------------------------------------------------------------------------------------------
     // Console `route` switch self-test (BUSDRIVER_ROUTE_SELFTEST_SWITCH=<mission>)
     // ------------------------------------------------------------------------------------------
 
@@ -1834,6 +1893,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
 
         failures += CheckMissionSave(selfTestPlayerName);
+        failures += CheckFinalScoreDisplay();
 
         if (failures == 0) {
             GD.Print("RouteDriveTest PASS");

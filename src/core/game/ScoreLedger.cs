@@ -1,23 +1,20 @@
 using System;
+using System.Collections.Generic;
 
 namespace BusDriver.Core.Game;
 
-/// <summary>
-/// Original-game score events that the route runtime can raise today. Values are the event ids used
-/// by the original <c>add_score</c> dispatcher (vtable +0x60, FUN_004e0b70); the point table and
-/// penalty ratios follow docs/scoring-events-exe-recon.md and recon/runtime-recon.md (Q3).
-/// </summary>
-public enum ScoreEvent {
-    StopArrived = 0x05,      // +100, great_next_stop_name (arrival reward with the stop name)
-    StopArrivedAlt = 0x06,   // +100, great_next_checkpoint (stop change / checkpoint reached)
-    LateSegment = 0x02,      // -80, follow_time_table (segment countdown hit 0)
-    Collision = 0x0C,        // -100, intensive_braking (quality ratios 0.2 / 0.4)
-    TrafficViolation = 0x0E, // -200, red_light (quality ratios 0.1 / 0.05)
-    TrafficRuleObeyed = 0x0F,// +30, green_light
-    MileageNoCrash = 0x11,   // +15, mile_no_crash (first mileage dimension)
-    MileageNoOffence = 0x12, // +40, mile_no_offence
-    MileageNoUnhappy = 0x13, // +90, mile_no_unhappy
-    Mileage = 0x14,          // +170, mile_no_any
+/// <summary>One dispatch record of <see cref="ScoreLedger"/> (accepted or filtered).</summary>
+public sealed class ScoreLogEntry {
+    public ScoreEvent Event { get; init; }
+    public int EventId => (int)Event;
+    /// <summary>Signed points the event awarded (positive = bonus, negative = penalty).</summary>
+    public int Points { get; init; }
+    /// <summary>Ledger clock at dispatch time (seconds since the ledger started ticking).</summary>
+    public float ElapsedSeconds { get; init; }
+    /// <summary>True when the event passed policy/condition/cooldown/one-shot guards.</summary>
+    public bool Accepted { get; init; }
+    /// <summary>Why a rejected event did not score ("policy", "condition", "cooldown", "once", …).</summary>
+    public string Reason { get; init; } = "";
 }
 
 /// <summary>
@@ -27,19 +24,46 @@ public enum ScoreEvent {
 /// the displayed mission score (mission_data+0x68) is their average.</item>
 /// <item>Bonus/penalty accumulators (+0x5c/+0x60 rewards, +0x44/+0x48 penalties) feeding the
 /// debriefing lines "driving bonus" / "driving penalty".</item>
+/// <item>The complete original add_score point table (0x00–0x16, see
+/// <see cref="ScoreEventCatalog"/>) with per-event cooldowns, one-shot guards, variable point
+/// values and the quality-meter ratios of FUN_004e1200/FUN_004e1390.</item>
 /// <item>Mileage tick: accumulated distance (metres) &gt; 1609.344 m grants one of the four mileage
 /// score dimensions (events 0x11 +15 / 0x12 +40 / 0x13 +90 / 0x14 +170) and then sets all dimension
 /// flags, so at most one mileage award is granted per mission (recon/runtime-recon.md Q4; the flag
 /// reset point is recon-unknown).</item>
 /// </list>
-/// Unknown original details are marked with <c>recon unknown</c> and keep the neutral behaviour
-/// instead of inventing a rule.
+/// The ledger also enforces the per-controller filter (<see cref="MissionScoringPolicy"/>): prison
+/// missions only score the events the original prison wrapper forwards. Unknown original details are
+/// marked with <c>recon unknown</c> and keep the neutral behaviour instead of inventing a rule.
 /// </summary>
 public sealed class ScoreLedger {
     /// <summary>Mission_score_t quality meter growth per second (+0x70/+0x74, docs §3.11).</summary>
     public const float QualityGrowthPerSecond = 0.002f;
     /// <summary>Mileage tick distance: 1609.344 m (1 mile equivalent, docs §3.11).</summary>
     public const float MileageTickMeters = 1609.344f;
+
+    readonly List<ScoreLogEntry> _log = [];
+    readonly Dictionary<ScoreEvent, int> _eventCounts = [];
+    readonly Dictionary<ScoreEvent, int> _eventPoints = [];
+    readonly bool[] _onceGranted = new bool[ScoreEventCatalog.MaxEventId + 1];
+    readonly float[] _cooldowns = new float[ScoreEventCatalog.MaxEventId + 1];
+
+    /// <summary>Creates a bus-lane ledger (the historical default).</summary>
+    public ScoreLedger() : this(MissionScoringPolicy.BusLine) { }
+
+    /// <summary>Creates a ledger with the controller-specific add_score filter.</summary>
+    public ScoreLedger(MissionScoringPolicy policy) {
+        Policy = policy;
+    }
+
+    /// <summary>Controller policy applied to every <see cref="AddEvent(ScoreEvent, float, bool)"/> dispatch.</summary>
+    public MissionScoringPolicy Policy { get; }
+
+    /// <summary>Ledger clock advanced by <see cref="Tick"/> (seconds).</summary>
+    public float ElapsedSeconds { get; private set; }
+
+    /// <summary>All dispatches in order, including filtered ones (for HUD/debug/结算明细).</summary>
+    public IReadOnlyList<ScoreLogEntry> Log => _log;
 
     /// <summary>Quality meter A (original this+0x70, 0..1).</summary>
     public float QualityA { get; private set; }
@@ -75,14 +99,29 @@ public sealed class ScoreLedger {
     /// <summary>Event id (0x11..0x14) of the mileage award granted this mission, or 0 when none yet.</summary>
     public int MileageAwardedEvent { get; private set; }
 
-    /// <summary>Advances the quality meters and the mileage score tick.</summary>
+    /// <summary>Number of accepted dispatches of one event.</summary>
+    public int GetEventCount(ScoreEvent scoreEvent) =>
+        _eventCounts.TryGetValue(scoreEvent, out int count) ? count : 0;
+
+    /// <summary>Signed points accumulated by one event (bonus positive, penalty negative).</summary>
+    public int GetEventPoints(ScoreEvent scoreEvent) =>
+        _eventPoints.TryGetValue(scoreEvent, out int points) ? points : 0;
+
+    /// <summary>Advances the quality meters, the cooldowns and the mileage score tick.</summary>
     public void Tick(float deltaSeconds, float speedMetersPerSecond) {
         if (deltaSeconds <= 0f) {
             return;
         }
 
+        ElapsedSeconds += deltaSeconds;
         QualityA = Math.Clamp(QualityA + QualityGrowthPerSecond * deltaSeconds, 0f, 1f);
         QualityB = Math.Clamp(QualityB + QualityGrowthPerSecond * deltaSeconds, 0f, 1f);
+
+        for (int i = ScoreEventCatalog.MinEventId; i <= ScoreEventCatalog.MaxEventId; i++) {
+            if (_cooldowns[i] > 0f) {
+                _cooldowns[i] = MathF.Max(0f, _cooldowns[i] - deltaSeconds);
+            }
+        }
 
         float distance = MathF.Max(0f, speedMetersPerSecond) * deltaSeconds;
         DistanceMeters += distance;
@@ -93,75 +132,127 @@ public sealed class ScoreLedger {
             // docs/busdriver-exe-recon.md §3.11 is {0x14, 0x13, 0x12, 0x11}, so the first grant is
             // 0x14 (+170, mile_no_any). The flag reset point is recon-unknown; until then the
             // conservative neutral choice is one mileage award per mission.
+            //
+            // The mileage accumulator is a separate original function (not the add_score wrapper),
+            // so the prison-line add_score filter does not apply to it here.
             _mileageAccumulator = 0f;
             _mileageAwardGranted = true;
-            AddEvent(ScoreEvent.Mileage);
+            ScoreEventRule rule = ScoreEventCatalog.Get(ScoreEvent.Mileage);
+            Apply(rule, value: 0f, conditionMet: true, bypassPolicy: true);
             MileageAwardedEvent = (int)ScoreEvent.Mileage;
             MileageBonusCount++;
         }
     }
 
-    /// <summary>Applies one original score event (add_score dispatch).</summary>
+    /// <summary>
+    /// Dispatches one original score event with a variable value and an explicit condition.
+    /// Returns false when the policy, a condition, a cooldown or a one-shot guard rejected it.
+    /// Unknown ids above the recovered table are ignored (they are not original add_score events).
+    /// </summary>
+    public bool AddEvent(ScoreEvent scoreEvent, float value, bool conditionMet = true) {
+        if (!ScoreEventCatalog.TryGet(scoreEvent, out ScoreEventRule rule)) {
+            _log.Add(new ScoreLogEntry {
+                Event = scoreEvent,
+                Points = 0,
+                ElapsedSeconds = ElapsedSeconds,
+                Accepted = false,
+                Reason = "unknown event id",
+            });
+            return false;
+        }
+        return Apply(rule, value, conditionMet);
+    }
+
+    /// <summary>
+    /// Historical convenience API: dispatches a fixed-point event <paramref name="repeat"/> times
+    /// (all variable events score 0 here because no value is supplied). Unhandled ids throw, exactly
+    /// like the pre-S0 implementation.
+    /// </summary>
     public void AddEvent(ScoreEvent scoreEvent, int repeat = 1) {
         if (repeat <= 0) {
             return;
         }
-
+        if (!ScoreEventCatalog.TryGet(scoreEvent, out ScoreEventRule rule)) {
+            throw new ArgumentOutOfRangeException(nameof(scoreEvent), scoreEvent,
+                "unhandled original score event");
+        }
         for (int i = 0; i < repeat; i++) {
-            switch (scoreEvent) {
-                case ScoreEvent.StopArrived:
-                    ArrivedStopCount++;
-                    AddBonus(100);
-                    break;
-                case ScoreEvent.StopArrivedAlt:
-                    AddBonus(100);
-                    break;
-                case ScoreEvent.LateSegment:
-                    LateSegmentCount++;
-                    AddPenalty(80);
-                    break;
-                case ScoreEvent.Collision:
-                    AddPenalty(100);
-                    ApplyQualityPenalty(0.2f, 0.4f);
-                    break;
-                case ScoreEvent.TrafficViolation:
-                    AddPenalty(200);
-                    ApplyQualityPenalty(0.1f, 0.05f);
-                    break;
-                case ScoreEvent.TrafficRuleObeyed:
-                    AddBonus(30);
-                    break;
-                case ScoreEvent.MileageNoCrash:
-                    AddBonus(15);
-                    break;
-                case ScoreEvent.MileageNoOffence:
-                    AddBonus(40);
-                    break;
-                case ScoreEvent.MileageNoUnhappy:
-                    AddBonus(90);
-                    break;
-                case ScoreEvent.Mileage:
-                    AddBonus(170);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(scoreEvent), scoreEvent, "unhandled original score event");
-            }
+            Apply(rule, value: 0f, conditionMet: true);
         }
     }
 
-    void AddBonus(int points) {
-        BonusPoints += points;
-        BonusCount++;
+    bool Apply(ScoreEventRule rule, float value, bool conditionMet, bool bypassPolicy = false) {
+        int eventId = rule.EventId;
+
+        if (!bypassPolicy && !MissionScoringPolicies.Allows(Policy, rule.Event)) {
+            LogRejected(rule.Event, "policy");
+            return false;
+        }
+        if (rule.Conditional && !conditionMet) {
+            LogRejected(rule.Event, "condition");
+            return false;
+        }
+        if (rule.OncePerMission && _onceGranted[eventId]) {
+            LogRejected(rule.Event, "once");
+            return false;
+        }
+        if (_cooldowns[eventId] > 0f) {
+            LogRejected(rule.Event, "cooldown");
+            return false;
+        }
+
+        int points = rule.PointsFor(value);
+        if (rule.OncePerMission) {
+            _onceGranted[eventId] = true;
+        }
+        if (rule.CooldownSeconds > 0f) {
+            _cooldowns[eventId] = rule.CooldownSeconds;
+        }
+
+        if (points > 0) {
+            BonusPoints += points;
+            BonusCount++;
+        }
+        else if (points < 0) {
+            PenaltyPoints += -points;
+            PenaltyCount++;
+        }
+
+        _eventCounts[rule.Event] = GetEventCount(rule.Event) + 1;
+        _eventPoints[rule.Event] = GetEventPoints(rule.Event) + points;
+
+        if (rule.Event is ScoreEvent.StopArrived or ScoreEvent.StopArrivedAlt) {
+            ArrivedStopCount++;
+        }
+        if (rule.Event == ScoreEvent.LateSegment) {
+            LateSegmentCount++;
+        }
+        ApplyQualityPenalty(rule.QualityRatioA, rule.QualityRatioB);
+        _log.Add(new ScoreLogEntry {
+            Event = rule.Event,
+            Points = points,
+            ElapsedSeconds = ElapsedSeconds,
+            Accepted = true,
+        });
+        return true;
     }
 
-    void AddPenalty(int points) {
-        PenaltyPoints += points;
-        PenaltyCount++;
+    void LogRejected(ScoreEvent scoreEvent, string reason) {
+        _log.Add(new ScoreLogEntry {
+            Event = scoreEvent,
+            Points = 0,
+            ElapsedSeconds = ElapsedSeconds,
+            Accepted = false,
+            Reason = reason,
+        });
     }
 
     /// <summary>Event ratios from docs/scoring-events-exe-recon.md (FUN_004e1200/FUN_004e1390):
     /// the first ratio is subtracted from quality meter A, the second from meter B.</summary>
     void ApplyQualityPenalty(float ratioA, float ratioB) {
+        if (ratioA == 0f && ratioB == 0f) {
+            return;
+        }
         QualityA = Math.Clamp(QualityA - ratioA, 0f, 1f);
         QualityB = Math.Clamp(QualityB - ratioB, 0f, 1f);
     }

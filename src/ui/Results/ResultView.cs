@@ -516,7 +516,8 @@ public partial class ResultView : Control {
         _missionId = debriefing?.MissionId ?? controller.Route?.MissionId ?? _missionId;
         _debriefingLines = BuildDebriefingLines(debriefing, controller.Route);
         if (debriefing != null) {
-            _finalScore = Mathf.RoundToInt(debriefing.DisplayedScore);
+            // Final score (bonus − penalty), not the 0..1 quality score.
+            _finalScore = controller.FinalScore;
         }
 
         _rank = controller.SaveRank >= 0 ? controller.SaveRank + 1 : 0;

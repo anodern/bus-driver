@@ -9,6 +9,12 @@ public sealed class RouteDebriefing {
     public int DrivingBonusPoints;
     public int DrivingPenaltyPoints;
     public int TimeLimitBonus;
+    /// <summary>
+    /// Final mission score (mission_data+0x68 semantics: Σbonus − Σpenalty clamped to
+    /// [−9999, 100000]); this is the value saved in the high-score row and shown as the result score,
+    /// not the 0..1 quality score.
+    /// </summary>
+    public int FinalScore;
     public float DisplayedScore;
     public int DisplayedScorePercent;
     public int ArrivedStops;

@@ -71,7 +71,8 @@ public sealed class RouteSession {
     public int PassengersTransported { get; private set; }
     public int TotalBoarded { get; private set; }
     public int PassengerCapacity { get; }
-    public ScoreLedger Score { get; } = new();
+    /// <summary>Mission score ledger, filtered by the route's controller type (bus-lane vs prison).</summary>
+    public ScoreLedger Score { get; }
     public IReadOnlyList<RouteSessionEvent> Events => _events;
 
     public bool IsFinished => Phase == RouteSessionPhase.Finished;
@@ -96,6 +97,9 @@ public sealed class RouteSession {
         }
         PassengerCapacity = passengerCapacity is > 0 ? passengerCapacity.Value : Math.Max(route.VehicleCapacity, 0);
         NextStopIndex = route.Stops.Length > 1 ? 1 : 0;
+        // The original selects the add_score implementation from the mission controller type; the
+        // prison controller filters most event ids before they reach the base dispatcher.
+        Score = new ScoreLedger(MissionScoringPolicies.FromControllerKind(route.ControllerKind));
     }
 
     /// <summary>Begins the mission at the origin stop (stop 0).</summary>
@@ -184,7 +188,11 @@ public sealed class RouteSession {
         result.PassengersTransported = PassengersTransported;
 
         Phase = RouteSessionPhase.AtStop;
-        Score.AddEvent(ScoreEvent.StopArrived);
+        // Bus-lane arrivals use 0x05; the prison controller's checkpoint path uses 0x06 (the only
+        // arrival event its observed filter forwards).
+        Score.AddEvent(Score.Policy == MissionScoringPolicy.Prison
+            ? ScoreEvent.StopArrivedAlt
+            : ScoreEvent.StopArrived);
         Raise(RouteSessionEventType.StopArrived, stopIndex,
             $"到达第 {stopIndex + 1}/{Route.StopCount} 站（{stop.StopId}）");
         return result;
@@ -223,6 +231,7 @@ public sealed class RouteSession {
             DrivingBonusPoints = Score.BonusPoints,
             DrivingPenaltyPoints = Score.PenaltyPoints,
             TimeLimitBonus = timeBonus,
+            FinalScore = Score.FinalScore,
             DisplayedScore = Score.DisplayedScore,
             DisplayedScorePercent = Score.DisplayedScorePercent,
             ArrivedStops = Score.ArrivedStopCount,

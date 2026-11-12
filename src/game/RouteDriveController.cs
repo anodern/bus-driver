@@ -55,6 +55,12 @@ public partial class RouteDriveController : Node {
     /// <summary>Final score waiting for the player-typed name, or -1 when nothing is pending.</summary>
     public int PendingResultScore { get; private set; } = -1;
 
+    /// <summary>
+    /// Final mission score (mission_data+0x68: Σbonus − Σpenalty clamped to [−9999, 100000]).
+    /// The HUD/result overlays must use this value for the score line, not the 0..1 quality score.
+    /// </summary>
+    public int FinalScore => Session?.Score.FinalScore ?? 0;
+
     /// <summary>Debug/self-test time multiplier applied to every tick (1 = real time).</summary>
     public float DebugTimeScale = 1f;
 
