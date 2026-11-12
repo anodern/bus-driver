@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
+using BusDriver.Core;
 using BusDriver.Core.Game;
+using BusDriver.Core.traffic.graph;
+using BusDriver.Core.traffic.simulation;
 
 namespace BusDriver.Smoke;
 
@@ -32,6 +35,8 @@ internal static class ScoringTests {
         Checked("event sources: wrong stop", EventSourcesWrongStop);
         Checked("event sources: collision", EventSourcesCollision);
         Checked("settlement breakdown", SettlementBreakdown);
+        Checked("traffic rule: junction approach detection", TrafficRuleGeometry);
+        Checked("traffic rule: session wiring", TrafficRuleSession);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -671,6 +676,122 @@ internal static class ScoringTests {
 
         Check("time limit: missing time_limit", ScoreLedger.TimeLimitScore(10f, 0, 100) == 0);
         Check("time limit: missing bonus_time_limit", ScoreLedger.TimeLimitScore(10f, 100, 0) == 0);
+    }
+
+    // ---------------------------------------------------------------- traffic rule events
+
+    static void TrafficRuleGeometry() {
+        var approach = new TrafficRuleApproach(11, 0, 0, new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f));
+        var tracker = new TrafficRuleTracker(new[] { approach });
+        Check("traffic rule: approach table exposed", tracker.ApproachCount == 1);
+
+        bool green = false;
+        TrafficLightState State(int plan, int group) {
+            Check("traffic rule: state resolver plan", plan == 0);
+            Check("traffic rule: state resolver group", group == 0);
+            return green ? TrafficLightState.Green : TrafficLightState.Red;
+        }
+
+        Vec3 north = new(0f, 0f, 1f);
+        Check("traffic rule: far approach is silent",
+            tracker.Observe(new Vec3(0f, 0f, -20f), north, State).Outcome == TrafficRuleOutcome.None);
+        Check("traffic rule: before line is silent",
+            tracker.Observe(new Vec3(0f, 0f, -1f), north, State).Outcome == TrafficRuleOutcome.None);
+
+        green = true;
+        TrafficRuleResult obeyed = tracker.Observe(new Vec3(0f, 0f, 0.5f), north, State);
+        Check("traffic rule: green crossing obeyed", obeyed.Outcome == TrafficRuleOutcome.Obeyed);
+        Check("traffic rule: obeyed junction", obeyed.JunctionId == 11);
+        Check("traffic rule: obeyed plan", obeyed.PlanIndex == 0);
+        Check("traffic rule: obeyed group", obeyed.Group == 0);
+        Check("traffic rule: crossing is consumed once",
+            tracker.Observe(new Vec3(0f, 0f, 5f), north, State).Outcome == TrafficRuleOutcome.None);
+
+        Check("traffic rule: rearm is silent",
+            tracker.Observe(new Vec3(0f, 0f, -15f), north, State).Outcome == TrafficRuleOutcome.None);
+        green = false;
+        Check("traffic rule: red crossing violated",
+            tracker.Observe(new Vec3(0f, 0f, 0.2f), north, State).Outcome == TrafficRuleOutcome.Violated);
+
+        var yellowTracker = new TrafficRuleTracker(new[] { approach });
+        _ = yellowTracker.Observe(new Vec3(0f, 0f, -1f), north, (_, _) => TrafficLightState.Yellow);
+        Check("traffic rule: yellow crossing is not scored",
+            yellowTracker.Observe(new Vec3(0f, 0f, 0.1f), north, (_, _) => TrafficLightState.Yellow).Outcome ==
+            TrafficRuleOutcome.None);
+
+        var headingTracker = new TrafficRuleTracker(new[] { approach });
+        Vec3 south = new(0f, 0f, -1f);
+        _ = headingTracker.Observe(new Vec3(0f, 0f, -1f), south, (_, _) => TrafficLightState.Green);
+        Check("traffic rule: wrong heading is not scored",
+            headingTracker.Observe(new Vec3(0f, 0f, 0.5f), south, (_, _) => TrafficLightState.Green).Outcome ==
+            TrafficRuleOutcome.None);
+
+        var lateralTracker = new TrafficRuleTracker(new[] { approach });
+        _ = lateralTracker.Observe(new Vec3(20f, 0f, -1f), north, (_, _) => TrafficLightState.Green);
+        Check("traffic rule: lateral offset is not scored",
+            lateralTracker.Observe(new Vec3(20f, 0f, 0.5f), north, (_, _) => TrafficLightState.Green).Outcome ==
+            TrafficRuleOutcome.None);
+
+        var signalPlan = new TrafficSignalPlan {
+            JunctionIds = new[] { 1, 2 },
+            JunctionGroups = new[] { 0, 1 },
+            GroupCount = 2,
+        };
+        var controller = new TrafficSignalController(new[] { signalPlan }, 20f, 2f, 1f);
+        Check("traffic rule: group 0 green at cycle start",
+            controller.GetGroupState(0, 0, 0f) == TrafficLightState.Green);
+        Check("traffic rule: group 1 red at cycle start",
+            controller.GetGroupState(0, 1, 0f) == TrafficLightState.Red);
+        Check("traffic rule: group 0 yellow after green",
+            controller.GetGroupState(0, 0, 21f) == TrafficLightState.Yellow);
+        Check("traffic rule: group 1 green in second slot",
+            controller.GetGroupState(0, 1, 23.5f) == TrafficLightState.Green);
+        Check("traffic rule: unknown group is red",
+            controller.GetGroupState(0, 9, 0f) == TrafficLightState.Red);
+    }
+
+    static void TrafficRuleSession() {
+        // Long legs avoid the synthetic timetable expiring while the quality meter fills.
+        var route = SyntheticRoute(MissionControllerKind.BusLane, new[] { 1000, 1000 }, new[] { 0, 0 });
+        var session = new RouteSession(route);
+        session.Start();
+        session.Tick(600f, 0f);
+
+        Check("traffic rule session: none is ignored", !session.ReportTrafficRule(TrafficRuleOutcome.None));
+        Check("traffic rule session: obeyed scored", session.ReportTrafficRule(TrafficRuleOutcome.Obeyed));
+        Check("traffic rule session: obeyed points", session.Score.BonusPoints == 30, $"{session.Score.BonusPoints}");
+        Check("traffic rule session: obeyed event count",
+            session.Score.GetEventCount(ScoreEvent.TrafficRuleObeyed) == 1);
+        Check("traffic rule session: obeyed session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.TrafficRuleObeyed));
+
+        Check("traffic rule session: violated scored", session.ReportTrafficRule(TrafficRuleOutcome.Violated));
+        Check("traffic rule session: violated points", session.Score.PenaltyPoints == 200,
+            $"{session.Score.PenaltyPoints}");
+        Check("traffic rule session: violated event count",
+            session.Score.GetEventCount(ScoreEvent.TrafficViolation) == 1);
+        CheckNear("traffic rule session: violated quality A", 0.9f, session.Score.QualityA, 1e-4f);
+        CheckNear("traffic rule session: violated quality B", 0.95f, session.Score.QualityB, 1e-4f);
+        Check("traffic rule session: violated session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.TrafficRuleViolated));
+
+        // The session starts parked at stop 0, so stop 1 is the first target.
+        Check("traffic rule session: stop 1 accepted", session.ArriveAtStop(1).Accepted);
+        session.CompleteStop();
+        Check("traffic rule session: finished", session.Phase == RouteSessionPhase.Finished);
+        Check("traffic rule session: finished rejects obeyed",
+            !session.ReportTrafficRule(TrafficRuleOutcome.Obeyed));
+        Check("traffic rule session: finished rejects violated",
+            !session.ReportTrafficRule(TrafficRuleOutcome.Violated));
+
+        var prison = new RouteSession(SyntheticRoute(MissionControllerKind.Prison, new[] { 1000, 1000 }, new[] { 0, 0 }));
+        prison.Start();
+        Check("traffic rule session: prison filters obeyed", !prison.ReportTrafficRule(TrafficRuleOutcome.Obeyed));
+        Check("traffic rule session: prison filters violated", !prison.ReportTrafficRule(TrafficRuleOutcome.Violated));
+        Check("traffic rule session: prison has no points", prison.Score.BonusPoints == 0 && prison.Score.PenaltyPoints == 0);
+        Check("traffic rule session: prison still raises events",
+            prison.Events.Any(e => e.Type == RouteSessionEventType.TrafficRuleObeyed) &&
+            prison.Events.Any(e => e.Type == RouteSessionEventType.TrafficRuleViolated));
     }
 
     // ---------------------------------------------------------------- builders

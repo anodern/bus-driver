@@ -279,12 +279,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 评级未实现：原版 `{2, 20, 200, 2000}` 阈值语义未取证，不伪造映射。
 - 验证：`--scoring-tests` 301 checks、`--route-session-tests` 89、`--i18n-tests` PASS (214)、`UiResultPreview` PASS (81)、`UiGameHudTest` PASS (41)。
 
-**S1 更新（2026-11-12，事件源接入·部分）**：
+**S1 更新（2026-11-12，事件源接入·基本完成）**：
 
 - 错误停站 `0x00`：`RouteSession.ArriveAtStop` 的非目标站分支按「每站计数」下发变量分（同一站第 1/2/3 次 `−100/−200/−300`，不同站独立）；事件 `WrongStop` 照常抛出、进度不变，拒绝原因追加「误停罚分 N」。监狱线策略过滤该事件（只报不扣）。
 - 碰撞 `0x0C`：`VehicleController` 打开 `ContactMonitor`；`RouteDriveController` 订阅 `BodyEntered`，仅统计 AI 交通层刚体，以两体相对速度调用 `RouteSession.ReportCollision`（`Finished` 拒绝、`0.1 m/s` 门槛、5 s 锁定后再次可计分；账本 `−100` + 质量 `0.2/0.4`）。HUD 以 `LastMessage` 提示。
-- 仍未接入：交通违规 `0x0E` / 遵守规则 `0x0F`（缺「红绿灯状态 → 玩家越线」映射）；`0x01/0x03/0x07/0x09/0x0B` 触发条件仍为 inference/unknown。
-- 验证：`--scoring-tests` 287 checks、`--route-session-tests` 89 checks、默认 Smoke（Scoring 287）与 `RouteDriveTest` 自检（`score display: final score 220`）全部 PASS。
+- 信号违规 `0x0E` / 遵守规则 `0x0F`：核心层新增 `TrafficRuleTracker`（从 `TrafficLaneGraph` 预计算「路口 approach 表」：普通车道最后一个采样为停止线，按 `TrafficSignalPlan` 的 `JunctionIds/JunctionGroups` 展开；`Observe` 以 `along`/横向/朝向门限判定越线，绿灯 `Obeyed`、红灯 `Violated`、黄灯不计）；`TrafficSignalController.GetGroupState` 给出与 AI 信号灯同一相位源的组状态；`RouteSession.ReportTrafficRule` 把结果记为 `0x0F +30` / `0x0E −200` 并抛 `TrafficRuleObeyed/Violated`。`RouteDriveTestScene` 等交通导演就绪后用车道图建表（bus1 实测 `approaches=379 plans=70 lanes=5779`），每帧把玩家车位置/车头朝向/`SimTime` 喂给 tracker，自检断言 tracker 已武装。判定条件来自 `FUN_004df050` 反编译（`state != 期望*2+1` → `0x0E`，`state == 期望*2` 且 `+0x148 != −1` → `0x0F`），实现沿用「期望槽」几何近似，属 inference。
+- 仍未接入：`0x01/0x03/0x07/0x09/0x0B` 触发条件仍为 inference/unknown（保持中立）。
+- 验证：`--scoring-tests` 344 checks、`--route-session-tests` 89 checks、默认 Smoke（Scoring 344）与 `RouteDriveTest` 自检（`score display: final score 220`、`traffic rules: approaches=379 crossings=0`）全部 PASS。
 
 **S0 更新（2026-11-12，规则目录与账本重构）**：
 

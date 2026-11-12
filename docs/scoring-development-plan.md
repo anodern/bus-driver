@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -61,7 +61,7 @@
 
 ### 3.3 账本已有规则、但**没有触发源**
 
-`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本，但 `src/game`、`src/traffic` 层仍无调用点：红绿灯状态（`TrafficSignalController`）到「玩家是否在红灯越过停止线」的映射尚未取证，未接入。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10`、`0x15` 的触发条件仍是 inference/unknown，留给后续 S1 阶段（不得凭猜测接线）。
+`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本；S1（2026-11-12）接入运行时触发源：`TrafficRuleTracker` 从车道图预计算「路口 approach 表」，用玩家车位置/朝向做停止线越线检测，信号相位直接复用 AI 车流同一 `TrafficSignalController.GetGroupState`。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10`、`0x15` 的触发条件仍是 inference/unknown，留给后续 S1 阶段（不得凭猜测接线）。
 
 ### 3.4 结算 / 存档 / UI
 
@@ -72,7 +72,7 @@
 
 ### 3.5 缺口（按优先级）
 
-> **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 部分关闭（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则仍开放，见 §6.2）；缺口 4、5 仍开放，分别由 S2 / S5 承接。
+> **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 已关闭（S1 接入了错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F`，见 §6.2）；缺口 4 由 S2 关闭、缺口 5 由 S5 部分承接。
 
 > **S2 部分完成后状态（2026-11-12）**：缺口 4（结算分类明细）已关闭；评级映射未实现——原版 `{2, 20, 200, 2000}` 的比较语义仍未取证，按非目标约定不伪造，继续挂在 S2 待办。
 
@@ -81,7 +81,7 @@
 1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
 2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
 3. **事件源未接入**：碰撞 / 交通违规 / 遵守规则 / 错误站 / 冲站等事件在 `src/game`、`src/traffic` 层没有调用点。
-4. **评级阈值未取证**：原版 `vtable +0x40` 注册 `{2, 20, 200, 2000}`，但入参在函数内未比较；结算无评级/分类明细。
+4. **评级阈值未取证**：原版 `vtable +0x40` → `FUN_004e06e0` 经 `FUN_004e4890` 注册四个整型值 `{2, 20, 200, 2000}`（新值对象 `+0x14 = value`、`+0x18 = 0x237`、`+0x19 = 0x23` 标志），**没有发现与最终分/质量分的比较**；`FUN_004e4890` 只做值对象构造与字段写入，不构成评级映射证据。结算无评级/分类明细。
 5. **对等验收未做**：原版录像/存档黄金对照缺失；`docs/parity-checklist.md` 的 M3-09 / M3-11 / M3-12 / M3-13 / M3-23 均未勾选。
 
 ## 4. 证据来源与约定
@@ -190,7 +190,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | 里程碑 | 主题 | 状态 | 关键产出 |
 |---|---|---|---|
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
-| S1 | 事件源接入 | **部分完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`；交通 `0x0E`/`0x0F` 待接入） | 碰撞 / 错误站端到端触发 + 5 s 锁定 |
+| S1 | 事件源接入 | **基本完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；未取证的 `0x01/0x03/0x07/0x09/0x0B` 保持中立） | 碰撞 / 错误站端到端触发 + 5 s 锁定；路口越线检测 + 场景接线（bus1 `approaches=379`） |
 | S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | **已完成**（2026-11-12：旧档变体兼容、`time` 空串按实机样本定案、格式不扩展） | `--save-tests` 94 checks、原版形状文件写入保持旧行 |
 | S4 | 监狱线评测 | **部分完成**（2026-11-12：prison1/3/4 装配 + 策略端到端；专属结算行/玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据 66 项断言、策略白名单扫描 |
@@ -249,7 +249,7 @@ $env:BUSDRIVER_UI_HUD_SELFTEST=1
 > 注：两个 UI 自检依赖英文默认文案，若用户目录 `Documents/Bus Driver/config.cfg` 持久化了 `g_lang "zh_cn"`，断言会因语言不同失败（既有测试脆弱点，非 S0 引入）。跑自检时应隔离配置目录，例如 `BUSDRIVER_CONSOLE_HOME=$(mktemp -d)`。
 
 
-### 6.2 S1：事件源接入（部分完成，2026-11-12）
+### 6.2 S1：事件源接入（基本完成，2026-11-12）
 
 **已接入**
 
@@ -257,9 +257,16 @@ $env:BUSDRIVER_UI_HUD_SELFTEST=1
 - **碰撞 `0x0C`**：`VehicleController.ConfigureBody` 打开 `ContactMonitor`（`MaxContactsReported = 4`）；`RouteDriveController.Configure` / `SetVehicleForDebug` 订阅 `BodyEntered`，只统计碰撞层含 `WorldPhysicsLayers.Traffic` 的刚体，用两体相对速度调用 `RouteSession.ReportCollision`。会话侧：`Finished` 拒绝、低于 `MinCollisionImpactSpeedMs = 0.1 m/s` 拒绝、5 s `CollisionLockSeconds` 锁定（对应原版 `[actor+0x1A8] = −5.0`，锁定只由被接受的事件武装）、接受后账本按 `−100` + 质量 `0.2/0.4` 记账并抛 `RouteSessionEventType.Collision`。HUD 通过 `LastMessage` 提示。
 - 为兼容既有 `AddEvent(ScoreEvent)` 调用点，变量事件显式传 `float`（`(float)count` / `0f`），避免解析到 `int repeat` 兼容重载。
 
-**待接入（仍未通过验收）**
+**已接入（S1 第二轮，2026-11-12）**
 
-- 交通违规 `0x0E` / 遵守规则 `0x0F`：先补证「红绿灯状态 → 玩家越过停止线」的几何/状态映射，再接线；目前 `TrafficSignalController` 只提供灯色，没有玩家违规判定。
+- **信号违规 `0x0E` / 遵守规则 `0x0F`**：触发条件由 `FUN_004df050` 反编译核实（actor 从上一信号对象过渡到信号化路口时，比较所经信号组状态与期望状态：`state == 期望*2` 且 `actor+0x28[+0x148] != −1` → `0x0F +30`，否则 `state != 期望*2+1` → `0x0E −200`）。实现分三层：
+  - 核心层 `src/core/game/TrafficRuleTracker.cs`（引擎无关）：`TrafficRuleApproachTable.Build(graph)` 单遍遍历车道图，取每条「普通车道 → connector（路口）车道」的最后一个采样为停止线位置/朝向，按 `TrafficSignalPlan.JunctionIds/JunctionGroups` 展开成 approach 表；`TrafficRuleTracker.Observe(position, heading, groupState)` 做 `along`/横向距离/朝向门限的越线检测（默认 30 m 接近半径、8 m 横向容差、0.5 朝向点积、10 m 重新武装距离），越线后消费一次并重新武装，返回 `TrafficRuleOutcome.Obeyed/Violated/None`（绿灯→Obeyed、红灯→Violated、黄灯→None，对应原版 `+1` 过渡槽不发事件）。
+  - `TrafficSignalController.GetGroupState(planIndex, group, timeSeconds)`：由 `GroupCount` + 绿/黄/全红时长推出当前相位组的灯色（与 AI 车流同一相位源）。
+  - `RouteSession.ReportTrafficRule(outcome)`：接受时 `0x0F` 记 `+30`、`0x0E` 记 `−200`（含质量比例），抛 `TrafficRuleObeyed` / `TrafficRuleViolated` 事件；`Finished`、`None`、监狱线策略拒绝时返回 false。
+  - Godot 接线：`RouteDriveTestScene.UpdateTrafficRuleScoring()` 等 `TrafficMapAttachment.Director` 就绪后用 `LaneGraph` 建表（bus1 实测 `approaches=379 plans=70 lanes=5779`），每帧把玩家车 `GlobalPosition` + 车头朝向 + `director.SimTime` 的组状态喂给 tracker，结果交 `Session.ReportTrafficRule` 并打印触发日志；自检 `CheckTrafficRuleWiring()` 断言 tracker 确实从车道图武装。
+
+**保持中立（证据不足，不接线）**
+
 - `0x01` 冲站、`0x03`、`0x07` 交通灯轻罚、`0x09`、`0x0B` 轻罚：触发条件仍为 inference/unknown，保持中立。
 
 **验收门槛（可执行）**
@@ -277,6 +284,9 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 - `ScoringTests` 新增 `event sources: wrong stop`：首报 `−100` / 同站升级 `−200`（累计 `−300`）/ 换站独立 `−100`（累计 `−400`）/ `FinalScore == −400`；消息含「误停罚分 −100」；进度不变且抛 `WrongStop` 事件；监狱线策略下 `PenaltyPoints == 0` 但仍抛事件。
 - `ScoringTests` 新增 `event sources: collision`：阈值下拒绝；首次接受 `−100`、武装 5 s 锁；锁内拒绝且分值不变；4.9 s 仍锁、5.1 s 解锁后再次接受（`−200`）；两次碰撞后质量 `A≈0.61 / B≈0.21`（0.2/0.4 比例 + 5.1 s 的 `+0.002/s` 增长）；`Finished` 后拒绝；监狱线 `−0` 且不武装锁。
+- `ScoringTests` 新增 `traffic rule: junction approach detection`：远距/线前静默；绿灯越线→`Obeyed`（junction/plan/group 回传）；越线后消费一次；退到 `−15 m` 重新武装；红灯越线→`Violated`；黄灯→`None`；反向朝向/横向 20 m→`None`；`GetGroupState` 相位（t=0 group0 绿/group1 红、t=21 黄、t=23.5 group1 绿、未知组红）。
+- `ScoringTests` 新增 `traffic rule: session wiring`：`0x0F` 加 `+30` 且事件计数 1；`0x0E` 扣 `−200`、质量 `A 0.9 / B 0.95`、事件计数 1；`Finished` 后两种报告均拒；监狱线两种报告均拒、分值为 0、但仍抛事件。
+- 场景侧：`RouteDriveTest` 自检打印 `traffic rules: approaches=379 crossings=0`（脚本化自检用瞬移停站，不真正驶过停止线；越线几何由 `ScoringTests` 合成用例覆盖）。
 - 既有 `RouteSessionTests`（89 checks）、默认 Smoke、`RouteDriveTest` 最终分 `220` 不回归。
 
 **验收结果（2026-11-12，全部实跑）**
@@ -284,10 +294,10 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | 验收项 | 命令 | 结果 |
 |---|---|---|
 | 构建 | `dotnet build "Bus Driver.csproj" -v q --nologo` | 0 errors / 481 warnings |
-| 规则单测 | `--scoring-tests` | `checks=287, failures=0`，`ScoringTests PASS`，exit 0（S0 为 255，新增 32 项事件源断言） |
+| 规则单测 | `--scoring-tests` | `checks=344, failures=0`，`ScoringTests PASS`，exit 0（S0 为 255，S1 累计 +89） |
 | 线路会话回归 | `--route-session-tests` | `checks=89, failures=0`，`RouteSessionTests PASS`，exit 0 |
-| 默认 Smoke | 无参数 | MissionData 135 / RouteSession 89 / Scoring 287 / SaveData 82 全 PASS，`FsSmokeRunner OK`，exit 0 |
-| 线路端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`，exit 0；`score display: final score 220 (result='Score: 220', hud=220)` |
+| 默认 Smoke | 无参数 | MissionData 201 / RouteSession 89 / Scoring 344 / SaveData 94 全 PASS，`FsSmokeRunner OK`，exit 0 |
+| 线路端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`，exit 0；`score display: final score 220`；`traffic rule scoring armed approaches=379 plans=70 lanes=5779`；`traffic rules: approaches=379 crossings=0` |
 
 > 注：碰撞阈值 `0.1` 取自原版碰撞分支比较的 double 常量（`0x6AB188`，单位未取证）；本项目按 m/s 解释，属于 `inference`，文档不宣称与原版一致。
 
@@ -302,7 +312,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 **未实现：评级**
 
-- 原版 `vtable +0x40` 注册的 `{2, 20, 200, 2000}` 入参比较仍未取证（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
+- 原版 `vtable +0x40` → `FUN_004e06e0` 注册的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0` 与 `FUN_004e4890`，确认它们只是通过值对象 helper 创建四个整型值（`+0x14` 写数值、`+0x18`/`+0x19` 写 `0x237`/`0x23` 标志），**没有与最终分/质量分比较**；评级语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
 
 **验收结果（2026-11-12，全部实跑）**
 
@@ -401,3 +411,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-12 | S1/S2/S4 | S1 错误站 `0x00`/碰撞 `0x0C` 事件源接入；S2 结算分类明细 + 12 语言；S4 `prison1/3/4` 装配、稀疏乘客数组补 0、监狱策略真实线路端到端与白名单扫描；`--mission-tests` 201、`--scoring-tests` 303 |
 | 2026-11-12 | S3 | 存档/榜单完善：实机存档 `time: ""` 定案、存档格式不扩展、LF/BOM/未知 unit 旧档变体兼容、写入保持原版行；`--save-tests` 94 |
 | 2026-11-12 | S5 | 新增 `docs/scoring-parity-report.md`：23 事件逐条证据等级与实现状态、质量/准点/里程/白名单/存档对照、金标缺口与采集计划；parity M3-13 引用报告 |
+| 2026-11-12 | S1（第二轮） | 信号事件 `0x0E`/`0x0F` 接线：`TrafficRuleTracker` + `TrafficSignalController.GetGroupState` + `RouteSession.ReportTrafficRule` + `RouteDriveTestScene` 车道图建表；ScoringTests 303→344；`RouteDriveTest` 自检打印 `approaches=379 plans=70` |

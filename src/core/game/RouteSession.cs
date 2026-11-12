@@ -22,6 +22,10 @@ public enum RouteSessionEventType {
     MissionFinished,
     /// <summary>Collision/accident reported by the physics layer (original event 0x0C).</summary>
     Collision,
+    /// <summary>Signalised junction crossed on the group's green phase (original event 0x0F, +30).</summary>
+    TrafficRuleObeyed,
+    /// <summary>Signalised junction crossed while the group was red (original event 0x0E, -200).</summary>
+    TrafficRuleViolated,
 }
 
 public sealed class RouteSessionEvent {
@@ -255,6 +259,32 @@ public sealed class RouteSession {
                 ? $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：事故罚分 -100"
                 : $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：本线路不计分");
         return accepted;
+    }
+
+    /// <summary>
+    /// Reports a signalised-junction crossing detected by <see cref="TrafficRuleTracker"/>. A green
+    /// crossing applies the original event 0x0F (<c>+30</c>); a red crossing applies 0x0E
+    /// (<c>−200</c>, quality <c>0.1/0.05</c>). The original fires no event for the yellow/transition
+    /// slot, which is why <see cref="TrafficRuleOutcome.None"/> is ignored here. Prison routes filter
+    /// both events through the scoring policy; the session events are still raised.
+    /// </summary>
+    /// <returns>True when the crossing was scored by the ledger.</returns>
+    public bool ReportTrafficRule(TrafficRuleOutcome outcome) {
+        if (Phase == RouteSessionPhase.Finished || outcome == TrafficRuleOutcome.None) {
+            return false;
+        }
+
+        if (outcome == TrafficRuleOutcome.Obeyed) {
+            bool accepted = Score.AddEvent(ScoreEvent.TrafficRuleObeyed, 0f);
+            Raise(RouteSessionEventType.TrafficRuleObeyed, NextStopIndex,
+                accepted ? "通过信号路口：遵守规则 +30" : "通过信号路口：本线路不计分");
+            return accepted;
+        }
+
+        bool scored = Score.AddEvent(ScoreEvent.TrafficViolation, 0f);
+        Raise(RouteSessionEventType.TrafficRuleViolated, NextStopIndex,
+            scored ? "信号灯违规：交通违规 -200" : "信号灯违规：本线路不计分");
+        return scored;
     }
 
     /// <summary>

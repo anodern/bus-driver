@@ -146,6 +146,46 @@ public sealed class TrafficSignalController {
         }
     }
 
+    /// <summary>
+    /// State one phase group shows at simulation time <paramref name="timeSeconds"/>, without needing a
+    /// light head index. Plans with a single group are always green; groups outside
+    /// <c>[0, GroupCount)</c> are red.
+    /// </summary>
+    public TrafficLightState GetGroupState(int planIndex, int group, float timeSeconds) {
+        if ((uint)planIndex >= (uint)_plans.Length) {
+            return TrafficLightState.Red;
+        }
+
+        TrafficSignalPlan plan = _plans[planIndex];
+        int groupCount = Math.Max(1, plan.GroupCount);
+        if (group < 0 || group >= groupCount) {
+            return TrafficLightState.Red;
+        }
+
+        if (groupCount <= 1) {
+            return TrafficLightState.Green;
+        }
+
+        float slot = _greenSeconds + _yellowSeconds + _allRedSeconds;
+        float cycle = slot * groupCount;
+        float t = timeSeconds % cycle;
+        if (t < 0f) {
+            t += cycle;
+        }
+
+        int activeGroup = (int)(t / slot);
+        float inSlot = t - activeGroup * slot;
+        if (group != activeGroup) {
+            return TrafficLightState.Red;
+        }
+
+        if (inSlot < _greenSeconds) {
+            return TrafficLightState.Green;
+        }
+
+        return inSlot < _greenSeconds + _yellowSeconds ? TrafficLightState.Yellow : TrafficLightState.Red;
+    }
+
     /// <summary>State a light head shows at simulation time <paramref name="timeSeconds"/>.</summary>
     public TrafficLightState GetLightState(int planIndex, int lightIndex, float timeSeconds) {
         if ((uint)planIndex >= (uint)_plans.Length) {

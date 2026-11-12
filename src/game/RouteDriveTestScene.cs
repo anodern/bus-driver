@@ -9,6 +9,8 @@ using BusDriver.ConsoleHosts;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.Core.Game;
+using BusDriver.Core.traffic.graph;
+using BusDriver.Core.traffic.simulation;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Traffic;
 using BusDriver.Traffic.Dev.Map;
@@ -111,6 +113,11 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     readonly HashSet<uint> _servedStopIds = new();
     /// <summary>Task-scene AI traffic mount point (scene node "TrafficIntegration"), if present.</summary>
     TrafficMapAttachment? _traffic;
+
+    /// <summary>Signal-rule scoring bridge (0x0E/0x0F): built from the traffic lane graph once baked.</summary>
+    TrafficRuleTracker? _trafficRuleTracker;
+    int _trafficRuleApproachCount;
+    int _trafficRuleCrossings;
 
     /// <summary>M3/M4 HUD (thin <see cref="RouteHud"/> wrapper around <c>GameHudView</c>).</summary>
     RouteHud? _routeHud;
@@ -376,6 +383,60 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     /// <see cref="ReadyAsync"/> before the first <c>await</c>). Missing node = mission simply runs
     /// without traffic; <c>BUSDRIVER_TRAFFIC=0</c> keeps the attachment dormant.
     /// </summary>
+    /// <summary>
+    /// S1 scoring event sources 0x0E/0x0F: once the AI traffic lane graph exists, build the
+    /// engine-independent <see cref="TrafficRuleApproachTable"/> and score the player's signalized
+    /// junction crossings against the same <see cref="TrafficSignalController"/> that drives the AI
+    /// lights. Original evidence: FUN_004df050 fires 0x0E when the crossed group state is not the
+    /// expected green slot and 0x0F when it is (see docs/scoring-parity-report.md).
+    /// </summary>
+    void UpdateTrafficRuleScoring() {
+        if (_controller == null || _traffic == null) {
+            return;
+        }
+
+        TrafficDirector? director = _traffic.Director;
+        if (director == null) {
+            return;
+        }
+
+        if (_trafficRuleTracker == null) {
+            TrafficLaneGraph? graph = director.LaneGraph;
+            if (graph == null || graph.SignalPlans.Length == 0) {
+                return;
+            }
+
+            TrafficRuleApproach[] approaches = TrafficRuleApproachTable.Build(graph);
+            if (approaches.Length == 0) {
+                return;
+            }
+
+            _trafficRuleTracker = new TrafficRuleTracker(approaches);
+            _trafficRuleApproachCount = approaches.Length;
+            GD.Print($"RouteDriveTest: traffic rule scoring armed approaches={approaches.Length} " +
+                     $"plans={director.SignalPlanCount} lanes={director.GraphLaneCount}");
+        }
+
+        TrafficSignalController? signals = director.SignalController;
+        if (signals == null || _vehicle == null) {
+            return;
+        }
+
+        TrafficRuleResult result = _trafficRuleTracker.Observe(
+            ToVec(_vehicle.GlobalPosition),
+            ToVec(_vehicle.GlobalTransform.Basis.Z.Normalized()),
+            (plan, group) => signals.GetGroupState(plan, group, director.SimTime));
+        if (result.Outcome == TrafficRuleOutcome.None) {
+            return;
+        }
+
+        _trafficRuleCrossings++;
+        bool accepted = _controller.Session.ReportTrafficRule(result.Outcome);
+        GD.Print($"RouteDriveTest: traffic rule {result.Outcome} junction={result.JunctionId} " +
+                 $"plan={result.PlanIndex} group={result.Group} accepted={accepted} " +
+                 $"crossings={_trafficRuleCrossings}");
+    }
+
     void SetUpTraffic() {
         _traffic = GetNodeOrNull<TrafficMapAttachment>("TrafficIntegration");
         if (_traffic is null) {
@@ -788,6 +849,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     public override void _Process(double delta) {
+        UpdateTrafficRuleScoring();
         UpdateBeacons();
         UpdateTargetStopPlate();
         UpdateRouteStopCamera();
@@ -1465,6 +1527,30 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     // ------------------------------------------------------------------------------------------
+    // S1 scoring: signalized junction rule events (0x0E / 0x0F)
+    // ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// S1: with AI traffic enabled the scene must arm the signal-rule tracker from the baked lane
+    /// graph, and every scored crossing must be one of the two added session event types.
+    /// </summary>
+    int CheckTrafficRuleWiring() {
+        if (_traffic == null || _traffic.IsDormant) {
+            GD.Print("RouteDriveTest self-test traffic rules: skipped (AI traffic disabled)");
+            return 0;
+        }
+
+        if (_trafficRuleTracker == null || _trafficRuleApproachCount <= 0) {
+            GD.PushError("RouteDriveTest self-test traffic rules: tracker was never armed from the lane graph");
+            return 1;
+        }
+
+        GD.Print($"RouteDriveTest self-test traffic rules: approaches={_trafficRuleApproachCount} " +
+                 $"crossings={_trafficRuleCrossings}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------------------------------
     // Console `route` switch self-test (BUSDRIVER_ROUTE_SELFTEST_SWITCH=<mission>)
     // ------------------------------------------------------------------------------------------
 
@@ -1894,6 +1980,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         failures += CheckMissionSave(selfTestPlayerName);
         failures += CheckFinalScoreDisplay();
+        failures += CheckTrafficRuleWiring();
 
         if (failures == 0) {
             GD.Print("RouteDriveTest PASS");
@@ -2256,6 +2343,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     static Vector3 ToGodot(Vec3 value) => new(value.x, value.y, value.z);
+
+    static Vec3 ToVec(Vector3 value) => new(value.X, value.Y, value.Z);
 
     static Vector3? ParseEnvVector(string name) {
         string? text = System.Environment.GetEnvironmentVariable(name);
