@@ -169,3 +169,9 @@ ui_skip_hint,PRESS SPACE TO SKIP
 ui_texture_detail,TEXTURE DETAIL
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Collisions : {0} ({1})
+ui_debrief_breakdown_violation,Infractions routières : {0} ({1})
+ui_debrief_breakdown_late,Segments en retard : {0} ({1})
+ui_debrief_breakdown_wrong_stop,Arrêts incorrects : {0} ({1})
+ui_debrief_breakdown_mileage,Bonus kilométrique : {0} primes ({1})
+ui_debrief_breakdown_time,Limite de temps : {0}

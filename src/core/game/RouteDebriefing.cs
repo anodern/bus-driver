@@ -21,6 +21,24 @@ public sealed class RouteDebriefing {
     public int LateSegments;
     public int MileageBonusCount;
 
+    // ---- S2 scoring breakdown (one row per source family on the result panel) -------------------
+    /// <summary>Penalty rows for wrong-stop events (score event 0x00, each stop escalates).</summary>
+    public int WrongStopCount;
+    /// <summary>Signed points applied by wrong-stop events (negative, or 0 under the prison policy).</summary>
+    public int WrongStopPoints;
+    /// <summary>Accepted collision events (score event 0x0C).</summary>
+    public int CollisionCount;
+    /// <summary>Signed points applied by collision events (negative).</summary>
+    public int CollisionPoints;
+    /// <summary>Accepted traffic-violation events (score event 0x0E).</summary>
+    public int ViolationCount;
+    /// <summary>Signed points applied by traffic-violation events (negative).</summary>
+    public int ViolationPoints;
+    /// <summary>Signed points applied by late-segment events (score event 0x02).</summary>
+    public int LateSegmentPoints;
+    /// <summary>Signed points applied by mileage awards (score events 0x11–0x14).</summary>
+    public int MileageBonusPoints;
+
     // ---- P3 electrified energy summary (zero on diesel missions) --------------------------------
     /// <summary>True when the mission vehicle had an electrified powertrain (BEV or parallel hybrid).</summary>
     public bool Electrified;

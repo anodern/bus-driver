@@ -71,6 +71,7 @@ public partial class ResultView : Control {
     Label? _titleLabel;
     Label? _missionLabel;
     Label? _linesLabel;
+    Label? _breakdownLabel;
     ScrollContainer? _scroll;
     Label? _scoreLabel;
     Label? _rankLabel;
@@ -86,6 +87,7 @@ public partial class ResultView : Control {
 
     RouteDebriefing? _previewDebriefing;
     string[] _debriefingLines = Array.Empty<string>();
+    string[] _breakdownLines = Array.Empty<string>();
     string[] _highScoreRows = Array.Empty<string>();
     string _missionId = string.Empty;
     int _finalScore;
@@ -135,6 +137,12 @@ public partial class ResultView : Control {
 
     /// <summary>Number of debriefing lines currently shown.</summary>
     public int DebriefingLineCount => _debriefingLines.Length;
+
+    /// <summary>Scoring-breakdown block text (S2; self-test seam).</summary>
+    public string BreakdownText => _breakdownLabel?.Text ?? string.Empty;
+
+    /// <summary>Number of scoring-breakdown rows currently shown.</summary>
+    public int BreakdownLineCount => _breakdownLines.Length;
 
     /// <summary>Localized score line (self-test seam).</summary>
     public string ScoreText => _scoreLabel?.Text ?? string.Empty;
@@ -195,6 +203,7 @@ public partial class ResultView : Control {
         _previewDebriefing = debriefing;
         _missionId = missionId ?? string.Empty;
         _debriefingLines = BuildDebriefingLines(debriefing, route: null);
+        _breakdownLines = BusDriver.UI.DebriefingText.BuildBreakdownLines(debriefing);
         _finalScore = finalScore;
         _rank = Mathf.Max(0, rank);
         _highScoreRows = highScoreRows;
@@ -218,6 +227,7 @@ public partial class ResultView : Control {
         } else if (_previewMode) {
             _missionId = _previewDebriefing?.MissionId ?? _missionId;
             _debriefingLines = BuildDebriefingLines(_previewDebriefing, route: null);
+            _breakdownLines = BusDriver.UI.DebriefingText.BuildBreakdownLines(_previewDebriefing);
         }
 
         RefreshTexts();
@@ -403,6 +413,11 @@ public partial class ResultView : Control {
         _linesLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scrollBody.AddChild(_linesLabel);
 
+        _breakdownLabel = MakeViewLabel("ResultBreakdown", _metrics.BodyFontSize, HorizontalAlignment.Left);
+        _breakdownLabel.AutowrapMode = TextServer.AutowrapMode.Word;
+        _breakdownLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scrollBody.AddChild(_breakdownLabel);
+
         var scoresColumn = new VBoxContainer {
             Name = "ResultScoresColumn",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -515,6 +530,7 @@ public partial class ResultView : Control {
         RouteDebriefing? debriefing = controller.Debriefing;
         _missionId = debriefing?.MissionId ?? controller.Route?.MissionId ?? _missionId;
         _debriefingLines = BuildDebriefingLines(debriefing, controller.Route);
+        _breakdownLines = BusDriver.UI.DebriefingText.BuildBreakdownLines(debriefing);
         if (debriefing != null) {
             // Final score (bonus − penalty), not the 0..1 quality score.
             _finalScore = controller.FinalScore;
@@ -535,6 +551,11 @@ public partial class ResultView : Control {
         SetLabel(_missionLabel, string.Format(CultureInfo.InvariantCulture, "{0}: {1}",
             Tr(KeyMission, FallbackMission), _missionId));
         SetLabel(_linesLabel, string.Join("\n", _debriefingLines));
+        if (_breakdownLabel != null) {
+            bool hasBreakdown = _breakdownLines.Length > 0;
+            _breakdownLabel.Visible = hasBreakdown;
+            SetLabel(_breakdownLabel, hasBreakdown ? string.Join("\n", _breakdownLines) : string.Empty);
+        }
         SetLabel(_scoreLabel, string.Format(CultureInfo.InvariantCulture, "{0}: {1}",
             Tr(KeyScore, FallbackScore), _finalScore));
         SetLabel(_rankLabel, _rank > 0

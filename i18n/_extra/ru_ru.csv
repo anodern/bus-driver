@@ -239,3 +239,9 @@ ui_texture_detail,TEXTURE DETAIL
 ui_tier_6,Tier 6
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Столкновения: {0} ({1})
+ui_debrief_breakdown_violation,Нарушения ПДД: {0} ({1})
+ui_debrief_breakdown_late,Опоздания на участках: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Неправильные остановки: {0} ({1})
+ui_debrief_breakdown_mileage,Бонус за километраж: {0} наград ({1})
+ui_debrief_breakdown_time,Лимит времени: {0}

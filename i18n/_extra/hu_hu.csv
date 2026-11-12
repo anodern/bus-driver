@@ -239,3 +239,9 @@ ui_texture_detail,TEXTURE DETAIL
 ui_tier_6,Tier 6
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Ütközések: {0} ({1})
+ui_debrief_breakdown_violation,Forgalmi szabálysértések: {0} ({1})
+ui_debrief_breakdown_late,Késedelmes szakaszok: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Hibás megállók: {0} ({1})
+ui_debrief_breakdown_mileage,Kilométerbónusz: {0} jutalom ({1})
+ui_debrief_breakdown_time,Időkorlát: {0}

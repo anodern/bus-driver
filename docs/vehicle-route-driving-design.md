@@ -263,6 +263,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
 
+**S2 更新（2026-11-12，结算分类明细·部分）**：
+
+- `RouteDebriefing` 增加分类字段（`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`），结算时从账本事件累计读回。
+- `DebriefingText.BuildBreakdownLines` 生成 6 行本地化明细（碰撞/违规/晚点/误停/里程/时限），`ResultView` 在正文下方展示；12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 与 `--ui-i18n-extract` 合并。
+- 评级未实现：原版 `{2, 20, 200, 2000}` 阈值语义未取证，不伪造映射。
+- 验证：`--scoring-tests` 301 checks、`--route-session-tests` 89、`--i18n-tests` PASS (214)、`UiResultPreview` PASS (81)、`UiGameHudTest` PASS (41)。
+
 **S1 更新（2026-11-12，事件源接入·部分）**：
 
 - 错误停站 `0x00`：`RouteSession.ArriveAtStop` 的非目标站分支按「每站计数」下发变量分（同一站第 1/2/3 次 `−100/−200/−300`，不同站独立）；事件 `WrongStop` 照常抛出、进度不变，拒绝原因追加「误停罚分 N」。监狱线策略过滤该事件（只报不扣）。

@@ -194,3 +194,9 @@ ui_skip_hint,PRESS SPACE TO SKIP
 ui_texture_detail,TEXTURE DETAIL
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Collisions: {0} ({1})
+ui_debrief_breakdown_violation,Traffic violations: {0} ({1})
+ui_debrief_breakdown_late,Late segments: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Wrong stops: {0} ({1})
+ui_debrief_breakdown_mileage,Mileage bonus: {0} awards ({1})
+ui_debrief_breakdown_time,Time limit: {0}

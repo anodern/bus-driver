@@ -268,6 +268,12 @@ ui_cover_photo,Titelbild
 ui_created_by,Ein Produkt von
 ui_credits,Mitwirkende
 ui_credits_about,CREDITS
+ui_debrief_breakdown_collision,Kollisionen: {0} ({1})
+ui_debrief_breakdown_late,Verspätete Abschnitte: {0} ({1})
+ui_debrief_breakdown_mileage,Kilometerbonus: {0} Prämien ({1})
+ui_debrief_breakdown_time,Zeitlimit: {0}
+ui_debrief_breakdown_violation,Verkehrsverstöße: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Falsche Haltestellen: {0} ({1})
 ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
 ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
 ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"

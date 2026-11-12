@@ -169,3 +169,9 @@ ui_skip_hint,PRESS SPACE TO SKIP
 ui_texture_detail,TEXTURE DETAIL
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Botsingen: {0} ({1})
+ui_debrief_breakdown_violation,Verkeersovertredingen: {0} ({1})
+ui_debrief_breakdown_late,Late trajecten: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Verkeerde haltes: {0} ({1})
+ui_debrief_breakdown_mileage,Kilometerbonus: {0} beloningen ({1})
+ui_debrief_breakdown_time,Tijdslimiet: {0}

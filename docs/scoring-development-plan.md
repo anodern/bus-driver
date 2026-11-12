@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -65,12 +65,15 @@
 ### 3.4 结算 / 存档 / UI
 
 - `RouteDebriefing` 生成 6 行英文明细（乘客 / 任务时间 / 驾驶奖励 / 驾驶惩罚 / 时限奖励 / 分数百分比）；电动任务追加 2 行能量明细。
+- S2（2026-11-12）：`RouteDebriefing` 新增分类明细字段（`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`），由账本事件累计读回；`DebriefingText.BuildBreakdownLines` 生成 6 行本地化明细（碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限），`ResultView` 在结算正文下方展示（`BreakdownText` / `BreakdownLineCount`），12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 合并。
 - 存档 `save/<mission>.sii` 的 6 槽高分榜已写入 `FinalScore`（`MissionSaveStore.RecordScore` → `HighScoreTable.Insert`）。
-- UI 已有 `GameHudView` 分数行（质量百分比 + bonus/penalty）与 `ResultOverlay` 结算面板。
+- UI 已有 `GameHudView` 分数行（质量百分比 + bonus/penalty）与 `ResultOverlay` 结算面板；结算面板分数行统一使用 `FinalScore`。
 
 ### 3.5 缺口（按优先级）
 
 > **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 部分关闭（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则仍开放，见 §6.2）；缺口 4、5 仍开放，分别由 S2 / S5 承接。
+
+> **S2 部分完成后状态（2026-11-12）**：缺口 4（结算分类明细）已关闭；评级映射未实现——原版 `{2, 20, 200, 2000}` 的比较语义仍未取证，按非目标约定不伪造，继续挂在 S2 待办。
 
 1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
 2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
@@ -185,7 +188,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 |---|---|---|---|
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
 | S1 | 事件源接入 | **部分完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`；交通 `0x0E`/`0x0F` 待接入） | 碰撞 / 错误站端到端触发 + 5 s 锁定 |
-| S2 | 结算与评级 | 计划 | 分类明细、评级映射（或 project-defined 标注）、结算 UI |
+| S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | 计划 | time / 评级 / 明细字段兼容与旧档读取 |
 | S4 | 监狱线评测 | 计划 | `RouteAssembler` 装配 prison 线路、策略实测、专属结算 |
 | S5 | 对等验收 | 计划 | 原版录像 / 存档黄金对照、parity 勾选、对等报告 |
@@ -285,13 +288,30 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 > 注：碰撞阈值 `0.1` 取自原版碰撞分支比较的 double 常量（`0x6AB188`，单位未取证）；本项目按 m/s 解释，属于 `inference`，文档不宣称与原版一致。
 
-### 6.3 S2：结算与评级
+### 6.3 S2：结算与评级（部分完成，2026-11-12）
 
-- 结算分类明细：碰撞 / 违规 / 晚点 / 错误站 / 里程 / 时限分，各一行。
-- 评级阈值语义补证（原版 `{2, 20, 200, 2000}`）；若无法补证，文档显式标注为 **project-defined 映射**，不得写成原版行为。
-- `ResultView` 展示最终分 + 质量百分比明细。
-- **产出**：`RouteDebriefing` 明细字段、`DebriefingText` / `UiL10n` 文案、`ResultView` 布局。
-- **验收**：`BUSDRIVER_UI_RESULT_SELFTEST=1` 通过并断言明细行数 / 最终分；`--save-tests` 断言写入的 `score` 为 `FinalScore`。
+**已落地：分类明细**
+
+- `RouteDebriefing` 增加分类字段：`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`；`RouteSession.CreateDebriefing` 从账本每事件累计（`GetEventCount` / `GetEventPoints`）读回，误差为零、不重复计分。
+- `DebriefingText.BuildBreakdownLines`（`src/ui/Common`）生成固定 6 行：碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限；分值为带符号文本（`+N` / `-N` / `0`），无时刻表时时限行显示 `n/a`。行数恒为 `DebriefingText.BreakdownLineCount = 6`，布局稳定。
+- `ResultView` 在结算正文下方新增 `ResultBreakdown` 标签（`BreakdownText` / `BreakdownLineCount` 自检口），随 `Refresh()` 重建；`ResultOverlay` 预览路径同样生效。
+- 12 语言文案：`ui_debrief_breakdown_{collision,violation,late,wrong_stop,mileage,time}` 加入 `i18n/_extra/<locale>.csv`，用 `--ui-i18n-extract` 合并进 `i18n/ui/*.csv`；占位符集合与 en_us 一致。
+
+**未实现：评级**
+
+- 原版 `vtable +0x40` 注册的 `{2, 20, 200, 2000}` 入参比较仍未取证（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
+
+**验收结果（2026-11-12，全部实跑）**
+
+| 验收项 | 命令 | 结果 |
+|---|---|---|
+| 构建 | `dotnet build "Bus Driver.csproj" -v q --nologo` | 0 errors / 481 warnings |
+| 规则与明细单测 | `--scoring-tests` | `checks=301, failures=0`，PASS（新增 14 项 breakdown 断言：误停/碰撞/晚点/里程/监狱过滤/三类清零） |
+| 线路会话回归 | `--route-session-tests` | `checks=89, failures=0`，PASS |
+| 默认 Smoke | 无参数 | MissionData 135 / RouteSession 89 / Scoring 301 / SaveData 82 全 PASS，`FsSmokeRunner OK` |
+| 国际化校验 | `--i18n-tests i18n` | `I18nTest PASS (214 checks)`（12 语言新增键无缺失、占位符一致） |
+| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (81 checks)`（新增 6 项：明细行数、文本重建、碰撞/误停/时限行） |
+| 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (41 checks)` |
 
 ### 6.4 S3：存档 / 榜单完善
 

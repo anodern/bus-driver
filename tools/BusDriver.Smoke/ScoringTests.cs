@@ -31,6 +31,7 @@ internal static class ScoringTests {
         Checked("route session wiring", RouteSessionWiring);
         Checked("event sources: wrong stop", EventSourcesWrongStop);
         Checked("event sources: collision", EventSourcesCollision);
+        Checked("settlement breakdown", SettlementBreakdown);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -476,6 +477,63 @@ internal static class ScoringTests {
         Check("prison collision does not arm lock", prison.CollisionLockRemainingSeconds == 0f);
         Check("prison collision event reported",
             prison.Events.Any(e => e.Type == RouteSessionEventType.Collision));
+    }
+
+    // ---------------------------------------------------------------- 9b. settlement breakdown
+
+    static void SettlementBreakdown() {
+        RouteDefinition route = SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10, 10], dwell: [0, 0, 0]);
+        var session = new RouteSession(route, passengerCapacity: 20);
+        session.Start();
+        session.ArriveAtStop(2); // wrong stop: 0x00 -100
+        session.ReportCollision(5f); // collision: 0x0C -100
+        RouteDebriefing debriefing = session.GetDebriefing();
+
+        Check("breakdown wrong-stop count", debriefing.WrongStopCount == 1,
+            $"{debriefing.WrongStopCount}");
+        Check("breakdown wrong-stop points", debriefing.WrongStopPoints == -100,
+            $"{debriefing.WrongStopPoints}");
+        Check("breakdown collision count", debriefing.CollisionCount == 1,
+            $"{debriefing.CollisionCount}");
+        Check("breakdown collision points", debriefing.CollisionPoints == -100,
+            $"{debriefing.CollisionPoints}");
+        Check("breakdown violation empty", debriefing.ViolationCount == 0 && debriefing.ViolationPoints == 0,
+            $"{debriefing.ViolationCount}/{debriefing.ViolationPoints}");
+        Check("breakdown late empty", debriefing.LateSegmentPoints == 0,
+            $"{debriefing.LateSegmentPoints}");
+        Check("breakdown mileage empty", debriefing.MileageBonusPoints == 0,
+            $"{debriefing.MileageBonusPoints}");
+        Check("breakdown final score -200", debriefing.FinalScore == -200, $"{debriefing.FinalScore}");
+
+        RouteDefinition lateRoute = SyntheticRoute(MissionControllerKind.BusLane, drive: [5, 5], dwell: [0, 0]);
+        var lateSession = new RouteSession(lateRoute, passengerCapacity: 10);
+        lateSession.Start();
+        lateSession.Tick(6f, 0f); // 5 s first segment expires -> 0x02 -80
+        RouteDebriefing lateDebriefing = lateSession.GetDebriefing();
+        Check("breakdown late count", lateDebriefing.LateSegments == 1, $"{lateDebriefing.LateSegments}");
+        Check("breakdown late points", lateDebriefing.LateSegmentPoints == -80,
+            $"{lateDebriefing.LateSegmentPoints}");
+
+        RouteDefinition mileageRoute = SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10], dwell: [0, 0]);
+        var mileageSession = new RouteSession(mileageRoute, passengerCapacity: 10);
+        mileageSession.Start();
+        mileageSession.Tick(1f, 1609.345f); // first mileage award 0x14 +170
+        RouteDebriefing mileageDebriefing = mileageSession.GetDebriefing();
+        Check("breakdown mileage count", mileageDebriefing.MileageBonusCount == 1,
+            $"{mileageDebriefing.MileageBonusCount}");
+        Check("breakdown mileage points", mileageDebriefing.MileageBonusPoints == 170,
+            $"{mileageDebriefing.MileageBonusPoints}");
+
+        RouteDefinition prisonRoute = SyntheticRoute(MissionControllerKind.Prison, drive: [10, 10, 10], dwell: [0, 0, 0]);
+        var prison = new RouteSession(prisonRoute, passengerCapacity: 10);
+        prison.Start();
+        prison.ArriveAtStop(2);
+        RouteDebriefing prisonDebriefing = prison.GetDebriefing();
+        Check("prison breakdown filters wrong-stop points",
+            prisonDebriefing.WrongStopCount == 0 && prisonDebriefing.WrongStopPoints == 0,
+            $"{prisonDebriefing.WrongStopCount}/{prisonDebriefing.WrongStopPoints}");
+        Check("prison wrong-stop event still reported",
+            prison.Events.Any(e => e.Type == RouteSessionEventType.WrongStop));
     }
 
     // ---------------------------------------------------------------- 10. final score

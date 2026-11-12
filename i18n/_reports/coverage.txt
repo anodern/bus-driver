@@ -5,34 +5,34 @@
 # locales: 12
 
 ## key counts
-en_us  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
-cs_cz  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
-de_de  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
-en_gb  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
-es_es  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
-fr_fr  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
-hu_hu  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
-it_it  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
-nl_nl  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
-pl_pl  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
-ru_ru  ui= 455 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
-zh_cn  ui= 458 bus_stops= 275 duplicates=0 encoding=bdmu decoded=bdmu
+en_us  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+cs_cz  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
+de_de  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
+en_gb  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=ascii
+es_es  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
+fr_fr  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
+hu_hu  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
+it_it  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
+nl_nl  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1252 decoded=cp1252
+pl_pl  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1250 decoded=cp1250
+ru_ru  ui= 461 bus_stops= 273 duplicates=5 encoding=cp1251 decoded=cp1251
+zh_cn  ui= 464 bus_stops= 275 duplicates=0 encoding=bdmu decoded=bdmu
 
 ## project keys (i18n/_extra/<locale>.csv)
 # project-owned strings merged over the extracted base strings (project value wins)
 # bus stop keys (ui_bus_stop<id>) are routed into bus_stops/<locale>.csv
-en_us  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-cs_cz  extra=234 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-de_de  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-en_gb  extra=189 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-es_es  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-fr_fr  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-hu_hu  extra=234 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-it_it  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-nl_nl  extra=170 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-pl_pl  extra=234 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-ru_ru  extra=234 merged_ui= 455 extra_bus_stops=  0 merged_bus_stops= 273
-zh_cn  extra=173 merged_ui= 458 extra_bus_stops=  4 merged_bus_stops= 275
+en_us  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+cs_cz  extra=240 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+de_de  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+en_gb  extra=195 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+es_es  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+fr_fr  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+hu_hu  extra=240 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+it_it  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+nl_nl  extra=176 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+pl_pl  extra=240 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+ru_ru  extra=240 merged_ui= 461 extra_bus_stops=  0 merged_bus_stops= 273
+zh_cn  extra=179 merged_ui= 464 extra_bus_stops=  4 merged_bus_stops= 275
 overrides=3: zh_cn:game_name, zh_cn:ui_press_f1, zh_cn:ui_credits
 
 ## missing keys vs en_us (ui)

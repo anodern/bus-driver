@@ -481,6 +481,12 @@ ui_cover_photo,Borító fotó
 ui_created_by,Készítette
 ui_credits,Készítők listája
 ui_credits_about,CREDITS
+ui_debrief_breakdown_collision,Ütközések: {0} ({1})
+ui_debrief_breakdown_late,Késedelmes szakaszok: {0} ({1})
+ui_debrief_breakdown_mileage,Kilométerbónusz: {0} jutalom ({1})
+ui_debrief_breakdown_time,Időkorlát: {0}
+ui_debrief_breakdown_violation,Forgalmi szabálysértések: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Hibás megállók: {0} ({1})
 ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
 ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
 ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"

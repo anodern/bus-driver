@@ -310,6 +310,18 @@ public sealed class RouteSession {
             ArrivedStops = Score.ArrivedStopCount,
             LateSegments = Score.LateSegmentCount,
             MileageBonusCount = Score.MileageBonusCount,
+            // S2 breakdown: points per source family, read back from the ledger's event totals.
+            WrongStopCount = Score.GetEventCount(ScoreEvent.VariableStopPenalty),
+            WrongStopPoints = Score.GetEventPoints(ScoreEvent.VariableStopPenalty),
+            CollisionCount = Score.GetEventCount(ScoreEvent.Collision),
+            CollisionPoints = Score.GetEventPoints(ScoreEvent.Collision),
+            ViolationCount = Score.GetEventCount(ScoreEvent.TrafficViolation),
+            ViolationPoints = Score.GetEventPoints(ScoreEvent.TrafficViolation),
+            LateSegmentPoints = Score.GetEventPoints(ScoreEvent.LateSegment),
+            MileageBonusPoints = Score.GetEventPoints(ScoreEvent.MileageNoCrash)
+                + Score.GetEventPoints(ScoreEvent.MileageNoOffence)
+                + Score.GetEventPoints(ScoreEvent.MileageNoUnhappy)
+                + Score.GetEventPoints(ScoreEvent.Mileage),
         };
         var lines = new List<string> {
             $"passengers transported: {debriefing.PassengersTransported}",

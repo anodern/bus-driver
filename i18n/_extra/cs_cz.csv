@@ -239,3 +239,9 @@ ui_texture_detail,TEXTURE DETAIL
 ui_tier_6,Tier 6
 ui_vsync,V-SYNC
 ui_window_mode,WINDOW MODE
+ui_debrief_breakdown_collision,Kolize: {0} ({1})
+ui_debrief_breakdown_violation,Dopravní přestupky: {0} ({1})
+ui_debrief_breakdown_late,Opožděné úseky: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Špatné zastávky: {0} ({1})
+ui_debrief_breakdown_mileage,Bonus za kilometry: {0} odměn ({1})
+ui_debrief_breakdown_time,Časový limit: {0}

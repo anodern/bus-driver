@@ -28,6 +28,14 @@ public static class DebriefingText {
     public const string KeyEnergy = "ui_debrief_energy";
     public const string KeyEnergySoc = "ui_debrief_energy_soc";
 
+    // ---- S2 scoring breakdown rows (result panel, one row per source family) --------------------
+    public const string KeyBreakdownCollision = "ui_debrief_breakdown_collision";
+    public const string KeyBreakdownViolation = "ui_debrief_breakdown_violation";
+    public const string KeyBreakdownLate = "ui_debrief_breakdown_late";
+    public const string KeyBreakdownWrongStop = "ui_debrief_breakdown_wrong_stop";
+    public const string KeyBreakdownMileage = "ui_debrief_breakdown_mileage";
+    public const string KeyBreakdownTime = "ui_debrief_breakdown_time";
+
     public const string FallbackPassengers = "Passengers transported: {0}";
     public const string FallbackMissionTime = "Mission time: {0}s (planned: {1})";
     public const string FallbackDrivingBonus = "Driving bonus: +{0} ({1} stops, {2} mileage)";
@@ -37,6 +45,18 @@ public static class DebriefingText {
     public const string FallbackScore = "Score: {0}%";
     public const string FallbackEnergy = "Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged";
     public const string FallbackEnergySoc = "SOC {0} -> {1} over {2} km ({3} kWh/km)";
+    public const string FallbackBreakdownCollision = "Collisions: {0} ({1})";
+    public const string FallbackBreakdownViolation = "Traffic violations: {0} ({1})";
+    public const string FallbackBreakdownLate = "Late segments: {0} ({1})";
+    public const string FallbackBreakdownWrongStop = "Wrong stops: {0} ({1})";
+    public const string FallbackBreakdownMileage = "Mileage bonus: {0} awards ({1})";
+    public const string FallbackBreakdownTime = "Time limit: {0}";
+
+    /// <summary>Placeholder for a breakdown row whose score source is unavailable.</summary>
+    public const string BreakdownNotAvailable = "n/a";
+
+    /// <summary>Number of scoring-breakdown rows (collision, violation, late, wrong stop, mileage, time).</summary>
+    public const int BreakdownLineCount = 6;
 
     /// <summary>Placeholder used when the route data has no planned mission duration.</summary>
     public const string PlannedNotAvailable = "n/a";
@@ -101,6 +121,33 @@ public static class DebriefingText {
         return lines.ToArray();
     }
 
+    /// <summary>
+    /// Builds the six scoring-breakdown rows (S2): collisions, traffic violations, late segments,
+    /// wrong stops, mileage awards and the time-limit bonus. Every row is always present so the
+    /// panel layout is stable; a row with no events reports <c>0 (+0)</c>, and the time row reports
+    /// <see cref="BreakdownNotAvailable"/> when the route has no timetable.
+    /// </summary>
+    public static string[] BuildBreakdownLines(RouteDebriefing? debriefing) {
+        if (debriefing is null) {
+            return Array.Empty<string>();
+        }
+
+        return [
+            Format(KeyBreakdownCollision, FallbackBreakdownCollision,
+                Integer(debriefing.CollisionCount), Signed(debriefing.CollisionPoints)),
+            Format(KeyBreakdownViolation, FallbackBreakdownViolation,
+                Integer(debriefing.ViolationCount), Signed(debriefing.ViolationPoints)),
+            Format(KeyBreakdownLate, FallbackBreakdownLate,
+                Integer(debriefing.LateSegments), Signed(debriefing.LateSegmentPoints)),
+            Format(KeyBreakdownWrongStop, FallbackBreakdownWrongStop,
+                Integer(debriefing.WrongStopCount), Signed(debriefing.WrongStopPoints)),
+            Format(KeyBreakdownMileage, FallbackBreakdownMileage,
+                Integer(debriefing.MileageBonusCount), Signed(debriefing.MileageBonusPoints)),
+            Format(KeyBreakdownTime, FallbackBreakdownTime,
+                debriefing.TimetableAvailable ? Signed(debriefing.TimeLimitBonus) : BreakdownNotAvailable),
+        ];
+    }
+
     /// <summary>True when the debriefing is an electrified one (two extra energy lines).</summary>
     public static bool IsElectrified(RouteDebriefing? debriefing) => debriefing?.Electrified == true;
 
@@ -131,6 +178,11 @@ public static class DebriefingText {
     static string Tr(string key, string fallback) => UiL10n.Tr(key, fallback);
 
     static string Integer(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Formats a signed points value as <c>+N</c> / <c>-N</c> / <c>0</c>.</summary>
+    static string Signed(int value) => value > 0
+        ? "+" + value.ToString(CultureInfo.InvariantCulture)
+        : value.ToString(CultureInfo.InvariantCulture);
 
     static string Fixed(float value, int decimals) {
         if (float.IsNaN(value) || float.IsInfinity(value)) {

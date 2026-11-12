@@ -480,6 +480,12 @@ ui_cover_photo,<align 封面></align><font face=/font/mu/14.font>H</font><font f
 ui_created_by,<align 制作></align><font face=/font/mu/69.font>+</font><font face=/font/mu/71.font>P</font>
 ui_credits,制作人员
 ui_credits_about,制作人员
+ui_debrief_breakdown_collision,碰撞: {0} ({1})
+ui_debrief_breakdown_late,晚点路段: {0} ({1})
+ui_debrief_breakdown_mileage,里程奖励: {0} 次 ({1})
+ui_debrief_breakdown_time,时限: {0}
+ui_debrief_breakdown_violation,交通违规: {0} ({1})
+ui_debrief_breakdown_wrong_stop,误停站点: {0} ({1})
 ui_debrief_driving_bonus,驾驶奖励：+{0}（{1} 个站点，{2} 里程）
 ui_debrief_driving_penalty,驾驶罚分：-{0}（{1} 个迟延路段）
 ui_debrief_energy,能耗：消耗 {0} kWh，回收 {1} kWh，充电 {2} kWh

@@ -203,6 +203,20 @@ public partial class UiResultPreviewScene : Control {
         Check(_view.DebriefingText == string.Join("\n", expectedDiesel),
             "debriefing block is rebuilt from the structured fields (not legacy Lines)");
 
+        string[] expectedBreakdown = DebriefingText.BuildBreakdownLines(CreateDebriefing());
+        Check(expectedBreakdown.Length == DebriefingText.BreakdownLineCount,
+            $"breakdown builder emits six rows (got {expectedBreakdown.Length})");
+        Check(_view.BreakdownLineCount == DebriefingText.BreakdownLineCount,
+            $"result shows six breakdown rows (got {_view.BreakdownLineCount})");
+        Check(_view.BreakdownText == string.Join("\n", expectedBreakdown),
+            "breakdown block is rebuilt from the structured fields");
+        Check(_view.BreakdownText.Contains("Collisions: 1 (-100)", StringComparison.Ordinal),
+            "breakdown carries the collision row");
+        Check(_view.BreakdownText.Contains("Wrong stops: 1 (-100)", StringComparison.Ordinal),
+            "breakdown carries the wrong-stop row");
+        Check(_view.BreakdownText.Contains("Time limit: +594", StringComparison.Ordinal),
+            "breakdown carries the time-limit row");
+
         ShowElectrifiedSample();
         await NextFramesAsync(1);
         Check(_view.DebriefingLineCount == DebriefingText.ElectrifiedLineCount,
@@ -422,6 +436,14 @@ public partial class UiResultPreviewScene : Control {
         ArrivedStops = 4,
         LateSegments = 0,
         MileageBonusCount = 2,
+        CollisionCount = 1,
+        CollisionPoints = -100,
+        ViolationCount = 2,
+        ViolationPoints = -350,
+        WrongStopCount = 1,
+        WrongStopPoints = -100,
+        LateSegmentPoints = 0,
+        MileageBonusPoints = 340,
         Lines = [
             $"Route: {PreviewMissionId} (4 stops)",
             $"Passengers transported: {PreviewPassengers}",

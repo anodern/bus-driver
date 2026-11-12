@@ -481,6 +481,12 @@ ui_cover_photo,Titulní fotografie
 ui_created_by,Vytvořili
 ui_credits,Autoři
 ui_credits_about,CREDITS
+ui_debrief_breakdown_collision,Kolize: {0} ({1})
+ui_debrief_breakdown_late,Opožděné úseky: {0} ({1})
+ui_debrief_breakdown_mileage,Bonus za kilometry: {0} odměn ({1})
+ui_debrief_breakdown_time,Časový limit: {0}
+ui_debrief_breakdown_violation,Dopravní přestupky: {0} ({1})
+ui_debrief_breakdown_wrong_stop,Špatné zastávky: {0} ({1})
 ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
 ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
 ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
