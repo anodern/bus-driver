@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3–S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 部分完成（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则待接入）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S4 部分完成（prison 线路可装配并端到端验证策略，专属结算行/玩法差异未做）；S3、S5 未开始**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -30,7 +30,7 @@
 
 - **不伪造 `unknown` 规则**：`0x04` / `0x15` 的发出点、评级阈值语义（原版 `vtable +0x40` 注册的 `{2, 20, 200, 2000}`）、`+0x78` / `+0x8c` 内部量的衰减语义，均不凭猜测补齐。
 - 不重做高分榜存储格式：`save/<mission>.sii` 的 `high_score_data_table` + 6 行 `high_score_data` 结构保持现状，只保证写入的是最终分。
-- 不实现监狱线完整玩法：S0 只做 `add_score` 白名单策略过滤与装配入口，监狱线任务内容、乘客/门联锁等留到 S4。
+- 不完全实现监狱线玩法：S4 只做 `add_score` 白名单策略过滤、`prison1/3/4` 数据装配与乘客数组补 0；监狱线专属结算行、乘客/门联锁等玩法差异仍不做（差异未取证）。
 - 不改车辆物理、交通 AI 或地图数据格式；事件源接入只新增调用点。
 
 ## 3. 现状盘点（S0 前）
@@ -74,6 +74,8 @@
 > **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 部分关闭（错误站 `0x00`、碰撞 `0x0C` 已接入，交通违规/遵守规则仍开放，见 §6.2）；缺口 4、5 仍开放，分别由 S2 / S5 承接。
 
 > **S2 部分完成后状态（2026-11-12）**：缺口 4（结算分类明细）已关闭；评级映射未实现——原版 `{2, 20, 200, 2000}` 的比较语义仍未取证，按非目标约定不伪造，继续挂在 S2 待办。
+
+> **S4 部分完成后状态（2026-11-12）**：原「监狱线玩法未装配」缺口已缓解——`prison1/3/4` 三条真实线路可装配，监狱策略在真实线路上端到端断言（`--mission-tests` 201），白名单接受集合由 `ScoringTests` 全事件扫描锁定；监狱线专属结算行与玩法差异仍未实现（差异未取证，见 §6.5）。
 
 1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
 2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
@@ -190,7 +192,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | S1 | 事件源接入 | **部分完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`；交通 `0x0E`/`0x0F` 待接入） | 碰撞 / 错误站端到端触发 + 5 s 锁定 |
 | S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | 计划 | time / 评级 / 明细字段兼容与旧档读取 |
-| S4 | 监狱线评测 | 计划 | `RouteAssembler` 装配 prison 线路、策略实测、专属结算 |
+| S4 | 监狱线评测 | **部分完成**（2026-11-12：prison1/3/4 装配 + 策略端到端；专属结算行/玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据 66 项断言、策略白名单扫描 |
 | S5 | 对等验收 | 计划 | 原版录像 / 存档黄金对照、parity 勾选、对等报告 |
 
 ### 6.1 S0：规则目录与账本重构（已完成，2026-11-12）
@@ -320,13 +322,30 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 - **产出**：`MissionSaveStore` / `HighScoreTable` 字段扩展与兼容测试。
 - **验收**：`--save-tests` PASS；`BUSDRIVER_HIGHSCORE_SELFTEST=1` 通过；旧样本 `save/<mission>.sii` 仍可解析。
 
-### 6.5 S4：监狱线
+### 6.5 S4：监狱线（部分完成，2026-11-12）
 
-- `RouteAssembler` 装配 prison 线路（`controller_type: prison_mission_ctrl`）。
-- 监狱策略实测：白名单放行 / 丢弃行为与原版 `0x4E2FC0` 一致。
-- 监狱线专属结算行与测试。
-- **产出**：prison 线路装配、`RouteSession` / `ScoringTests` 新用例。
-- **验收**：新增 prison 场景 / 无头测试 PASS；事件日志 `Accepted` 集合等于 `{0x06, 0x0A, 0x0D, 0x10}`。
+**已落地**
+
+- `RouteAssembler.Assemble` 不再拒绝 `prison_mission_ctrl`：`MissionControllerKind.BusLane` 与 `Prison` 都走同一条装配链（catalog → `time_table_name` → `data_table` → `BusStop.stopID` → MBD node），未知控制器类型仍按 `controller_type` 报错。
+- `MissionCatalogEntry.IsSupported` 改为两款控制器都支持，监狱线任务可在任务选择/启动链路中选择。
+- 全图 3 条监狱线路真实数据装配通过：`prison1` 13 站 / `prison3` 11 站 / `prison4` 8 站，`vehicle.jail1` 车辆与模型解析通过，`driving_times`/`bus_stop_times` 均为 0 → `TimetableAvailable=false`（无分段倒计时，与 `city3r` 同一处理）。
+- **数据异常与处理（`inference`，来自 shipped 数据而非反汇编）**：三条监狱线路的 `entering_passengers` 只有 1 项（`prison1=9`、`prison3=12`、`prison4=10`）、`max_leaving_passengers` 0 项，而时刻表声明 13/11/8 站；公交线 39 条均逐站完整。`RouteAssembler.ResolveStopIntArray(..., allowShort: prison)` 对监狱线把缺失的逐站项补 0（不向其他站复制、不猜总量），声明计数仍须与实际条目数一致；公交线保持逐站严格校验。原版 `prison_mission_ctrl` 是独立控制器类（`0x4E27F0`），其乘客/停站语义尚未取证，故按「只补 0」保守处理，待 S5 金标核对。
+- 策略端到端实测（`MissionDataTests.RealPrisonRoutes`，每条线路 22 项断言）：`RouteSession.Score.Policy == Prison`；错误站被拒绝且 `PenaltyPoints == 0`（`0x00` 不转发）；到站第 1 站以 `0x06` 计 `+100`、`0x05` 计数为 0；`ReportCollision(5)` 返回 false、罚分 0（`0x0C` 不转发）。
+- `ScoringTests` 新增监狱事件扫描：用新账本逐条发送 `0x00`–`0x16`，接受结果必须与 `MissionScoringPolicies.IsPrisonForwarded` 完全一致，且接受集合恰为 `{0x06, 0x0A, 0x0D, 0x10, 0x16}`（`0x16` 属 `>0x15` 转发、空操作 0 分），对应原版 `0x4E2FC0` 的 22 字节索引表。
+- **验证**：`--mission-tests` → `checks=201, failures=0`（原 135，新增监狱装配/策略 66 项）；`--scoring-tests` → `checks=303, failures=0`（原 301）。
+
+**未完成（留待后续）**
+
+- 监狱线专属结算行：现有 `RouteDebriefing`/`DebriefingText` 直接复用公交线 6 行明细；原版 `debriefing_data` 在监狱控制器上的具体差异未取证，暂不臆造字段。
+- 监狱线玩法差异（乘客/上下客/停站校验、`0x0A/0x0D/0x10` 的真实触发源）仍未实现；事件源侧只有 `0x06` 到站可触发。
+- 真实监狱任务的端到端驾驶自检（单独 Godot 场景）未做；M3-21/22/24 保持未勾选。
+
+**验收命令**
+
+```powershell
+dotnet run --project tools/BusDriver.Smoke -- --mission-tests
+dotnet run --project tools/BusDriver.Smoke -- --scoring-tests
+```
 
 ### 6.6 S5：对等验收
 
@@ -354,7 +373,7 @@ dotnet build "Bus Driver.csproj"
 | R5 | `1609.344` 的物理单位（英里当量？）与 `mission_data+0x160` 字段名未定 | 里程节拍频率与原版可能不同 | 录像中统计里程与得分节拍；`rea decompile` 写入 `+0x160` 的调用点 |
 | R6 | `+0x78` / `+0x8c` 内部量的衰减语义未取证 | 质量分长期行为可能与原版偏差 | `recon/ev-disasm.py` 反汇编相关函数；录像长时间对照质量条 |
 | R7 | `_rand()` 取 ≤ `0.66` 阈值的分支语义未知（低分额外惩罚/提示） | 低质量时的隐藏扣分可能缺失 | 反汇编 `FUN_004ded70`；录像中低分场景对照 |
-| R8 | 监狱线玩法未装配 | S4 之前白名单只能单测，无法端到端验证 | S4 装配 `prison_mission_ctrl` 线路；先用现成任务 SII 验证装配链 |
+| R8 | ~~监狱线玩法未装配~~ **已缓解（S4 部分完成）**：prison1/3/4 数据装配已通，白名单策略有真实线路端到端断言；监狱线专属玩法/结算差异仍未实现 | 白名单行为已可端到端验证；乘客与停站语义仍可能偏差 | 新增：乘客数组补 0 属 shipped 数据 inference，需原版录像对照监狱任务上下客；`rea decompile 0x4E27F0` 及其调用链确认乘客/停站读取方式 |
 | R9 | `0x03` 的「段索引 `≥ 1`」与 `0x0C` 的 `0.1` 阈值比较对象未定位到结构字段 | 条件事件可能误触发或漏触发 | 分段反汇编 `FUN_004f7290` / `FUN_004dd050`；确认字段偏移后写入文档 |
 
 ## 8. 变更记录
@@ -362,3 +381,4 @@ dotnet build "Bus Driver.csproj"
 | 日期 | 里程碑 | 变更 |
 |---|---|---|
 | 2026-11-12 | S0 | 计划立项：记录 23 事件表、现状缺口、目标架构、S0–S5 里程碑与验收门槛 |
+| 2026-11-12 | S1/S2/S4 | S1 错误站 `0x00`/碰撞 `0x0C` 事件源接入；S2 结算分类明细 + 12 语言；S4 `prison1/3/4` 装配、稀疏乘客数组补 0、监狱策略真实线路端到端与白名单扫描；`--mission-tests` 201、`--scoring-tests` 303 |

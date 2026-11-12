@@ -52,10 +52,11 @@ public static class RouteAssembler {
         IVirtualFileSystem fs = vfs ?? GamePaths.Vfs;
         string missionId = string.IsNullOrEmpty(entry.MissionId) ? "<unnamed>" : entry.MissionId;
 
-        if (entry.ControllerKind != MissionControllerKind.BusLane) {
+        if (entry.ControllerKind is not (MissionControllerKind.BusLane or MissionControllerKind.Prison)) {
             throw new MissionDataException(missionId, "controller_type",
-                $"不支持的任务控制器类型 '{entry.ControllerType}'（本批只实现 {MissionControllerTypes.BusLane}；{MissionControllerTypes.Prison} 的任务数据管线尚未实现）");
+                $"不支持的任务控制器类型 '{entry.ControllerType}'（仅支持 {MissionControllerTypes.BusLane} 与 {MissionControllerTypes.Prison}；未知类型不装配）");
         }
+        bool prison = entry.ControllerKind == MissionControllerKind.Prison;
         if (map == null) {
             throw new MissionDataException(missionId, "map_name", "未提供已解析的 MBD 地图数据");
         }
@@ -89,8 +90,8 @@ public static class RouteAssembler {
         int[] busStopTimes;
         bool timetableAvailable = ResolveStopTimes(missionId, mission, stopCount, out drivingTimes, out busStopTimes,
             out string timetableUnavailableReason);
-        int[] entering = RequireStopIntArray(missionId, mission, "entering_passengers", mission.entering_passengers, stopCount);
-        int[] maxLeaving = RequireStopIntArray(missionId, mission, "max_leaving_passengers", mission.max_leaving_passengers, stopCount);
+        int[] entering = ResolveStopIntArray(missionId, mission, "entering_passengers", mission.entering_passengers, stopCount, prison);
+        int[] maxLeaving = ResolveStopIntArray(missionId, mission, "max_leaving_passengers", mission.max_leaving_passengers, stopCount, prison);
         string[] cameraRaw = RequireStopStringArray(missionId, mission, "bus_stop_cameras", mission.bus_stop_cameras, stopCount);
         SiiPlacement[] cameras = DecodeCameras(missionId, cameraRaw);
         string[] passengerModels = ResolvePassengerModels(missionId, mission, fs, stopCount);
@@ -298,6 +299,35 @@ public static class RouteAssembler {
                 $"条目数 {values.Length} 与站数 {stopCount} 不一致（声明计数 {declared}）；该字段必须每站一项，不做补齐或回退");
         }
         return values;
+    }
+
+    /// <summary>
+    /// Resolves a per-stop int array. Bus-lane routes must specify every stop (the shipped 39 routes do).
+    /// The three shipped prison routes are the documented exception: they carry a single boarding count
+    /// (<c>prison1/3/4</c> have <c>entering_passengers</c> 1 entry, <c>max_leaving_passengers</c> 0 entries)
+    /// while the timetable has 13/11/8 stops. The original prison controller is a separate class with its
+    /// own mission code, so the per-stop arrays are not required to be complete there. Missing entries are
+    /// padded with 0 (no boarding / no alighting at that stop) rather than guessed from other stops; the
+    /// declared count must still agree with the actual entry count. This is an inference from the shipped
+    /// data, not from disassembly — see docs/scoring-development-plan.md §6.5.
+    /// </summary>
+    static int[] ResolveStopIntArray(string missionId, Mission mission, string field, int[] values, int stopCount, bool allowShort) {
+        values ??= [];
+        int declared = mission.GetDeclaredCount(field);
+        if (declared >= 0 && declared != values.Length) {
+            throw new MissionDataException(missionId, field,
+                $"声明计数 {declared} 与实际条目数 {values.Length} 不一致；该字段必须每站一项");
+        }
+        if (values.Length == stopCount) {
+            return values;
+        }
+        if (allowShort && values.Length < stopCount) {
+            var padded = new int[stopCount];
+            Array.Copy(values, padded, values.Length);
+            return padded;
+        }
+        throw new MissionDataException(missionId, field,
+            $"条目数 {values.Length} 与站数 {stopCount} 不一致（声明计数 {declared}）；该字段必须每站一项，不做补齐或回退");
     }
 
     static string[] RequireStopStringArray(string missionId, Mission mission, string field, string[] values, int stopCount) {

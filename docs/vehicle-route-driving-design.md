@@ -18,7 +18,7 @@
 6. 关门发车后自动切换下一站。
 7. 跑完全线后显示时间与基础评分。
 
-首个版本只实现 `bus_lane_mission_ctrl`。监狱线、AI 交通、3D 乘客、完整导航和原版评分对等放到后续阶段。
+首个版本只实现 `bus_lane_mission_ctrl`。监狱线（`prison_mission_ctrl`）自 2026-11-12 起可装配并验证评分策略（见 §7.3 S4 更新），但其乘客/停站玩法与专属结算仍未实现；AI 交通、3D 乘客、完整导航和原版评分对等放到后续阶段。
 
 ## 2. 现有基础与缺口
 
@@ -36,8 +36,8 @@
 
 - `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（135 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
 - Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。
-- 仍未实现：选关/线路列表菜单 UI（`MissionCatalog.MenuEntries` 已就绪）、正式结算/任务选择 UI、音频、AI 交通、监狱线数据管线与玩法；`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
-- 监狱线 `prison_mission_ctrl` 数据管线未实现，`RouteAssembler` 对此显式报“控制器类型未实现”。
+- 仍未实现：正式结算/任务选择 UI 之外的音频、AI 交通、监狱线专属玩法与专属结算；`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
+- 监狱线 `prison_mission_ctrl` 数据管线自 2026-11-12 起支持装配（`prison1/3/4` 真实数据通过，稀疏 `entering_passengers` 补 0 属 inference）；监狱线专属玩法/结算行仍未实现。见 §7.3 S4 更新。
 - `WorldRegistry` 依赖区块实际生成后才收集 QuestPoint，不能作为线路权威数据源（数据层已验证不需要它）。
 
 ## 3. 分层架构
@@ -262,6 +262,15 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 准点分（`time_limit` 250 / `bonus_time_limit` 100 的 airport1 实测）：`L=time_limit`、`B=bonus_time_limit`，缺任一或 `elapsed >= L+B` 为 `0`；否则 `q=clamp((elapsed−L)/B, 0, 1)`，奖励 `= trunc(floor(100·pow(1−q, 1.5) + 0.5))`（recon Q1 实测公式）。
 - 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
+
+**S4 更新（2026-11-12，监狱线装配·部分）**：
+
+- `RouteAssembler` 不再拒绝 `prison_mission_ctrl`：公交线与监狱线共用同一装配链（`time_table_name` → `data_table` → `BusStop.stopID` → MBD node），未知控制器类型仍报 `controller_type` 错误；`MissionCatalogEntry.IsSupported` 两款控制器都为真，监狱线任务可在选关/启动链路中选择。
+- 全图 3 条监狱线路真实数据装配通过：`prison1` 13 站 / `prison3` 11 站 / `prison4` 8 站，车辆 `vehicle.jail1`，`driving_times`/`bus_stop_times` 均为 0 → `TimetableAvailable=false`（无分段倒计时）。
+- 数据异常（inference，来自 shipped 数据）：三条监狱线的 `entering_passengers` 只有 1 项、`max_leaving_passengers` 0 项，而时刻表声明 13/11/8 站；`ResolveStopIntArray(..., allowShort: prison)` 把缺失逐站项补 0（不复制、不猜总量），公交线保持严格逐站校验。原版监狱控制器（`0x4E27F0`）的乘客/停站语义未取证，待对等验收核对。
+- 策略端到端：真实线路 `RouteSession` 以 `Prison` 策略运行——错误站被拒且不扣分、到站以 `0x06` `+100`、`0x0C` 碰撞不扣分；`ScoringTests` 全事件扫描锁定接受集合 `{0x06, 0x0A, 0x0D, 0x10, 0x16}`。
+- 未完成：监狱线专属结算行与乘客/停站玩法差异（未取证，不臆造）。
+- 验证：`--mission-tests` 201 checks（新增真实监狱线路 66 项）、`--scoring-tests` 303 checks。
 
 **S2 更新（2026-11-12，结算分类明细·部分）**：
 

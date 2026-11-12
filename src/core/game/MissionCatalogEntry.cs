@@ -39,6 +39,11 @@ public sealed class MissionCatalogEntry {
     /// </summary>
     public bool IsListedInRouteMenu => HasIcons;
 
-    /// <summary>This batch implements only the bus-lane controller; prison routes are catalogued but not assembled.</summary>
-    public bool IsSupported => ControllerKind == MissionControllerKind.BusLane;
+    /// <summary>
+    /// Both controllers have an assembly pipeline (S4): bus-lane routes were already supported, and the
+    /// three shipped prison routes now assemble through <see cref="RouteAssembler"/> (their sparse
+    /// per-stop boarding arrays are padded with 0). Unknown controller types stay unsupported.
+    /// </summary>
+    public bool IsSupported =>
+        ControllerKind is MissionControllerKind.BusLane or MissionControllerKind.Prison;
 }

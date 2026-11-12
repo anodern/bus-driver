@@ -39,6 +39,7 @@ internal static class MissionDataTests {
         Checked("catalog (real data)", RealCatalog);
         Checked("route menu filtering (real data)", MenuFiltering);
         Checked("airport1 assembly (real data)", RealAirport1);
+        Checked("prison routes assembly (real data)", RealPrisonRoutes);
         Checked("synthetic positive route", SyntheticPositive);
         Checked("synthetic: missing timetable = no countdown", SyntheticNoTimetable);
         Checked("synthetic: data_table count mismatch", NegativeDataTableCountMismatch);
@@ -232,6 +233,64 @@ internal static class MissionDataTests {
         CheckVec("camera0 position", route.Stops[0].CameraPlacement.Position, 1062.329f, 0.477f, 542.597f);
     }
 
+    // ---------------------------------------------------------------- prison (real data)
+
+    /// <summary>
+    /// The three shipped prison routes use <c>controller_type: prison_mission_ctrl</c> and carry
+    /// <c>entering_passengers</c> with a single entry (prison1 = 9, prison3 = 12, prison4 = 10) plus an
+    /// empty <c>max_leaving_passengers</c>, while their timetables declare 13/11/8 stops. S4 assembles
+    /// them by padding missing per-stop entries with 0 (documented inference, plan §6.5) and checks the
+    /// prison scoring policy end-to-end: arrival is forwarded as 0x06, a wrong stop / collision is filtered.
+    /// </summary>
+    static void RealPrisonRoutes() {
+        (string Id, int Stops, int Entering)[] cases = [("prison1", 13, 9), ("prison3", 11, 12), ("prison4", 8, 10)];
+        foreach ((string id, int stops, int entering) in cases) {
+            RouteDefinition route = RouteAssembler.LoadRoute(id);
+
+            Check($"{id} controller", route.ControllerKind == MissionControllerKind.Prison);
+            Check($"{id} controller_type kept", route.ControllerType == MissionControllerTypes.Prison, route.ControllerType);
+            Check($"{id} stop count", route.Stops.Length == stops, $"actual {route.Stops.Length}");
+            Check($"{id} timetable unavailable", !route.TimetableAvailable);
+            CheckContains($"{id} timetable reason", route.TimetableUnavailableReason, "未提供");
+            Check($"{id} vehicle unit", route.VehicleUnitName == "vehicle.jail1", route.VehicleUnitName);
+            Check($"{id} vehicle model exists", GamePaths.Vfs.Exists(route.VehicleModelPath), route.VehicleModelPath);
+
+            // per-stop arrays: only the first entry survives; the rest is padded with 0.
+            Check($"{id} entering[0]", route.Stops[0].EnteringPassengers == entering,
+                $"{route.Stops[0].EnteringPassengers}");
+            Check($"{id} entering padded", route.Stops.Skip(1).All(s => s.EnteringPassengers == 0),
+                string.Join(",", route.Stops.Select(s => s.EnteringPassengers)));
+            Check($"{id} max leaving padded", route.Stops.All(s => s.MaxLeavingPassengers == 0),
+                string.Join(",", route.Stops.Select(s => s.MaxLeavingPassengers)));
+            Check($"{id} no segment countdown", route.Stops.All(s => s.PlannedDriveSeconds == -1));
+            Check($"{id} spawn position finite",
+                float.IsFinite(route.Spawn.Position.x) && float.IsFinite(route.Spawn.Position.y)
+                && float.IsFinite(route.Spawn.Position.z),
+                $"{route.Spawn.Position.x},{route.Spawn.Position.y},{route.Spawn.Position.z}");
+
+            // scoring policy end-to-end on the assembled route.
+            var session = new RouteSession(route);
+            Check($"{id} prison policy", session.Score.Policy == MissionScoringPolicy.Prison,
+                session.Score.Policy.ToString());
+            session.Start();
+            StopArrivalResult wrong = session.ArriveAtStop(0);
+            Check($"{id} wrong stop rejected", !wrong.Accepted);
+            Check($"{id} wrong stop not charged", session.Score.PenaltyPoints == 0,
+                $"{session.Score.PenaltyPoints}");
+            Check($"{id} wrong stop reason has no penalty", !wrong.RejectReason.Contains("误停罚分", StringComparison.Ordinal),
+                wrong.RejectReason);
+
+            StopArrivalResult arrival = session.ArriveAtStop(1);
+            Check($"{id} stop1 accepted", arrival.Accepted, arrival.RejectReason);
+            Check($"{id} arrival uses 0x06", session.Score.GetEventCount(ScoreEvent.StopArrivedAlt) == 1,
+                $"{session.Score.GetEventCount(ScoreEvent.StopArrivedAlt)}");
+            Check($"{id} arrival skips 0x05", session.Score.GetEventCount(ScoreEvent.StopArrived) == 0);
+            Check($"{id} arrival +100", session.Score.BonusPoints == 100, $"{session.Score.BonusPoints}");
+            Check($"{id} collision filtered", !session.ReportCollision(5f));
+            Check($"{id} collision not charged", session.Score.PenaltyPoints == 0, $"{session.Score.PenaltyPoints}");
+        }
+    }
+
     // ---------------------------------------------------------------- synthetic positive
 
     static void SyntheticPositive() {
@@ -336,12 +395,12 @@ internal static class MissionDataTests {
     static void NegativeUnsupportedController() {
         var vfs = new InMemoryVfs();
         vfs.AddText("def/route/synthetic1.sii",
-            BuildMissionSii(controller: MissionControllerTypes.Prison));
+            BuildMissionSii(controller: "police_mission_ctrl"));
         vfs.AddText("def/mission/synthetic1.sii", BuildTimetableSii(["_nameless.line0"], 1));
         MissionCatalogEntry entry = SyntheticEntry();
-        entry.ControllerType = MissionControllerTypes.Prison;
-        entry.ControllerKind = MissionControllerKind.Prison;
-        ExpectField("prison controller", "controller_type",
+        entry.ControllerType = "police_mission_ctrl";
+        entry.ControllerKind = MissionControllerKind.Unknown;
+        ExpectField("unknown controller", "controller_type",
             () => RouteAssembler.Assemble(entry, vfs, BuildMap()));
     }
 

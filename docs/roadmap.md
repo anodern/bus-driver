@@ -112,14 +112,14 @@
 | 材质 Classic 模式 | `StandardMaterial3D` 启发式分支已有 | 仅环境变量 `BUSDRIVER_GRAPHICS_PROFILE=classic` 切换；无 Options UI；ORM/透明多 pass 为近似 |
 | 昼夜 / 天空 | 天空三档、夜灯、日/夜预设均已实现 | 任务 `sun_idx`/`sky_idx` 已由 `RouteDriveTestScene` 在加载时应用（airport1 sun13/sky0）；**按站切换日照尚未实现**（原版到站会切 sun/sky，见 `busdriver-exe-recon.md` §3.14），运行中切昼夜不刷新已生成灯/decal |
 | UI | SII Unit 已解析 | Godot 渲染器未建（`src/ui/` 不存在）；现有 `RouteHud` 仅为开发场景用代码 HUD |
-| 任务 | `Mission` 数据容器 + `src/core/game/` 目录扫描/路线装配（`airport1` 已验证）+ 引擎无关运行时（`RouteSession`/`ScoreLedger`/`RouteDebriefing`）+ Godot 首版 `src/game/`（`RouteDriveTestScene`/`RouteDriveController`/`RouteHud`） | 选关菜单/正式 UI/结算界面未实现；监狱线缺失 |
+| 任务 | `Mission` 数据容器 + `src/core/game/` 目录扫描/路线装配（`airport1` 已验证）+ 引擎无关运行时（`RouteSession`/`ScoreLedger`/`RouteDebriefing`）+ Godot 首版 `src/game/`（`RouteDriveTestScene`/`RouteDriveController`/`RouteHud`） | 选关菜单/正式 UI 未完成；监狱线已于 2026-11-12 支持装配与评分策略（S4 部分），专属玩法差异未做 |
 | 地图性能 | 分块异步加载可用；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） | 无 mesh LOD / 静态合并；行驶中 chunk 流 hitch 未测（见 `performance-benchmark.md`） |
 
 ### 2.3 未实现
 
 - PDD 逐车道/profile 网格与车道拓扑（现有 `PrefabMeshBuilder` 仅为 7 m 平条带 debug 实现，默认关闭；路口路面短期依赖 Prefab PMD）
 - 道路/护栏/地形/Building 生成逻辑与原版的**逐项对照**：目前只有生成前数据一致性自检与目视截图，没有原版用例、同机位基准或量化判据；2026-11-11 立项 Phase 1.5（见 §2.8 与 [original-map-parity-plan.md](original-map-parity-plan.md)）
-- 任务状态机：`bus_lane_mission_ctrl` 首版已实现（`RouteSession` + `RouteDriveController`，airport1 自检通过）；`prison_mission_ctrl` 数据管线与监狱线规则未实现；冲站、评级阈值映射、最终总分聚合未实现
+- 任务状态机：`bus_lane_mission_ctrl` 首版已实现（`RouteSession` + `RouteDriveController`，airport1 自检通过）；`prison_mission_ctrl` 自 2026-11-12 起可装配（`prison1/3/4` 真实数据）并验证评分策略，专属玩法/结算未实现；冲站、评级阈值映射、最终总分聚合未实现
 - 站点/乘客/评分运行时：首版已实现（`RouteSession` 先下后上/容量、`ScoreLedger` 已取证事件子集、准点分公式、里程奖励、`RouteDebriefing` 6 行结算）；未实现者：冲站、交通事件触发源、评级/结算 UI、上下客动画、6 秒到站演出与日照切换
 - AI 交通：任务场景已接入（2026-11-10，`RouteDriveTest.tscn` 默认带车流，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；仍缺：交通事件对任务评分的影响、自由驾驶以外的车流密度/长时演示验收
 - 音频系统（含 Mover 声音）
@@ -517,7 +517,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 **验收**：各选 1 条公交线 + 1 条监狱线，从头到尾完成，评分与原版规则一致（用原版存档/录像对照）。
 
-> **评分进度（2026-11-12，S0 完成 / S1 部分完成 / S2 部分完成）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。S1 接入错误停站 `0x00`（每站计数 ×`−100`，同站升级）与碰撞 `0x0C`（仅 AI 交通层刚体、`0.1 m/s` 门槛、5 s 锁定、质量 `0.2/0.4`），HUD 给出提示。S2 落地结算分类明细：`RouteDebriefing` 新增误停/碰撞/违规/晚点/里程分项，`ResultView` 展示 6 行本地化明细（12 语言 `ui_debrief_breakdown_*`）。验证：`--scoring-tests` 301 checks、`--route-session-tests` 89 checks、`--i18n-tests` PASS (214)、默认 Smoke、`RouteDriveTest` 自检（最终分 220）、`UiResultPreview` PASS (81) 与 `UiGameHudTest` PASS (41)。仍缺：交通违规/遵守事件（`0x0E/0x0F`，需先补证红绿灯→越线映射，S1）、评级映射（S2，阈值 `{2,20,200,2000}` 未取证）、监狱线装配（S4）、原版金标对照（S5）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
+> **评分进度（2026-11-12，S0 完成 / S1 部分完成 / S2 部分完成 / S4 部分完成）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。S1 接入错误停站 `0x00`（每站计数 ×`−100`，同站升级）与碰撞 `0x0C`（仅 AI 交通层刚体、`0.1 m/s` 门槛、5 s 锁定、质量 `0.2/0.4`），HUD 给出提示。S2 落地结算分类明细：`RouteDebriefing` 新增误停/碰撞/违规/晚点/里程分项，`ResultView` 展示 6 行本地化明细（12 语言 `ui_debrief_breakdown_*`）。S4 放开监狱线装配：`prison1/3/4` 真实线路（13/11/8 站、`vehicle.jail1`、无时刻表）通过，稀疏 `entering_passengers` 补 0（inference），监狱策略在真实线路上端到端验证并用全事件扫描锁定接受集合。验证：`--mission-tests` 201 checks、`--scoring-tests` 303 checks、`--route-session-tests` 89 checks、`--i18n-tests` PASS (214)、默认 Smoke、`RouteDriveTest` 自检（最终分 220）、`UiResultPreview` PASS (81) 与 `UiGameHudTest` PASS (41)。仍缺：交通违规/遵守事件（`0x0E/0x0F`，需先补证红绿灯→越线映射，S1）、评级映射（S2，阈值 `{2,20,200,2000}` 未取证）、监狱线专属结算行/玩法差异（S4 余项）、存档格式完善（S3）、原版金标对照（S5）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
 
 ---
 

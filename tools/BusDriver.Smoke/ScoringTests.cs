@@ -306,6 +306,27 @@ internal static class ScoringTests {
         }
         Check("bus-lane ledger allows all 23 events", acceptedBusLane == 23, $"{acceptedBusLane}");
 
+        // S4 acceptance: on a fresh ledger every id 0x00-0x16 is accepted iff the prison wrapper
+        // forwards it; collect the accepted ids and compare with the observed whitelist {0x06,0x0A,0x0D,0x10}
+        // plus the >0x15 pass-through (0x16 no-op), matching 0x4E2FC0.
+        var prisonSweep = new ScoreLedger(MissionScoringPolicy.Prison);
+        var acceptedPrison = new List<int>();
+        int mismatches = 0;
+        foreach (ScoreEventRule rule in ScoreEventCatalog.Rules) {
+            bool expected = MissionScoringPolicies.IsPrisonForwarded(rule.Event);
+            bool actual = prisonSweep.AddEvent(rule.Event, 0f);
+            if (actual != expected) {
+                mismatches++;
+                Console.WriteLine($"  prison sweep mismatch 0x{rule.EventId:X2}: expected {expected}, actual {actual}");
+            }
+            if (actual) {
+                acceptedPrison.Add(rule.EventId);
+            }
+        }
+        Check("prison sweep matches forwarded table", mismatches == 0, $"{mismatches} mismatches");
+        Check("prison accepted ids", acceptedPrison.SequenceEqual(new[] { 0x06, 0x0A, 0x0D, 0x10, 0x16 }),
+            string.Join(",", acceptedPrison.Select(id => $"0x{id:X2}")));
+
         Check("IsPrisonForwarded 0x06", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.StopArrivedAlt));
         Check("IsPrisonForwarded 0x0A", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.TrafficManeuverPenalty));
         Check("IsPrisonForwarded 0x0D", MissionScoringPolicies.IsPrisonForwarded(ScoreEvent.VariableRulePenalty));
