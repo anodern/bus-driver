@@ -81,7 +81,7 @@
 1. **账本表达力不足**：只识别 10 个事件 id（`0x02/0x05/0x06/0x0C/0x0E/0x0F/0x11–0x14`），无法表达变量分、冷却、一次性、条件与策略；监狱线过滤未实现。
 2. **最终分显示 bug**：`src/ui/Hud/GameHudView.cs:272` 与 `src/ui/Results/ResultView.cs:519`（S0 前位置）用 `Debriefing.DisplayedScore`（`0..1`）取整，界面显示 `0` / `1` 而非 `FinalScore`（例如 `400`）。`RouteDebriefing` 也还没有 `FinalScore` 字段。（S0 已修复）
 3. **事件源未接入**：碰撞 / 交通违规 / 遵守规则 / 错误站 / 冲站等事件在 `src/game`、`src/traffic` 层没有调用点。
-4. **评级阈值未取证**：原版 `vtable +0x40` → `FUN_004e06e0` 经 `FUN_004e4890` 注册四个整型值 `{2, 20, 200, 2000}`（新值对象 `+0x14 = value`、`+0x18 = 0x237`、`+0x19 = 0x23` 标志），**没有发现与最终分/质量分的比较**；`FUN_004e4890` 只做值对象构造与字段写入，不构成评级映射证据。结算无评级/分类明细。
+4. **评级阈值未取证**：原版 `vtable +0x40` → `FUN_004e06e0` 经 `FUN_004e4890` 写入四个整型值 `{2, 20, 200, 2000}`（值对象 `+0x14 = value`、`+0x18 = 0x237`、`+0x19 = 0x23` 标志）。2026-11-12 补证：写入目标是**结算数据单元** `[game+0x37C]+0x34`（名字 `base_mission_ctrl_u`），调用点在结算列表构建函数 `0x4E2EB0` 末尾（该函数写 `@@ui_passengers_transported@@`/`@@ui_mission_time@@`/`@@ui_driving_bonus@@`/`@@ui_driving_penalty@@` 四类行）；仍未发现比较/渲染这四个值的代码，故不构成评级映射证据。结算无评级/分类明细。
 5. **对等验收未做**：原版录像/存档黄金对照缺失；`docs/parity-checklist.md` 的 M3-09 / M3-11 / M3-12 / M3-13 / M3-23 均未勾选。
 
 ## 4. 证据来源与约定
@@ -310,9 +310,14 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 - `ResultView` 在结算正文下方新增 `ResultBreakdown` 标签（`BreakdownText` / `BreakdownLineCount` 自检口），随 `Refresh()` 重建；`ResultOverlay` 预览路径同样生效。
 - 12 语言文案：`ui_debrief_breakdown_{collision,violation,late,wrong_stop,mileage,time}` 加入 `i18n/_extra/<locale>.csv`，用 `--ui-i18n-extract` 合并进 `i18n/ui/*.csv`；占位符集合与 en_us 一致。
 
+**原版结算数据行观察（observed，2026-11-12 补证）**
+
+- 结算数据单元 `[game+0x37C]+0x34` 的四行由控制器 `+0x40` 槽构建：基类/公交线 `0x49A100` → `@@ui_passengers_transported@@`（人数, 人数×50）、`@@ui_mission_time@@`（`FUN_004e1cd0` 值, 同值×10）、`@@ui_driving_bonus@@`（奖励分, 奖励次数，`[ctrl+0x5c]`/`[ctrl+0x60]`）、`@@ui_driving_penalty@@`（罚分, 罚分次数，`[ctrl+0x44]`/`[ctrl+0x48]`），末尾 `FUN_004e06e0` 追加评级四值；监狱线 `0x4E2EB0` 省略乘客行。
+- 因此本仓的 6 行文案（乘客/用时/奖励/罚分/准点/分数百分比）与 S2 的 6 行分类明细均为 **project-defined 扩展**，不是原版数据行的一比一复刻；原版单行同时携带「分值 + 次数」两值，渲染文案与单位仍待截图对照。该结论已同步 `docs/scoring-parity-report.md` §6。
+
 **未实现：评级**
 
-- 原版 `vtable +0x40` → `FUN_004e06e0` 注册的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0` 与 `FUN_004e4890`，确认它们只是通过值对象 helper 创建四个整型值（`+0x14` 写数值、`+0x18`/`+0x19` 写 `0x237`/`0x23` 标志），**没有与最终分/质量分比较**；评级语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
+- 原版 `vtable +0x40` → `FUN_004e06e0` 写入的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0`、`FUN_004e4890` 与调用者 `0x4E2EB0`（结算列表构建），确认这四个值被写入结算数据单元（`base_mission_ctrl_u`）并与乘客/用时/奖励/罚分四类行同批生成，但**没有找到与最终分/质量分比较或渲染的代码**（名字指针 `0x69CF88` 只有写入处与哈希初始化处引用，哈希 `0x900290e2` 写入 `[0x70DEEC]` 后无读取者）；评级语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
 
 **验收结果（2026-11-12，全部实跑）**
 
@@ -359,7 +364,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 **未完成（留待后续）**
 
-- 监狱线专属结算行：现有 `RouteDebriefing`/`DebriefingText` 直接复用公交线 6 行明细；原版 `debriefing_data` 在监狱控制器上的具体差异未取证，暂不臆造字段。
+- 监狱线专属结算行：现有 `RouteDebriefing`/`DebriefingText` 直接复用公交线 6 行明细。2026-11-12 补证（observed，`recon/ev-disasm.py`）：结算数据单元 `[game+0x37C]+0x34` 的行由各控制器 `+0x40` 槽写入——基类/公交线 `0x49A100` 写 `@@ui_passengers_transported@@`（人数, 人数×50）、`@@ui_mission_time@@`（`FUN_004e1cd0` 值, 同值×10）、`@@ui_driving_bonus@@`（奖励分, 奖励次数）、`@@ui_driving_penalty@@`（罚分, 罚分次数）；监狱线 `0x4E2EB0` 写同样的后三行但**省略乘客行**，再追加评级四值。即原版监狱结算**比公交线少一行乘客数**。是否照此裁剪监狱结算行、以及渲染文案/单位（人数×50 的含义）仍缺原版结算截图，故仍标 `inference`、暂不臆造字段；该差异已写入 `docs/scoring-parity-report.md` §6。
 - 监狱线玩法差异（乘客/上下客/停站校验、`0x0A/0x0D/0x10` 的真实触发源）仍未实现；事件源侧只有 `0x06` 到站可触发。
 - 真实监狱线路已在 `RouteDriveTest` 场景端到端跑通（`prison1` PASS），但出生位姿顶网格的已知问题未修（见上），M3-21/22/24 的逐项验收（真实玩家驾驶对照原版）仍未勾选。
 
@@ -401,7 +406,7 @@ dotnet build "Bus Driver.csproj"
 
 | # | 未决问题 | 影响 | 下一步取证方式 |
 |---|---|---|---|
-| R1 | 评级阈值 `{2, 20, 200, 2000}` 的入参比较未取证 | 结算评级无法声称与原版一致；S2 可能只能给 project-defined 映射 | `rea decompile <exe> 0x4e06e0 --snapshot <snap> --format json`；本地 `recon/ev-disasm.py disasm 0x4e06e0 0x4e07ff` 找比较点 |
+| R1 | 评级阈值 `{2, 20, 200, 2000}` 的入参比较未取证（值已证实写入结算数据单元 `base_mission_ctrl_u`，与乘客/用时/奖励/罚分四类结算行同批生成） | 结算评级无法声称与原版一致；S2 可能只能给 project-defined 映射 | 继续找读取该结算单元的 UI 渲染路径（单位系统查找 API，不能只靠字符串立即数）；`rea decompile` 结算界面绘制函数 + 原版结算截图对照 |
 | R2 | `0x04`（`+100`）与 `0x15`（变量）发出点未知 | 两条规则无法接入触发源；文档中保持 `unknown` | 扩大 `+0x60` 虚调用扫描形态（函数指针表转发），`recon/ev-disasm.py scanvcall` + 人工复核 |
 | R3 | `0x00/0x01/0x07/0x08/0x09/0x0A/0x0B/0x0D/0x10` 触发条件仅为 inference | 事件源接入（S1）可能接错玩法情形 | 逐站点的录像对照 + `rea decompile` 调用者函数；确认后把置信度写回事件表 |
 | R4 | `FUN_00482610(mission_data, 分值, kind)` 的 `kind` 0/1/2 语义未知 | 奖励/罚分写入不同累加器的规则可能错 | `rea decompile 0x482610`；对照 `this+0x44/0x48/0x5c/0x60` 累加路径 |
