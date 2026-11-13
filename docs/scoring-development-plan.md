@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细与 UI 已落地，评级待补证）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过，专属结算行/玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-12）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过，专属结算行/玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-13 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -65,8 +65,9 @@
 
 ### 3.4 结算 / 存档 / UI
 
-- `RouteDebriefing` 生成 6 行英文明细（乘客 / 任务时间 / 驾驶奖励 / 驾驶惩罚 / 时限奖励 / 分数百分比）；电动任务追加 2 行能量明细。
+- `RouteDebriefing` 生成结算明细（S0 为 6 行：乘客 / 任务时间 / 驾驶奖励 / 驾驶惩罚 / 时限奖励 / 分数百分比；2026-11-13 按实机截图改为 5 行：乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）；电动任务追加 2 行能量明细。
 - S2（2026-11-12）：`RouteDebriefing` 新增分类明细字段（`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`），由账本事件累计读回；`DebriefingText.BuildBreakdownLines` 生成 6 行本地化明细（碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限），`ResultView` 在结算正文下方展示（`BreakdownText` / `BreakdownLineCount`），12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 合并。
+- S2（2026-11-13，按原版实机结算截图 m02237/m02238）：结算面板重排为四行双列 + 独立总分框；`RouteDebriefing` 新增 `PassengersPoints` / `PunctualityScore` / `PunctualityPoints` / `TotalScore` / `DrivingBonusCount` / `DrivingPenaltyCount`；`TotalScore = 乘客数×50 + 准点百分比×10 + FinalScore`，结算/榜单/存档改用 `TotalScore`（HUD 运行中仍用 `FinalScore`）；i18n 删除 4 个旧键、新增 `ui_debrief_punctuality` / `ui_debrief_total` 并把乘客/奖励/罚分改为双占位。
 - 存档 `save/<mission>.sii` 的 6 槽高分榜已写入 `FinalScore`（`MissionSaveStore.RecordScore` → `HighScoreTable.Insert`）。
 - UI 已有 `GameHudView` 分数行（质量百分比 + bonus/penalty）与 `ResultOverlay` 结算面板；结算面板分数行统一使用 `FinalScore`。
 
@@ -75,6 +76,7 @@
 > **S0 完成后状态（2026-11-12）**：缺口 1、2 已关闭（引擎重构 + UI 最终分修复，验收见 §6.1）；缺口 3 已关闭（S1 接入了错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F`，见 §6.2）；缺口 4 由 S2 关闭、缺口 5 由 S5 部分承接。
 
 > **S2 部分完成后状态（2026-11-12）**：缺口 4（结算分类明细）已关闭；评级映射未实现——原版 `{2, 20, 200, 2000}` 的比较语义仍未取证，按非目标约定不伪造，继续挂在 S2 待办。
+> **S2 结算面板更新（2026-11-13）**：按用户提供的原版实机结算截图（m02237/m02238）落地四行双列 + 总分面板与 `TotalScore = 乘客×50 + 准点×10 + (奖励−罚分)`；结算/榜单/存档改用总分，HUD 运行中仍显示驾驶分。评级仍 unknown（截图无评级 UI）。
 
 > **S4 部分完成后状态（2026-11-12）**：原「监狱线玩法未装配」缺口已缓解——`prison1/3/4` 三条真实线路可装配，监狱策略在真实线路上端到端断言（`--mission-tests` 201），白名单接受集合由 `ScoringTests` 全事件扫描锁定；`prison1` 的 `RouteDriveTest` 端到端自检已 PASS（13 站服务、最终分 1200、信号事件被白名单拒绝）。监狱线专属结算行与玩法差异仍未实现（差异未取证，见 §6.5）。
 
@@ -191,7 +193,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 |---|---|---|---|
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
 | S1 | 事件源接入 | **基本完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；未取证的 `0x01/0x03/0x07/0x09/0x0B` 保持中立） | 碰撞 / 错误站端到端触发 + 5 s 锁定；路口越线检测 + 场景接线（bus1 `approaches=379`） |
-| S2 | 结算与评级 | **部分完成**（2026-11-12：分类明细 + 结算 UI + 12 语言；评级映射待补证） | 分类明细字段、`BuildBreakdownLines`、`ResultView` 明细行 |
+| S2 | 结算与评级 | **部分完成**（2026-11-13：分类明细 + 按实机截图落地的四行双列/总分面板与总分公式；评级仍 unknown） | 分类明细字段、`BuildBreakdownLines`、`TotalScore`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | **已完成**（2026-11-12：旧档变体兼容、`time` 空串按实机样本定案、格式不扩展） | `--save-tests` 94 checks、原版形状文件写入保持旧行 |
 | S4 | 监狱线评测 | **部分完成**（2026-11-12：prison1/3/4 装配 + 策略端到端 + `prison1` Godot 端到端自检 PASS；专属结算行/玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据 66 项断言、策略白名单扫描、`RouteDriveTest` 监狱端到端 |
 | S5 | 对等验收 | **部分完成**（2026-11-12：事件级对等报告；金标比对缺原版录像/操作序列） | `docs/scoring-parity-report.md`、23 事件状态表、金标采集计划 |
@@ -301,35 +303,47 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 > 注：碰撞阈值 `0.1` 取自原版碰撞分支比较的 double 常量（`0x6AB188`，单位未取证）；本项目按 m/s 解释，属于 `inference`，文档不宣称与原版一致。
 
-### 6.3 S2：结算与评级（部分完成，2026-11-12）
+### 6.3 S2：结算与评级（部分完成，2026-11-13 更新）
 
 **已落地：分类明细**
 
 - `RouteDebriefing` 增加分类字段：`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`；`RouteSession.CreateDebriefing` 从账本每事件累计（`GetEventCount` / `GetEventPoints`）读回，误差为零、不重复计分。
-- `DebriefingText.BuildBreakdownLines`（`src/ui/Common`）生成固定 6 行：碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限；分值为带符号文本（`+N` / `-N` / `0`），无时刻表时时限行显示 `n/a`。行数恒为 `DebriefingText.BreakdownLineCount = 6`，布局稳定。
+- `DebriefingText.BuildBreakdownLines`（`src/ui/Common`）生成固定 6 行：碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限；分值为带符号文本（`+N` / `-N` / `0`），无时刻表时时限行显示 `n/a`（2026-11-13 起时限行显示准点积分 = 百分比×10）。行数恒为 `DebriefingText.BreakdownLineCount = 6`，布局稳定。
 - `ResultView` 在结算正文下方新增 `ResultBreakdown` 标签（`BreakdownText` / `BreakdownLineCount` 自检口），随 `Refresh()` 重建；`ResultOverlay` 预览路径同样生效。
 - 12 语言文案：`ui_debrief_breakdown_{collision,violation,late,wrong_stop,mileage,time}` 加入 `i18n/_extra/<locale>.csv`，用 `--ui-i18n-extract` 合并进 `i18n/ui/*.csv`；占位符集合与 en_us 一致。
 
-**原版结算数据行观察（observed，2026-11-12 补证）**
+**已落地：原版结算面板与总分（observed，2026-11-13）**
 
-- 结算数据单元 `[game+0x37C]+0x34` 的四行由控制器 `+0x40` 槽构建：基类/公交线 `0x49A100` → `@@ui_passengers_transported@@`（人数, 人数×50）、`@@ui_mission_time@@`（`FUN_004e1cd0` 值, 同值×10）、`@@ui_driving_bonus@@`（奖励分, 奖励次数，`[ctrl+0x5c]`/`[ctrl+0x60]`）、`@@ui_driving_penalty@@`（罚分, 罚分次数，`[ctrl+0x44]`/`[ctrl+0x48]`），末尾 `FUN_004e06e0` 追加评级四值；监狱线 `0x4E2EB0` 省略乘客行。
-- 因此本仓的 6 行文案（乘客/用时/奖励/罚分/准点/分数百分比）与 S2 的 6 行分类明细均为 **project-defined 扩展**，不是原版数据行的一比一复刻；原版单行同时携带「分值 + 次数」两值，渲染文案与单位仍待截图对照。该结论已同步 `docs/scoring-parity-report.md` §6。
+实机截图（用户提供 m02237/m02238，bus1 线路完成，中文 UI）给出原版结算面板与总分：
+
+- 右侧标题「完成」，四行双列 + 独立总分框：运送乘客 **20 | 1000**、准点率 **97% | 970**、驾驶加分 **7 | 409**（次数 | 分值）、驾驶处罚 **0 | 0**（次数 | 分值）、总分 **2379**。
+- 顶栏「总分 0 0 4 0 9」= 409 = 奖励−罚分（运行中只累计驾驶分，乘客/准点分量在结算时并入）。
+- 高分榜前两名 `anodern 2420`、`（遮名）2379`，说明榜单/存档存的是总分。
+- 公式：`TotalScore = PassengersTransported×50 + PunctualityScore×10 + (BonusPoints − PenaltyPoints)`；2379 = 1000 + 970 + 409 − 0。
+
+据此实现：
+
+- `RouteDebriefing` 新增 `PassengersPoints`、`PunctualityScore`、`PunctualityPoints`、`TotalScore`、`DrivingBonusCount`、`DrivingPenaltyCount`；`RouteSession` 新增常量 `PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`，`CreateDebriefing` 计算上述分量与 `TotalScore`，`Lines` 改为 5 条（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）。
+- `RouteDriveController.TotalScore`、`ResultView`、`GameHudView` 结算快照与 `CompleteMission` 存档分改为 `TotalScore`；HUD 运行中分数仍为 `FinalScore`（对应原版顶栏 409）。
+- `DebriefingText`：柴油 5 行 / 电动 7 行（+2 能量），新增键 `ui_debrief_punctuality`、`ui_debrief_total`，乘客/奖励/罚分改为双占位；删除旧键 `ui_debrief_mission_time` / `ui_debrief_score` / `ui_debrief_time_bonus` / `ui_debrief_time_bonus_na`；`--ui-i18n-extract` 重新生成 `i18n/ui/*.csv`。
+- 原版结算数据行来源（observed，反编译）仍记录：基类/公交线 `0x49A100` 写乘客（人数, ×50）/用时（`FUN_004e1cd0` 值, ×10）/奖励（分, 次数）/罚分（分, 次数）；监狱线 `0x4E2EB0` 省略乘客行——监狱「无乘客行」差异仍未实现。
 
 **未实现：评级**
 
-- 原版 `vtable +0x40` → `FUN_004e06e0` 写入的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0`、`FUN_004e4890` 与调用者 `0x4E2EB0`（结算列表构建），确认这四个值被写入结算数据单元（`base_mission_ctrl_u`）并与乘客/用时/奖励/罚分四类行同批生成，但**没有找到与最终分/质量分比较或渲染的代码**（名字指针 `0x69CF88` 只有写入处与哈希初始化处引用，哈希 `0x900290e2` 写入 `[0x70DEEC]` 后无读取者）；评级语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射；结算界面暂不显示评级字母/等级。
+- 原版 `vtable +0x40` → `FUN_004e06e0` 写入的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0`、`FUN_004e4890` 与调用者 `0x4E2EB0`（结算列表构建），确认这四个值被写入结算数据单元（`base_mission_ctrl_u`）并与乘客/用时/奖励/罚分四类行同批生成，但**没有找到与最终分/质量分比较或渲染的代码**（名字指针 `0x69CF88` 只有写入处与哈希初始化处引用，哈希 `0x900290e2` 写入 `[0x70DEEC]` 后无读取者），实机结算截图也没有评级/星级 UI；评级语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射。
 
-**验收结果（2026-11-12，全部实跑）**
+**验收结果（2026-11-13，全部实跑）**
 
 | 验收项 | 命令 | 结果 |
 |---|---|---|
 | 构建 | `dotnet build "Bus Driver.csproj" -v q --nologo` | 0 errors / 481 warnings |
-| 规则与明细单测 | `--scoring-tests` | `checks=301, failures=0`，PASS（新增 14 项 breakdown 断言：误停/碰撞/晚点/里程/监狱过滤/三类清零） |
-| 线路会话回归 | `--route-session-tests` | `checks=89, failures=0`，PASS |
-| 默认 Smoke | 无参数 | MissionData 135 / RouteSession 89 / Scoring 301 / SaveData 82 全 PASS，`FsSmokeRunner OK` |
-| 国际化校验 | `--i18n-tests i18n` | `I18nTest PASS (214 checks)`（12 语言新增键无缺失、占位符一致） |
-| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (81 checks)`（新增 6 项：明细行数、文本重建、碰撞/误停/时限行） |
+| 规则与明细单测 | `--scoring-tests` | `checks=350, failures=0`，PASS（新增总分公式断言） |
+| 线路会话回归 | `--route-session-tests` | `checks=91, failures=0`，PASS |
+| 默认 Smoke | 无参数 | MissionData 201 / RouteSession 91 / Scoring 350 / SaveData 94 全 PASS，`FsSmokeRunner OK` |
+| 国际化校验 | `--i18n-tests i18n` | `I18nTest PASS (215 checks)` |
+| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (84 checks)`（含准点率行、总分行、公式断言） |
 | 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (41 checks)` |
+| 端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`；`final score 1960 (passengers 1000 + punctuality 740 + driving 220)` |
 
 ### 6.4 S3：存档 / 榜单完善（已完成，2026-11-12）
 
@@ -422,6 +436,7 @@ dotnet build "Bus Driver.csproj"
 |---|---|---|
 | 2026-11-12 | S0 | 计划立项：记录 23 事件表、现状缺口、目标架构、S0–S5 里程碑与验收门槛 |
 | 2026-11-12 | S1/S2/S4 | S1 错误站 `0x00`/碰撞 `0x0C` 事件源接入；S2 结算分类明细 + 12 语言；S4 `prison1/3/4` 装配、稀疏乘客数组补 0、监狱策略真实线路端到端与白名单扫描；`--mission-tests` 201、`--scoring-tests` 303 |
+| 2026-11-13 | S2 | 按原版实机结算截图（m02237/m02238）重排结算面板为四行双列 + 总分，落地 `TotalScore = 乘客×50 + 准点×10 + (奖励−罚分)` 并把存档/榜单/结算覆盖层改用总分；i18n 键调整（5/7 行，12 语言）；`--scoring-tests` 350、`--route-session-tests` 91、`--i18n-tests` 215、`UiResultPreview` 84、`RouteDriveTest` 总分 1960 |
 | 2026-11-12 | S3 | 存档/榜单完善：实机存档 `time: ""` 定案、存档格式不扩展、LF/BOM/未知 unit 旧档变体兼容、写入保持原版行；`--save-tests` 94 |
 | 2026-11-12 | S5 | 新增 `docs/scoring-parity-report.md`：23 事件逐条证据等级与实现状态、质量/准点/里程/白名单/存档对照、金标缺口与采集计划；parity M3-13 引用报告 |
 | 2026-11-12 | S1（第二轮） | 信号事件 `0x0E`/`0x0F` 接线：`TrafficRuleTracker` + `TrafficSignalController.GetGroupState` + `RouteSession.ReportTrafficRule` + `RouteDriveTestScene` 车道图建表；ScoringTests 303→344；`RouteDriveTest` 自检打印 `approaches=379 plans=70` |

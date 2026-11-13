@@ -72,7 +72,7 @@ MissionCatalogEntry（任务目录行）
 | `RouteSession` | 线路运行状态机（已实现）：`Idle→EnRoute→AtStop→Finished`、分段倒计时、时刻表早晚点、先下后上/容量上限、错误站拒绝、事件流 |
 | `TimetableEvaluator` | 数据层已算入 `RouteDefinition` 的 `PlannedArrival/DepartureSeconds`；运行时倒计时与 `ScheduleDelta` 已并入 `RouteSession` |
 | `PassengerLedger` | 上下客、载客量和容量已并入 `RouteSession`（首版只记数量，不生成角色） |
-| `ScoreLedger` / `RouteDebriefing` | 原版事件子集（分值/质量比例）、两项 0..1 质量分与显示分、准点分、里程奖励、罚分累计（已实现）；`RouteDebriefing` 生成 6 行结算文本 |
+| `ScoreLedger` / `RouteDebriefing` | 原版事件子集（分值/质量比例）、两项 0..1 质量分与显示分、准点分、里程奖励、罚分累计（已实现）；`RouteDebriefing` 生成 5 行结算文本（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分；电动 +2 能量行） |
 | `DrivingEventLedger` | 冲站/开门行车等事件仍待实现；当前仅有错误站、晚点、到站、完成事件 |
 
 核心逻辑不得持有 `Node3D`、`Area3D` 或 Godot `Vector3`，世界坐标统一使用引擎无关的 `BusDriver.Core.Vec3`。`FsVec` 是 `src/FsVec.cs` 中 Godot 侧的 `Vec3→Vector3` 转换器，`src/core/` 禁止引用，故本层用 `Vec3`，Godot 适配层再经 `FsVec` 转换。
@@ -260,7 +260,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 奖励/罚分累计：到站 `0x05/0x06` `+100`；晚点段 `0x02` `−80`；碰撞 `0x0C` `−100`（质量 `A−0.2/B−0.4`）；交通违规 `0x0E` `−200`（`A−0.1/B−0.05`）；遵守规则 `0x0F` `+30`；里程 `0x14` `+170`。其余事件（`0x00–0x04`、`0x07–0x0D`、`0x15/0x16` 等）当前无运行时触发源，未接入。
 - 里程奖励：按车辆速度积分累计里程，累计超过 `1609.344 m` 后**每任务只授予一次**（取文档记录的维度优先级首项 `0x14`，`+170`）；原版维度标志复位点未取证（recon Q4 unknown）。
 - 准点分（`time_limit` 250 / `bonus_time_limit` 100 的 airport1 实测）：`L=time_limit`、`B=bonus_time_limit`，缺任一或 `elapsed >= L+B` 为 `0`；否则 `q=clamp((elapsed−L)/B, 0, 1)`，奖励 `= trunc(floor(100·pow(1−q, 1.5) + 0.5))`（recon Q1 实测公式）。
-- 结算 `RouteDebriefing` 生成 6 行：乘客数、任务用时（对照计划）、奖励、罚分、准点奖励/`n/a`、显示分百分比。
+- 结算 `RouteDebriefing` 生成 5 行（2026-11-13 按原版实机截图重排）：运送乘客（人数 | 积分）、准点率（% | 积分）、驾驶加分（次数 | 分值）、驾驶处罚（次数 | 分值）、总分；电动任务追加 2 行能量。运行中 HUD 分数仍为驾驶分 `FinalScore`（对应原版顶栏「总分」），结算总分为 `TotalScore = 乘客×50 + 准点×10 + FinalScore`。
 - 尚未取证、不冒充原版：评级阈值映射（原版常量 `2/20/200/2000`，但入参在函数内未比较）、最终总分聚合字段、里程标志复位点、`entering/max_leaving` 的运行时消费规则。首版不据此宣称评分与原版完全对等。
 
 **S4 更新（2026-11-12，监狱线装配·部分）**：
@@ -279,6 +279,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - `DebriefingText.BuildBreakdownLines` 生成 6 行本地化明细（碰撞/违规/晚点/误停/里程/时限），`ResultView` 在正文下方展示；12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 与 `--ui-i18n-extract` 合并。
 - 评级未实现：原版 `{2, 20, 200, 2000}` 阈值语义未取证，不伪造映射。
 - 验证：`--scoring-tests` 301 checks、`--route-session-tests` 89、`--i18n-tests` PASS (214)、`UiResultPreview` PASS (81)、`UiGameHudTest` PASS (41)。
+
+**S2 结算面板/总分更新（2026-11-13，observed）**：
+
+- 依据用户提供的原版实机结算截图（m02237/m02238）：面板为四行双列（运送乘客 20\|1000、准点率 97%\|970、驾驶加分 7\|409、驾驶处罚 0\|0）+ 独立总分框 2379；顶栏「总分 409」= 运行中奖励−罚分。
+- 实现：`RouteDebriefing` 新增 `PassengersPoints` / `PunctualityScore` / `PunctualityPoints` / `TotalScore` / `DrivingBonusCount` / `DrivingPenaltyCount`；`RouteSession.PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`，`TotalScore = 乘客数×50 + 准点百分比×10 + FinalScore`；`RouteDriveController.TotalScore`、`ResultView`、`GameHudView` 结算快照与 `CompleteMission` 存档分改用总分。
+- `DebriefingText` 改为 5 行柴油 / 7 行电动，i18n 新增 `ui_debrief_punctuality` / `ui_debrief_total`、乘客/奖励/罚分改双占位，旧键删除；`--ui-i18n-extract` 重新生成 12 语言。
+- 验证：`--scoring-tests` 350、`--route-session-tests` 91、`--i18n-tests` 215、`UiResultPreview` 84、`UiGameHudTest` 41、`RouteDriveTest` 自检总分 1960（乘客 1000 + 准点 740 + 驾驶 220）。评级仍 unknown（截图无评级 UI）。
 
 **S1 更新（2026-11-12，事件源接入·基本完成）**：
 
@@ -312,7 +319,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 - `SaveDataException`（Path/Detail 与明确消息）、`HighScoreEntry`、`HighScoreTable`（`CreateEmpty` / `Parse` / `Insert` / `ToSiiText`，容量 6、降序、同分在前、非正分/低于全部不插入）、`MissionSaveStore`（`GetSavePath` / `Load` / `RecordScore`，文件缺失视为空表，损坏/缺表/指针未解析抛错，任务 ID 校验，写临时文件后原子替换）。
 - SII 复用：`SiiNunit.ParseText(text, IUnitFactory)` 用同一 SII 语法解析存档文本（存档是用户数据、不在游戏 VFS 中）；`HighScoreData` / `HighScoreDataTable` 实现字段解析并注册进 `CoreUnitFactory`。
-- 分数：`ScoreLedger.FinalScore = clamp(Σ奖励 − Σ罚分, −9999, 100000)`（原版 `mission_data+0x68`；仅 `> 0` 才可能写入）。
+- 分数：`ScoreLedger.FinalScore = clamp(Σ奖励 − Σ罚分, −9999, 100000)`（原版 `mission_data+0x68`；运行中驾驶分）。2026-11-13 起写盘/榜单使用 `RouteDebriefing.TotalScore = 乘客×50 + 准点百分比×10 + FinalScore`（原版实机截图 observed），仅 `> 0` 才可能写入。
 - 保存时机与玩家名：任务结束后 `RouteDriveController.CompleteMission()` 生成结算但**不立即写盘**；若最终分为正，置 `AwaitingPlayerName=true` 并等待结果界面的名字输入（原版由玩家在结算界面手动输入，2026-10-24 用户确认），`SubmitPlayerName(name)` 确认后才写一次；HUD 在结算面板下显示输入框与 `Save score` 按钮（回车/按钮提交）。空输入写 `NoName`（原版插入函数缺省串）；`MissionSaveStore.NormalizePlayerName` 负责 trim 与空值回退，不使用 Windows 账户名。`time` 仍写 `""`（样本与全局空串一致；字段语义未取证）。
 - 存档目录：**验证完成前不使用原版 `Documents/Bus Driver/save`**；首版写工程/程序目录下 `save/`（根 `.gitignore` 已排除 `/save/`），`BUSDRIVER_SAVE_DIR` 可覆盖；自检使用 `save/selftest/` 隔离。
 - 读榜单（2026-10-24 第二批，写结果的读侧）：`MissionSaveStore.ListMissionIds()` 枚举已保存任务；`HighScoreBoard`（`SavedMissionIds` / `Load` / `Summaries` / `FormatRows` / `FormatSummary`）提供菜单与结算所需的只读视图（空槽显示 `(empty)`，新保存行以 `>` 标记）。结算面板在保存成功后直接列出本任务 6 行；开发场景 `scenes/dev/HighScoreBoardTest.tscn`（`HighScoreBoardScene`）列出全部已保存任务及选中任务榜单（`BUSDRIVER_SAVE_DIR`、`BUSDRIVER_HIGHSCORE_MISSION`、`BUSDRIVER_HIGHSCORE_SELFTEST=1`、`BUSDRIVER_HIGHSCORE_CAPTURE`）；无头命令行 `--dump-highscores [mission]`（`BUSDRIVER_SAVE_DIR`，默认 `<cwd>/save`）。
