@@ -74,7 +74,7 @@
 
 | 项 | 原版 | Godot | 状态 |
 |---|---|---|---|
-| 结算行 | 实机截图（m02237/m02238，bus1 线路）标题「完成」：四行双列 + 独立总分框——运送乘客 20 \| 1000、准点率 97% \| 970、驾驶加分 7 \| 409、驾驶处罚 0 \| 0、总分 2379；结算数据单元 `[game+0x37C]+0x34` 由控制器 `+0x40` 槽构建（observed：公交线 `0x49A100` 写乘客/用时/奖励/罚分四行，监狱线 `0x4E2EB0` 写后三行、无乘客行），末尾 `FUN_004e06e0` 追加评级四值（截图未显示评级） | 柴油 5 行（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）+ 电动 7 行（+2 能量）；S2 六行分类明细为 project-defined 扩展（原版无对应行）；12 语言 | 已实现（observed 布局与公式；监狱「无乘客行」差异未实现） |
+| 结算行 | 实机截图（m02237/m02238，bus1 线路）标题「完成」：四行双列 + 独立总分框——运送乘客 20 \| 1000、准点率 97% \| 970、驾驶加分 7 \| 409、驾驶处罚 0 \| 0、总分 2379；结算数据单元 `[game+0x37C]+0x34` 由控制器 `+0x40` 槽构建（observed：公交线 `0x49A100` 写乘客/用时/奖励/罚分四行，监狱线 `0x4E2EB0` 写后三行、无乘客行），末尾 `FUN_004e06e0` 追加评级四值（截图未显示评级） | 柴油 5 行（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）+ 电动 7 行（+2 能量）；S2 六行分类明细为 project-defined 扩展（原版无对应行）；12 语言 | 已实现（observed 布局与公式；监狱「无乘客行」按 `0x4E2EB0` 观察落地：Prison 面板 4 行 / 电动 6 行） |
 | 总分公式 | `TotalScore = PassengersTransported×50 + PunctualityScore×10 + (BonusPoints − PenaltyPoints)`；截图 2379 = 1000 + 970 + 409 − 0；顶栏「总分 409」= 运行中奖励−罚分，乘客/准点分量只在结算并入 | `RouteSession.PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`；`RouteDebriefing.TotalScore`；存档/高分榜/结算覆盖层使用 `TotalScore`，HUD 运行中仍用 `FinalScore`（= 奖励−罚分） | 已实现（observed） |
 | 高分榜 | 每任务 `save/<mission>.sii`，6 槽 `player_name/time/score`；截图榜 1. anodern 2420 / 2. 2379 | 相同格式解析/写入；插入规则按 `FUN_0049c110`；`time` 保持空串（实机样本 `anodern / "" / 2420`）；`score` 写 `TotalScore` | 已实现 |
 | 评级 | 阈值未取证：`FUN_004e06e0` 只把 `{2,20,200,2000}` 写入结算数据单元 `base_mission_ctrl_u`，未定位比较/渲染点；实机结算截图无评级/星级 UI | 不写、不显示 | unknown |
