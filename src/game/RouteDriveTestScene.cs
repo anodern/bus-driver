@@ -1468,6 +1468,70 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     }
 
     // ------------------------------------------------------------------------------------------
+    // S4 prison checkpoints: drive-through servicing (recon FUN_004e27f0)
+    // ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The retail prison controller drives through a checkpoint list instead of serving bus stops:
+    /// reaching a checkpoint clears it immediately with the same add_score(0x06) call (+100) and no
+    /// door/dwell/camera flow. The self-test parks the bus on the checkpoint and expects the session
+    /// to advance in the controller's next physics step.
+    /// </summary>
+    async Task<int> RunPrisonCheckpointAsync(int stop, RouteStopDefinition definition) {
+        int failures = 0;
+
+        if (_controller.Session.NextStopIndex < stop && !_controller.Finished) {
+            GD.PushError($"RouteDriveTest self-test: prison checkpoint order broken at {stop} " +
+                         $"(next={_controller.Session.NextStopIndex})");
+            return failures + 1;
+        }
+
+        int before = _controller.Session.Score.GetEventCount(ScoreEvent.StopArrivedAlt);
+
+        // Adjacent checkpoints can share their arrival radius, so the controller may already have
+        // cleared this checkpoint while the bus stood on the previous one.
+        if (_controller.Session.NextStopIndex > stop || _controller.Finished) {
+            GD.Print($"RouteDriveTest self-test prison checkpoint: {stop} cleared together with the " +
+                     $"previous one (next={_controller.Session.NextStopIndex}, finished={_controller.Finished})");
+        } else {
+            int frames = 0;
+            while (frames < 300 && _controller.Session.NextStopIndex == stop && !_controller.Finished) {
+                HoldBusAt(definition);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                frames++;
+            }
+
+            if (!_controller.Finished && _controller.Session.NextStopIndex == stop) {
+                GD.PushError($"RouteDriveTest self-test: prison checkpoint {stop} was not cleared " +
+                             $"(dist={_controller.DistanceToNextStop:0.0}, phase={_controller.Session.Phase})");
+                return failures + 1;
+            }
+
+            if (_controller.Session.Phase == RouteSessionPhase.AtStop) {
+                GD.PushError($"RouteDriveTest self-test: prison checkpoint {stop} entered AtStop " +
+                             "(drive-through expected)");
+                failures++;
+            }
+        }
+
+        int awarded = _controller.Session.Score.GetEventCount(ScoreEvent.StopArrivedAlt) - before;
+        if (awarded > 1) {
+            GD.PushError($"RouteDriveTest self-test: prison checkpoint {stop} awarded {awarded} " +
+                         "checkpoint events, expected at most 1");
+            failures++;
+        }
+
+        if (_vehicle.Doors.IsOpenOrMoving) {
+            GD.PushError($"RouteDriveTest self-test: prison checkpoint {stop} opened the doors");
+            failures++;
+        }
+
+        GD.Print($"RouteDriveTest self-test prison checkpoint: cleared {stop}/{_route.StopCount - 1} " +
+                 $"(awarded={awarded}, next={_controller.Session.NextStopIndex}, finished={_controller.Finished})");
+        return failures;
+    }
+
+    // ------------------------------------------------------------------------------------------
     // S0 scoring: final-score display (result overlay + game HUD view model)
     // ------------------------------------------------------------------------------------------
 
@@ -1743,28 +1807,34 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         failures += await CheckSpawnStabilityAsync();
         failures += await CheckTrafficAsync();
 
-        Node3D? initialTarget = await WaitForMapStopAsync(_route.Stops[1], 300);
-        if (initialTarget == null) {
-            GD.PushError($"RouteDriveTest self-test: initial target stop node {StopNodeName(_route.Stops[1])} not loaded");
-            failures++;
+        if (_route.ControllerKind == MissionControllerKind.Prison) {
+            // Prison missions are checkpoint drive-throughs (recon FUN_004e27f0), not bus-stop
+            // services; the marker/crowd highlight assertions below stay covered by schoolbus2.
+            GD.Print("RouteDriveTest self-test: prison route uses checkpoint drive-through, stop marker checks skipped");
         } else {
-            failures += CheckStopPlate(_route.Stops[1], true, "initial target");
-            failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
-            failures += CheckStopLook(_route.Stops[1], true, "initial target look");
-            failures += CheckStopLook(_route.Stops[0], true, "start stop look", allowMissing: true);
-            // Route crowds are load-time data: stop #1 defines passengers[1]=crowd.pmd and must have
-            // the crowd inside the shelter; the route start marker defines no passenger model.
-            // Sparse controllers (e.g. prison missions) may define a passenger model for a stop
-            // without any boarding passengers; the crowd follows the model path, not the count.
-            bool initialCrowd = !string.IsNullOrWhiteSpace(_route.Stops[1].PassengerModelPath);
-            failures += CheckStopPassengers(_route.Stops[1], initialCrowd, "initial target crowd");
-            failures += CheckStopPassengers(_route.Stops[0], false, "start stop crowd", allowMissing: true);
-            Node3D? otherStop = FindNonRouteStopNode();
-            if (otherStop == null) {
-                GD.Print("RouteDriveTest self-test look: no non-route stop loaded, gray check skipped");
+            Node3D? initialTarget = await WaitForMapStopAsync(_route.Stops[1], 300);
+            if (initialTarget == null) {
+                GD.PushError($"RouteDriveTest self-test: initial target stop node {StopNodeName(_route.Stops[1])} not loaded");
+                failures++;
             } else {
-                failures += CheckNodeStopLook(otherStop, false, "non-route stop stays gray");
-                failures += CheckNodePassengers(otherStop, false, "non-route stop has no route crowd");
+                failures += CheckStopPlate(_route.Stops[1], true, "initial target");
+                failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
+                failures += CheckStopLook(_route.Stops[1], true, "initial target look");
+                failures += CheckStopLook(_route.Stops[0], true, "start stop look", allowMissing: true);
+                // Route crowds are load-time data: stop #1 defines passengers[1]=crowd.pmd and must have
+                // the crowd inside the shelter; the route start marker defines no passenger model.
+                // Sparse controllers (e.g. prison missions) may define a passenger model for a stop
+                // without any boarding passengers; the crowd follows the model path, not the count.
+                bool initialCrowd = !string.IsNullOrWhiteSpace(_route.Stops[1].PassengerModelPath);
+                failures += CheckStopPassengers(_route.Stops[1], initialCrowd, "initial target crowd");
+                failures += CheckStopPassengers(_route.Stops[0], false, "start stop crowd", allowMissing: true);
+                Node3D? otherStop = FindNonRouteStopNode();
+                if (otherStop == null) {
+                    GD.Print("RouteDriveTest self-test look: no non-route stop loaded, gray check skipped");
+                } else {
+                    failures += CheckNodeStopLook(otherStop, false, "non-route stop stays gray");
+                    failures += CheckNodePassengers(otherStop, false, "non-route stop has no route crowd");
+                }
             }
         }
 
@@ -1780,6 +1850,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             }
 
             RouteStopDefinition definition = _route.Stops[stop];
+
+            // S4: prison missions are checkpoint drive-throughs, not bus-stop services: no docking,
+            // doors, dwell, camera or stop-marker highlight checks.
+            if (_route.ControllerKind == MissionControllerKind.Prison) {
+                failures += await RunPrisonCheckpointAsync(stop, definition);
+                continue;
+            }
+
             if (stop == _route.StopCount - 1) {
                 // P3: pick a nearby depot target for the self-test so the end-of-route charge completes
                 // quickly (normal play uses the 0.90 default or BUSDRIVER_ROUTE_CHARGE_TARGET).
@@ -1954,6 +2032,35 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             if (debriefing.ArrivedStops != expectedArrivals) {
                 GD.PushError($"RouteDriveTest self-test: arrived stops {debriefing.ArrivedStops} != {expectedArrivals}");
                 failures++;
+            }
+
+            // S4: every prison checkpoint is a drive-through checkpoint (0x06/+100) and the result
+            // panel drops the passengers row, so the driving bonus is the whole checkpoint total.
+            if (_route.ControllerKind == MissionControllerKind.Prison) {
+                int expectedCheckpoints = _route.StopCount - 1;
+                int checkpointEvents = _controller.Session.Score.GetEventCount(ScoreEvent.StopArrivedAlt);
+                if (checkpointEvents != expectedCheckpoints) {
+                    GD.PushError($"RouteDriveTest self-test prison checkpoints: {checkpointEvents} " +
+                                 $"checkpoint events != {expectedCheckpoints}");
+                    failures++;
+                }
+                if (debriefing.DrivingBonusPoints != expectedCheckpoints * 100) {
+                    GD.PushError($"RouteDriveTest self-test prison checkpoints: driving bonus " +
+                                 $"{debriefing.DrivingBonusPoints} != {expectedCheckpoints * 100}");
+                    failures++;
+                }
+                if (debriefing.Lines.Length < 4) {
+                    GD.PushError($"RouteDriveTest self-test prison checkpoints: only " +
+                                 $"{debriefing.Lines.Length} debriefing lines");
+                    failures++;
+                }
+                if (debriefing.Lines.Any(line =>
+                        line.StartsWith("passengers", StringComparison.Ordinal))) {
+                    GD.PushError("RouteDriveTest self-test prison checkpoints: passengers row present");
+                    failures++;
+                }
+                GD.Print($"RouteDriveTest self-test prison checkpoints: {checkpointEvents} cleared, " +
+                         $"driving bonus={debriefing.DrivingBonusPoints}");
             }
 
             // P3 energy summary: the mission must report the electrified ledger and the tracked window.

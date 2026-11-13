@@ -350,6 +350,14 @@ public partial class RouteDriveController : Node {
         DistanceToNextStop = new Vector2(position.X - targetPosition.X, position.Z - targetPosition.Z).Length();
         UpdateDockingMetrics(stop);
 
+        // The retail prison controller is not a bus-line stop service: its mission data is a time
+        // table of checkpoints to drive through (recon FUN_004e27f0, ctrl+0x4C/0x50) and the same
+        // add_score(0x06) call fires on arrival, with no docking, doors or dwell.
+        if (Route.ControllerKind == MissionControllerKind.Prison) {
+            UpdatePrisonCheckpoint(stop, target);
+            return;
+        }
+
         // A not-yet-served stop other than the target is a wrong stop: report it (the session refuses
         // it and raises WrongStop) but never advance the mission or award points.
         if (_wrongStopCooldown <= 0f) {
@@ -430,6 +438,28 @@ public partial class RouteDriveController : Node {
                       $"{arrival.PassengersLeaving} leaving, {arrival.PassengersBoarding} boarding, " +
                       $"{arrival.PassengersOnBoard}/{Session.PassengerCapacity} on board";
         GD.Print($"RouteDriveController: {LastMessage}");
+    }
+
+    /// <summary>
+    /// Clears the next prison checkpoint on arrival. The retail prison controller drives through a
+    /// checkpoint list (recon FUN_004e27f0) and awards the checkpoint with the same add_score(0x06)
+    /// call as a bus-line stop; serving happens immediately, without docking, doors or dwell.
+    /// </summary>
+    void UpdatePrisonCheckpoint(RouteStopDefinition stop, int target) {
+        if (DistanceToNextStop > ArrivalRadius) {
+            LastMessage = $"Checkpoint #{stop.Order} ({StopLabel(target)}): {DistanceToNextStop:0} m";
+            return;
+        }
+
+        StopArrivalResult arrival = Session.ArriveAtStop(target);
+        if (!arrival.Accepted) {
+            LastMessage = arrival.RejectReason;
+            return;
+        }
+
+        LastMessage = $"Checkpoint #{stop.Order} cleared ({StopLabel(target)})";
+        GD.Print($"RouteDriveController: {LastMessage}");
+        Session.CompleteStop();
     }
 
     /// <summary>
@@ -659,6 +689,14 @@ public partial class RouteDriveController : Node {
     /// </summary>
     void UpdateDepotCharging(float dt) {
         if (_depotFinished) {
+            return;
+        }
+
+        // The retail prison controller drives through checkpoints and has no depot/charging cycle of its
+        // own; its end-of-route evidence is the checkpoint count and the debriefing total, not depot energy.
+        if (Route.ControllerKind == MissionControllerKind.Prison) {
+            _depotFinished = true;
+            GD.Print("RouteDriveController: depot charging skipped (prison controller has no depot cycle)");
             return;
         }
 
