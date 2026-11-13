@@ -85,6 +85,17 @@ public sealed class RouteSession {
     /// </summary>
     public const int PunctualityPointsPerPercent = 10;
 
+    /// <summary>
+    /// Debriefing total shown by the original result panel (observed sample:
+    /// 20 passengers ×50 + 97% ×10 + (409 bonus − 0 penalty) = 2379). Kept as a public helper so
+    /// the retail sample is covered by a direct assertion in the smoke tests.
+    /// </summary>
+    public static int ComputeTotalScore(int passengersTransported, int punctualityScore, int drivingScore) {
+        return passengersTransported * PassengerPointsEach
+               + punctualityScore * PunctualityPointsPerPercent
+               + drivingScore;
+    }
+
     readonly List<RouteSessionEvent> _events = [];
     /// <summary>Wrong-stop reports per stop index; 0x00 scores -100 × this count (per-stop counter).</summary>
     readonly int[] _wrongStopCounts;
@@ -347,7 +358,7 @@ public sealed class RouteSession {
         int punctualityPoints = punctualityScore * PunctualityPointsPerPercent;
         // Observed original total (docs/scoring-parity-report.md §6): the running score
         // (Σbonus − Σpenalty) plus the passengers and punctuality components.
-        int totalScore = passengersPoints + punctualityPoints + Score.FinalScore;
+        int totalScore = ComputeTotalScore(PassengersTransported, punctualityScore, Score.FinalScore);
         // Observed retail prison result panel omits the passengers row (the prison controller
         // writes only the punctuality/bonus/penalty rows); see docs/scoring-parity-report.md §6.
         bool prisonRows = Route.ControllerKind == MissionControllerKind.Prison;

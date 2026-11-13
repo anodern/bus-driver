@@ -35,6 +35,7 @@ internal static class ScoringTests {
         Checked("event sources: wrong stop", EventSourcesWrongStop);
         Checked("event sources: collision", EventSourcesCollision);
         Checked("settlement breakdown", SettlementBreakdown);
+        Checked("retail debrief panel sample", RetailPanelSample);
         Checked("traffic rule: junction approach detection", TrafficRuleGeometry);
         Checked("traffic rule: session wiring", TrafficRuleSession);
         Checked("final score and clamp", FinalScoreAndClamp);
@@ -596,6 +597,23 @@ internal static class ScoringTests {
             prisonDebriefing.Lines.Length > 0
             && prisonDebriefing.Lines[0].StartsWith("punctuality", StringComparison.OrdinalIgnoreCase),
             prisonDebriefing.Lines.Length > 0 ? prisonDebriefing.Lines[0] : "<empty>");
+    }
+
+    // ---------------------------------------------------------------- 9c. retail panel sample
+
+    static void RetailPanelSample() {
+        // Observed retail result panel (docs/scoring-parity-report.md §6, screenshot m02237/m02238):
+        // 20 transported passengers -> 1000 points, 97% punctuality -> 970 points, driving bonus 409
+        // with no penalty, total 2379. This pins the observed arithmetic to an executable assertion.
+        Check("retail passenger row 20 x 50", 20 * RouteSession.PassengerPointsEach == 1000,
+            $"{20 * RouteSession.PassengerPointsEach}");
+        Check("retail punctuality row 97 x 10", 97 * RouteSession.PunctualityPointsPerPercent == 970,
+            $"{97 * RouteSession.PunctualityPointsPerPercent}");
+        Check("retail total 2379", RouteSession.ComputeTotalScore(20, 97, 409) == 2379,
+            $"{RouteSession.ComputeTotalScore(20, 97, 409)}");
+        // Our prison1 end-to-end run: 0 passengers, 100% punctuality, +1200 checkpoints.
+        Check("prison sample total 2200", RouteSession.ComputeTotalScore(0, 100, 1200) == 2200,
+            $"{RouteSession.ComputeTotalScore(0, 100, 1200)}");
     }
 
     // ---------------------------------------------------------------- 10. final score

@@ -27,8 +27,8 @@
 | `0x06` 到站/换站 | `+100` | observed | **已实现** | 监狱线到站；监狱白名单放行 |
 | `0x07` 灯号/规则轻罚 | `−10`，5 s 冷却 | inference（低） | 部分实现（冷却在账本） | 无触发源；2026-11-12 已定位发出点 `0x47707C push 7`（`FUN_00476d10`，唯一调用者 `FUN_004722e0@0x4722FF`）：条件含「与信号对象的距离 > 全局阈值 `[0x70D89C]`」、信号对象 `+0x6D` 字节、灯组计数/下标范围（`edi>=1 && edi<=count+1`）以及对 `[对象+0xB0]`/`[对象+0xAC]` 两个 float 的比较；事件附带一个 float 值，语义仍为 inference，故不接线 |
 | `0x08` actor 奖励 | `+20`，一次性 | observed | 部分实现（一次性标志） | 无触发源 |
-| `0x09` 交通奖励 | `+10` | inference（低） | 部分实现 | 无触发源 |
-| `0x0A` 自身状态轻罚 | `−10` | inference（低） | 部分实现 | 监狱线放行，无触发源 |
+| `0x09` 交通奖励 | `+10` | inference（低） | 部分实现 | 无触发源。2026-11-13 本地反汇编 `FUN_004770c0@0x477217`：从 `[0x710378]` 取活动控制器，比较 actor `[+0x28]` 对象的 `+0xB0`/`+0xAC` 两个 float 与 0（`fcom` 结果有序即发），调用时值传 0（固定 `+10`），并记录 `[edi+0x9050]` 去重；两个字段的玩法语义未取证 |
+| `0x0A` 自身状态轻罚 | `−10` | inference（低） | 部分实现 | 监狱线放行，无触发源。2026-11-13 本地反汇编 `FUN_004e35d0@0x4E36F3`（唯一调用者 `FUN_004e3e00@0x4E3E31`）：先按玩家位置与 `[ctrl+0xDC..0xE4]` 的距离平方是否超过 40000（200 m）分两支，近距时 `[ctrl+0x128] += dt×5`（上限 25）并把计时器 `[ctrl+0x140]` 重置为 −10；远距时 `−= dt×5`、计时器每帧 `+dt`，越过 0 即发 `0x0A`（值 0，固定 −10）并重置 −10；玩法语义仍 inference |
 | `0x0B` 轻罚 | `−5` | inference（中） | 部分实现 | 无触发源。2026-11-13 本地反汇编复核 `FUN_004de880@0x4DE8F4`：`[actor+0x64] == 0` 且活动控制器 `vtable+0x48()` 返回 false 时 `add_score(0x0B, 空串 0x681CA7, 0.0)`；`[actor+0x64]` 与 `vtable+0x48` 的玩法语义仍未取证 |
 | `0x0C` 碰撞 | `−100`，质量 `0.2/0.4` | inference（中） | **已实现** | 玩家与 AI 交通刚体相对速度 > `0.1 m/s`、5 s 锁定；`Finished` 拒绝 |
 | `0x0D` 可变规则罚分 | `value`，质量 `0.3/0.5` | unknown | 部分实现（变量分入口） | 监狱线放行；发出点未知 |
@@ -75,7 +75,7 @@
 | 项 | 原版 | Godot | 状态 |
 |---|---|---|---|
 | 结算行 | 实机截图（m02237/m02238，bus1 线路）标题「完成」：四行双列 + 独立总分框——运送乘客 20 \| 1000、准点率 97% \| 970、驾驶加分 7 \| 409、驾驶处罚 0 \| 0、总分 2379；结算数据单元 `[game+0x37C]+0x34` 由控制器 `+0x40` 槽构建（observed：公交线 `0x49A100` 写乘客/用时/奖励/罚分四行，监狱线 `0x4E2EB0` 写后三行、无乘客行），末尾 `FUN_004e06e0` 追加评级四值（截图未显示评级） | 柴油 5 行（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）+ 电动 7 行（+2 能量）；S2 六行分类明细为 project-defined 扩展（原版无对应行）；12 语言 | 已实现（observed 布局与公式；监狱「无乘客行」按 `0x4E2EB0` 观察落地：Prison 面板 4 行 / 电动 6 行） |
-| 总分公式 | `TotalScore = PassengersTransported×50 + PunctualityScore×10 + (BonusPoints − PenaltyPoints)`；截图 2379 = 1000 + 970 + 409 − 0；顶栏「总分 409」= 运行中奖励−罚分，乘客/准点分量只在结算并入 | `RouteSession.PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`；`RouteDebriefing.TotalScore`；存档/高分榜/结算覆盖层使用 `TotalScore`，HUD 运行中仍用 `FinalScore`（= 奖励−罚分） | 已实现（observed） |
+| 总分公式 | `TotalScore = PassengersTransported×50 + PunctualityScore×10 + (BonusPoints − PenaltyPoints)`；截图 2379 = 1000 + 970 + 409 − 0；顶栏「总分 409」= 运行中奖励−罚分，乘客/准点分量只在结算并入 | `RouteSession.PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`、`ComputeTotalScore(passengers, punctuality, driving)`；`RouteDebriefing.TotalScore`；存档/高分榜/结算覆盖层使用 `TotalScore`，HUD 运行中仍用 `FinalScore`（= 奖励−罚分）；`--scoring-tests` 的 `retail debrief panel sample` 把 `ComputeTotalScore(20, 97, 409) == 2379` 钉成可执行断言 | 已实现（observed） |
 | 高分榜 | 每任务 `save/<mission>.sii`，6 槽 `player_name/time/score`；截图榜 1. anodern 2420 / 2. 2379 | 相同格式解析/写入；插入规则按 `FUN_0049c110`；`time` 保持空串（实机样本 `anodern / "" / 2420`）；`score` 写 `TotalScore` | 已实现 |
 | 评级 | 阈值未取证：`FUN_004e06e0` 只把 `{2,20,200,2000}` 写入结算数据单元 `base_mission_ctrl_u`，未定位比较/渲染点；实机结算截图无评级/星级 UI | 不写、不显示 | unknown |
 | 存档附加字段 | 三字段固定 | 不扩展（明细/评级仅运行时） | observed（实机样本） |
@@ -98,7 +98,7 @@
 
 ## 8. 结论
 
-- **结算总分（observed，2026-11-13）**：实机截图 2379 = 1000 + 970 + 409 − 0 验证 `TotalScore = 乘客数×50 + 准点百分比×10 + (奖励−罚分)`；顶栏运行中「总分 409」只含驾驶分。本仓已按此公式计算 `RouteDebriefing.TotalScore`，并用作结算/榜单/存档分数。
+- **结算总分（observed，2026-11-13）**：实机截图 2379 = 1000 + 970 + 409 − 0 验证 `TotalScore = 乘客数×50 + 准点百分比×10 + (奖励−罚分)`；顶栏运行中「总分 409」只含驾驶分。本仓已按此公式计算 `RouteDebriefing.TotalScore`，并用作结算/榜单/存档分数；`ScoringTests.RetailPanelSample` 直接断言 `ComputeTotalScore(20, 97, 409) == 2379`（以及 `0/100/1200 → 2200`），防止公式漂移。
 - 已取证的 **分值、质量比例、冷却、一次性、监狱白名单、准点分公式、里程节拍、存档格式与插入规则** 均已在引擎无关层实现并有测试；`ScoreEventCatalog` 的 `Evidence` 字段与本文一致。
 - **8 条事件已接入运行时触发源**（错误站、晚点、到站、碰撞、信号违规、遵守规则、里程、空操作提示）；`0x0E/0x0F` 由 `TrafficRuleTracker` 的「玩家车 → 路口 approach 组」几何越线检测驱动，信号相位与 AI 车流共用 `TrafficSignalController`；其余 inference/unknown 事件（`0x01/0x03/0x07/0x09/0x0B` 等）仍无触发源或被有意留空（`0x07` 的发出点 `0x47707C` 已定位到 `FUN_00476d10` 内的距离/灯组条件，但事件语义仍是 inference，未接线）。
 - **评级**：二进制里 `FUN_004e06e0` 只把 `{2,20,200,2000}` 写入结算数据单元 `base_mission_ctrl_u`，未定位任何比较/渲染点；2026-11-13 原版实机结算截图也没有评级/星级/等级 UI——按现有证据把评级视为**非玩家可见**，本仓不实现、不显示（若后续找到渲染点再补）。
