@@ -299,9 +299,15 @@ public sealed class RouteSession {
     }
 
     /// <summary>
-    /// Counts a wrong-stop report for <paramref name="stopIndex"/> and applies the original variable
-    /// stop penalty (0x00: -100 × the per-stop report count). Returns the applied points (≤ 0, 0 when
+    /// Counts a wrong-stop report for <paramref name="stopIndex"/> and applies the variable stop
+    /// penalty (0x00: -100 × the per-stop report count). Returns the applied points (≤ 0, 0 when
     /// the route's scoring policy filters the event, e.g. prison).
+    /// <para>
+    /// Project-defined trigger: decompiling `FUN_0049a240` (docs/scoring-parity-report.md §2) shows
+    /// the retail 0x00 is emitted from the normal stop-service path, with the value read from the
+    /// per-stop counter `f[ctrl+0x7C]`; the retail wrong-stop behavior is not evidenced. We reuse the
+    /// same rule shape (per-stop counter × -100) for the wrong-stop report.
+    /// </para>
     /// </summary>
     int ReportWrongStop(int stopIndex) {
         if (stopIndex < 0 || stopIndex >= _wrongStopCounts.Length) {

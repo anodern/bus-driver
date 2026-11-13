@@ -380,6 +380,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 **未完成（留待后续）**
 
 - 监狱线专属结算行：现有 `RouteDebriefing`/`DebriefingText` 直接复用公交线 6 行明细。2026-11-12 补证（observed，`recon/ev-disasm.py`）：结算数据单元 `[game+0x37C]+0x34` 的行由各控制器 `+0x40` 槽写入——基类/公交线 `0x49A100` 写 `@@ui_passengers_transported@@`（人数, 人数×50）、`@@ui_mission_time@@`（`FUN_004e1cd0` 值, 同值×10）、`@@ui_driving_bonus@@`（奖励分, 奖励次数）、`@@ui_driving_penalty@@`（罚分, 罚分次数）；监狱线 `0x4E2EB0` 写同样的后三行但**省略乘客行**，再追加评级四值。即原版监狱结算**比公交线少一行乘客数**。2026-11-13 按该 `observed` 差异落地：`RouteDebriefing.ControllerKind` 记录控制器类型，`RouteSession.CreateDebriefing` 与 `DebriefingText.BuildLines` 对 Prison 省略乘客行（柴油 4 行 / 电动 6 行，`ExpectedLineCount` 同步）；监狱线乘客数实际为 0（玩家从站 0 起步，`Start()` 不上客），总分退化为准点积分 + 驾驶分。文案/单位语义仍按公交线观测值（`inference`），监狱玩法差异（乘客/门联锁）未做。
+- 监狱线玩法语义（`observed`，2026-11-13 反编译 `FUN_004e27f0`）：监狱控制器 `init` 断言需要「helicopter points 的 quest item」（`mission_data+0xA8`）与「checkpoints to drive through 的 time table」（`mission_data+0xA4`），随后按 checkpoint 列表逐点初始化（`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前 checkpoint 序号、位置取自 node item）。即原版监狱任务是**按顺序穿过 checkpoint 的限时任务**，没有公交线的乘客/停站语义；本仓仍按「装配为站点 + 到站服务」近似，checkpoint 判定/直升机目标未实现。
 - 监狱线玩法差异（乘客/上下客/停站校验、`0x0A/0x0D/0x10` 的真实触发源）仍未实现；事件源侧只有 `0x06` 到站可触发。
 - 真实监狱线路已在 `RouteDriveTest` 场景端到端跑通（`prison1` PASS），但出生位姿顶网格的已知问题未修（见上），M3-21/22/24 的逐项验收（真实玩家驾驶对照原版）仍未勾选。
 
@@ -443,3 +444,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-12 | S1（第二轮） | 信号事件 `0x0E`/`0x0F` 接线：`TrafficRuleTracker` + `TrafficSignalController.GetGroupState` + `RouteSession.ReportTrafficRule` + `RouteDriveTestScene` 车道图建表；ScoringTests 303→344；`RouteDriveTest` 自检打印 `approaches=379 plans=70` |
 | 2026-11-12 | S4（端到端） | `prison1` 在 `RouteDriveTest` 端到端自检通过（13 站服务、最终分 1200、`approaches=379 crossings=4`、监狱策略拒绝 `0x0E/0x0F`）；稀疏 crowd 期望修正；监狱能量/depot 断言按控制器跳过；记录出生位姿顶网格已知问题 |
 | 2026-11-13 | S4（结算行） | 按 `0x4E2EB0` 反编译观察裁剪监狱结算面板：Prison 省略乘客行（4/6 行），`prison1` 端到端总分 2200（乘客 0 + 准点 1000 + 驾驶 1200）；`--mission-tests` 216、`--scoring-tests` 354、`UiResultPreview` 84 |
+| 2026-11-13 | S1/S4（证据复核） | `FUN_0049a240` 反编译确认 `0x00/0x01/0x02` 在正常停站处理路径发出（0x00 值 = `f[ctrl+0x7C]`，下一站被 `min(全局, bus_line_data+0x198)` 重置），本仓「误停 → 0x00」标注为项目定义映射；`FUN_004e27f0` 确认监狱任务是 checkpoint 列表 + 直升机 quest item；0x0B 发出条件按本地反汇编复核 |
