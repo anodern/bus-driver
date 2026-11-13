@@ -61,7 +61,7 @@
 
 ### 3.3 账本已有规则、但**没有触发源**
 
-`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本；S1（2026-11-12）接入运行时触发源：`TrafficRuleTracker` 从车道图预计算「路口 approach 表」，用玩家车位置/朝向做停止线越线检测，信号相位直接复用 AI 车流同一 `TrafficSignalController.GetGroupState`。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10`、`0x15` 的触发条件仍是 inference/unknown，留给后续 S1 阶段（不得凭猜测接线）。
+`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本；S1（2026-11-12）接入运行时触发源：`TrafficRuleTracker` 从车道图预计算「路口 approach 表」，用玩家车位置/朝向做停止线越线检测，信号相位直接复用 AI 车流同一 `TrafficSignalController.GetGroupState`。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10`、`0x15` 的触发条件仍是 inference/unknown（其中 `0x0D/0x10` 的发出点与 `0x10` 的严重度阈值已定位，玩法接线仍未落地），留给后续 S1 阶段（不得凭猜测接线）。
 
 ### 3.4 结算 / 存档 / UI
 
@@ -117,10 +117,10 @@
 | `0x0A` | `−10` | 自身状态量 `+0x128` 与 `+0x140` 比较成立才发 | `0x4E36F3`（`FUN_004e35d0`） | inference（低） |
 | `0x0B` | `−5` | 轻罚；`[actor+0x64] == 0` 且控制器 `vtable +0x48` 返回 false | `0x4DE8F4`（`game_actor.cpp`） | inference（中） |
 | `0x0C` | `−100` | 比例 `0.2/0.4`；碰撞后写入 `actor+0x1A8 = −5.0`（5 s 锁定） | `0x4DD43C`（`FUN_004dd050`） | inference（中） |
-| `0x0D` | `参数`（变量分） | 比例 `0.3/0.5` | `0x4DF596`（`FUN_004df500`） | unknown |
+| `0x0D` | `参数`（变量分） | 比例 `0.3/0.5` | `0x4DF596`（`FUN_004df500`） | unknown（发出点已定位：`FUN_004df500` 按 actor 类型/随机量构造位置后发出） |
 | `0x0E` | `−200` | 比例 `0.1/0.05` | `0x4DF1F9`（`FUN_004df050`） | inference（中） |
 | `0x0F` | `+30` | 与 `0x0E` 同函数的另一分支 | 同上 | inference（中） |
-| `0x10` | `参数`（变量分） | 比例 `0.4/0.8` | `0x47422C`（`traffic.cpp`） | inference（低） |
+| `0x10` | `−50 / −100 / −200`（碰撞严重度） | 比例 `0.4/0.8` | `0x47422C`（回调 `0x4740F0` 注册于 `[obj+0x64]`） | observed（分值/阈值：20/60 mph → `−100/−200`，否则 `−50`；消息键 `@@ui_vehicle_crash_low/medium/high@@`） |
 | `0x11` | `+15` | 里程维度；`{0x14, 0x13, 0x12, 0x11}` 中取第一个未授予项 | 里程节拍 `FUN_004e1f80` | observed（号）/ inference（语义） |
 | `0x12` | `+40` | 同上 | `0x4E208E` | 同上 |
 | `0x13` | `+90` | 同上 | `0x4E208E` | 同上 |
@@ -451,6 +451,7 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-13 | S5（样本钉定） | 把实机结算面板算术钉成可执行断言：`RouteSession.ComputeTotalScore(20, 97, 409) == 2379`、`(0, 100, 1200) == 2200`（`--scoring-tests` 354→358）；补 `0x09`/`0x0A` 反汇编条件（`FUN_004770c0@0x477217`、`FUN_004e35d0@0x4E36F3`），语义仍 inference、不接线 |
 | 2026-11-13 | S4（checkpoint） | 按 `FUN_004e27f0` 证据把监狱到站改为 checkpoint drive-through（`RouteDriveController.UpdatePrisonCheckpoint`：进入半径即清点，无停靠/车门/等待）；`RouteDriveTest` 监狱自检改为 checkpoint 断言（依次清点、每个 +100、无 `AtStop`、车门不动），`prison1` PASS 总分 2200；`--mission-tests` 216、`--scoring-tests` 354 |
 | 2026-11-13 | S1/S4（证据复核） | `FUN_0049a240` 反编译确认 `0x00/0x01/0x02` 在正常停站处理路径发出（0x00 值 = `f[ctrl+0x7C]`，下一站被 `min(全局, bus_line_data+0x198)` 重置），本仓「误停 → 0x00」标注为项目定义映射；`FUN_004e27f0` 确认监狱任务是 checkpoint 列表 + 直升机 quest item；0x0B 发出条件按本地反汇编复核 |
+| 2026-11-14 | S1（0x10 崩溃严重度） | 本地反汇编确认 `0x10` 是碰撞严重度回调：两对象位置差长度按 20/60 mph 映射 `−50/−100/−200`，带崩溃消息键；`0x0D` 发出点 `FUN_004df500` 定位（actor 类型/随机量 + 位置结构），玩法语义仍未定 → 仅记录证据、不接线 |
 | 2026-11-14 | S4（quest 数据） | `RouteAssembler.ResolveQuestPoints` 装配 MBD `quest_point_item`（origin 0x0D）按 mission name 匹配的节点路径：prison1=63、prison3=40、prison4=133；`--dump-route` 输出 quest 点、`--mission-tests` 226（+10 项）；拾取玩法未实现 |
 | 2026-11-14 | S1（0x01 修正） | `FUN_0049a240@0x49A34D` 反汇编确认 `0x01` 读 `mission_data+0xC8[currentStop]` 后清零该站元素、位于正常停站路径 → 每站最多一次；`ScoreEventCatalog` 的 `MissedCheckpoint` 去掉 `OncePerMission`，`ScoringTests` 改为两次都接受（罚分 180）；同时补 `0x03`（`FUN_004f7290` 0.5 s 累加/重置 −10）证据；`--scoring-tests` 358 |
 | 2026-11-14 | S1（0x7C 量化） | `FUN_0049a240` 的 `0x00` 值来源 `f[ctrl+0x7C]` 定位到写/衰减点：每站推进由 `min(mission_data+0xD8[nextStop], bus_line_data+0x198)` 赋值（`0x49A53B`–`0x49A565`，共用访问器 `0x460F30`），每帧按 `[ctrl+0x8C]×dt` 衰减（`0x49AA24`–`0x49AA5B`）；确认它是每段浮点质量缓冲而非误停计数，本仓映射继续标注项目定义；`0xC8` 写入点仍未定位 |
