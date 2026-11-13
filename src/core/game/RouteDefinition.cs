@@ -70,6 +70,18 @@ public sealed class RouteDefinition {
     public string[] PassengerModels = [];
 
     public RouteStopDefinition[] Stops = [];
+
+    /// <summary>
+    /// MBD <c>quest_point_item</c> (origin 0x0D) node indexes whose mission name matches this route.
+    /// Observed: the prison controller requires a quest item ("to get the helicopter points from")
+    /// before it starts (FUN_004e27f0), and the shipped bus1 map carries three quest points.
+    /// </summary>
+    public List<uint> QuestNodeIndexes = [];
+
+    /// <summary>Resolved world positions for <see cref="QuestNodeIndexes"/> (same order).</summary>
+    public List<Vec3> QuestPointPositions = [];
+
+    public int QuestPointCount => QuestPointPositions.Count;
     public RouteSpawnPose Spawn = new();
 
     /// <summary>Planned total seconds, or -1 when the route has no timetable (no countdown).</summary>

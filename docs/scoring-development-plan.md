@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 等玩法差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-13 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-13 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -326,7 +326,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 - `RouteDebriefing` 新增 `PassengersPoints`、`PunctualityScore`、`PunctualityPoints`、`TotalScore`、`DrivingBonusCount`、`DrivingPenaltyCount`；`RouteSession` 新增常量 `PassengerPointsEach = 50`、`PunctualityPointsPerPercent = 10`，`CreateDebriefing` 计算上述分量与 `TotalScore`，`Lines` 改为 5 条（乘客 / 准点率 / 驾驶加分 / 驾驶处罚 / 总分）。
 - `RouteDriveController.TotalScore`、`ResultView`、`GameHudView` 结算快照与 `CompleteMission` 存档分改为 `TotalScore`；HUD 运行中分数仍为 `FinalScore`（对应原版顶栏 409）。
 - `DebriefingText`：柴油 5 行 / 电动 7 行（+2 能量），新增键 `ui_debrief_punctuality`、`ui_debrief_total`，乘客/奖励/罚分改为双占位；删除旧键 `ui_debrief_mission_time` / `ui_debrief_score` / `ui_debrief_time_bonus` / `ui_debrief_time_bonus_na`；`--ui-i18n-extract` 重新生成 `i18n/ui/*.csv`。
-- 原版结算数据行来源（observed，反编译）仍记录：基类/公交线 `0x49A100` 写乘客（人数, ×50）/用时（`FUN_004e1cd0` 值, ×10）/奖励（分, 次数）/罚分（分, 次数）；监狱线 `0x4E2EB0` 省略乘客行——监狱「无乘客行」差异仍未实现。
+- 原版结算数据行来源（observed，反编译）仍记录：基类/公交线 `0x49A100` 写乘客（人数, ×50）/用时（`FUN_004e1cd0` 值, ×10）/奖励（分, 次数）/罚分（分, 次数）；监狱线 `0x4E2EB0` 省略乘客行——监狱「无乘客行」差异已于 2026-11-13 落地（Prison 面板 4/6 行）。
 - 结果面板排版（移植侧）：左列 5 行 + 6 行明细（`Collisions`/`Traffic violations`/`Late segments`/`Wrong stops`/`Mileage bonus`/`Time limit`，其中时限制行显示准点积分）、右列高分榜；1920×1080（en_us）与 1280×720（zh_cn）截图核对，全部行（含时限制行）可见、无截断（2026-11-13）。
 
 **未实现：评级**
@@ -375,6 +375,8 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 
 - **checkpoint drive-through（2026-11-13，observed 证据）**：原版监狱控制器把任务数据当 "checkpoints to drive through" 的列表（`FUN_004e27f0`，`ctrl+0x4C`/`0x50`）。`RouteDriveController.UpdatePrisonCheckpoint` 对 Prison 线路在车辆进入 `ArrivalRadius` 时立即 `ArriveAtStop` + `CompleteStop`（记 `0x06` +100），不要求停稳/对准/开门/等待；`RouteDriveTest` 自检对 Prison 走独立的 drive-through 断言（依次清点 checkpoint、每个 +100、`AtStop` 不出现、车门不打开、停站标牌检查跳过），`prison1` 总分 `2200`。
 
+- **quest point 数据装配（2026-11-14，observed）**：`FUN_004e27f0` 断言的「helicopter points 的 quest item」在 MBD 中以 `quest_point_item`（origin 0x0D）表示；`RouteAssembler.ResolveQuestPoints` 按 mission name（`prison1/3/4`，大小写不敏感，兼容 `mission.` 前缀）匹配 origin，把 node 索引与 `map.nodes[idx].position` 装入 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`（越界节点跳过、不使装配失败）。`--dump-route` 打印数量与坐标；`--mission-tests` 的 `RealPrisonRoutes` 断言三条线路分别为 63/40/133 个节点、索引与坐标成对、坐标有限，`RealAirport1` 断言公交线 0 个。仅装配数据，不实现直升机拾取/checkpoint 专属计分。
+
 **已知问题（不影响评分链，记录待后续）**
 
 - `prison1` 的出生位姿由 `RouteAssembler.BuildSpawn`（首站位置 + 首段朝向）推导，jail1 车体在出生点前方约 0.27 m 处与地图静态网格（`StaticBody3D` 名 `mesh`）保持 2 个接触点；脚本化满油门只能前进约 0.27 m。把车辆先放到 1 号站再驱动则正常（0.89→4.13 m/s、约 14 m），说明车辆/动力链本身无问题，属出生点推导与地图几何的兼容性问题，不在评分里程碑内修复。监狱端到端自检因此不做能量/充电断言。
@@ -382,7 +384,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 **未完成（留待后续）**
 
 - 监狱线专属结算行：现有 `RouteDebriefing`/`DebriefingText` 直接复用公交线 6 行明细。2026-11-12 补证（observed，`recon/ev-disasm.py`）：结算数据单元 `[game+0x37C]+0x34` 的行由各控制器 `+0x40` 槽写入——基类/公交线 `0x49A100` 写 `@@ui_passengers_transported@@`（人数, 人数×50）、`@@ui_mission_time@@`（`FUN_004e1cd0` 值, 同值×10）、`@@ui_driving_bonus@@`（奖励分, 奖励次数）、`@@ui_driving_penalty@@`（罚分, 罚分次数）；监狱线 `0x4E2EB0` 写同样的后三行但**省略乘客行**，再追加评级四值。即原版监狱结算**比公交线少一行乘客数**。2026-11-13 按该 `observed` 差异落地：`RouteDebriefing.ControllerKind` 记录控制器类型，`RouteSession.CreateDebriefing` 与 `DebriefingText.BuildLines` 对 Prison 省略乘客行（柴油 4 行 / 电动 6 行，`ExpectedLineCount` 同步）；监狱线乘客数实际为 0（玩家从站 0 起步，`Start()` 不上客），总分退化为准点积分 + 驾驶分。文案/单位语义仍按公交线观测值（`inference`），监狱玩法差异（乘客/门联锁）未做。
-- 监狱线玩法语义（`observed`，2026-11-13 反编译 `FUN_004e27f0`）：监狱控制器 `init` 断言需要「helicopter points 的 quest item」（`mission_data+0xA8`）与「checkpoints to drive through 的 time table」（`mission_data+0xA4`），随后按 checkpoint 列表逐点初始化（`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前 checkpoint 序号、位置取自 node item）。即原版监狱任务是**按顺序穿过 checkpoint 的限时任务**，没有公交线的乘客/停站语义；本仓已按该证据把到站流程改为 checkpoint drive-through（到达即清点，无停靠/车门/等待），但直升机 quest item（`mission_data+0xA8`）与 checkpoint 专属计分（`0x0A/0x0D/0x10` 的真实触发源）仍未实现。
+- 监狱线玩法语义（`observed`，2026-11-13 反编译 `FUN_004e27f0`）：监狱控制器 `init` 断言需要「helicopter points 的 quest item」（`mission_data+0xA8`）与「checkpoints to drive through 的 time table」（`mission_data+0xA4`），随后按 checkpoint 列表逐点初始化（`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前 checkpoint 序号、位置取自 node item）。即原版监狱任务是**按顺序穿过 checkpoint 的限时任务**，没有公交线的乘客/停站语义；本仓已按该证据把到站流程改为 checkpoint drive-through（到达即清点，无停靠/车门/等待），但直升机 quest item 的**数据**已装配进 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`（MBD `quest_point_item` origin 0x0D，shipped bus1：prison1=63、prison3=40、prison4=133 个节点），拾取玩法与 checkpoint 专属计分（`0x0A/0x0D/0x10` 的真实触发源）仍未实现。
 - 监狱线玩法差异（乘客/上下客/停站校验、`0x0A/0x0D/0x10` 的真实触发源）仍未实现；事件源侧只有 `0x06` 到站可触发。
 - 真实监狱线路已在 `RouteDriveTest` 场景端到端跑通（`prison1` PASS），但出生位姿顶网格的已知问题未修（见上），M3-21/22/24 的逐项验收（真实玩家驾驶对照原版）仍未勾选。
 
@@ -449,5 +451,6 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-13 | S5（样本钉定） | 把实机结算面板算术钉成可执行断言：`RouteSession.ComputeTotalScore(20, 97, 409) == 2379`、`(0, 100, 1200) == 2200`（`--scoring-tests` 354→358）；补 `0x09`/`0x0A` 反汇编条件（`FUN_004770c0@0x477217`、`FUN_004e35d0@0x4E36F3`），语义仍 inference、不接线 |
 | 2026-11-13 | S4（checkpoint） | 按 `FUN_004e27f0` 证据把监狱到站改为 checkpoint drive-through（`RouteDriveController.UpdatePrisonCheckpoint`：进入半径即清点，无停靠/车门/等待）；`RouteDriveTest` 监狱自检改为 checkpoint 断言（依次清点、每个 +100、无 `AtStop`、车门不动），`prison1` PASS 总分 2200；`--mission-tests` 216、`--scoring-tests` 354 |
 | 2026-11-13 | S1/S4（证据复核） | `FUN_0049a240` 反编译确认 `0x00/0x01/0x02` 在正常停站处理路径发出（0x00 值 = `f[ctrl+0x7C]`，下一站被 `min(全局, bus_line_data+0x198)` 重置），本仓「误停 → 0x00」标注为项目定义映射；`FUN_004e27f0` 确认监狱任务是 checkpoint 列表 + 直升机 quest item；0x0B 发出条件按本地反汇编复核 |
+| 2026-11-14 | S4（quest 数据） | `RouteAssembler.ResolveQuestPoints` 装配 MBD `quest_point_item`（origin 0x0D）按 mission name 匹配的节点路径：prison1=63、prison3=40、prison4=133；`--dump-route` 输出 quest 点、`--mission-tests` 226（+10 项）；拾取玩法未实现 |
 | 2026-11-14 | S1（0x01 修正） | `FUN_0049a240@0x49A34D` 反汇编确认 `0x01` 读 `mission_data+0xC8[currentStop]` 后清零该站元素、位于正常停站路径 → 每站最多一次；`ScoreEventCatalog` 的 `MissedCheckpoint` 去掉 `OncePerMission`，`ScoringTests` 改为两次都接受（罚分 180）；同时补 `0x03`（`FUN_004f7290` 0.5 s 累加/重置 −10）证据；`--scoring-tests` 358 |
 | 2026-11-14 | S1（0x7C 量化） | `FUN_0049a240` 的 `0x00` 值来源 `f[ctrl+0x7C]` 定位到写/衰减点：每站推进由 `min(mission_data+0xD8[nextStop], bus_line_data+0x198)` 赋值（`0x49A53B`–`0x49A565`，共用访问器 `0x460F30`），每帧按 `[ctrl+0x8C]×dt` 衰减（`0x49AA24`–`0x49AA5B`）；确认它是每段浮点质量缓冲而非误停计数，本仓映射继续标注项目定义；`0xC8` 写入点仍未定位 |

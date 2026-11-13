@@ -101,6 +101,7 @@ public static class RouteAssembler {
         RouteStopDefinition[] stops = BuildStops(missionId, map, rows, busStops, drivingTimes, busStopTimes,
             timetableAvailable, entering, maxLeaving, cameraRaw, cameras, passengerModels);
         RouteSpawnPose spawn = BuildSpawn(stops);
+        (List<uint> questIndexes, List<Vec3> questPositions) = ResolveQuestPoints(missionId, map, mission);
 
         return new RouteDefinition {
             MissionId = missionId,
@@ -136,6 +137,8 @@ public static class RouteAssembler {
             PassengerModels = passengerModels,
             Stops = stops,
             Spawn = spawn,
+            QuestNodeIndexes = questIndexes,
+            QuestPointPositions = questPositions,
         };
     }
 
@@ -604,6 +607,49 @@ public static class RouteAssembler {
             "bus_stop_cameras[0] 解码位置距该节点 " + cameraText + "（站台电影机位，不是车辆位姿）；" +
             "未按最近站点猜测。";
         return spawn;
+    }
+
+    /// <summary>
+    /// Resolves the MBD <c>quest_point_item</c> (origin 0x0D) origins that belong to this mission.
+    /// Observed: the prison controller asserts a quest item ("to get the helicopter points from")
+    /// during init (FUN_004e27f0), and the shipped bus1 map carries three quest points. Only the
+    /// node indexes and positions are surfaced here; the helicopter pickup gameplay is not
+    /// implemented (see docs/scoring-parity-report.md §8).
+    /// </summary>
+    static (List<uint> Indexes, List<Vec3> Positions) ResolveQuestPoints(string missionId, MbdFile map, Mission mission) {
+        var indexes = new List<uint>();
+        var positions = new List<Vec3>();
+
+        string unitName = MissionCatalogLoader.Unquote(mission.UnitName);
+        string shortName = unitName.StartsWith("mission.", StringComparison.OrdinalIgnoreCase)
+            ? unitName["mission.".Length..]
+            : unitName;
+
+        foreach (Origin origin in map.origins) {
+            if (origin is not MbdFile.QuestPoint quest) {
+                continue;
+            }
+            string questMission = quest.missionName == 0 ? string.Empty : Token.GetString(quest.missionName);
+            if (!MatchesQuestMission(questMission, missionId, unitName, shortName)) {
+                continue;
+            }
+            foreach (uint nodeIndex in quest.nodeIndexs) {
+                // Corrupt/partial map data must not fail route assembly; only skip out-of-range nodes.
+                if (nodeIndex >= map.nodes.Length) {
+                    continue;
+                }
+                indexes.Add(nodeIndex);
+                positions.Add(map.nodes[(int)nodeIndex].position);
+            }
+        }
+
+        return (indexes, positions);
+    }
+
+    static bool MatchesQuestMission(string questMission, string missionId, string unitName, string shortName) {
+        return string.Equals(questMission, missionId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(questMission, unitName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(questMission, shortName, StringComparison.OrdinalIgnoreCase);
     }
 
     static bool IsValidDirection(Vec3 direction) {

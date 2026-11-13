@@ -124,6 +124,7 @@ internal static class MissionDataTests {
         Check("stop count (data_table)", route.Stops.Length == 5, $"actual {route.Stops.Length}");
         Check("time limit", route.TimeLimit == 250, $"{route.TimeLimit}");
         Check("bonus time limit", route.BonusTimeLimit == 100, $"{route.BonusTimeLimit}");
+        Check("no quest points on a bus-lane route", route.QuestPointCount == 0, $"{route.QuestPointCount}");
 
         uint[] stopIds = route.Stops.Select(s => s.StopId).ToArray();
         uint[] nodeIndices = route.Stops.Select(s => s.MbdNodeIndex).ToArray();
@@ -243,8 +244,9 @@ internal static class MissionDataTests {
     /// prison scoring policy end-to-end: arrival is forwarded as 0x06, a wrong stop / collision is filtered.
     /// </summary>
     static void RealPrisonRoutes() {
-        (string Id, int Stops, int Entering)[] cases = [("prison1", 13, 9), ("prison3", 11, 12), ("prison4", 8, 10)];
-        foreach ((string id, int stops, int entering) in cases) {
+        (string Id, int Stops, int Entering, int QuestNodes)[] cases =
+            [("prison1", 13, 9, 63), ("prison3", 11, 12, 40), ("prison4", 8, 10, 133)];
+        foreach ((string id, int stops, int entering, int questNodes) in cases) {
             RouteDefinition route = RouteAssembler.LoadRoute(id);
 
             Check($"{id} controller", route.ControllerKind == MissionControllerKind.Prison);
@@ -267,6 +269,16 @@ internal static class MissionDataTests {
                 float.IsFinite(route.Spawn.Position.x) && float.IsFinite(route.Spawn.Position.y)
                 && float.IsFinite(route.Spawn.Position.z),
                 $"{route.Spawn.Position.x},{route.Spawn.Position.y},{route.Spawn.Position.z}");
+
+            // MBD quest_point_item origins are per-mission node paths (shipped bus1 map: prison1=63,
+            // prison3=40, prison4=133 nodes). FUN_004e27f0 asserts the prison controller needs one;
+            // only the data is assembled, the helicopter pickup gameplay is not implemented.
+            Check($"{id} quest point count", route.QuestPointCount == questNodes, $"{route.QuestPointCount}");
+            Check($"{id} quest indexes and positions pair",
+                route.QuestNodeIndexes.Count == route.QuestPointPositions.Count,
+                $"{route.QuestNodeIndexes.Count}/{route.QuestPointPositions.Count}");
+            Check($"{id} quest positions finite",
+                route.QuestPointPositions.All(p => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z)));
 
             // scoring policy end-to-end on the assembled route.
             var session = new RouteSession(route);

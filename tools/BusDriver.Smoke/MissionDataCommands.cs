@@ -173,6 +173,19 @@ internal static class MissionDataCommands {
         Console.WriteLine($"totals: driving={Sched(route.TotalDrivingSeconds)} s");
         Console.WriteLine($"        dwell={Sched(route.TotalDwellSeconds)} s, planned_total={Sched(route.TotalPlannedSeconds)} s, time_limit={route.TimeLimit} s");
         Console.WriteLine();
+        if (route.QuestPointCount == 0) {
+            Console.WriteLine("quest points: 0 (no MBD quest_point_item matched this mission)");
+        } else {
+            Console.WriteLine($"quest points: {route.QuestPointCount} (MBD quest_point_item, origin 0x0D)");
+            for (int i = 0; i < route.QuestPointCount; i++) {
+                Vec3 position = route.QuestPointPositions[i];
+                Console.WriteLine(
+                    $"  [{i}] node={route.QuestNodeIndexes[i]} " +
+                    $"position=({position.x:0.###},{position.y:0.###},{position.z:0.###})");
+            }
+        }
+
+        Console.WriteLine();
         Console.WriteLine(
             "NOTE: bus_line_data.node_index is a BusStop.stopID (verified 5/5 on airport1), not an MBD node index; " +
             "camera placements are cinematic stop views and are not used as the vehicle pose.");
