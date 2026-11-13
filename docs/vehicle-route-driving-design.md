@@ -18,7 +18,7 @@
 6. 关门发车后自动切换下一站。
 7. 跑完全线后显示时间与基础评分。
 
-首个版本只实现 `bus_lane_mission_ctrl`。监狱线（`prison_mission_ctrl`）自 2026-11-12 起可装配并验证评分策略（见 §7.3 S4 更新），但其乘客/停站玩法与专属结算仍未实现；AI 交通、3D 乘客、完整导航和原版评分对等放到后续阶段。
+首个版本只实现 `bus_lane_mission_ctrl`。监狱线（`prison_mission_ctrl`）自 2026-11-12 起可装配并验证评分策略，2026-11-13 起到站改为 checkpoint drive-through（见 §7.3 S4 更新），但直升机 quest item 等玩法差异仍未实现；AI 交通、3D 乘客、完整导航和原版评分对等放到后续阶段。
 
 ## 2. 现有基础与缺口
 
@@ -37,7 +37,7 @@
 - `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（135 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
 - Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。
 - 仍未实现：正式结算/任务选择 UI 之外的音频、AI 交通、监狱线专属玩法与专属结算；`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
-- 监狱线 `prison_mission_ctrl` 数据管线自 2026-11-12 起支持装配（`prison1/3/4` 真实数据通过，稀疏 `entering_passengers` 补 0 属 inference）；监狱线专属玩法/结算行仍未实现。见 §7.3 S4 更新。
+- 监狱线 `prison_mission_ctrl` 数据管线自 2026-11-12 起支持装配（`prison1/3/4` 真实数据通过，稀疏 `entering_passengers` 补 0 属 inference）；到站流程已按 `FUN_004e27f0` 证据改为 checkpoint drive-through，直升机目标等玩法差异仍未实现。见 §7.3 S4 更新。
 - `WorldRegistry` 依赖区块实际生成后才收集 QuestPoint，不能作为线路权威数据源（数据层已验证不需要它）。
 
 ## 3. 分层架构
@@ -272,6 +272,14 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 未完成：监狱线专属结算行与乘客/停站玩法差异（未取证，不臆造）。
 - 端到端：`BUSDRIVER_ROUTE_MISSION=prison1` 跑 `RouteDriveTest` 自检 PASS（13 站服务、最终分 1200、`traffic rules approaches=379 crossings=4`，信号事件触发但被监狱白名单拒绝为 `accepted=False`）；监狱线能量/depot 断言按控制器跳过（原版监狱控制器无充电循环），`jail1` 出生位姿在地图网格前约 0.27 m 的已知问题记录于计划文档 §6.5。
 - 验证：`--mission-tests` 201 checks（新增真实监狱线路 66 项）、`--scoring-tests` 303 checks。
+
+**S4 监狱 checkpoint 更新（2026-11-13，observed）**：
+
+- 原版监狱控制器把任务数据当 “checkpoints to drive through” 的列表（`FUN_004e27f0`，`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前序号），另有直升机 quest item（`mission_data+0xA8`）。
+- `RouteDriveController.UpdatePrisonCheckpoint` 对 Prison 线路在车辆进入 `ArrivalRadius` 时立即 `ArriveAtStop` + `CompleteStop`（记 `0x06` `+100`），不要求停稳/对准/开门/等待；公交线停靠流程不变。
+- `RouteDriveTest` 自检对 Prison 走独立 checkpoint 断言：12 个 checkpoint 依次清点（每个 `+100`）、`AtStop` 不出现、车门不打开、停站标牌/crowd 检查跳过（由 schoolbus2 覆盖）；`prison1` PASS，总分 `2200`（准点 1000 + 驾驶 1200、乘客 0）。
+- 未实现：直升机 quest item、checkpoint 专属计分（`0x0A/0x0D/0x10` 的真实触发源）、checkpoint 视觉高亮语义。
+- 验证：build 0 errors/481 warnings；`--mission-tests` 216、`--scoring-tests` 354；`RouteDriveTest` prison1 与 schoolbus2（1960）均 PASS。
 
 **S2 更新（2026-11-12，结算分类明细·部分）**：
 
