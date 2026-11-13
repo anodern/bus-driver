@@ -327,6 +327,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 - `RouteDriveController.TotalScore`、`ResultView`、`GameHudView` 结算快照与 `CompleteMission` 存档分改为 `TotalScore`；HUD 运行中分数仍为 `FinalScore`（对应原版顶栏 409）。
 - `DebriefingText`：柴油 5 行 / 电动 7 行（+2 能量），新增键 `ui_debrief_punctuality`、`ui_debrief_total`，乘客/奖励/罚分改为双占位；删除旧键 `ui_debrief_mission_time` / `ui_debrief_score` / `ui_debrief_time_bonus` / `ui_debrief_time_bonus_na`；`--ui-i18n-extract` 重新生成 `i18n/ui/*.csv`。
 - 原版结算数据行来源（observed，反编译）仍记录：基类/公交线 `0x49A100` 写乘客（人数, ×50）/用时（`FUN_004e1cd0` 值, ×10）/奖励（分, 次数）/罚分（分, 次数）；监狱线 `0x4E2EB0` 省略乘客行——监狱「无乘客行」差异仍未实现。
+- 结果面板排版（移植侧）：左列 5 行 + 6 行明细（`Collisions`/`Traffic violations`/`Late segments`/`Wrong stops`/`Mileage bonus`/`Time limit`，其中时限制行显示准点积分）、右列高分榜；1920×1080（en_us）与 1280×720（zh_cn）截图核对，全部行（含时限制行）可见、无截断（2026-11-13）。
 
 **未实现：评级**
 

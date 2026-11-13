@@ -57,9 +57,10 @@ public partial class ResultView : Control {
     // Layout in 1920x1080 design pixels (§3.1); scaled through UiMetrics.Px.
     const float PanelWidthDesign = 1180f;
     const float PanelHeightDesign = 920f;
-    // Tall enough that pseudo-localised debriefing (1.35x) still shows the last detail and total
-    // lines before scrolling; the scroll container remains the safety net for extreme text growth.
-    const float ScrollHeightDesign = 360f;
+    // Tall enough for the observed five-row debriefing (six visual lines once the passenger line
+    // wraps) plus the six settlement detail rows, and for pseudo-localised text (1.35x) before
+    // scrolling; the scroll container remains the safety net for extreme text growth.
+    const float ScrollHeightDesign = 440f;
     const float ButtonWidthDesign = 250f;
 
     readonly UiMetrics _metrics = new();
@@ -396,6 +397,9 @@ public partial class ResultView : Control {
             Name = "ResultScroll",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
+            // Wider than the high-score column: the debriefing rows carry whole sentences and the
+            // observed retail layout shows them on one line (the scores column only needs digits).
+            SizeFlagsStretchRatio = 1.5f,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
@@ -405,7 +409,7 @@ public partial class ResultView : Control {
             Name = "ResultScrollBody",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        scrollBody.AddThemeConstantOverride("separation", _metrics.Px(10));
+        scrollBody.AddThemeConstantOverride("separation", _metrics.Px(8));
         _scroll.AddChild(scrollBody);
 
         _linesLabel = MakeViewLabel("ResultDebriefing", _metrics.BodyFontSize, HorizontalAlignment.Left);
@@ -413,7 +417,7 @@ public partial class ResultView : Control {
         _linesLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scrollBody.AddChild(_linesLabel);
 
-        _breakdownLabel = MakeViewLabel("ResultBreakdown", _metrics.BodyFontSize, HorizontalAlignment.Left);
+        _breakdownLabel = MakeViewLabel("ResultBreakdown", _metrics.SmallFontSize, HorizontalAlignment.Left);
         _breakdownLabel.AutowrapMode = TextServer.AutowrapMode.Word;
         _breakdownLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scrollBody.AddChild(_breakdownLabel);
@@ -422,6 +426,7 @@ public partial class ResultView : Control {
             Name = "ResultScoresColumn",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ShrinkBegin,
+            SizeFlagsStretchRatio = 1f,
         };
         scoresColumn.AddThemeConstantOverride("separation", _metrics.Px(8));
         middle.AddChild(scoresColumn);
