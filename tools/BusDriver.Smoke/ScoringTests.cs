@@ -252,13 +252,17 @@ internal static class ScoringTests {
         Check("0x08 two log entries", actor.Log.Count == 2, $"{actor.Log.Count}");
 
         var checkpoint = new ScoreLedger();
+        // Retail evidence: 0x01 reads mission_data+0xC8[currentStop], zeroes that per-stop entry
+        // after emitting, and runs on every normal stop, so the guard is per stop at the source
+        // (the ledger itself must accept more than one emission per mission).
         Check("0x01 first dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
-        Check("0x01 second dispatch rejected", !checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
-        Check("0x01 rejection reason once", checkpoint.Log[^1].Reason == "once", checkpoint.Log[^1].Reason);
-        Check("0x01 penalty counted once", checkpoint.PenaltyPoints == 90, $"{checkpoint.PenaltyPoints}");
+        Check("0x01 second dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
+        Check("0x01 penalty counted twice", checkpoint.PenaltyPoints == 180, $"{checkpoint.PenaltyPoints}");
+        Check("0x01 is not a once-per-mission rule",
+            !ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).OncePerMission);
 
         int onceRules = ScoreEventCatalog.Rules.Count(static rule => rule.OncePerMission);
-        Check("exactly two once-per-mission rules", onceRules == 2, $"{onceRules}");
+        Check("exactly one once-per-mission rule", onceRules == 1, $"{onceRules}");
     }
 
     // ---------------------------------------------------------------- 7. conditional
