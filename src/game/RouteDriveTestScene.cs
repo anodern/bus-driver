@@ -1213,6 +1213,49 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         return 0;
     }
 
+    // Prison missions carry the retail quest item (FUN_004e27f0 demands it at controller init);
+    // the MBD quest_point_item origin is the only shipped source, so the assembled prison route must
+    // carry its points and a bus-lane route must not. The pickup gameplay itself is not implemented.
+    int CheckQuestPoints() {
+        int count = _route.QuestPointCount;
+        if (count != _route.QuestNodeIndexes.Count) {
+            GD.PushError($"RouteDriveTest self-test quest: {count} position(s) != " +
+                         $"{_route.QuestNodeIndexes.Count} node index(es)");
+            return 1;
+        }
+
+        if (_route.ControllerKind != MissionControllerKind.Prison) {
+            if (count == 0) {
+                GD.Print("RouteDriveTest self-test quest: none on a bus-lane route (expected 0)");
+                return 0;
+            }
+
+            GD.PushError($"RouteDriveTest self-test quest: bus-lane route carries {count} quest point(s)");
+            return 1;
+        }
+
+        if (count == 0) {
+            GD.PushError("RouteDriveTest self-test quest: prison route carries no MBD quest points");
+            return 1;
+        }
+
+        for (int i = 0; i < count; i++) {
+            Vec3 position = _route.QuestPointPositions[i];
+            if (!float.IsFinite(position.x) || !float.IsFinite(position.y) || !float.IsFinite(position.z)) {
+                GD.PushError($"RouteDriveTest self-test quest: point {i} is not finite " +
+                             $"({position.x}, {position.y}, {position.z})");
+                return 1;
+            }
+        }
+
+        Vec3 first = _route.QuestPointPositions[0];
+        Vec3 last = _route.QuestPointPositions[count - 1];
+        GD.Print($"RouteDriveTest self-test quest: {count} MBD quest point(s) wired into the prison route " +
+                 $"(first=({first.x:0.#},{first.y:0.#},{first.z:0.#}), " +
+                 $"last=({last.x:0.#},{last.y:0.#},{last.z:0.#}))");
+        return 0;
+    }
+
     int CheckNoDuplicateStopVisuals() {
         Node? routeStops = GetNodeOrNull("RouteStops");
         if (routeStops == null) {
@@ -1804,6 +1847,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         int failures = 0;
         failures += CheckSpawnPose();
         failures += CheckNoDuplicateStopVisuals();
+        failures += CheckQuestPoints();
         failures += await CheckSpawnStabilityAsync();
         failures += await CheckTrafficAsync();
 
