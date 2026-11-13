@@ -171,7 +171,7 @@ internal static class RouteSessionTests {
         Check("debriefing mission id", debriefing.MissionId == route.MissionId, debriefing.MissionId);
         Check("debriefing arrived stops", debriefing.ArrivedStops == 2, $"{debriefing.ArrivedStops}");
         Check("debriefing bonus", debriefing.DrivingBonusPoints == 200, $"{debriefing.DrivingBonusPoints}");
-        Check("debriefing lines", debriefing.Lines.Length == 6, $"{debriefing.Lines.Length}");
+        Check("debriefing lines", debriefing.Lines.Length == 5, $"{debriefing.Lines.Length}");
     }
 
     static void SessionWrongStop() {
@@ -231,7 +231,8 @@ internal static class RouteSessionTests {
         Check("no-timetable time bonus 0", debriefing.TimeLimitBonus == 0);
         // recon Q5: empty time arrays only remove the countdown; time_limit/bonus_time_limit still
         // contribute to the time-limit score, so the line is numeric here (elapsed is over budget).
-        CheckContains("no-timetable debriefing line", string.Join("\n", debriefing.Lines), "time limit bonus: +0");
+        CheckContains("no-timetable debriefing line", string.Join("\n", debriefing.Lines),
+            "punctuality: 0% (0 points)");
 
         // A route without time_limit/bonus_time_limit is the only case the original labels as
         // missing data ("Do not forget to fill in ..."), which we report as n/a.
@@ -278,7 +279,12 @@ internal static class RouteSessionTests {
         Check("airport1 penalty", debriefing.DrivingPenaltyPoints == 320, $"{debriefing.DrivingPenaltyPoints}");
         Check("airport1 time bonus in range", debriefing.TimeLimitBonus is >= 0 and <= 100,
             $"{debriefing.TimeLimitBonus}");
-        Check("airport1 debriefing line count", debriefing.Lines.Length == 6, $"{debriefing.Lines.Length}");
+        Check("airport1 passengers points", debriefing.PassengersPoints == 27 * 50,
+            $"{debriefing.PassengersPoints}");
+        Check("airport1 total formula",
+            debriefing.TotalScore == debriefing.PassengersPoints + debriefing.PunctualityPoints + debriefing.FinalScore,
+            $"{debriefing.TotalScore}");
+        Check("airport1 debriefing line count", debriefing.Lines.Length == 5, $"{debriefing.Lines.Length}");
     }
 
     // ---------------------------------------------------------------- builders

@@ -261,6 +261,9 @@ public partial class GameHudView : CanvasLayer {
         snapshot.AwaitingPlayerName = controller.AwaitingPlayerName;
         if (controller.Debriefing is { } debriefing) {
             snapshot.HasDebriefing = true;
+            // The finish panel and the "Saved: … (score N)" line use the observed original
+            // debriefing total, not the driving-only running score.
+            snapshot.FinalScore = debriefing.TotalScore;
             // M5: localized lines from the structured fields (legacy English Lines only when empty).
             string[] lines = DebriefingText.BuildLines(debriefing, controller.Route);
             snapshot.DebriefingLines = lines.Length > 0 ? lines : debriefing.Lines ?? Array.Empty<string>();
@@ -269,7 +272,6 @@ public partial class GameHudView : CanvasLayer {
             snapshot.HasSave = true;
             snapshot.SaveRank = controller.SaveRank;
             snapshot.HighScoreRows = GetHighScoreRows(controller);
-            snapshot.FinalScore = controller.FinalScore;
         }
         return snapshot;
     }

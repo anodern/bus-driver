@@ -274,15 +274,13 @@ ui_debrief_breakdown_mileage,Kilometerbonus: {0} Prämien ({1})
 ui_debrief_breakdown_time,Zeitlimit: {0}
 ui_debrief_breakdown_violation,Verkehrsverstöße: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Falsche Haltestellen: {0} ({1})
-ui_debrief_driving_bonus,"Driving bonus: +{0} ({1} stops, {2} mileage)"
-ui_debrief_driving_penalty,Driving penalty: -{0} ({1} late segments)
+ui_debrief_driving_bonus,Driving bonus: {0} ({1} points)
+ui_debrief_driving_penalty,Driving penalty: {0} ({1})
 ui_debrief_energy,"Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged"
 ui_debrief_energy_soc,SOC {0} -> {1} over {2} km ({3} kWh/km)
-ui_debrief_mission_time,Mission time: {0}s (planned: {1})
-ui_debrief_passengers,Passengers transported: {0}
-ui_debrief_score,Score: {0}%
-ui_debrief_time_bonus,Time limit bonus: +{0}
-ui_debrief_time_bonus_na,Time limit bonus: n/a (time_limit/bonus_time_limit missing)
+ui_debrief_passengers,Passengers transported: {0} ({1} points)
+ui_debrief_punctuality,Punctuality: {0}% ({1} points)
+ui_debrief_total,Total score: {0}
 ui_default,Standard
 ui_defaults,Standardwerte
 ui_defaults_restored,Defaults restored.

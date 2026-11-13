@@ -8,13 +8,36 @@ public sealed class RouteDebriefing {
     public float MissionTimeSeconds;
     public int DrivingBonusPoints;
     public int DrivingPenaltyPoints;
+    /// <summary>Accepted bonus events (observed original result row 3 left column, "7").</summary>
+    public int DrivingBonusCount;
+    /// <summary>Accepted penalty events (observed original result row 4 left column, "0").</summary>
+    public int DrivingPenaltyCount;
     public int TimeLimitBonus;
     /// <summary>
-    /// Final mission score (mission_data+0x68 semantics: Σbonus − Σpenalty clamped to
-    /// [−9999, 100000]); this is the value saved in the high-score row and shown as the result score,
-    /// not the 0..1 quality score.
+    /// Running mission score (mission_data+0x68 semantics: Σbonus − Σpenalty clamped to
+    /// [−9999, 100000]). The original top bar shows this value during the run ("总分 409" in the
+    /// observed debriefing screenshot) and <see cref="TotalScore"/> adds the passengers and
+    /// punctuality components on top of it at mission end.
     /// </summary>
     public int FinalScore;
+    /// <summary>
+    /// Passengers-transported points, observed original debriefing row 1: transported count × 50
+    /// (20 passengers → 1000).
+    /// </summary>
+    public int PassengersPoints;
+    /// <summary>
+    /// Punctuality score 0..100 (the 0..100 time-limit score, shown as "97%" on the observed
+    /// original debriefing row 2).
+    /// </summary>
+    public int PunctualityScore;
+    /// <summary>Punctuality points, observed original debriefing row 2: score × 10 (97% → 970).</summary>
+    public int PunctualityPoints;
+    /// <summary>
+    /// Observed original debriefing total (2379 in the screenshot): passengers points + punctuality
+    /// points + driving bonus − driving penalty. This is the value saved in the high-score row and
+    /// shown as the result score, not <see cref="FinalScore"/> (which only covers the driving part).
+    /// </summary>
+    public int TotalScore;
     public float DisplayedScore;
     public int DisplayedScorePercent;
     public int ArrivedStops;

@@ -161,7 +161,7 @@ public partial class UiResultPreviewScene : Control {
         Check(_view.MissionText.Contains(PreviewMissionId, StringComparison.Ordinal) &&
               _view.MissionText.Contains(UiL10n.Tr("ui_result_mission", "Mission"), StringComparison.Ordinal),
             "mission line shows id + localized label");
-        Check(_view.DebriefingLineCount >= 6, "debriefing has at least six lines");
+        Check(_view.DebriefingLineCount >= 5, "debriefing has at least five lines");
         Check(_view.DebriefingText.Contains($"Passengers transported: {PreviewPassengers}",
                 StringComparison.Ordinal),
             "debriefing text contains the synthesized lines");
@@ -197,11 +197,19 @@ public partial class UiResultPreviewScene : Control {
         // --- M5: structured, localized debriefing lines ---------------------------
         string[] expectedDiesel = DebriefingText.BuildLines(CreateDebriefing());
         Check(expectedDiesel.Length == DebriefingText.DieselLineCount,
-            $"diesel debriefing builder emits six lines (got {expectedDiesel.Length})");
+            $"diesel debriefing builder emits five lines (got {expectedDiesel.Length})");
         Check(_view.DebriefingLineCount == DebriefingText.DieselLineCount,
-            $"diesel result shows six localized lines (got {_view.DebriefingLineCount})");
+            $"diesel result shows five localized lines (got {_view.DebriefingLineCount})");
         Check(_view.DebriefingText == string.Join("\n", expectedDiesel),
             "debriefing block is rebuilt from the structured fields (not legacy Lines)");
+        Check(_view.DebriefingText.Contains("Punctuality: 97% (970 points)", StringComparison.Ordinal),
+            "debriefing carries the punctuality row (percent + points)");
+        Check(_view.DebriefingText.Contains("Total score:", StringComparison.Ordinal),
+            "debriefing carries the total-score row");
+        Check(expectedDiesel[^1].Contains(
+                CreateDebriefing().TotalScore.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal),
+            "debriefing total matches the observed component formula");
 
         string[] expectedBreakdown = DebriefingText.BuildBreakdownLines(CreateDebriefing());
         Check(expectedBreakdown.Length == DebriefingText.BreakdownLineCount,
@@ -214,13 +222,13 @@ public partial class UiResultPreviewScene : Control {
             "breakdown carries the collision row");
         Check(_view.BreakdownText.Contains("Wrong stops: 1 (-100)", StringComparison.Ordinal),
             "breakdown carries the wrong-stop row");
-        Check(_view.BreakdownText.Contains("Time limit: +594", StringComparison.Ordinal),
+        Check(_view.BreakdownText.Contains("Time limit: +970", StringComparison.Ordinal),
             "breakdown carries the time-limit row");
 
         ShowElectrifiedSample();
         await NextFramesAsync(1);
         Check(_view.DebriefingLineCount == DebriefingText.ElectrifiedLineCount,
-            $"electrified result shows eight lines (got {_view.DebriefingLineCount})");
+            $"electrified result shows seven lines (got {_view.DebriefingLineCount})");
         Check(_view.DebriefingText.Contains("kWh", StringComparison.Ordinal),
             "electrified debriefing carries the energy lines");
 
@@ -349,7 +357,8 @@ public partial class UiResultPreviewScene : Control {
             string expectedPassengers = string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
                 UiL10n.Tr(DebriefingText.KeyPassengers, DebriefingText.FallbackPassengers),
-                PreviewPassengers);
+                PreviewPassengers,
+                PreviewPassengers * 50);
             Check(!translated || _view.DebriefingText.Contains(expectedPassengers, StringComparison.Ordinal),
                 "zh debriefing contains the translated passengers line");
             Check(!translated || HasNonAscii(_view.DebriefingText),
@@ -427,10 +436,16 @@ public partial class UiResultPreviewScene : Control {
         MissionId = PreviewMissionId,
         TimetableAvailable = true,
         PassengersTransported = PreviewPassengers,
+        PassengersPoints = PreviewPassengers * 50,
+        PunctualityScore = 97,
+        PunctualityPoints = 970,
         MissionTimeSeconds = 612.5f,
         DrivingBonusPoints = 760,
         DrivingPenaltyPoints = 120,
-        TimeLimitBonus = 594,
+        DrivingBonusCount = 7,
+        DrivingPenaltyCount = 2,
+        TimeLimitBonus = 97,
+        TotalScore = PreviewPassengers * 50 + 970 + 760 - 120,
         DisplayedScore = PreviewScore,
         DisplayedScorePercent = 82,
         ArrivedStops = 4,
@@ -446,12 +461,11 @@ public partial class UiResultPreviewScene : Control {
         MileageBonusPoints = 340,
         Lines = [
             $"Route: {PreviewMissionId} (4 stops)",
-            $"Passengers transported: {PreviewPassengers}",
-            "Mission time: 10:12",
-            "Driving bonus: 760",
-            "Driving penalty: 120",
-            "Time-limit bonus: 594",
-            "Stops served: 4   late segments: 0",
+            $"Passengers transported: {PreviewPassengers} ({PreviewPassengers * 50} points)",
+            "Punctuality: 97% (970 points)",
+            "Driving bonus: 7 (760 points)",
+            "Driving penalty: 2 (120)",
+            $"Total score: {PreviewPassengers * 50 + 970 + 760 - 120}",
         ],
     };
 

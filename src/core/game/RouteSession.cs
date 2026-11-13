@@ -74,6 +74,17 @@ public sealed class RouteSession {
     /// </summary>
     public const float MinCollisionImpactSpeedMs = 0.1f;
 
+    /// <summary>
+    /// Points per transported passenger in the debriefing total (observed original: 20 passengers →
+    /// 1000 points, docs/scoring-parity-report.md §6).
+    /// </summary>
+    public const int PassengerPointsEach = 50;
+
+    /// <summary>
+    /// Points per punctuality percent in the debriefing total (observed original: 97% → 970 points).
+    /// </summary>
+    public const int PunctualityPointsPerPercent = 10;
+
     readonly List<RouteSessionEvent> _events = [];
     /// <summary>Wrong-stop reports per stop index; 0x00 scores -100 × this count (per-stop counter).</summary>
     readonly int[] _wrongStopCounts;
@@ -324,16 +335,27 @@ public sealed class RouteSession {
     RouteDebriefing CreateDebriefing() {
         // recon/runtime-recon.md Q5: an empty driving_times/bus_stop_times array only removes the
         // per-segment countdown; the time-limit score still uses time_limit/bonus_time_limit.
-        int timeBonus = ScoreLedger.TimeLimitScore(ElapsedSeconds, Route.TimeLimit, Route.BonusTimeLimit);
+        int punctualityScore = ScoreLedger.TimeLimitScore(ElapsedSeconds, Route.TimeLimit, Route.BonusTimeLimit);
         bool timeLimitsAvailable = Route.TimeLimit > 0 && Route.BonusTimeLimit > 0;
+        int passengersPoints = PassengersTransported * PassengerPointsEach;
+        int punctualityPoints = punctualityScore * PunctualityPointsPerPercent;
+        // Observed original total (docs/scoring-parity-report.md §6): the running score
+        // (Σbonus − Σpenalty) plus the passengers and punctuality components.
+        int totalScore = passengersPoints + punctualityPoints + Score.FinalScore;
         var debriefing = new RouteDebriefing {
             MissionId = Route.MissionId,
             TimetableAvailable = TimetableActive,
             PassengersTransported = PassengersTransported,
+            PassengersPoints = passengersPoints,
+            PunctualityScore = punctualityScore,
+            PunctualityPoints = punctualityPoints,
+            TotalScore = totalScore,
             MissionTimeSeconds = ElapsedSeconds,
             DrivingBonusPoints = Score.BonusPoints,
             DrivingPenaltyPoints = Score.PenaltyPoints,
-            TimeLimitBonus = timeBonus,
+            DrivingBonusCount = Score.BonusCount,
+            DrivingPenaltyCount = Score.PenaltyCount,
+            TimeLimitBonus = punctualityScore,
             FinalScore = Score.FinalScore,
             DisplayedScore = Score.DisplayedScore,
             DisplayedScorePercent = Score.DisplayedScorePercent,
@@ -354,14 +376,13 @@ public sealed class RouteSession {
                 + Score.GetEventPoints(ScoreEvent.Mileage),
         };
         var lines = new List<string> {
-            $"passengers transported: {debriefing.PassengersTransported}",
-            $"mission time: {debriefing.MissionTimeSeconds:F0}s (planned: {(TimetableActive ? Route.TotalPlannedSeconds.ToString() : "n/a")})",
-            $"driving bonus: +{debriefing.DrivingBonusPoints} ({debriefing.ArrivedStops} stops, {debriefing.MileageBonusCount} mileage)",
-            $"driving penalty: -{debriefing.DrivingPenaltyPoints} ({debriefing.LateSegments} late segments)",
+            $"passengers transported: {debriefing.PassengersTransported} ({debriefing.PassengersPoints} points)",
             timeLimitsAvailable
-                ? $"time limit bonus: +{debriefing.TimeLimitBonus}"
-                : "time limit bonus: n/a (time_limit/bonus_time_limit missing)",
-            $"score: {debriefing.DisplayedScorePercent}%",
+                ? $"punctuality: {debriefing.PunctualityScore}% ({debriefing.PunctualityPoints} points)"
+                : "punctuality: n/a (time_limit/bonus_time_limit missing)",
+            $"driving bonus: {Score.BonusCount} events (+{debriefing.DrivingBonusPoints})",
+            $"driving penalty: {Score.PenaltyCount} events (-{debriefing.DrivingPenaltyPoints})",
+            $"total score: {debriefing.TotalScore}",
         };
         debriefing.Lines = lines.ToArray();
         return debriefing;

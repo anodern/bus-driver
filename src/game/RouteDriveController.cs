@@ -62,6 +62,14 @@ public partial class RouteDriveController : Node {
     /// </summary>
     public int FinalScore => Session?.Score.FinalScore ?? 0;
 
+    /// <summary>
+    /// Original debriefing total score, observed on the retail result screen (2379 = 1000 passengers
+    /// + 970 punctuality + 409 driving − 0 penalties): passengers × 50 + punctuality × 10 +
+    /// (Σbonus − Σpenalty). This is the value written to the high-score row and shown on the result
+    /// overlay; <see cref="FinalScore"/> stays the running driving-only score.
+    /// </summary>
+    public int TotalScore => Debriefing?.TotalScore ?? 0;
+
     /// <summary>Debug/self-test time multiplier applied to every tick (1 = real time).</summary>
     public float DebugTimeScale = 1f;
 
@@ -530,8 +538,9 @@ public partial class RouteDriveController : Node {
         // The original game asks the player to type a name for the new high-score row on the
         // mission-result screen (empty input becomes "NoName"). Do not save yet: the HUD shows the
         // name prompt and calls SubmitPlayerName() once the player confirms. The result is written
-        // exactly once, with the original mission_data+0x68 score (bonus points minus penalties).
-        int finalScore = Session.Score.FinalScore;
+        // exactly once, with the observed debriefing total (passengers×50 + punctuality×10 +
+        // Σbonus − Σpenalty; the retail high-score rows 2420/2379 are such totals).
+        int finalScore = Debriefing.TotalScore;
         PendingResultScore = finalScore;
         if (finalScore > 0) {
             AwaitingPlayerName = true;

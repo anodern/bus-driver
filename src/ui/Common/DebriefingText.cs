@@ -8,23 +8,22 @@ namespace BusDriver.UI;
 /// <summary>
 /// Localized mission-debriefing lines (M5, docs/ui-development-plan.md §5): the result panel used to
 /// print the English <see cref="RouteDebriefing.Lines"/> baked by the gameplay layer; this helper
-/// rebuilds the same information from the structured fields through nine <c>ui_debrief_*</c> keys so
+/// rebuilds the same information from the structured fields through the <c>ui_debrief_*</c> keys so
 /// all 12 shipped locales render the block (i18n data supplies the translations, the English fallbacks
 /// below keep a missing row harmless).
 ///
-/// <para>Diesel missions produce six lines (passengers, mission time, driving bonus, driving penalty,
-/// time-limit bonus, score); electrified missions append the two energy lines. Line order is stable so
-/// callers can rely on it (self-tests assert 6 / 8 lines).</para>
+/// <para>Layout follows the observed retail result screen (docs/scoring-parity-report.md §6): a
+/// passengers row (count + points), a punctuality row (percent + points), driving bonus and penalty
+/// rows (event count + points) and a total-score row; electrified missions append the two energy
+/// lines. Line order is stable so callers can rely on it (self-tests assert 5 / 7 lines).</para>
 /// </summary>
 public static class DebriefingText {
     // ---- i18n keys (English fallbacks are inline; i18n/ui/<locale>.csv carries the translations) ----
     public const string KeyPassengers = "ui_debrief_passengers";
-    public const string KeyMissionTime = "ui_debrief_mission_time";
+    public const string KeyPunctuality = "ui_debrief_punctuality";
     public const string KeyDrivingBonus = "ui_debrief_driving_bonus";
     public const string KeyDrivingPenalty = "ui_debrief_driving_penalty";
-    public const string KeyTimeBonus = "ui_debrief_time_bonus";
-    public const string KeyTimeBonusNa = "ui_debrief_time_bonus_na";
-    public const string KeyScore = "ui_debrief_score";
+    public const string KeyTotal = "ui_debrief_total";
     public const string KeyEnergy = "ui_debrief_energy";
     public const string KeyEnergySoc = "ui_debrief_energy_soc";
 
@@ -36,13 +35,11 @@ public static class DebriefingText {
     public const string KeyBreakdownMileage = "ui_debrief_breakdown_mileage";
     public const string KeyBreakdownTime = "ui_debrief_breakdown_time";
 
-    public const string FallbackPassengers = "Passengers transported: {0}";
-    public const string FallbackMissionTime = "Mission time: {0}s (planned: {1})";
-    public const string FallbackDrivingBonus = "Driving bonus: +{0} ({1} stops, {2} mileage)";
-    public const string FallbackDrivingPenalty = "Driving penalty: -{0} ({1} late segments)";
-    public const string FallbackTimeBonus = "Time limit bonus: +{0}";
-    public const string FallbackTimeBonusNa = "Time limit bonus: n/a (time_limit/bonus_time_limit missing)";
-    public const string FallbackScore = "Score: {0}%";
+    public const string FallbackPassengers = "Passengers transported: {0} ({1} points)";
+    public const string FallbackPunctuality = "Punctuality: {0}% ({1} points)";
+    public const string FallbackDrivingBonus = "Driving bonus: {0} ({1} points)";
+    public const string FallbackDrivingPenalty = "Driving penalty: {0} ({1})";
+    public const string FallbackTotal = "Total score: {0}";
     public const string FallbackEnergy = "Energy: {0} kWh consumed, {1} kWh regen, {2} kWh charged";
     public const string FallbackEnergySoc = "SOC {0} -> {1} over {2} km ({3} kWh/km)";
     public const string FallbackBreakdownCollision = "Collisions: {0} ({1})";
@@ -61,11 +58,11 @@ public static class DebriefingText {
     /// <summary>Placeholder used when the route data has no planned mission duration.</summary>
     public const string PlannedNotAvailable = "n/a";
 
-    /// <summary>Number of lines for a diesel mission.</summary>
-    public const int DieselLineCount = 6;
+    /// <summary>Number of lines for a diesel mission (four observed rows + total).</summary>
+    public const int DieselLineCount = 5;
 
     /// <summary>Number of lines for an electrified (BEV / hybrid) mission.</summary>
-    public const int ElectrifiedLineCount = 8;
+    public const int ElectrifiedLineCount = 7;
 
     /// <summary>Builds the debriefing lines without route context (planned time becomes "n/a").</summary>
     public static string[] BuildLines(RouteDebriefing? debriefing) => BuildLines(debriefing, route: null);
@@ -83,27 +80,25 @@ public static class DebriefingText {
 
         var lines = new List<string>(ElectrifiedLineCount);
 
+        // Observed original result panel (docs/scoring-parity-report.md §6): four rows with the
+        // count/percent on the left and the points on the right, then the total score row.
         lines.Add(Format(KeyPassengers, FallbackPassengers,
-            Integer(debriefing.PassengersTransported)));
+            Integer(debriefing.PassengersTransported),
+            Integer(debriefing.PassengersPoints)));
 
-        lines.Add(Format(KeyMissionTime, FallbackMissionTime,
-            Integer(MissionSeconds(debriefing)),
-            PlannedSeconds(route)));
+        lines.Add(Format(KeyPunctuality, FallbackPunctuality,
+            Integer(debriefing.PunctualityScore),
+            Integer(debriefing.PunctualityPoints)));
 
         lines.Add(Format(KeyDrivingBonus, FallbackDrivingBonus,
-            Integer(debriefing.DrivingBonusPoints),
-            Integer(debriefing.ArrivedStops),
-            Integer(debriefing.MileageBonusCount)));
+            Integer(debriefing.DrivingBonusCount),
+            Integer(debriefing.DrivingBonusPoints)));
 
         lines.Add(Format(KeyDrivingPenalty, FallbackDrivingPenalty,
-            Integer(debriefing.DrivingPenaltyPoints),
-            Integer(debriefing.LateSegments)));
+            Integer(debriefing.DrivingPenaltyCount),
+            Integer(debriefing.DrivingPenaltyPoints)));
 
-        lines.Add(debriefing.TimetableAvailable
-            ? Format(KeyTimeBonus, FallbackTimeBonus, Integer(debriefing.TimeLimitBonus))
-            : Tr(KeyTimeBonusNa, FallbackTimeBonusNa));
-
-        lines.Add(Format(KeyScore, FallbackScore, Integer(debriefing.DisplayedScorePercent)));
+        lines.Add(Format(KeyTotal, FallbackTotal, Integer(debriefing.TotalScore)));
 
         if (debriefing.Electrified) {
             lines.Add(Format(KeyEnergy, FallbackEnergy,
@@ -144,7 +139,7 @@ public static class DebriefingText {
             Format(KeyBreakdownMileage, FallbackBreakdownMileage,
                 Integer(debriefing.MileageBonusCount), Signed(debriefing.MileageBonusPoints)),
             Format(KeyBreakdownTime, FallbackBreakdownTime,
-                debriefing.TimetableAvailable ? Signed(debriefing.TimeLimitBonus) : BreakdownNotAvailable),
+                debriefing.TimetableAvailable ? Signed(debriefing.PunctualityPoints) : BreakdownNotAvailable),
         ];
     }
 
@@ -156,21 +151,6 @@ public static class DebriefingText {
         IsElectrified(debriefing) ? ElectrifiedLineCount : DieselLineCount;
 
     // ---------------------------------------------------------------- formatting
-
-    static int MissionSeconds(RouteDebriefing debriefing) {
-        float seconds = debriefing.MissionTimeSeconds;
-        return float.IsNaN(seconds) || float.IsInfinity(seconds)
-            ? 0
-            : (int)MathF.Round(seconds, MidpointRounding.AwayFromZero);
-    }
-
-    static string PlannedSeconds(RouteDefinition? route) {
-        if (route is { TimetableAvailable: true, TotalPlannedSeconds: > 0 }) {
-            return Integer(route.TotalPlannedSeconds);
-        }
-
-        return PlannedNotAvailable;
-    }
 
     static string Format(string key, string fallback, params object[] arguments) =>
         string.Format(CultureInfo.InvariantCulture, Tr(key, fallback), arguments);

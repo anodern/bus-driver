@@ -770,18 +770,21 @@ internal static class I18nCommands {
         Check("pseudo localization keeps digits and punctuation", PseudoLocalizer.Transform("12:30").Contains("12:30", StringComparison.Ordinal));
         Console.WriteLine($"[i18n-test] pseudo sample: {pseudo}");
 
-        // --- M5 debrief keys (9 project-owned keys with runtime placeholders)
+        // --- M5 debrief keys (7 project-owned keys with runtime placeholders)
         string[] debriefKeys = {
-            "ui_debrief_passengers", "ui_debrief_mission_time", "ui_debrief_driving_bonus",
-            "ui_debrief_driving_penalty", "ui_debrief_time_bonus", "ui_debrief_time_bonus_na",
-            "ui_debrief_score", "ui_debrief_energy", "ui_debrief_energy_soc",
+            "ui_debrief_passengers", "ui_debrief_punctuality", "ui_debrief_driving_bonus",
+            "ui_debrief_driving_penalty", "ui_debrief_total", "ui_debrief_energy",
+            "ui_debrief_energy_soc",
         };
         var missingDebrief = debriefKeys.Where(key => !enUsUiRows.ContainsKey(key)).ToList();
-        Check("9 ui_debrief_* keys present in en_us", missingDebrief.Count == 0, string.Join(", ", missingDebrief));
+        Check("7 ui_debrief_* keys present in en_us", missingDebrief.Count == 0, string.Join(", ", missingDebrief));
         var zhUiRows = ParseRows(uiTexts, "zh_cn");
-        Check("ui_debrief_score zh has {0} and CJK",
-            zhUiRows.TryGetValue("ui_debrief_score", out string zhScore) &&
-            zhScore.Contains("{0}", StringComparison.Ordinal) && ContainsCjk(zhScore), zhScore);
+        Check("ui_debrief_punctuality zh has {0}-{1} and CJK",
+            zhUiRows.TryGetValue("ui_debrief_punctuality", out string zhPunctuality) &&
+            PlaceholderIndices(zhPunctuality).SetEquals(new[] { "0", "1" }) && ContainsCjk(zhPunctuality), zhPunctuality);
+        Check("ui_debrief_passengers en_us placeholder set {0}-{1}",
+            enUsUiRows.TryGetValue("ui_debrief_passengers", out string enPassengers) &&
+            PlaceholderIndices(enPassengers).SetEquals(new[] { "0", "1" }), enPassengers);
         Check("ui_debrief_energy_soc placeholder set {0}-{3}",
             zhUiRows.TryGetValue("ui_debrief_energy_soc", out string zhSoc) &&
             PlaceholderIndices(zhSoc).SetEquals(new[] { "0", "1", "2", "3" }), zhSoc);

@@ -532,8 +532,9 @@ public partial class ResultView : Control {
         _debriefingLines = BuildDebriefingLines(debriefing, controller.Route);
         _breakdownLines = BusDriver.UI.DebriefingText.BuildBreakdownLines(debriefing);
         if (debriefing != null) {
-            // Final score (bonus − penalty), not the 0..1 quality score.
-            _finalScore = controller.FinalScore;
+            // Observed original debriefing total (passengers×50 + punctuality×10 + bonus − penalty),
+            // not the 0..1 quality score and not the driving-only running score.
+            _finalScore = debriefing.TotalScore;
         }
 
         _rank = controller.SaveRank >= 0 ? controller.SaveRank + 1 : 0;

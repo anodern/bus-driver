@@ -1435,7 +1435,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     int CheckMissionSave(string expectedPlayerName) {
         string saveDirectory = MissionResultStore.ResolveSaveDirectory();
         string path = Path.Combine(saveDirectory, _route.MissionId + MissionSaveStore.SaveFileExtension);
-        int expectedScore = _controller.Session.Score.FinalScore;
+        int expectedScore = _controller.Debriefing?.TotalScore ?? _controller.Session.Score.FinalScore;
         if (!File.Exists(path)) {
             GD.PushError($"RouteDriveTest self-test save: file '{path}' missing (expected score {expectedScore})");
             return 1;
@@ -1472,8 +1472,9 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     // ------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// S0: the result overlay and the game HUD view model must show the ledger final score
-    /// (Σbonus − Σpenalty), never the 0..1 quality score that used to leak into the panel as 0/1.
+    /// S0/S2: the result overlay and the game HUD view model must show the observed retail debriefing
+    /// total (passengers×50 + punctuality×10 + Σbonus − Σpenalty), never the 0..1 quality score that
+    /// used to leak into the panel as 0/1, and never the driving-only running score.
     /// </summary>
     int CheckFinalScoreDisplay() {
         if (_controller == null || _routeHud == null) {
@@ -1482,15 +1483,39 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
 
         int failures = 0;
-        int expected = _controller.FinalScore;
-        if (expected != _controller.Session.Score.FinalScore) {
-            GD.PushError($"RouteDriveTest self-test score display: controller.FinalScore={expected} " +
+        int driving = _controller.FinalScore;
+        int expected = _controller.TotalScore;
+        if (driving != _controller.Session.Score.FinalScore) {
+            GD.PushError($"RouteDriveTest self-test score display: controller.FinalScore={driving} " +
                          $"!= ledger {_controller.Session.Score.FinalScore}");
             failures++;
         }
-        if (_controller.Debriefing is not { } debriefing || debriefing.FinalScore != expected) {
+        if (_controller.Debriefing is not { } debriefing) {
+            GD.PushError("RouteDriveTest self-test score display: debriefing missing");
+            return failures + 1;
+        }
+
+        if (debriefing.FinalScore != driving) {
             GD.PushError($"RouteDriveTest self-test score display: debriefing FinalScore=" +
-                         $"{_controller.Debriefing?.FinalScore} != {expected}");
+                         $"{debriefing.FinalScore} != {driving}");
+            failures++;
+        }
+        if (debriefing.PassengersPoints != debriefing.PassengersTransported * RouteSession.PassengerPointsEach) {
+            GD.PushError($"RouteDriveTest self-test score display: passengers points " +
+                         $"{debriefing.PassengersPoints} != {debriefing.PassengersTransported} × " +
+                         $"{RouteSession.PassengerPointsEach}");
+            failures++;
+        }
+        if (debriefing.PunctualityPoints != debriefing.PunctualityScore * RouteSession.PunctualityPointsPerPercent) {
+            GD.PushError($"RouteDriveTest self-test score display: punctuality points " +
+                         $"{debriefing.PunctualityPoints} != {debriefing.PunctualityScore} × " +
+                         $"{RouteSession.PunctualityPointsPerPercent}");
+            failures++;
+        }
+        int expectedTotal = debriefing.PassengersPoints + debriefing.PunctualityPoints + debriefing.FinalScore;
+        if (debriefing.TotalScore != expectedTotal || expected != debriefing.TotalScore) {
+            GD.PushError($"RouteDriveTest self-test score display: total {debriefing.TotalScore} " +
+                         $"(controller {expected}) != {expectedTotal}");
             failures++;
         }
 
@@ -1521,7 +1546,9 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         if (failures == 0) {
             GD.Print($"RouteDriveTest self-test score display: final score {expected} " +
-                     $"(result='{view?.ScoreText}', hud={hudSnapshot.FinalScore})");
+                     $"(passengers {debriefing.PassengersPoints} + punctuality " +
+                     $"{debriefing.PunctualityPoints} + driving {debriefing.FinalScore}; " +
+                     $"result='{view?.ScoreText}', hud={hudSnapshot.FinalScore})");
         }
         return failures;
     }

@@ -274,15 +274,13 @@ ui_debrief_breakdown_mileage,里程奖励: {0} 次 ({1})
 ui_debrief_breakdown_time,时限: {0}
 ui_debrief_breakdown_violation,交通违规: {0} ({1})
 ui_debrief_breakdown_wrong_stop,误停站点: {0} ({1})
-ui_debrief_driving_bonus,驾驶奖励：+{0}（{1} 个站点，{2} 里程）
-ui_debrief_driving_penalty,驾驶罚分：-{0}（{1} 个迟延路段）
+ui_debrief_driving_bonus,驾驶奖励：{0}（{1} 分）
+ui_debrief_driving_penalty,驾驶罚分：{0}（{1}）
 ui_debrief_energy,能耗：消耗 {0} kWh，回收 {1} kWh，充电 {2} kWh
 ui_debrief_energy_soc,SOC {0} -> {1}，行驶 {2} km（{3} kWh/km）
-ui_debrief_mission_time,任务用时：{0} 秒（计划：{1} 秒）
-ui_debrief_passengers,运送乘客：{0}
-ui_debrief_score,得分：{0}%
-ui_debrief_time_bonus,限时奖励：+{0}
-ui_debrief_time_bonus_na,限时奖励：不适用（缺少 time_limit/bonus_time_limit）
+ui_debrief_passengers,运送乘客：{0}（{1} 分）
+ui_debrief_punctuality,准点率：{0}%（{1} 分）
+ui_debrief_total,总分：{0}
 ui_default,默认
 ui_defaults,默认
 ui_defaults_restored,已恢复默认设置。

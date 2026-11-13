@@ -530,6 +530,33 @@ internal static class ScoringTests {
         Check("breakdown mileage empty", debriefing.MileageBonusPoints == 0,
             $"{debriefing.MileageBonusPoints}");
         Check("breakdown final score -200", debriefing.FinalScore == -200, $"{debriefing.FinalScore}");
+        Check("breakdown total uses observed formula",
+            debriefing.TotalScore == debriefing.PassengersPoints + debriefing.PunctualityPoints + debriefing.FinalScore,
+            $"{debriefing.TotalScore}");
+
+        // Observed retail result panel (docs/scoring-parity-report.md §6): 20 transported passengers
+        // are worth 20×50 = 1000 points and a 100% punctuality row is worth 100×10 = 1000 points;
+        // the total adds those to the driving score.
+        RouteDefinition passengerRoute = SyntheticRoute(MissionControllerKind.BusLane,
+            drive: [10, 10, 10], dwell: [0, 0, 0]);
+        passengerRoute.Stops[1].EnteringPassengers = 20;
+        passengerRoute.Stops[2].MaxLeavingPassengers = 20;
+        var passengerSession = new RouteSession(passengerRoute, passengerCapacity: 20);
+        passengerSession.Start();
+        passengerSession.ArriveAtStop(1);
+        passengerSession.CompleteStop();
+        passengerSession.ArriveAtStop(2);
+        RouteDebriefing passengerDebriefing = passengerSession.GetDebriefing();
+        Check("debriefing passengers points 20 x 50", passengerDebriefing.PassengersPoints == 1000,
+            $"{passengerDebriefing.PassengersPoints}");
+        Check("debriefing punctuality score 100", passengerDebriefing.PunctualityScore == 100,
+            $"{passengerDebriefing.PunctualityScore}");
+        Check("debriefing punctuality points 100 x 10", passengerDebriefing.PunctualityPoints == 1000,
+            $"{passengerDebriefing.PunctualityPoints}");
+        Check("debriefing stop-arrival bonus 200", passengerDebriefing.FinalScore == 200,
+            $"{passengerDebriefing.FinalScore}");
+        Check("debriefing total 1000 + 1000 + 200", passengerDebriefing.TotalScore == 2200,
+            $"{passengerDebriefing.TotalScore}");
 
         RouteDefinition lateRoute = SyntheticRoute(MissionControllerKind.BusLane, drive: [5, 5], dwell: [0, 0]);
         var lateSession = new RouteSession(lateRoute, passengerCapacity: 10);
