@@ -61,6 +61,15 @@ public static class DebriefingText {
     /// <summary>Number of lines for a diesel mission (four observed rows + total).</summary>
     public const int DieselLineCount = 5;
 
+    /// <summary>
+    /// Number of lines for a diesel prison mission: the observed prison controller omits the
+    /// passengers row, leaving punctuality / driving bonus / driving penalty + total.
+    /// </summary>
+    public const int PrisonDieselLineCount = 4;
+
+    /// <summary>Prison lines plus the two energy lines for electrified missions.</summary>
+    public const int PrisonElectrifiedLineCount = 6;
+
     /// <summary>Number of lines for an electrified (BEV / hybrid) mission.</summary>
     public const int ElectrifiedLineCount = 7;
 
@@ -81,10 +90,13 @@ public static class DebriefingText {
         var lines = new List<string>(ElectrifiedLineCount);
 
         // Observed original result panel (docs/scoring-parity-report.md §6): four rows with the
-        // count/percent on the left and the points on the right, then the total score row.
-        lines.Add(Format(KeyPassengers, FallbackPassengers,
-            Integer(debriefing.PassengersTransported),
-            Integer(debriefing.PassengersPoints)));
+        // count/percent on the left and the points on the right, then the total score row. The
+        // prison controller omits the passengers row (three rows + total).
+        if (!IsPrison(debriefing)) {
+            lines.Add(Format(KeyPassengers, FallbackPassengers,
+                Integer(debriefing.PassengersTransported),
+                Integer(debriefing.PassengersPoints)));
+        }
 
         lines.Add(Format(KeyPunctuality, FallbackPunctuality,
             Integer(debriefing.PunctualityScore),
@@ -146,9 +158,17 @@ public static class DebriefingText {
     /// <summary>True when the debriefing is an electrified one (two extra energy lines).</summary>
     public static bool IsElectrified(RouteDebriefing? debriefing) => debriefing?.Electrified == true;
 
+    /// <summary>True for prison routes, whose observed result panel omits the passengers row.</summary>
+    public static bool IsPrison(RouteDebriefing? debriefing) =>
+        debriefing?.ControllerKind == MissionControllerKind.Prison;
+
     /// <summary>Expected number of lines for the given debriefing.</summary>
-    public static int ExpectedLineCount(RouteDebriefing? debriefing) =>
-        IsElectrified(debriefing) ? ElectrifiedLineCount : DieselLineCount;
+    public static int ExpectedLineCount(RouteDebriefing? debriefing) {
+        if (IsPrison(debriefing)) {
+            return IsElectrified(debriefing) ? PrisonElectrifiedLineCount : PrisonDieselLineCount;
+        }
+        return IsElectrified(debriefing) ? ElectrifiedLineCount : DieselLineCount;
+    }
 
     // ---------------------------------------------------------------- formatting
 

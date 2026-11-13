@@ -530,6 +530,7 @@ internal static class ScoringTests {
         Check("breakdown mileage empty", debriefing.MileageBonusPoints == 0,
             $"{debriefing.MileageBonusPoints}");
         Check("breakdown final score -200", debriefing.FinalScore == -200, $"{debriefing.FinalScore}");
+        Check("bus debriefing rows", debriefing.Lines.Length == 5, $"{debriefing.Lines.Length}");
         Check("breakdown total uses observed formula",
             debriefing.TotalScore == debriefing.PassengersPoints + debriefing.PunctualityPoints + debriefing.FinalScore,
             $"{debriefing.TotalScore}");
@@ -587,6 +588,14 @@ internal static class ScoringTests {
             $"{prisonDebriefing.WrongStopCount}/{prisonDebriefing.WrongStopPoints}");
         Check("prison wrong-stop event still reported",
             prison.Events.Any(e => e.Type == RouteSessionEventType.WrongStop));
+        Check("prison debriefing rows omit passengers", prisonDebriefing.Lines.Length == 4,
+            $"{prisonDebriefing.Lines.Length}");
+        Check("prison debriefing controller kept",
+            prisonDebriefing.ControllerKind == MissionControllerKind.Prison);
+        Check("prison debriefing first row punctuality",
+            prisonDebriefing.Lines.Length > 0
+            && prisonDebriefing.Lines[0].StartsWith("punctuality", StringComparison.OrdinalIgnoreCase),
+            prisonDebriefing.Lines.Length > 0 ? prisonDebriefing.Lines[0] : "<empty>");
     }
 
     // ---------------------------------------------------------------- 10. final score

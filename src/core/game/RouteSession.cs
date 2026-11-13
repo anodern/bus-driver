@@ -342,8 +342,12 @@ public sealed class RouteSession {
         // Observed original total (docs/scoring-parity-report.md §6): the running score
         // (Σbonus − Σpenalty) plus the passengers and punctuality components.
         int totalScore = passengersPoints + punctualityPoints + Score.FinalScore;
+        // Observed retail prison result panel omits the passengers row (the prison controller
+        // writes only the punctuality/bonus/penalty rows); see docs/scoring-parity-report.md §6.
+        bool prisonRows = Route.ControllerKind == MissionControllerKind.Prison;
         var debriefing = new RouteDebriefing {
             MissionId = Route.MissionId,
+            ControllerKind = Route.ControllerKind,
             TimetableAvailable = TimetableActive,
             PassengersTransported = PassengersTransported,
             PassengersPoints = passengersPoints,
@@ -375,15 +379,18 @@ public sealed class RouteSession {
                 + Score.GetEventPoints(ScoreEvent.MileageNoUnhappy)
                 + Score.GetEventPoints(ScoreEvent.Mileage),
         };
-        var lines = new List<string> {
-            $"passengers transported: {debriefing.PassengersTransported} ({debriefing.PassengersPoints} points)",
+        var lines = new List<string>();
+        if (!prisonRows) {
+            lines.Add($"passengers transported: {debriefing.PassengersTransported} ({debriefing.PassengersPoints} points)");
+        }
+        lines.AddRange(new[] {
             timeLimitsAvailable
                 ? $"punctuality: {debriefing.PunctualityScore}% ({debriefing.PunctualityPoints} points)"
                 : "punctuality: n/a (time_limit/bonus_time_limit missing)",
             $"driving bonus: {Score.BonusCount} events (+{debriefing.DrivingBonusPoints})",
             $"driving penalty: {Score.PenaltyCount} events (-{debriefing.DrivingPenaltyPoints})",
             $"total score: {debriefing.TotalScore}",
-        };
+        });
         debriefing.Lines = lines.ToArray();
         return debriefing;
     }

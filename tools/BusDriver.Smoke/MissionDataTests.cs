@@ -286,6 +286,20 @@ internal static class MissionDataTests {
                 $"{session.Score.GetEventCount(ScoreEvent.StopArrivedAlt)}");
             Check($"{id} arrival skips 0x05", session.Score.GetEventCount(ScoreEvent.StopArrived) == 0);
             Check($"{id} arrival +100", session.Score.BonusPoints == 100, $"{session.Score.BonusPoints}");
+            RouteDebriefing debriefing = session.GetDebriefing();
+            Check($"{id} prison debriefing rows", debriefing.Lines.Length == 4,
+                $"{debriefing.Lines.Length}");
+            Check($"{id} prison debriefing controller", debriefing.ControllerKind == MissionControllerKind.Prison);
+            Check($"{id} prison debriefing omits passengers",
+                debriefing.Lines.All(l => !l.Contains("passengers", StringComparison.OrdinalIgnoreCase)),
+                string.Join(" | ", debriefing.Lines));
+            Check($"{id} prison debriefing first row is punctuality",
+                debriefing.Lines.Length > 0
+                && debriefing.Lines[0].StartsWith("punctuality", StringComparison.OrdinalIgnoreCase),
+                debriefing.Lines.Length > 0 ? debriefing.Lines[0] : "<empty>");
+            Check($"{id} prison debriefing total", debriefing.PassengersPoints == 0
+                && debriefing.TotalScore == debriefing.PunctualityPoints + debriefing.FinalScore,
+                $"{debriefing.TotalScore}");
             Check($"{id} collision filtered", !session.ReportCollision(5f));
             Check($"{id} collision not charged", session.Score.PenaltyPoints == 0, $"{session.Score.PenaltyPoints}");
         }

@@ -40,6 +40,12 @@ public sealed class RouteDebriefing {
     public int TotalScore;
     public float DisplayedScore;
     public int DisplayedScorePercent;
+    /// <summary>
+    /// Controller family that produced this debriefing. Observed retail difference
+    /// (docs/scoring-parity-report.md §6): the prison controller writes three result rows and omits
+    /// the passengers row, so the port hides that row for prison routes.
+    /// </summary>
+    public MissionControllerKind ControllerKind;
     public int ArrivedStops;
     public int LateSegments;
     public int MileageBonusCount;
