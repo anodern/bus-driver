@@ -24,6 +24,14 @@ namespace BusDriver;
 /// way from the project frame where +Z is forward). The wheel nodes are rotated about their own locator
 /// origin, so they line up exactly with the physics wheel centres placed from the same transforms.
 /// </para>
+/// <para>
+/// <b>Suspension travel:</b> the group origin is also shifted along the coach up axis by the physical
+/// spring's travel relative to its nominal rest length (<c>RestCompression</c>). Without that the tyres
+/// would be welded to the body: under brake dive the body pitches, the physical wheel hubs rise/fall in
+/// body space while the meshes stay put, and the rear tyres visibly lift off the road. The offset uses
+/// the same <c>-spring.Length</c> displacement that <see cref="WheelController"/> applies to its own
+/// <c>Visual</c> child, so the ETS2 tyres track the physical contact patches.
+/// </para>
 /// </summary>
 public partial class Ets2CoachWheelVisuals : Node3D {
     /// <summary>One chassis wheel locator (a left/right pair index) with all its accessory meshes.</summary>
@@ -34,6 +42,8 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         public Vector3 Anchor;
         public float SpinAngle;
         public float SpinTotal;
+        /// <summary>Spring length the locator placement was authored for (nominal rest compression).</summary>
+        public float RestSpringLength;
     }
 
     readonly struct WheelInstance {
@@ -157,6 +167,11 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
             used[best] = true;
             group.Wheel = wheels[best];
+            // Locator placement was authored for the vehicle at nominal rest compression; the per-frame
+            // offset is measured against that length so the existing static alignment is preserved and only
+            // the suspension travel (compression/extension) moves the mesh.
+            float travel = Mathf.Max(group.Wheel.Preset?.SuspensionTravel ?? 0.3f, 1e-3f);
+            group.RestSpringLength = travel * (1f - VehicleSpawnHelper.RestCompression);
             _groups.Add(group);
         }
 
@@ -203,9 +218,13 @@ public partial class Ets2CoachWheelVisuals : Node3D {
     void ApplyAll() {
         foreach (WheelGroup group in _groups) {
             Basis animate = AnimateBasis(group.SpinAngle, group.Wheel.SteerAngle);
+            // Follow the physical spring: compressed (shorter than rest) lifts the hub along the coach up
+            // axis, extended lowers it — the same −spring.Length displacement WheelController uses for its
+            // own Visual child. The offset is added in the coach root frame, whose Y is the body up axis.
+            Vector3 lift = new(0f, group.RestSpringLength - group.Wheel.SpringLength, 0f);
             for (int i = 0; i < group.Instances.Count; i++) {
                 WheelInstance instance = group.Instances[i];
-                instance.Node.Transform = new Transform3D(animate * instance.Base.Basis, instance.Base.Origin);
+                instance.Node.Transform = new Transform3D(animate * instance.Base.Basis, instance.Base.Origin + lift);
             }
         }
     }
@@ -238,7 +257,9 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         Basis node = instance.Node.Transform.Basis;
         return $"{group.Locator}: baseX={rest.X} baseY={rest.Y} baseZ={rest.Z} " +
                $"scale=({rest.X.Length():0.###},{rest.Y.Length():0.###},{rest.Z.Length():0.###}) " +
-               $"nodeX={node.X} nodeY={node.Y} nodeZ={node.Z}";
+               $"nodeX={node.X} nodeY={node.Y} nodeZ={node.Z} " +
+               $"spring={group.Wheel.SpringLength:0.###} rest={group.RestSpringLength:0.###} " +
+               $"lift={LiftOf(index):0.###} hubError={HubErrorOf(index):0.####}";
     }
 
     /// <summary>
@@ -254,6 +275,72 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
     /// <summary>Wheel radius in metres (from the physics preset).</summary>
     public float RadiusOf(int index) => _groups[index].Wheel.Radius;
+
+    /// <summary>
+    /// Suspension displacement currently applied to a group, metres: positive = spring compressed (hub lifted
+    /// relative to the rest placement), negative = extended (hub lowered). Diagnostics/test hook.
+    /// </summary>
+    public float LiftOf(int index) => _groups[index].RestSpringLength - _groups[index].Wheel.SpringLength;
+
+    /// <summary>
+    /// Distance between the ETS2 wheel mesh origin and the physical wheel hub, metres. Zero means the tyre
+    /// tracks the suspension contact patch; a wheel welded to the body grows this error under brake dive.
+    /// </summary>
+    public float HubErrorOf(int index) {
+        WheelGroup group = _groups[index];
+        Vector3 hub = group.Wheel.GlobalPosition -
+                     group.Wheel.GlobalTransform.Basis.Y.Normalized() * group.Wheel.SpringLength;
+        float worst = 0f;
+        foreach (WheelInstance instance in group.Instances) {
+            worst = Mathf.Max(worst, instance.Node.GlobalPosition.DistanceTo(hub));
+        }
+        return worst;
+    }
+
+    /// <summary>
+    /// True when a group is grounded on a road-like surface directly under the hub, i.e. a frame where
+    /// <see cref="GroundContactErrorOf"/> is a meaningful measurement (flat road, not a curb/step edge).
+    /// </summary>
+    public bool IsFlatContactOf(int index) {
+        WheelGroup group = _groups[index];
+        if (!group.Wheel.IsGrounded || !group.Wheel.Hit.Valid) {
+            return false;
+        }
+        if (group.Wheel.Hit.Normal.Normalized().Dot(Vector3.Up) < 0.98f) {
+            return false;
+        }
+        Vector3 offset = group.Wheel.Hit.Point - group.Wheel.GlobalPosition;
+        offset.Y = 0f;
+        return offset.Length() < 0.15f;
+    }
+
+    /// <summary>
+    /// How far the visible tyre bottom is from its ground contact point, along the surface normal, metres.
+    /// Only defined on a flat road-like contact (<see cref="IsFlatContactOf"/>; 0 otherwise): a body-welded
+    /// tyre hovers above the road under brake dive, so this is the user-visible property of the suspension
+    /// fix. Curbs/steps invalidate the tyre-bottom proxy and are filtered out.
+    /// </summary>
+    public float GroundContactErrorOf(int index) {
+        if (!IsFlatContactOf(index)) {
+            return 0f;
+        }
+        WheelGroup group = _groups[index];
+        Vector3 up = group.Wheel.GlobalTransform.Basis.Y.Normalized();
+        Vector3 tyreBottom = group.Instances[0].Node.GlobalPosition - up * group.Wheel.Radius;
+        return Mathf.Abs((tyreBottom - group.Wheel.Hit.Point).Dot(group.Wheel.Hit.Normal.Normalized()));
+    }
+
+    /// <summary>Diagnostics for <see cref="GroundContactErrorOf"/> (test logging only).</summary>
+    public string ContactDetailOf(int index) {
+        WheelGroup group = _groups[index];
+        Vector3 up = group.Wheel.GlobalTransform.Basis.Y.Normalized();
+        Vector3 hub = group.Wheel.GlobalPosition - up * group.Wheel.SpringLength;
+        Vector3 bottom = group.Instances[0].Node.GlobalPosition - up * group.Wheel.Radius;
+        return $"wheel={group.Wheel.Name} grounded={group.Wheel.IsGrounded} " +
+               $"spring={group.Wheel.SpringLength:F3} radius={group.Wheel.Radius:F3} " +
+               $"hub={hub} bottom={bottom} hit={group.Wheel.Hit.Point} " +
+               $"normal={group.Wheel.Hit.Normal} up={up}";
+    }
 
     /// <summary>Number of ETS2 mesh nodes rotated in a group.</summary>
     public int NodeCountOf(int index) => _groups[index].Instances.Count;

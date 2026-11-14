@@ -323,6 +323,9 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         Check(Mathf.Abs(restHeight - _rig.BodyOriginHeight) < 0.6f,
             $"body origin rests at {_rig.BodyOriginHeight:F2} m above ground (got {restHeight:F2} m)");
 
+        Vector3 spawnPosition = _vehicle.GlobalPosition;
+        float spawnYaw = _vehicle.Rotation.Y;
+
         // Keyboard-style drive: actions drive the same GodotVehicleInputSource a player would use.
         Input.ActionRelease("brake");
         Input.ActionRelease("handbrake");
@@ -363,6 +366,83 @@ public partial class Ets2CoachDriveTestScene : Node3D {
 
         // ---- ETS2 wheel visuals: the tyres must roll and steer with the physics, not stay rigid ----
         CheckWheelVisuals(Check, travelled, wheels.Count);
+
+        // ---- Brake dive: teleport back to the clean spawn stretch (the drive above runs onto the stop area
+        // where curbs/edges make ground-contact measurements unreliable), accelerate straight, then brake
+        // hard. The body pitches; the tyres must follow the physical suspension and stay on the road — a
+        // body-welded wheel hovers above the ground here (the reported rear-tyre lift).
+        _vehicle.GlobalPosition = spawnPosition;
+        _vehicle.Rotation = new Vector3(0f, spawnYaw, 0f);
+        _vehicle.LinearVelocity = Vector3.Zero;
+        _vehicle.AngularVelocity = Vector3.Zero;
+        await FramesAsync(40);
+        Ets2CoachWheelVisuals? diveVisuals = _rig.WheelVisuals;
+        Input.ActionPress("throttle", 1f);
+        Input.ActionPress("pedal_boost", 1f);
+        await FramesAsync(240);
+        Input.ActionRelease("throttle");
+        Input.ActionRelease("pedal_boost");
+        float diveStartSpeed = _vehicle.SpeedKmh;
+        float worstHubError = 0f;
+        float worstContactError = 0f;
+        float maxAbsLift = 0f;
+        float minForwardUp = 0f;
+        int minGrounded = wheels.Count;
+        int flatContactFrames = 0;
+        int worstFrame = -1;
+        int worstGroup = -1;
+        string worstDetail = "";
+        Input.ActionPress("brake", 1f);
+        for (int frame = 0; frame < 90; frame++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            minForwardUp = Mathf.Min(minForwardUp, _vehicle.GlobalTransform.Basis.Z.Y);
+            int groundedNow = 0;
+            foreach (WheelController wheel in _vehicle.GetWheels()) {
+                if (wheel.IsGrounded) {
+                    groundedNow++;
+                }
+            }
+            minGrounded = Mathf.Min(minGrounded, groundedNow);
+            if (diveVisuals != null) {
+                bool anyFlat = false;
+                for (int g = 0; g < diveVisuals.GroupCount; g++) {
+                    worstHubError = Mathf.Max(worstHubError, diveVisuals.HubErrorOf(g));
+                    maxAbsLift = Mathf.Max(maxAbsLift, Mathf.Abs(diveVisuals.LiftOf(g)));
+                    float contact = diveVisuals.GroundContactErrorOf(g);
+                    anyFlat |= diveVisuals.IsFlatContactOf(g);
+                    if (contact > worstContactError) {
+                        worstContactError = contact;
+                        worstFrame = frame;
+                        worstGroup = g;
+                        worstDetail = $"bodyY={_vehicle.GlobalPosition.Y - _rig.GroundY:F3} " +
+                                      diveVisuals.ContactDetailOf(g);
+                    }
+                }
+                if (anyFlat) {
+                    flatContactFrames++;
+                }
+            }
+        }
+        Input.ActionRelease("brake");
+        float diveDegrees = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(minForwardUp, -1f, 1f)));
+        GD.Print($"[ets2-coach] brake dive: {diveStartSpeed:F1}->{_vehicle.SpeedKmh:F1} km/h " +
+                 $"pitch={diveDegrees:F2}deg worstHubError={worstHubError:F4}m " +
+                 $"worstContactError={worstContactError:F4}m maxLift={maxAbsLift:F3}m " +
+                 $"flatFrames={flatContactFrames} minGrounded={minGrounded}/{wheels.Count}");
+        if (worstGroup >= 0) {
+            GD.Print($"[ets2-coach] brake dive worst contact: frame={worstFrame} group={worstGroup} " +
+                     worstDetail);
+        }
+        Check(diveDegrees < -0.15f, $"body dives under braking (nose-down {diveDegrees:F2}°)");
+        Check(diveVisuals != null && worstHubError < 0.01f,
+            $"tyres follow the physical suspension hubs during brake dive (worst error {worstHubError:F4} m)");
+        Check(worstContactError < 0.005f,
+            $"grounded tyres stay on the road while braking (worst clearance {worstContactError:F4} m)");
+        Check(flatContactFrames > 10,
+            $"flat-road contact sampled while braking (got {flatContactFrames} frames)");
+        Check(maxAbsLift > 0.005f,
+            $"suspension travel visibly moves the tyre meshes (max {maxAbsLift:F3} m)");
+        await FramesAsync(10);
 
         // Steer while (nearly) stopped so the captured wheel angle is stable, then assert the ETS2 wheel
         // meshes actually turned by the physical steering angle.
@@ -472,6 +552,7 @@ public partial class Ets2CoachDriveTestScene : Node3D {
             _ => "",
         };
         bool drive = EnvBool("BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE");
+        bool brake = EnvBool("BUSDRIVER_ETS2_DRIVE_CAPTURE_BRAKE");
         if (steerAction.Length > 0) {
             Input.ActionPress(steerAction, 1f);
         }
@@ -480,6 +561,12 @@ public partial class Ets2CoachDriveTestScene : Node3D {
             Input.ActionPress("pedal_boost", 1f);
         }
         await FramesAsync(frames);
+        if (brake) {
+            // Catch the brake-dive transient: the body pitches while the tyres stay on the road (the
+            // suspension-driven wheel offset). Hold the brake through the screenshot.
+            Input.ActionPress("brake", 1f);
+            await FramesAsync(EnvInt("BUSDRIVER_ETS2_DRIVE_CAPTURE_BRAKE_FRAMES", 12));
+        }
         if (steerAction.Length > 0) {
             Input.ActionRelease(steerAction);
         }
@@ -495,6 +582,9 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         FrameCaptureCamera(string.IsNullOrWhiteSpace(view) ? "three_quarter" : view);
         await FramesAsync(3);
         SaveCapture();
+        if (brake) {
+            Input.ActionRelease("brake");
+        }
         Finish(_exitCode);
     }
 
