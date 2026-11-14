@@ -12,7 +12,7 @@ namespace BusDriver.Core.Game;
 public enum ScoreEvent {
     /// <summary>0x00: value × −100; small per-stop counter branch (inference).</summary>
     VariableStopPenalty = 0x00,
-    /// <summary>0x01: −90, one-shot counter that is cleared after use (inference).</summary>
+    /// <summary>0x01: per-stop counter × −90; the counter is cleared after emission (runtime observed).</summary>
     MissedCheckpoint = 0x01,
     /// <summary>0x02: −80, segment countdown (ctrl+0xE8) reached 0.</summary>
     LateSegment = 0x02,
@@ -134,6 +134,8 @@ public sealed class ScoreEventRule {
 /// <summary>
 /// The complete original <c>add_score</c> table (all ids 0x00–0x16), plus the prison-line filter
 /// helper. Unknown ids above <see cref="MaxEventId"/> are not part of the table.
+/// Runtime hooking (2026-11-14) confirmed the shipped build also dispatches ids 0x21/0x22; those
+/// fall into the default branch at 0x4E102A and are deliberately left out of this table.
 /// </summary>
 public static class ScoreEventCatalog {
     public const int MinEventId = 0x00;
@@ -161,15 +163,18 @@ public static class ScoreEventCatalog {
             new ScoreEventRule(ScoreEvent.VariableStopPenalty, null, variableScale: -100f,
                 evidence: ScoreEventEvidence.Inference,
                 semantics: "per-stop counter × -100"),
-            new ScoreEventRule(ScoreEvent.MissedCheckpoint, -90,
-                evidence: ScoreEventEvidence.Inference,
-                semantics: "per-stop counter zeroed on emission (once per stop, not per mission)"),
+            new ScoreEventRule(ScoreEvent.MissedCheckpoint, null, variableScale: -90f,
+                evidence: ScoreEventEvidence.Observed,
+                semantics: "per-stop counter (mission_data+0xC8[stop]) × -90 (constant 0x6AB7F0); " +
+                           "counter zeroed after emission; runtime observed value 8.67 and 10.63"),
             new ScoreEventRule(ScoreEvent.LateSegment, -80,
                 evidence: ScoreEventEvidence.Observed,
-                semantics: "segment countdown expired (-80, runtime observed)"),
+                semantics: "segment countdown expired; retail passes 1.0 and the switch scales it by " +
+                           "-80 (constant 0x6AB7E8), so the fixed -80 is equivalent (runtime observed)"),
             new ScoreEventRule(ScoreEvent.SchedulePressure, -40, qualityRatioA: 0.1f, qualityRatioB: 0.1f,
-                conditional: true, evidence: ScoreEventEvidence.Inference,
-                semantics: "conditional schedule penalty (segment index >= 1)"),
+                conditional: true, evidence: ScoreEventEvidence.Observed,
+                semantics: "fixed -40 while ctrl+0x40 >= 1 (constant 0x66B9F0); retail passes value 0.0; " +
+                           "quality ratios 0.1/0.1 remain inference"),
             new ScoreEventRule(ScoreEvent.ArrivalRewardUnexposed, 100,
                 evidence: ScoreEventEvidence.Unknown, semantics: "arrival reward, no emitter found"),
             new ScoreEventRule(ScoreEvent.StopArrived, 100,
@@ -177,7 +182,8 @@ public static class ScoreEventCatalog {
             new ScoreEventRule(ScoreEvent.StopArrivedAlt, 100,
                 evidence: ScoreEventEvidence.Observed, semantics: "checkpoint / stop change"),
             new ScoreEventRule(ScoreEvent.TrafficLightPenalty, -10, cooldownSeconds: 5f,
-                evidence: ScoreEventEvidence.Inference, semantics: "traffic light penalty, 5 s cooldown"),
+                evidence: ScoreEventEvidence.Observed,
+                semantics: "traffic light penalty -10 with 5 s cooldown (runtime observed four times)"),
             new ScoreEventRule(ScoreEvent.ActorReward, 20, oncePerMission: true,
                 evidence: ScoreEventEvidence.Observed, semantics: "one-shot actor reward"),
             new ScoreEventRule(ScoreEvent.TrafficReward, 10,
@@ -191,7 +197,8 @@ public static class ScoreEventCatalog {
                 evidence: ScoreEventEvidence.Observed,
                 semantics: "collision / accident (-100, quality 0.2/0.4 runtime observed)"),
             new ScoreEventRule(ScoreEvent.VariableRulePenalty, null, qualityRatioA: 0.3f, qualityRatioB: 0.5f,
-                evidence: ScoreEventEvidence.Unknown, semantics: "variable rule penalty, semantics unknown"),
+                evidence: ScoreEventEvidence.Observed,
+                semantics: "variable rule penalty; runtime observed value -50 (semantics still unknown)"),
             new ScoreEventRule(ScoreEvent.TrafficViolation, -200, qualityRatioA: 0.1f, qualityRatioB: 0.05f,
                 evidence: ScoreEventEvidence.Observed, semantics: "red light / road rule violation"),
             new ScoreEventRule(ScoreEvent.TrafficRuleObeyed, 30,

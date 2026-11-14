@@ -105,9 +105,8 @@ internal static class ScoringTests {
 
     static void FixedPointValues() {
         // (event, expected signed points); 0x03 is Conditional (dispatch with conditionMet: true),
-        // 0x16 is the original no-op (door hint only, 0 points).
+        // 0x16 is the original no-op (door hint only, 0 points). 0x01 is variable (see section 3).
         (ScoreEvent Event, int Points)[] expected = [
-            (ScoreEvent.MissedCheckpoint, -90),
             (ScoreEvent.LateSegment, -80),
             (ScoreEvent.SchedulePressure, -40),
             (ScoreEvent.ArrivalRewardUnexposed, 100),
@@ -127,7 +126,7 @@ internal static class ScoringTests {
             (ScoreEvent.Mileage, 170),
             (ScoreEvent.OpenDoorHint, 0),
         ];
-        Check("fixed event case count", expected.Length == 19, $"{expected.Length}");
+        Check("fixed event case count", expected.Length == 18, $"{expected.Length}");
 
         foreach ((ScoreEvent scoreEvent, int points) in expected) {
             var ledger = new ScoreLedger();
@@ -186,6 +185,18 @@ internal static class ScoringTests {
             rounded.GetEventPoints(ScoreEvent.VariableStopPenalty) == -40,
             $"{rounded.GetEventPoints(ScoreEvent.VariableStopPenalty)}");
         Check("0x00 value 0.4 penalty 40", rounded.PenaltyPoints == 40, $"{rounded.PenaltyPoints}");
+
+        // Runtime hook (2026-11-14): retail add_score(0x01, value) scales the per-stop counter by
+        // the -90.0 constant at 0x6AB7F0, so 0x01 is a variable event, not a fixed -90.
+        var checkpoint = new ScoreLedger();
+        Check("0x01 value 1.0 accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 1f));
+        Check("0x01 value 1.0 points -90",
+            checkpoint.GetEventPoints(ScoreEvent.MissedCheckpoint) == -90,
+            $"{checkpoint.GetEventPoints(ScoreEvent.MissedCheckpoint)}");
+        Check("0x01 rule is variable", ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).Variable);
+        Check("0x01 variable scale -90",
+            MathF.Abs(ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).VariableScale + 90f) < 1e-4f,
+            $"{ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).VariableScale}");
     }
 
     // ---------------------------------------------------------------- 4. quality ratios
@@ -254,9 +265,10 @@ internal static class ScoringTests {
         var checkpoint = new ScoreLedger();
         // Retail evidence: 0x01 reads mission_data+0xC8[currentStop], zeroes that per-stop entry
         // after emitting, and runs on every normal stop, so the guard is per stop at the source
-        // (the ledger itself must accept more than one emission per mission).
-        Check("0x01 first dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
-        Check("0x01 second dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 0f));
+        // (the ledger itself must accept more than one emission per mission). The value is the
+        // per-stop counter and the switch scales it by -90 (constant 0x6AB7F0).
+        Check("0x01 first dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 1f));
+        Check("0x01 second dispatch accepted", checkpoint.AddEvent(ScoreEvent.MissedCheckpoint, 1f));
         Check("0x01 penalty counted twice", checkpoint.PenaltyPoints == 180, $"{checkpoint.PenaltyPoints}");
         Check("0x01 is not a once-per-mission rule",
             !ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).OncePerMission);
