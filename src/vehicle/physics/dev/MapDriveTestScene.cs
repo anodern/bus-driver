@@ -69,6 +69,23 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     }
 
     private async Task ReadyAsync() {
+        // Dev triage knobs: spawn elsewhere / swap the bus / rotate it / park a screenshot camera.
+        // Used by the vehicle-shading A/B captures; defaults keep the normal free-drive setup.
+        Vector3? spawnOverride = ParseEnvVector("BUSDRIVER_MAP_SPAWN_POS");
+        if (spawnOverride.HasValue) {
+            SpawnPosition = spawnOverride.Value;
+        }
+        string? vehicleOverride = System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_VEHICLE");
+        if (!string.IsNullOrWhiteSpace(vehicleOverride)) {
+            SiiPath = vehicleOverride.Trim();
+        }
+        float yawOverride = 0f;
+        if (float.TryParse(System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_YAW"),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float parsedYaw)) {
+            yawOverride = parsedYaw;
+        }
+
         bool bench = System.Environment.GetEnvironmentVariable("BUSDRIVER_BENCH") == "1";
         bool loadWholeMap = LoadWholeMap
             || bench
@@ -121,6 +138,7 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             readPlayerInput: true,
             electrified: _electrifiedProfile);
         _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
+        _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(yawOverride), 0f);
         _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(SiiPath);
 
         _camera = new VehicleMultiViewCamera {
@@ -132,6 +150,19 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             Current = true,
         };
         AddChild(_camera);
+
+        Vector3? debugCameraPos = ParseEnvVector("BUSDRIVER_MAP_CAMERA_POS");
+        if (debugCameraPos.HasValue) {
+            var debugCamera = new Camera3D {
+                Name = "DebugCamera",
+                Position = debugCameraPos.Value,
+                Current = true,
+            };
+            AddChild(debugCamera);
+            Vector3 debugTarget = ParseEnvVector("BUSDRIVER_MAP_CAMERA_TARGET") ?? SpawnPosition;
+            debugCamera.LookAt(debugTarget, Vector3.Up);
+            GD.Print($"MapDriveTest: debug camera pos={debugCameraPos.Value} target={debugTarget}");
+        }
 
         if (_streaming) {
             // From now on stream around the real player camera (it follows the bus while driving).
@@ -685,5 +716,23 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         string? value = System.Environment.GetEnvironmentVariable(name);
         return int.TryParse(value, System.Globalization.NumberStyles.Integer,
             System.Globalization.CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
+    }
+
+    static Vector3? ParseEnvVector(string name) {
+        string? value = System.Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrWhiteSpace(value)) {
+            return null;
+        }
+        string[] parts = value.Split(',');
+        if (parts.Length < 3 ||
+            !float.TryParse(parts[0], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float x) ||
+            !float.TryParse(parts[1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float y) ||
+            !float.TryParse(parts[2], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float z)) {
+            return null;
+        }
+        return new Vector3(x, y, z);
     }
 }

@@ -72,6 +72,17 @@ public static class OutdoorSceneLighting {
             SdfgiEnergy = 1.15f,
         };
 
+        // Dev A/B switches for the screen-space effects (shading artefact triage).
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_NO_SSAO") == "1") {
+            environment.SsaoEnabled = false;
+        }
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_NO_SSR") == "1") {
+            environment.SsrEnabled = false;
+        }
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_NO_SDFGI") == "1") {
+            environment.SdfgiEnabled = false;
+        }
+
         return new WorldEnvironment {
             Name = "WorldEnvironment",
             Environment = environment,

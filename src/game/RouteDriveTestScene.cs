@@ -194,6 +194,12 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         HighScoreOverlay.Hide();
 
         _route = RouteAssembler.LoadRoute(ResolveMissionId());
+        // Dev aid: swap the driven bus without changing the mission (screenshot/vehicle triage).
+        string? vehicleOverride = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_VEHICLE");
+        if (!string.IsNullOrWhiteSpace(vehicleOverride)) {
+            _route.VehicleSiiPath = vehicleOverride.Trim().TrimStart('/');
+            GD.Print($"RouteDriveTest: vehicle override '{_route.VehicleSiiPath}'");
+        }
         LoadingProgressHub.Report(LoadingProgressHub.Stage.Route, 0.15f);
         GD.Print($"RouteDriveTest: mission '{_route.MissionId}' stops={_route.StopCount} " +
                  $"map='{_route.MapPath}' vehicle='{_route.VehicleSiiPath}' " +
@@ -255,7 +261,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             readPlayerInput: !selfTest,
             electrified: _electrifiedProfile);
         _vehicle.Position = new Vector3(spawnPosition.X, _vehicle.Position.Y, spawnPosition.Z);
-        _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(_route.Spawn.HeadingDegrees), 0f);
+        float spawnHeading = _route.Spawn.HeadingDegrees;
+        if (float.TryParse(System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_YAW"),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float yawOverride)) {
+            spawnHeading = yawOverride;
+            GD.Print($"RouteDriveTest: spawn yaw override {spawnHeading:F1} deg");
+        }
+        _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(spawnHeading), 0f);
         _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(_route.VehicleSiiPath);
 
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_STOP_MARKERS") == "0") {

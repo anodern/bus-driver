@@ -159,6 +159,10 @@ internal static class Program {
             return ScaniaTruckProbe.Run(args);
         }
 
+        if (args.Length > 0 && args[0] == "--vehicle-mats") {
+            return VehicleMaterialProbe.Run(args);
+        }
+
         if (args.Length > 0 && args[0] == "--mover-probe") {
             return MoverDefProbe.Run();
         }
