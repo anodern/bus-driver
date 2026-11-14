@@ -257,6 +257,8 @@ public sealed class Ets2CoachDriveRig {
             IncludeAddons = rig.Def.IncludeAddons,
             UseVertexColors = true,
             PaintColorOverride = rig.Def.PaintColor,
+            // Wheel locator rotation stays off: the chassis locators add a 180° rotation about the model Z
+            // axis that turns every tyre inside-out (see Ets2BusLoadOptions.UseWheelLocatorRotation).
             // PMA hooks (M5): empty = rigs only, no playback. `wiper`/`doors`/`both` from the env
             // variable documented in docs/ets2-coach-drive.md.
             Animation = animation ?? "",

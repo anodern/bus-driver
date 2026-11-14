@@ -241,6 +241,14 @@ public partial class Ets2CoachWheelVisuals : Node3D {
                $"nodeX={node.X} nodeY={node.Y} nodeZ={node.Z}";
     }
 
+    /// <summary>
+    /// Rest axle direction of a group in the coach model frame. The SCS wheel models are authored with the
+    /// tyre's outer sidewall toward +X and come in per-side PMD variants (<c>left</c>/<c>right</c>), so a
+    /// correct placement keeps this at +X; anything else means the locator rotation turned the wheel
+    /// inside-out (<see cref="Ets2BusLoadOptions.UseWheelLocatorRotation"/> must stay off).
+    /// </summary>
+    public Vector3 RestAxleOf(int index) => _groups[index].Instances[0].Base.Basis.X.Normalized();
+
     /// <summary>Physics steering angle of the group's wheel in degrees.</summary>
     public float SteerAngleOf(int index) => _groups[index].Wheel.SteerAngle;
 

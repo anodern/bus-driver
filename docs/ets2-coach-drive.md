@@ -14,8 +14,8 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 所以 `base/`、`base.scs`、`def.scs`（`bus1` 地图与所有原版车辆定义）保持最高优先级，不被 ETS2 覆盖。
 默认出生点是 `schoolbus2` 线路第 2 个站点（MBD 节点 14347，Road 层的 BUS 站位），车头朝向线路方向。
 
-状态：**自检 28/28 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
-朝向正确、前轮随转向角偏转）。ETS2 的 30 个车轮网格由物理轮的转速与转向角驱动（见「车轮视觉」）。
+状态：**自检 29/29 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
+轮胎外侧朝外、前轮随转向角偏转）。ETS2 的 30 个车轮网格由物理轮的转速与转向角驱动（见「车轮视觉」）。
 
 ## 文件
 
@@ -136,18 +136,24 @@ ETS2 的 30 个车轮网格（每轮 5 个：轮胎、轮辋、轮毂螺母、�
   而模型车头朝 −Z，所以右转对应 −Y 旋转）；随动轴（`a_2`，`SteerCoefficient = −0.4`）由同一个公式
   自然得到反向偏转。
 * **轴序**：滚动绕模型 **+X**，且角度取 `−spin`（模型朝 −Z，正角速度 = 前进）；转向在滚动之外先施加。
+* **静止姿态不做 locator 旋转**：`Ets2BusLoadOptions.UseWheelLocatorRotation` 默认 **false**。客车底盘的
+  `wheel_*` locator 带一个绕模型 Z 轴 180° 的旋转，直接套用会把每个轮胎**翻成内侧朝外**（轮辋/螺母
+  面朝车身）；而 SCS 车轮模型本身已按 `left`/`right` 两个 PMD variant 分别建模（内侧/外侧镜像由 variant
+  负责），所以只取 locator 的位置即可。自检会断言静止轮轴方向仍为模型 +X（`RestAxleOf`），防止有人
+  重新打开这个开关。
 * **悬挂压缩不体现在 ETS2 车轮上**：物理轮的 `WheelController` 仍只有「同一旋转 + 沿 Y 移动」的
   视觉语义，本 rig 没有把 `SuspensionLength` 写回 ETS2 车轮节点（限制见下）。
 * 绑定失败（locator 找不到或距离过远）会写进 `rig.Warnings`，自检会失败而不是静默。
 
-自检对车轮的断言（除通用 14 项外新增 14 项）：
+自检对车轮的断言（除通用 14 项外新增 15 项）：
 
 1. 绑定成功、`groups == wheels`（6）、0 个未匹配物理轮、0 个未知 locator；
 2. 至少有 6 个网格节点被驱动；
 3. `|SpinTotal|` 达到期望值（`travelled / radius`，31.7 m / 0.517 m ≈ 61.3 rad）的 60%–125%；
 4. 正滚动方向使**接地点向后移动**（车体坐标 `Δz < 0`，用解析式 `−(X × down)` 归一化后判定，防止轴/号写反）；
 5. 按住 `steer_left` 45 帧后，每个 `|SteerAngle| ≥ 5°` 的轮的**可见偏角**（由其 locator 静止姿态作参考）
-   与 `−SteerAngle` 误差 < 2°，且至少 2 个轮在转。
+   与 `−SteerAngle` 误差 < 2°，且至少 2 个轮在转；
+6. 静止轮轴方向 ≈ 模型 +X（轮胎外侧朝外，未被 locator 旋转翻面）。
 
 ## 实测物理参数（自检输出，MAN Lion's Coach `man.lions_24`）
 
@@ -274,7 +280,7 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
   `Ets2CoachDriveTest SKIP (ETS2 coach data not mounted)`，退出码 0（CI 保持绿）。
 * 真正失败（视觉/物理/行驶断言不过）：打印 `Ets2CoachDriveTest FAIL …`，退出码 1。
 
-自检内容（28 项 = 通用 14 项 + 车轮 14 项）：
+自检内容（29 项 = 通用 14 项 + 车轮 15 项）：
 
 1. 轴数 ≥ 2 且 `wheels = 2 × axles`（MAN 为 3 轴 6 轮）；
 2. 车身网格数 > 100（实测 206）且视觉根已挂进物理体；
@@ -284,7 +290,8 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
 6. 键盘式输入（`Input.ActionPress("throttle")` + `pedal_boost`，即真实 `GodotVehicleInputSource`）
    驾驶 **390 帧（6.5 s）**：水平位移 > 30 m、沿车体 +Z 前进 > 25 m、最高车速 > 15 km/h；
 7. 结束后最多 1 个车轮瞬间离地（路面拱起可接受）、车体没有下沉/弹起（±1.0 m）；
-8. 车轮视觉（见「车轮视觉」）：绑定、`groups=6`、滚动量 ≈ 距离/半径、接地点向后、可见转向角 ≈ `−SteerAngle`。
+8. 车轮视觉（见「车轮视觉」）：绑定、`groups=6`、滚动量 ≈ 距离/半径、接地点向后、可见转向角 ≈ `−SteerAngle`、
+   轮胎外侧朝外（静止轮轴 = 模型 +X）。
 
 ### 截图（去掉 --headless）
 
@@ -295,6 +302,8 @@ $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES = '120'    # 先让悬挂/区块稳定
 # 可选：截图时把方向盘打到底 / 踩油门，让车轮有明显转向/滚动
 $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_STEER  = 'left'   # left | right | 不设
 $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE  = '1'
+# 可选：front_wheel 特写拍第几个 locator 组（0 = 左前，1 = 右前；不设则拍转角最大的轮）
+$env:BUSDRIVER_ETS2_DRIVE_CAPTURE_WHEEL  = '0'
 & '...\Godot_v4.8-beta1_mono_win64_console.exe' --path . scenes/dev/Ets2CoachDriveTest.tscn
 ```
 
@@ -309,6 +318,7 @@ $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE  = '1'
 | `BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES` | 90 | 截图前等待帧数 |
 | `BUSDRIVER_ETS2_DRIVE_VIEW` | three_quarter | `side` / `front` / `rear` / `top` / `three_quarter` / `front_wheel`（前轮特写） |
 | `BUSDRIVER_ETS2_DRIVE_CAPTURE_STEER` | — | 截图时按住 `left` / `right`（转向到锁止，用于目检车轮偏转） |
+| `BUSDRIVER_ETS2_DRIVE_CAPTURE_WHEEL` | — | `front_wheel` 特写选择的 locator 组序号（0 起，按 locator 顺序；不设则取转角最大的轮） |
 | `BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE` | 0 | 1 = 截图时踩油门（车轮明显滚动、车身前移） |
 | `BUSDRIVER_ETS2_DRIVE_FRAMES` | 390 | 自检驾驶帧数（60 fps → 6.5 s） |
 | `BUSDRIVER_ETS2_DRIVE_LOG` | 0 | >0 时每 N 帧打印 `t/speed/gear/rpm/pos` |
@@ -363,15 +373,15 @@ Ets2CoachDriveTest PASS
 
 ### 车轮视觉修复（2026-11-14 晚）
 
-无头自检 28/28 PASS：
+无头自检 29/29 PASS：
 
 ```
 [ets2-coach] wheel visuals: groups=6 nodes=30 unmatchedWheels=0 unknownGroups=0 frames=439 stepped=7.32s maxOmega=21.7
   [wheel_a_0 wheel=Axle0_R meshes=5 r=0.517 ...] [wheel_a_1→Axle0_L] [wheel_a_2→Axle2_R] [wheel_a_3→Axle2_L]
   [wheel_b_0→Axle1_R] [wheel_b_1→Axle1_L]
-[ets2-coach] wheel debug: wheel_a_0: baseX=(-1,0,0) baseY=(0,-1,0) baseZ=(0,0,1) scale=(1,1,1)
+[ets2-coach] wheel debug: wheel_a_0: baseX=(1,0,0) baseY=(0,1,0) baseZ=(0,0,1) scale=(1,1,1)
   spinTotal=61.066 bottom=(0,0,-1)
-[ets2-coach] selftest checks=28 failed=0
+[ets2-coach] selftest checks=29 failed=0
 Ets2CoachDriveTest PASS
 ```
 
@@ -380,6 +390,24 @@ Ets2CoachDriveTest PASS
 
 截图（`_VIEW=front_wheel`，`D:/tmp/ets2coach_wheel_{none,left,right}.png`，非仓库内容）目检：
 `none` 时轮辋正面朝向镜头，`left` / `right` 时轮胎胎面朝镜头方向明显偏转，与 `steer0` 读数一致。
+
+### 车轮朝向修复（2026-11-14 晚）
+
+接线之后截图发现**两侧轮胎都是内侧朝外**（轮辋螺母面朝车身、外侧只看到光板胎侧）。根因是
+`Ets2BusLoadOptions.UseWheelLocatorRotation` 默认 `true`：客车底盘 `wheel_*` locator 的旋转是
+**绕模型 Z 轴 180°**（`baseX=(-1,0,0) baseY=(0,-1,0)`），而 SCS 车轮模型已按 `left`/`right` variant
+分侧建模，两侧都被这个 Z 轴翻转把外侧面转向车身。改为默认 `false`（只取 locator 位置）后两轮辋面
+都朝外，且自检新增第 29 项断言 `RestAxleOf(i) ≈ +X`。
+
+修复前后对比（同一 `_VIEW=front_wheel` 特写，左为修复前的光板内侧，右为修复后的轮辋/螺母/MAN 轮毂）：
+
+```
+修复前 baseX=(-1,0,0) baseY=(0,-1,0)：内侧朝外       修复后 baseX=(1,0,0)：外侧朝外
+```
+
+截图复查：`_VIEW=front_wheel` + `_CAPTURE_WHEEL=0/1` 分别拍左右前轮，修复后两侧都能看到轮辋孔、
+螺母圈与 MAN 轮毂标志；`_VIEW=side` 整车侧面也一致。相关截图（非仓库内容）：
+`D:/tmp/wheel_before_0.png`、`D:/tmp/wheel_after_{0,1}.png`、`D:/tmp/coach_wheels_side.png`。
 
 回归（`BUS_DRIVER_ETS2*` 未设置）：`--ets2-extra-tests` 67、`--ets2-def-tests` 1523、`--ets2-model-tests` 170、
 `--ets2-anim-tests` 143、`--scs-v2-tests` 87、`--gdeflate-tests` 924、`--scs-tests` 62、`--mods-tests` 37

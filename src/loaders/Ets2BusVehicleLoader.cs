@@ -106,8 +106,13 @@ public sealed class Ets2BusLoadOptions {
     public bool FlipV;
     /// <summary>Override the paint-job base colour (linear RGB).</summary>
     public Vector3? PaintColorOverride;
-    /// <summary>Apply the PMG wheel locator rotation (ETS2 wheel locators are normally identity).</summary>
-    public bool UseWheelLocatorRotation = true;
+    /// <summary>
+    /// Apply the PMG wheel locator rotation. Off by default: the chassis wheel locators of the coach models
+    /// carry a 180° rotation about the model Z axis, which turns every tyre inside-out (the inner sidewall
+    /// faces the camera) even though the wheel models are already authored per side (PMD variants
+    /// <c>left</c>/<c>right</c>). Enable only for a model family whose locators really rotate the wheel.
+    /// </summary>
+    public bool UseWheelLocatorRotation;
 }
 
 /// <summary>Composed coach: chain resolution + built Node3D tree + aggregate diagnostics.</summary>

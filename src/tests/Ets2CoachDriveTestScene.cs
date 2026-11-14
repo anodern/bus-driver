@@ -444,6 +444,14 @@ public partial class Ets2CoachDriveTestScene : Node3D {
 
         GD.Print($"[ets2-coach] wheel debug: {visuals.DebugOf(sample)} " +
                  $"spinTotal={visuals.SpinTotalOf(sample):F3} bottom={visuals.BottomMotionPerRadianOf(sample)}");
+        // The tyre's outer sidewall faces +X in the SCS wheel models and the PMD picks the mirrored variant
+        // for the other side, so the rest placement must not rotate the wheel about its axle/up axes.
+        float worstAxle = 1f;
+        for (int i = 0; i < visuals.GroupCount; i++) {
+            worstAxle = Mathf.Min(worstAxle, visuals.RestAxleOf(i).Dot(Vector3.Right));
+        }
+        check(worstAxle > 0.95f,
+            $"wheels keep their outer sidewall outward (worst rest axle X = {worstAxle:F3})");
         Vector3 bottomMotion = visuals.BottomMotionPerRadianOf(sample);
         check(bottomMotion.Z < -0.5f,
             $"positive roll moves the contact patch backwards (Δz={bottomMotion.Z:F3} per rad)");
@@ -498,27 +506,42 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         Aabb bounds = CoachWorldBounds();
         Vector3 center = bounds.GetCenter();
         float radius = Mathf.Max(bounds.Size.Length() * 0.5f, 3f);
-        // Optional close-up of one steered wheel, so a screenshot can show the steering lock directly.
-        if (view.Trim().ToLowerInvariant() is "wheel" or "front_wheel" &&
+        // Optional close-up of one wheel, so a screenshot can show the steering lock and which face of the
+        // rim is visible (outer = correct, inner = mirrored model). BUSDRIVER_ETS2_DRIVE_CAPTURE_WHEEL
+        // selects the group index (0 = first chassis locator); otherwise the most steered wheel is framed and
+        // the camera looks at it from its own outboard side.
+        Vector3 localDirection;
+        string normalizedView = view.Trim().ToLowerInvariant();
+        if (normalizedView is "wheel" or "front_wheel" &&
             _rig.WheelVisuals is { GroupCount: > 0 } wheels) {
             int index = 0;
-            for (int i = 1; i < wheels.GroupCount; i++) {
-                if (Mathf.Abs(wheels.SteerAngleOf(i)) > Mathf.Abs(wheels.SteerAngleOf(index)) + 1f) {
-                    index = i;
+            if (!int.TryParse(Env("BUSDRIVER_ETS2_DRIVE_CAPTURE_WHEEL"), out index) ||
+                index < 0 || index >= wheels.GroupCount) {
+                index = 0;
+                for (int i = 1; i < wheels.GroupCount; i++) {
+                    if (Mathf.Abs(wheels.SteerAngleOf(i)) > Mathf.Abs(wheels.SteerAngleOf(index)) + 1f) {
+                        index = i;
+                    }
                 }
             }
-            center = wheels.NodeGlobalPositionOf(index) + new Vector3(0f, 0.25f, 0f);
-            radius = 1.4f;
-            view = "three_quarter";
+            Vector3 wheelCenter = wheels.NodeGlobalPositionOf(index);
+            center = wheelCenter + new Vector3(0f, 0.15f, 0f);
+            radius = 1.3f;
+            Vector3 bodyLocal = _vehicle.GlobalTransform.AffineInverse() * wheelCenter;
+            float outward = bodyLocal.X >= 0f ? 1f : -1f; // +X = vehicle left
+            localDirection = new Vector3(outward, 0.15f, 0.35f);
+            GD.Print($"[ets2-coach] wheel close-up: group={index} locator={wheels.LocatorOf(index)} " +
+                     $"bodyX={bodyLocal.X:F2} outward={outward:F0}");
+        } else {
+            // Directions are body-relative: +Z = front, +X = left (project frame is -X = right).
+            localDirection = normalizedView switch {
+                "side" => new Vector3(1f, 0.18f, 0f),
+                "front" => new Vector3(0f, 0.22f, 1f),
+                "rear" => new Vector3(0f, 0.22f, -1f),
+                "top" => new Vector3(0.05f, 1f, 0.05f),
+                _ => new Vector3(1f, 0.38f, 1f), // three_quarter: front-left and slightly above
+            };
         }
-        // Directions are body-relative: +Z = front, +X = left (project frame is -X = right).
-        Vector3 localDirection = view.Trim().ToLowerInvariant() switch {
-            "side" => new Vector3(1f, 0.18f, 0f),
-            "front" => new Vector3(0f, 0.22f, 1f),
-            "rear" => new Vector3(0f, 0.22f, -1f),
-            "top" => new Vector3(0.05f, 1f, 0.05f),
-            _ => new Vector3(1f, 0.38f, 1f), // three_quarter: front-left and slightly above
-        };
         Basis bodyBasis = _vehicle.GlobalTransform.Basis.Orthonormalized();
         Vector3 direction = bodyBasis * localDirection.Normalized();
         Vector3 position = center + direction.Normalized() * radius * 1.65f;
