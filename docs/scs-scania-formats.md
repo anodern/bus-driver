@@ -15,6 +15,9 @@
 | 二进制 `.tobj` | ✅ 既有 `TobjFile` 已覆盖该版本（2D + cube） |
 | `.dds`（DXT5 / DXT1 cube） | ✅ 既有 `DdsFile` / `DdsTextureFactory` |
 | Scania 卡车渲染 | ✅ `vehicle/truck/scania_rcab_2009/truck.pmd`（51 网格 / 12 组 / 108 locator） |
+| 涂装（`paint_job`） | ✅ `PaintJobFile` + `MaterialGlobals.PaintColor` → `pbr_surface_env` 的 `use_paint` |
+| 碰撞体（`.pmc`） | ✅ `PmcFile` → `StaticBody3D` + 5 个 `BoxShape3D`（层 Terrain） |
+| 动画（`.pma` + 骨骼表） | ✅ 雨刷（5 骨骼）/ 内饰（32 骨骼）`PmaAnimationPlayer` 循环播放 |
 
 ## 挂载：`def.scs` 是独立容器
 
@@ -75,7 +78,11 @@ Scania 的材质路径是绝对路径 `/automat/<xx>/<sha1>.mat`，加载器会�
 
 ## `.mat`：text SII + `eut2.*` 家族
 
-Scania 的 `automat/**/*.mat` 是文本 SII，而不是 Bus Driver 的二进制 `.mat`。例如：
+Scania 的 `automat/**/*.mat` 与 Bus Driver 的 `base/automat/**/*.mat` **都是文本 SII**——
+本文早期版本把后者写成“二进制”，那是错的：`base/automat/00/0c8a57.mat` 的第一行就是
+`material : "bus.none_spec.add.env.tintadd.fx" {`，同样由 `MatFile` + `DefReader` 解析。
+两个游戏的差别只在效果名词表（Bus Driver 用 `bus.*`/旧式名字，Scania 用 `eut2.*`），
+不是容器格式。例如：
 
 ```text
 material : "eut2.dif.spec"
@@ -127,7 +134,80 @@ def/vehicle/truck/scania.r/chassis/4x2_top.sii
 def/vehicle/truck/scania.r/interior/standard.sii  # interior/model.pmd + anim.pmd + .pma 动画
 ```
 
-`lods[]`、`collision`、内饰/雨刷动画目前只是解析出来，加载器先渲染主模型。
+`lods[]`、`collision`、内饰/雨刷动画现在都由 `scenes/dev/ScaniaTruckTest.tscn` 实际加载
+（见下三节）。
+
+## 涂装（`paint_job`）
+
+车漆颜色来自 `paint_job` 配件单元，而不是 PMD/PMG：
+
+```text
+def/vehicle/truck/scania.r/paint_job/color1.sii
+accessory_paint_job_data : color1.scania.r.paint_job
+{
+    base_color: (0.3659, 0.3463, 0.3053)
+    stock: true
+}
+```
+
+- `src/core/fs/PaintJobFile.cs`：`TryLoad(path)` 用 `DefReader` 读 `base_color` / `stock`；
+  `TryParseVector` 解析 `(r, g, b)`（括号、逗号、InvariantCulture）。
+- 涂装单元不会自己带模型，渲染层只需把颜色交给“可涂装”材质：`MaterialSpec.Paint`
+  （效果名含 `paint` token，`truck.pmd` 第 2 个材质 `eut2.dif.spec.add.env.paint` 即为车身）。
+- `MaterialConverter` 的 SurfaceEnv 分支现在把 `use_paint = true` 与 `paint_color` 传给
+  `shaders/materials/pbr_surface_env.gdshader`；颜色优先取材质自身 `tint`，否则取
+  `MaterialGlobals.PaintColor`（车辆加载器在构建前设置、`_ExitTree` 复位为白）。
+  着色器按纹理 alpha 做 `mix(tex.rgb, tex.rgb * paint_color, use_paint ? tex.a : 0)`，
+  所以遮罩外的保险杠/格栅保持原色。
+- 调试覆盖：`BUSDRIVER_SCANIA_PAINT="0.55,0.045,0.035"` 可强制车身颜色，用来证明
+  涂装 uniform 生效（红色截图见验证节）。
+
+## 碰撞体（`.pmc`）
+
+`cabin/topline.sii` 的 `collision: /vehicle/truck/scania_rcab_2009/truck.pmc` 是碰撞盒集合：
+
+- 头部 40 B：`version`、look 数、variant 数、材质数、piece 数、5 个偏移；默认 look/variant
+  的 locator 列表在 `variantOffset` 首个 u32。
+- box 记录 64 B：`int type(=1), int dataSize, uint alias, float weight, u64 nameToken,
+  Vec3 center, Vec4 rotation, Vec3 size`；结束标记 `type<=0 || dataSize<=0 ||
+  (type==6 && dataSize==-1)`。
+- **rotation 是 `(w, x, y, z)`**（实测静止盒为 `(1,0,0,0)`）；与 `SignSpawner.ToQuaternion`
+  一致（`new Quaternion(v.y, v.z, v.w, v.x)`），`BusStopSpawner` 里按 `(x,y,z,w)` 的写法是错的。
+- 场景把每个 `PmcBlock` 变成 `BoxShape3D`，挂在 `StaticBody3D`（`CollisionLayer = Terrain=2`，
+  `CollisionMask = 0`）下；`truck.pmc` v6 默认组合有 **5 个盒**（尺寸均通过 `IsValid`
+  的 0.01..100 m 检查）。
+- 调试：`BUSDRIVER_SCANIA_DEBUG_COLLISION=1` 额外画半透明红色盒（`NoDepthTest`，可透过车身
+  看到），用于确认盒位置/朝向。
+
+## 动画（`.pma` + 骨骼表）
+
+PMG 的 `boneCount > 0` 表示蒙皮网格；`.pma` 是骨骼帧动画，二者靠骨骼名/索引绑定。
+`PmgBoneTable.Load(pmgPath)` 读出骨骼表，`PmgMeshBuilder` 的 `bones` 重载会用同一套骨骼
+装配网格（`reused-rig=yes`），`PmaAnimationPlayer.TryAttach(target, pmaPath, loop:true,
+logScope, pmgPath, autoPlay:true)` 播放。
+
+| 动画 | 网格 / 骨骼 | 片段 | 观测值 |
+|---|---|---|---|
+| 雨刷 | `wipers.pmd` + `wipers.pmg`（1 网格 / 5 骨骼） | `wipers.pma` | 12 帧，4 条骨骼轨道，1.9928 s，fps 5.52，循环；608 个蒙皮顶点，最大偏差 5.7e-7 |
+| 内饰 | `interior/model.pmd`（静态 31 网格 / 25 材质）+ `interior/anim.pmd`（9 蒙皮网格） | `interior/wheel.pma` 等 | 骨骼表 `interior/anim.pmg` 32 骨骼；wheel 片段 12 帧 / 2 骨骼 / 0.9167 s；7530 个蒙皮顶点，最大偏差 3.6e-7 |
+
+`interior/standard.sii` 里还有大量 `.pma`（转速/车速/油量/灯光/转向灯/雨刷杆等），
+加载器目前只接了雨刷与 `wheel.pma` 作为代表；仪表 UI（`dashboard_path`）尚未接入。
+
+## 场景与调试开关
+
+`scenes/dev/ScaniaTruckTest.tscn`（脚本 `src/tests/ScaniaTruckTestScene.cs`）：
+
+| 环境变量 | 作用 |
+|---|---|
+| `BUS_DRIVER_BASE` | Scania 安装目录（同时挂 `base/`、`def.scs`、`base.scs`） |
+| `BUSDRIVER_SCANIA_SELFTEST=1` | 无头自检：模型 51 网格、材质 0 缺失、涂装颜色、5 个碰撞盒、雨刷/内饰动画在播；PASS/FAIL + 退出码 |
+| `BUSDRIVER_SCANIA_CAPTURE=<png>` | 第 N 帧存图（`BUSDRIVER_SCANIA_CAPTURE_FRAMES`，默认 30） |
+| `BUSDRIVER_SCANIA_PAINT="r,g,b"` | 强制涂装颜色（调试） |
+| `BUSDRIVER_SCANIA_DEBUG_COLLISION=1` | 显示碰撞盒半透明覆盖层 |
+
+场景的导出字段（`PmdPath`、`PaintJobPath`、`CollisionPmcPath`、`WiperPmd/Pma`、
+`InteriorPmd/AnimPmd/AnimPma`）都可在 Inspector 里换成别的卡车/配件。
 
 ## 验证
 
@@ -160,14 +240,18 @@ $env:BUSDRIVER_SCANIA_CAPTURE='D:\tmp\scania_truck.png'
 | 几何 | 272,793 三角形 / 95,502 顶点 |
 | 场景 | 51 个 `MeshInstance3D`，材质全部命中（0 缺失），0 构建错误 |
 | AABB | 3.46 × 3.92 × 6.91 m（中心 y≈2.12） |
+| 涂装 | `color1.sii` → `base_color=(0.3659, 0.3463, 0.3053) stock=true`；车身像素由 (245,247,251) 变为 (201,203,207)，红色覆盖截图证明 uniform 生效 |
+| 碰撞 | `truck.pmc` v6，5 个非法盒 0 个；覆盖层截图可见盒体积 |
+| 雨刷动画 | 5 骨骼 / 4 轨道 / 1.9928 s 循环；帧 20↔60 车窗区域 1156 像素变化，60↔100 1294 像素变化 → 雨刷在动 |
+| 内饰动画 | 32 骨骼；`wheel.pma` 0.9167 s 循环，蒙皮顶点残差 3.6e-7 |
 | 材质测试 | 218 checks / 0 failed（12 路径解析、tobj 纹理、DDS 解码、分类） |
 | 全档案 census | 2,332 个 `/automat/*.mat`，0 解析失败，80 个效果名 |
 
 ## 已知缺口
 
-- **涂装未应用**：车身显示为白色，因为还没把 `paint_job/color1.sii` 的 `base_color`
-  混进材质。
-- **LOD / 碰撞 / 内饰动画**：`lods[]`、`truck.pmc` 碰撞体、室内模型与 `.pma` 动画尚未接入；
-  雨刷网格能解析，但 `bindStride > 0` 的蒙皮路径只验证过解析，未做视觉验证。
+- **LOD 未切换**：`lod_02` / `lod_03` 能解析（0x12），但场景只渲染主模型，没有按距离切换。
+- **涂装变体**：只读 `paint_job/color1.sii` 的 `base_color`；其它 paint job、`stock` 语义与
+  贴花层（`decal.over`）尚未按配件组合选择。
+- **内饰仪表**：`dashboard_path`、`glass_panes` 与其余 `.pma`（转速/车速/灯光等）未接 UI。
 - **非车辆 eu2 家族**：地形混合、`unlit.*`、`sky`、`building.*` 等仍走默认回退，需世界级
   视觉验证后再映射。
