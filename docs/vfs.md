@@ -127,6 +127,12 @@ dotnet run --project tools/BusDriver.Smoke -- --ets2-model-tests
 dotnet run --project tools/BusDriver.Smoke -- --gdeflate-tests
 ```
 
+The ETS2 suites run against the retail install (env `BUS_DRIVER_ETS2`, else
+`D:\Users\SteamLibrary\steamapps\common\Euro Truck Simulator 2`); they print `SKIP` and exit 0
+when it is absent. `--scs-tests`/`--vfs-mount-tests`/`--mods-tests` expect a Bus Driver base and
+an ETS2-less environment: with `BUS_DRIVER_ETS2` exported, `GameDataMount` legitimately resolves the
+ETS2 install instead, so unset it (`env -u BUS_DRIVER_ETS2`) for those three.
+
 **Godot:** run `scenes/dev/FsSmokeTest.tscn`. `GameBootstrap` autoload mounts VFS on startup.
 
 Expected output includes `FsSmokeRunner OK` or Godot prints `DefReader OK` / MBD load success / `RoadDef` look verification.
