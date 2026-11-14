@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出，逐事件金标比对缺原版录像/操作序列）**（2026-11-13 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成并**阻塞**于原版运行时证据（事件级对等报告已产出；逐事件金标比对、`0x01/0x03/0x07/0x09/0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证均缺原版录像/操作序列/监狱结算截图，所需产物见 `scoring-parity-report.md` §10）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -398,7 +398,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST="1"; $env:BUSDRIVER_ROUTE_MISSION="prison1"
 & $Godot --path . --headless --fixed-fps 60 scenes/dev/RouteDriveTest.tscn
 ```
 
-### 6.6 S5：对等验收（部分完成，2026-11-12）
+### 6.6 S5：对等验收（部分完成，2026-11-12；2026-11-14 阻塞于原版证据）
 
 **已落地**
 
