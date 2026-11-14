@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成并**阻塞**于原版运行时证据（事件级对等报告已产出；逐事件金标比对、`0x01/0x03/0x07/0x09/0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证均缺原版录像/操作序列/监狱结算截图，所需产物见 `scoring-parity-report.md` §10）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09/0x0B` 等 inference 事件保持中立）；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出；2026-11-14 起用原版进程内存采样直接读取计分计数器补证；逐事件金标比对、`0x01/0x03/0x07/0x09/0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证均缺逐事件金标；运行时采样方法与限制见 `scoring-parity-report.md` §10.5）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -398,7 +398,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST="1"; $env:BUSDRIVER_ROUTE_MISSION="prison1"
 & $Godot --path . --headless --fixed-fps 60 scenes/dev/RouteDriveTest.tscn
 ```
 
-### 6.6 S5：对等验收（部分完成，2026-11-12；2026-11-14 阻塞于原版证据）
+### 6.6 S5：对等验收（部分完成，2026-11-12；2026-11-14 转为运行时内存采样）
 
 **已落地**
 
@@ -406,10 +406,11 @@ $env:BUSDRIVER_ROUTE_SELFTEST="1"; $env:BUSDRIVER_ROUTE_MISSION="prison1"
 - 结论口径：**已实现 6 条**运行时事件（错误站 `0x00`、晚点 `0x02`、到站 `0x05/0x06`、碰撞 `0x0C`、里程 `0x14`，另 `0x16` 为空操作）、**部分实现 16 条**（规则在目录/账本，无触发源）、**未实现 0 条**（无证据者不冒充）。
 - 金标盘点：原版实机存档 `schoolbus2.sii` 给出一个真实最终分（`anodern / 2420 / time ""`），但没有对应操作序列，不能与本项目脚本化自检（schoolbus2 220 分）直接比较；报告第 7 节写明差值不可归因、并列出可执行的金标采集计划。
 - `docs/parity-checklist.md` M3-13 备注改为引用本报告（仍未勾选）。
+- 2026-11-14：新增外部内存探针（`recon/`, 不入库）直接读取原版任务控制器计分计数器，20 Hz 采样公交线自动演示并反推事件分值/质量比例（详见 `scoring-parity-report.md` §10.5）；已实测 `0x02=−80`、`0x0E=−200`（质量 −0.1）、`0x0C=−100`（质量 −0.2）、`0x09=+10` 与目录一致，并发现奖励侧存在非整数 variable 事件。
 
 **未完成（阻塞点明确）**
 
-- 原版任务录像/操作序列缺失 → 无法做「同一任务同一操作序列逐事件比对」，M3-09/11/12/13/23 保持 ☐。
+- 原版任务录像/操作序列缺失 → 逐事件 id 级比对仍缺（已改用运行时内存采样拿到计数器级证据，见 §10.5；id 级验证仍需调试器/钩子）；M3-09/11/12/13/23 保持 ☐。
 - 原版结算界面与评级截图缺失 → 结算行逐字段对照、评级 `{2, 20, 200, 2000}` 语义仍 unknown。
 
 **验收命令**
@@ -456,3 +457,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-14 | S4（quest 数据） | `RouteAssembler.ResolveQuestPoints` 装配 MBD `quest_point_item`（origin 0x0D）按 mission name 匹配的节点路径：prison1=63、prison3=40、prison4=133；`--dump-route` 输出 quest 点、`--mission-tests` 226（+10 项）；拾取玩法未实现 |
 | 2026-11-14 | S1（0x01 修正） | `FUN_0049a240@0x49A34D` 反汇编确认 `0x01` 读 `mission_data+0xC8[currentStop]` 后清零该站元素、位于正常停站路径 → 每站最多一次；`ScoreEventCatalog` 的 `MissedCheckpoint` 去掉 `OncePerMission`，`ScoringTests` 改为两次都接受（罚分 180）；同时补 `0x03`（`FUN_004f7290` 0.5 s 累加/重置 −10）证据；`--scoring-tests` 358 |
 | 2026-11-14 | S1（0x7C 量化） | `FUN_0049a240` 的 `0x00` 值来源 `f[ctrl+0x7C]` 定位到写/衰减点：每站推进由 `min(mission_data+0xD8[nextStop], bus_line_data+0x198)` 赋值（`0x49A53B`–`0x49A565`，共用访问器 `0x460F30`），每帧按 `[ctrl+0x8C]×dt` 衰减（`0x49AA24`–`0x49AA5B`）；确认它是每段浮点质量缓冲而非误停计数，本仓映射继续标注项目定义；`0xC8` 写入点仍未定位 |
+| 2026-11-14 | S5（运行时采样） | 外部内存探针读取原版控制器计数器（`ctrl+0x44/0x48/0x5C/0x60` 等）并反推事件：实测 `0x02 −80`、`0x0E −200`（质量 −0.1）、`0x0C −100`（质量 −0.2）、`0x09 +10`；奖励侧存在非整数 variable 事件；`ScoreEventCatalog` 的 `0x02/0x09/0x0C/0x10` 证据等级改为 observed；方法/限制见 parity §10.5 |
