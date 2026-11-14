@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x03/0x07/0x09` 的发出已由 `add_score` 钩子实测、`0x0B` 等 inference 事件保持中立；`0x15` 停靠精度奖励已按 `FUN_004e2150`/`FUN_004e20f0` 反编译落地（到站触发，项目定义））；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入、监狱偏航 `0x0A` 罚分已按 `FUN_004e35d0` 证据落地（200 m / 10 s，`prison1` 自检总分 2190）；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出；2026-11-14 起用原版进程内存采样直接读取计分计数器，并进一步用 `add_score` 钩子取得 id 级事件证据（`0x01/0x03/0x05/0x07/0x09/0x0C/0x0D/0x10/0x11/0x12/0x14/0x15/0x16` 实测发出；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点 `0x49A0DD`/`0x4E231A`/`0x4E241E`）；逐事件金标比对、`0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证仍缺金标；方法与限制见 `scoring-parity-report.md` §10.5/§10.6）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x07/0x09` 的发出已由 `add_score` 钩子实测、`0x03` 撞击累积器已按反汇编接入（标定项目定义）、`0x0B` 等 inference 事件保持中立；`0x15` 停靠精度奖励已按 `FUN_004e2150`/`FUN_004e20f0` 反编译落地（到站触发，项目定义））；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入、监狱偏航 `0x0A` 罚分已按 `FUN_004e35d0` 证据落地（200 m / 10 s，`prison1` 自检总分 2190）；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出；2026-11-14 起用原版进程内存采样直接读取计分计数器，并进一步用 `add_score` 钩子取得 id 级事件证据（`0x01/0x03/0x05/0x07/0x09/0x0C/0x0D/0x10/0x11/0x12/0x14/0x15/0x16` 实测发出；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点 `0x49A0DD`/`0x4E231A`/`0x4E241E`）；逐事件金标比对、`0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证仍缺金标；方法与限制见 `scoring-parity-report.md` §10.5/§10.6）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -61,7 +61,7 @@
 
 ### 3.3 账本已有规则、但**没有触发源**
 
-`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本；S1（2026-11-12）接入运行时触发源：`TrafficRuleTracker` 从车道图预计算「路口 approach 表」，用玩家车位置/朝向做停止线越线检测，信号相位直接复用 AI 车流同一 `TrafficSignalController.GetGroupState`。`0x01`、`0x03`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10` 的触发条件仍是 inference/unknown；`0x15` 已由 `FUN_004e2150`/`FUN_004e20f0` 确认为停靠精度奖励并落地（其中 `0x0D/0x10` 的发出点与 `0x10` 的严重度阈值已定位，玩法接线仍未落地），留给后续 S1 阶段（不得凭猜测接线）。
+`0x0E` 交通违规 `−200`（比例 `0.1/0.05`）与 `0x0F` 遵守规则 `+30` 已写入账本；S1（2026-11-12）接入运行时触发源：`TrafficRuleTracker` 从车道图预计算「路口 approach 表」，用玩家车位置/朝向做停止线越线检测，信号相位直接复用 AI 车流同一 `TrafficSignalController.GetGroupState`。`0x01`、`0x04`、`0x07`–`0x0B`、`0x0D`、`0x10` 的触发条件仍是 inference/unknown（`0x03` 已确认为撞击累积器并接入，见下）；`0x15` 已由 `FUN_004e2150`/`FUN_004e20f0` 确认为停靠精度奖励并落地（其中 `0x0D/0x10` 的发出点与 `0x10` 的严重度阈值已定位，玩法接线仍未落地），留给后续 S1 阶段（不得凭猜测接线）。
 
 ### 3.4 结算 / 存档 / UI
 
@@ -107,7 +107,7 @@
 | `0x00` | `参数 × −100` | 变量罚分 | `0x49A313`（`FUN_0049a240`） | inference（中） |
 | `0x01` | `value × −90` | 每站一次；用后清零该站 `mission_data+0xC8` 元素 | `0x49A3DB`（`FUN_0049a240`） | observed（2026-11-14 钩子实测值 8.67/10.63） |
 | `0x02` | `−80` | 分段倒计时 `+0xE8` 归零时发 | `0x49A415`（`FUN_0049a240`） | inference（中高） |
-| `0x03` | `−40` | 仅当段索引 `this+0x40 ≥ 1`；比例 `0.1/0.1` | `0x4F72FF`（`FUN_004f7290`） | inference（低） |
+| `0x03` | `−40` | 撞击累积器：`[damage+0x20] += 平方接触量度 × 全局缩放`，> 0.5 发一次并重置 −10 | `0x4F72FF`（`FUN_004f7290`，由 `FUN_004801e0@0x480765` 调用） | observed（机制）/ 标定项目定义 |
 | `0x04` | `+100` | — | **未发现发出点** | unknown |
 | `0x05` | `+100` | 格式化为到站文案 `@@ui_great_next_stop_name@@` | `0x49A0DD`（`0x499EC0` 尾段） | inference（中） |
 | `0x06` | `+100` | 换站 / 检查点；发前先做站点进度归一化 | `0x4E336E`（`FUN_004e31a0`） | inference（中高） |
@@ -269,7 +269,8 @@ $env:BUSDRIVER_UI_HUD_SELFTEST=1
 
 **保持中立（证据不足，不接线）**
 
-- `0x01` 冲站、`0x03`、`0x07` 交通灯轻罚、`0x09`、`0x0B` 轻罚：2026-11-14 `add_score` 钩子实测前四者会发出（值/分值见 parity §10.6），但玩法触发条件仍未全部取证，暂不接线；`0x0B` 仍为 inference/unknown。
+- `0x03` 撞击累积器（2026-11-14）：`FUN_004801e0` 以平方接触量度 × 全局缩放调 `FUN_004f7290`，`[damage+0x20]` 超过 0.5 发 −40 并重置 −10；`RouteSession.ReportImpact` + `RouteDriveController.OnVehicleBodyEntered` 已接线（能量尺度 `speed² × 0.01` 为项目定义标定）。
+- `0x01` 冲站、`0x07` 交通灯轻罚、`0x09`、`0x0B` 轻罚：2026-11-14 `add_score` 钩子实测前三者会发出（值/分值见 parity §10.6），但玩法触发条件仍未全部取证，暂不接线；`0x0B` 仍为 inference/unknown。
 
 **验收门槛（可执行）**
 
@@ -469,3 +470,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-14 | S5（运行时采样） | 外部内存探针读取原版控制器计数器（`ctrl+0x44/0x48/0x5C/0x60` 等）并反推事件：实测 `0x02 −80`、`0x0E −200`（质量 −0.1）、`0x0C −100`（质量 −0.2）、`0x09 +10`；奖励侧存在非整数 variable 事件；`ScoreEventCatalog` 的 `0x02/0x09/0x0C/0x10` 证据等级改为 observed；方法/限制见 parity §10.5 |
 | 2026-11-14 | S4（quest 标记可视化） | 为 Prison 线路新增 `PrisonQuestMarker` 球体信标跟随 chase 标记位置（`RouteDriveController.UpdatePrisonQuestMarkerVisual`），`RouteDriveTest` 断言 beacon 可见且与标记位置一致；替代原版 `0x56F980` HUD 指向，不参与计分 |
 | 2026-11-14 | S4（0x0A 偏航） | 按 `FUN_004e35d0` 静态证据实现监狱偏航罚分：距 waypoint >200 m 计时 10 s 发 `0x0A`（−10）、近距重置并累加；`RouteSession.TickPrisonOffRoute` + `RouteDriveController.UpdatePrisonCheckpoint` 接入，`prison1` 自检 1 次 −10、总分 2190，`--scoring-tests` 392→434；同日按 `FUN_004e3730` 反编译把 0x0A waypoint 改为 chase 标记（`RouteSession.TickPrisonQuestPath`，速度 ±5 m/s、上限 25），自检总分 2200、`--scoring-tests` 449 |
+| 2026-11-14 | S1（撞击累积 0x03） | 反编译 `FUN_004f7290`/`FUN_004801e0` 确认 `0x03` 为撞击累积器（平方接触量度累加、超 0.5 发 −40 并重置 −10，非周期计时器）；`RouteSession.ReportImpact` + 场景碰撞接线，能量尺度 `speed² × 0.01` 为项目定义标定；`--scoring-tests` 449→463 |
