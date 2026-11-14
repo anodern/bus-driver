@@ -52,9 +52,17 @@ public enum ScoreEvent {
     MileageNoUnhappy = 0x13,
     /// <summary>0x14: +170, mileage dimension (mile_no_any; granted first by dimension order).</summary>
     Mileage = 0x14,
-    /// <summary>0x15: value, no emitter was found in the original (unknown).</summary>
+    /// <summary>
+    /// 0x15: variable reward. Emit site 0x4E231A (<c>FUN_004e2150</c>) passes the sum of two
+    /// curve outputs; runtime hook observed 52.48, 55.91, 58.48 and 60.0. The gameplay meaning
+    /// of the summed quantity is still unknown.
+    /// </summary>
     VariableRewardUnexposed = 0x15,
-    /// <summary>0x16: constant 0.0 no-op; the original prints the open-door hint instead.</summary>
+    /// <summary>
+    /// 0x16: constant 0.0 no-op. Emit site 0x4E241E inside <c>FUN_004e2340</c>, the door-prompt
+    /// function that formats <c>@@ui_open_door_prefix@@</c>/<c>@@ui_open_door_suffix@@</c>
+    /// (observed 2026-11-14).
+    /// </summary>
     OpenDoorHint = 0x16,
 }
 
@@ -133,9 +141,7 @@ public sealed class ScoreEventRule {
 
 /// <summary>
 /// The complete original <c>add_score</c> table (all ids 0x00–0x16), plus the prison-line filter
-/// helper. Unknown ids above <see cref="MaxEventId"/> are not part of the table.
-/// Runtime hooking (2026-11-14) confirmed the shipped build also dispatches ids 0x21/0x22; those
-/// fall into the default branch at 0x4E102A and are deliberately left out of this table.
+/// helper. Unknown ids above <see cref="MaxEventId"/> are not part of the table and are rejected.
 /// </summary>
 public static class ScoreEventCatalog {
     public const int MinEventId = 0x00;
@@ -216,7 +222,8 @@ public static class ScoreEventCatalog {
             new ScoreEventRule(ScoreEvent.Mileage, 170,
                 evidence: ScoreEventEvidence.Observed, semantics: "mile_no_any"),
             new ScoreEventRule(ScoreEvent.VariableRewardUnexposed, null,
-                evidence: ScoreEventEvidence.Unknown, semantics: "variable reward, no emitter found"),
+                evidence: ScoreEventEvidence.Observed,
+                semantics: "variable reward, emit site 0x4E231A, value is a float sum (observed 52.48-60.0)"),
             new ScoreEventRule(ScoreEvent.OpenDoorHint, 0, noOp: true,
                 evidence: ScoreEventEvidence.Observed, semantics: "open-door hint, no score change"),
         };

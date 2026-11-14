@@ -247,22 +247,24 @@ internal static class ScoringTests {
 
     static void RetailHookStream() {
         // Event stream captured with the in-process add_score hook from a schoolbus2 auto-demo
-        // (2026-11-14, recon/hook_events2.csv, 32 rows). Replays the ids/values through the ledger
-        // and locks the scoring consequences; 0x21/0x22 are out-of-table ids the retail build
-        // passes into its default accumulation branch, so the ledger must reject them.
+        // (2026-11-14, recon/hook_events2.csv, 32 rows). The CSV stores decimal ids; an earlier
+        // transcription misread "21"/"22" as hex 0x21/0x22 - they are 0x15/0x16, and the nine
+        // -100 dispatches are 0x10 crash-severity reports, not 0x16. Replays the corrected
+        // ids/values through the ledger and locks the scoring consequences.
         (float T, int Event, float Value)[] rows = [
             (33.197f, 0x09, 0f), (35.453f, 0x03, 0f),
-            (35.658f, 0x16, -100f), (35.698f, 0x16, -100f), (35.718f, 0x16, -100f),
-            (35.759f, 0x16, -100f), (35.820f, 0x16, -100f), (35.861f, 0x16, -100f),
-            (35.881f, 0x16, -100f), (35.922f, 0x16, -100f), (35.963f, 0x16, -100f),
+            (35.658f, 0x10, -100f), (35.698f, 0x10, -100f), (35.718f, 0x10, -100f),
+            (35.759f, 0x10, -100f), (35.820f, 0x10, -100f), (35.861f, 0x10, -100f),
+            (35.881f, 0x10, -100f), (35.922f, 0x10, -100f), (35.963f, 0x10, -100f),
             (39.973f, 0x03, 0f), (41.356f, 0x07, 0f), (42.254f, 0x07, 0f),
-            (48.273f, 0x22, 0f), (48.456f, 0x21, 58.475975036621094f),
+            (48.273f, 0x16, 0f), (48.456f, 0x15, 58.475975036621094f),
             (48.619f, 0x01, 8.668822288513184f), (48.619f, 0x02, 1f),
             (48.783f, 0x11, 0f), (53.625f, 0x05, 0f), (62.977f, 0x14, 0f),
-            (68.847f, 0x11, 0f), (69.599f, 0x11, 0f), (72.097f, 0x22, 0f),
-            (72.261f, 0x21, 52.48130798339844f), (72.444f, 0x01, 10.627416610717773f),
+            (68.847f, 0x11, 0f), (69.599f, 0x11, 0f), (72.097f, 0x16, 0f),
+            (72.261f, 0x15, 52.48130798339844f), (72.444f, 0x01, 10.627416610717773f),
             (72.444f, 0x02, 1f), (77.445f, 0x05, 0f), (79.236f, 0x07, 0f),
-            (82.430f, 0x07, 0f), (88.761f, 0x12, 0f), (90.470f, 0x22, 0f),
+            (82.430f, 0x07, 0f), (88.761f, 0x12, 0f), (88.761f, 0x0C, 0f),
+            (90.470f, 0x16, 0f),
         ];
 
         var ledger = new ScoreLedger();
@@ -270,25 +272,31 @@ internal static class ScoringTests {
         foreach ((float t, int eventId, float value) in rows) {
             ledger.Tick(t - previous, 0f);
             previous = t;
-            bool accepted = ledger.AddEvent((ScoreEvent)eventId, value, conditionMet: true);
-            if (eventId is 0x21 or 0x22)
-                Check($"retail hook: 0x{eventId:X2} stays out of the table", !accepted);
+            ledger.AddEvent((ScoreEvent)eventId, value, conditionMet: true);
         }
 
         int rejected = ledger.Log.Count(static entry => !entry.Accepted);
-        Check("retail hook: five out-of-table ids rejected", rejected == 5, $"{rejected}");
+        Check("retail hook: all ids accepted", rejected == 0, $"{rejected}");
+        Check("retail hook: 0x10 severity reports x9",
+            ledger.GetEventCount(ScoreEvent.VariableRuleReward) == 9 &&
+            ledger.GetEventPoints(ScoreEvent.VariableRuleReward) == -900,
+            $"{ledger.GetEventCount(ScoreEvent.VariableRuleReward)}/{ledger.GetEventPoints(ScoreEvent.VariableRuleReward)}");
+        Check("retail hook: 0x15 variable rewards 58 + 52",
+            ledger.GetEventCount(ScoreEvent.VariableRewardUnexposed) == 2 &&
+            ledger.GetEventPoints(ScoreEvent.VariableRewardUnexposed) == 110,
+            $"{ledger.GetEventCount(ScoreEvent.VariableRewardUnexposed)}/{ledger.GetEventPoints(ScoreEvent.VariableRewardUnexposed)}");
         Check("retail hook: 0x16 accepted as a no-op",
-            ledger.GetEventCount(ScoreEvent.OpenDoorHint) == 9 &&
+            ledger.GetEventCount(ScoreEvent.OpenDoorHint) == 3 &&
             ledger.GetEventPoints(ScoreEvent.OpenDoorHint) == 0,
             $"{ledger.GetEventCount(ScoreEvent.OpenDoorHint)}/{ledger.GetEventPoints(ScoreEvent.OpenDoorHint)}");
-        Check("retail hook: bonus points 465", ledger.BonusPoints == 465, $"{ledger.BonusPoints}");
-        Check("retail hook: bonus count 8", ledger.BonusCount == 8, $"{ledger.BonusCount}");
-        Check("retail hook: penalty points 2016", ledger.PenaltyPoints == 2016, $"{ledger.PenaltyPoints}");
-        Check("retail hook: penalty count 10", ledger.PenaltyCount == 10, $"{ledger.PenaltyCount}");
+        Check("retail hook: bonus points 575", ledger.BonusPoints == 575, $"{ledger.BonusPoints}");
+        Check("retail hook: bonus count 10", ledger.BonusCount == 10, $"{ledger.BonusCount}");
+        Check("retail hook: penalty points 3016", ledger.PenaltyPoints == 3016, $"{ledger.PenaltyPoints}");
+        Check("retail hook: penalty count 20", ledger.PenaltyCount == 20, $"{ledger.PenaltyCount}");
         Check("retail hook: 0x01 contributes -780 and -956",
             ledger.GetEventPoints(ScoreEvent.MissedCheckpoint) == -1736,
             $"{ledger.GetEventPoints(ScoreEvent.MissedCheckpoint)}");
-        Check("retail hook: final score -1551", ledger.FinalScore == -1551, $"{ledger.FinalScore}");
+        Check("retail hook: final score -2441", ledger.FinalScore == -2441, $"{ledger.FinalScore}");
     }
 
     // ---------------------------------------------------------------- 6. once per mission
