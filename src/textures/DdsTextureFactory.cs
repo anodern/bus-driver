@@ -201,26 +201,38 @@ public static class DdsTextureFactory {
         DdsPixelFormat.Dxt3 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Dxt3, bytes),
         DdsPixelFormat.Dxt5 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Dxt5, bytes),
         DdsPixelFormat.Bc7 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.BptcRgba, bytes),
+        // ETS2 材质链常见：BC4 = 单通道（粗糙度/遮罩），BC5 = 两通道（法线），R8 = 8 位单通道。
+        // Godot 4.8 用 RGTC 承载 BC4/BC5，原生 VRAM 压缩，不做 CPU 解压。
+        DdsPixelFormat.Bc4 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.RgtcR, bytes),
+        DdsPixelFormat.Bc5 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.RgtcRg, bytes),
+        DdsPixelFormat.R8 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.R8, bytes),
         DdsPixelFormat.Rgba8 => Image.CreateFromData(data.Width, data.Height, useMipmaps, Image.Format.Rgba8, bytes),
         _ => null,
     };
 
-    /// <summary>一级 mip 的字节数（0 = 不支持的格式）：DXT1 8 B/4×4 块，DXT3/5/BC7 16 B，RGBA8 4 B/像素。</summary>
+    /// <summary>
+    /// 一级 mip 的字节数（0 = 不支持的格式）：DXT1/BC4 8 B/4×4 块，DXT3/5/BC5/BC7 16 B，
+    /// RGBA8 4 B/像素，R8 1 B/像素。
+    /// </summary>
     static int MipLevelSize(int width, int height, DdsPixelFormat format) {
         if (width <= 0 || height <= 0) {
             return 0;
         }
         switch (format) {
             case DdsPixelFormat.Dxt1:
+            case DdsPixelFormat.Bc4:
             case DdsPixelFormat.Dxt3:
             case DdsPixelFormat.Dxt5:
+            case DdsPixelFormat.Bc5:
             case DdsPixelFormat.Bc7:
-                int blockSize = format == DdsPixelFormat.Dxt1 ? 8 : 16;
+                int blockSize = format is DdsPixelFormat.Dxt1 or DdsPixelFormat.Bc4 ? 8 : 16;
                 int blocksW = Math.Max(1, (width + 3) / 4);
                 int blocksH = Math.Max(1, (height + 3) / 4);
                 return blocksW * blocksH * blockSize;
             case DdsPixelFormat.Rgba8:
                 return width * height * 4;
+            case DdsPixelFormat.R8:
+                return width * height;
             default:
                 return 0;
         }
