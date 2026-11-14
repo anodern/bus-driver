@@ -140,6 +140,66 @@ namespace BusDriver.Core.fs {
             return -1;
         }
 
+        /// <summary>
+        /// Finds the variant whose token name matches <paramref name="name"/> (case-insensitive), for
+        /// example the Scania truck <c>a_cabin</c> / <c>chs_4x2</c> variants. Returns -1 when no variant
+        /// carries that name.
+        /// </summary>
+        public int GetVariantIndex(string name) {
+            if (variants == null || string.IsNullOrEmpty(name)) {
+                return -1;
+            }
+
+            for (int i = 0; i < variants.Length; i++) {
+                if (string.Equals(variants[i].Text, name, StringComparison.OrdinalIgnoreCase)) {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// Whether the PMG group at <paramref name="groupIndex"/> is visible in
+        /// <paramref name="variantIndex"/>. The variant masks are <c>variantCount × attribValueSize</c>
+        /// bytes of little-endian int32; <c>attribDefs[groupIndex].offset</c> is where group
+        /// <c>groupIndex</c> stores its bit (all groups use the <c>visible</c> attribute on Scania data),
+        /// and every nonzero value means "visible".
+        /// </summary>
+        public bool IsGroupVisible(int variantIndex, int groupIndex) {
+            if (variantIndex < 0 || groupIndex < 0 || attribValuses == null || attribDefs == null) {
+                return true;
+            }
+            if (variantIndex >= variantCount || groupIndex >= attribDefs.Length) {
+                return true;
+            }
+
+            long offset = (long)variantIndex * attribValueSize + attribDefs[groupIndex].offset;
+            if (offset < 0 || offset + sizeof(int) > attribValuses.Length) {
+                return true;
+            }
+
+            return BitConverter.ToInt32(attribValuses, (int)offset) != 0;
+        }
+
+        /// <summary>
+        /// Whether the group is visible in at least one of the selected variants. An empty selection
+        /// means "no variant filtering" and every group stays visible (the historical behaviour).
+        /// </summary>
+        public bool IsGroupVisible(IReadOnlyList<int> variantIndices, int groupIndex) {
+            if (variantIndices == null || variantIndices.Count == 0) {
+                return true;
+            }
+
+            for (int i = 0; i < variantIndices.Count; i++) {
+                if (IsGroupVisible(variantIndices[i], groupIndex)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public class AttribLink {
             public int from;
             public int to;

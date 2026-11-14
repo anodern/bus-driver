@@ -104,8 +104,11 @@ internal static class ScaniaAssetTests {
             if (!shaderFamilies.ContainsKey(mat.shader)) {
                 shaderFamilies[mat.shader] = spec.Family;
             }
-            Check(spec.Family != MaterialFamily.Unknown || IsShadowPassEffect(mat.shader),
-                $"mat {path} ({mat.shader}) classified Unknown without being a shadow-pass effect");
+            Check(spec.Family != MaterialFamily.Unknown, $"mat {path} ({mat.shader}) classified Unknown");
+            if (IsShadowPassEffect(mat.shader)) {
+                Check(spec.Family == MaterialFamily.ShadowPass,
+                    $"shadow-pass mat {path} ({mat.shader}) classified {spec.Family}, expected ShadowPass");
+            }
 
             if (mat.texturePaths.Length == 0) {
                 untextured++;
@@ -155,8 +158,8 @@ internal static class ScaniaAssetTests {
         CheckFamily(shaderFamilies, "eut2.dif.spec.add.env.paint", MaterialFamily.SurfaceEnv);
         CheckFamily(shaderFamilies, "eut2.dif.spec.add.env.nofresnel", MaterialFamily.SurfaceEnv);
         CheckFamily(shaderFamilies, "eut2.dif.spec.decal.over", MaterialFamily.DecalOver);
-        CheckFamily(shaderFamilies, "eut2.shadowonly", MaterialFamily.Unknown);
-        CheckFamily(shaderFamilies, "eut2.fakeshadow", MaterialFamily.Unknown);
+        CheckFamily(shaderFamilies, "eut2.shadowonly", MaterialFamily.ShadowPass);
+        CheckFamily(shaderFamilies, "eut2.fakeshadow", MaterialFamily.ShadowPass);
 
         // ---- name-level classifier contract (including the newer SCS effect variants) ----
         var glass = MaterialClassifier.Classify("eut2.glass");
@@ -191,9 +194,10 @@ internal static class ScaniaAssetTests {
             $"unknown eut2 dif.spec variant classified {unknownEut2.Family}, expected a lit surface fallback");
 
         var shadow = MaterialClassifier.Classify("eut2.shadowonly");
-        Check(shadow.Family == MaterialFamily.Unknown, $"eut2.shadowonly classified {shadow.Family}, expected Unknown (shadow pass only)");
-        Check(!(MaterialClassifier.Classify("eut2.fakeshadow").Family is MaterialFamily.Surface or MaterialFamily.SurfaceDiffuse),
-            "eut2.fakeshadow must not become a lit surface");
+        Check(shadow.Family == MaterialFamily.ShadowPass,
+            $"eut2.shadowonly classified {shadow.Family}, expected ShadowPass (invisible projector)");
+        Check(MaterialClassifier.Classify("eut2.fakeshadow").Family == MaterialFamily.ShadowPass,
+            "eut2.fakeshadow must classify as ShadowPass, not a lit/fallback surface");
 
         // Bus Driver (2007) effect names must keep their existing classifications.
         Check(MaterialClassifier.Classify("bus.dif_spec.add.env.fx").Family == MaterialFamily.SurfaceEnv,

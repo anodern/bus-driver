@@ -18,6 +18,9 @@
 | 涂装（`paint_job`） | ✅ `PaintJobFile` + `MaterialGlobals.PaintColor` → `pbr_surface_env` 的 `use_paint` |
 | 碰撞体（`.pmc`） | ✅ `PmcFile` → `StaticBody3D` + 5 个 `BoxShape3D`（层 Terrain） |
 | 动画（`.pma` + 骨骼表） | ✅ 雨刷（5 骨骼）/ 内饰（32 骨骼）`PmaAnimationPlayer` 循环播放 |
+| PMD 变体遮罩（`variant`） | ✅ `PmdFile.IsGroupVisible` + `PmgMeshBuilder` 变体过滤（4x2 只渲染 5/12 组） |
+| 阴影投影网格（`eut2.shadowonly` / `eut2.fakeshadow`） | ✅ `MaterialFamily.ShadowPass` → 全透明材质（几何保留、0 像素） |
+| 车轮（`f_wheel` / `r_wheel` 配件） | ✅ 读配件 `model:`，在 PMG `wheel_f_*` / `wheel_r_*` locator 挂 4 个车轮模型 |
 
 ## 挂载：`def.scs` 是独立容器
 
@@ -75,6 +78,36 @@ Scania `truck.pmd` 与 Bus Driver 的 `avenue.pmd` 都是 v4，头部布局相�
 - `GetMatPath(look, mat)` 的索引应为 `look * materialCount + mat`（原实现错用 `lookCount`）。
 
 Scania 的材质路径是绝对路径 `/automat/<xx>/<sha1>.mat`，加载器会经 VFS 读取。
+
+### PMD 变体可见性（`variant` mask）
+
+Scania 把**所有**驾驶室/底盘变体塞进同一个 `truck.pmd`（12 个 PMG 组），由 PMD 的变体表决定
+哪一组可见。`truck.pmd` 头部：`variantCount=11`、`groupCount=12`、`attribCount=12`、
+`attribValueSize=48`；`attribDefs` 是 12 条 `name="visible", type=0, offset=0,4,…,44`，
+`attribValuses` 是 `11 × 48` 字节的 int32 位图——**第 `variant` 行、第 `i` 个 int32 对应第 `i` 个
+PMG 组**（非 0 = 可见）。解码结果（组序 = PMG 组序）：
+
+| PMG 组 | 变体 |
+|---|---|
+| `chs_base` | 所有底盘 |
+| `chs_4_2` | `chs_4x2` |
+| `chs_6_2_base` + `chs_6_2` | `chs_6x2` |
+| `chs_6_2_base` + `chs_6_2_4` | `chs_6x2_4` |
+| `cab_base` | 所有驾驶室 |
+| `cab_a` / `cab_b` / `cab_c` | `a_cabin` / `b_cabin` / `c_cabin` |
+| `cab_eu` / `cab_uk` | EU / UK（`a_cabin_uk` 等） |
+| `yetd` | `a_cabin_yetd` / `a_ca_uk_yetd` |
+
+卡车定义用配件单元选变体：`cabin/topline.sii` 的 `variant: a_cabin`（UK 为
+`variant_uk: a_cabin_uk`）+ `chassis/4x2_top.sii` 的 `variant: chs_4x2`，两者是**并集**，即
+`chs_base, cab_base, cab_a, cab_eu, chs_4_2` 可见，其余 7 组（`cab_b/cab_c/cab_uk`、
+`chs_6_2*`、`yetd`）隐藏——这正是 4x2 牵引车不再出现 6x2/6x4 后桥挡泥板弧线的原因。
+
+实现：`PmdFile.GetVariantIndex(name)` / `IsGroupVisible(variantIndex, groupIndex)`；
+`PmgMeshBuilder.Build`/`BuildWithReport` 新增可选 `variants` 参数（并集语义，缺省 = 渲染全部
+组）并在 `BuildReport.VariantsApplied/GroupsHidden/SelectedVariants` 里报告；
+场景从两个配件 def 读 `variant:`，可用 `BUSDRIVER_SCANIA_VARIANTS="a_cabin,chs_4x2"` 覆盖。
+实测：51 个网格实例 → 27 个，`hiddenGroups=7`。
 
 ## `.mat`：text SII + `eut2.*` 家族
 
@@ -209,6 +242,36 @@ y 为负），直接放在模型原点会让内饰壳从驾驶室左前下方穿
 `ScaniaTruckTestScene` 把静态与动画内饰都挂到 `InteriorRoot`（位置=该 locator，左舵优先），
 `BUSDRIVER_SCANIA_INTERIOR_OFFSET="x,y,z"` 可手动覆盖调试。
 
+## 阴影投影网格（`eut2.shadowonly` / `eut2.fakeshadow`）
+
+`truck.pmg` 里有 9 个网格使用阴影专用材质：8 个 `eut2.shadowonly`（网格 6、13、20、24、32、
+33、42、46，包围盒铺满驾驶室/车架内部）+ 1 个 `eut2.fakeshadow`（网格 38，3.46×0.09×6.91 的
+地面投影板）。它们没有 `dif`/`glass`/`lum` 关键字，旧逻辑落到 `MaterialFamily.Unknown` →
+`MaterialConverter` 的兜底 PBR，于是渲染成**不透明白色实体**，看起来像"碰撞体"。现在
+`ClassifyEut2` 先判 `shadowonly`/`fakeshadow` → `MaterialFamily.ShadowPass`，`MaterialConverter`
+返回全透明 Unshaded 材质（几何保留，0 像素）。
+
+碰撞体本身从不渲染（`StaticBody3D` + `CollisionShape3D`，`run_debug_collisions=false`）；A/B 证明：
+同一相机/帧下 `ab_a.png`、`ab_b.png`（正常）与 `ab_skipcol.png`（`BUSDRIVER_SCANIA_DEBUG_SKIP_COLLISION=1`）
+三张图 sha256 相同（像素级一致）。
+
+## 车轮（配件 `f_wheel` / `r_wheel` + PMG locator）
+
+车轮不在 `truck.pmd` 里，由配件单元给出模型：`def/vehicle/f_wheel/steel.sii` →
+`model: "/vehicle/wheel/steel/front.pmd"`，`def/vehicle/r_wheel/steel.sii` →
+`model: "/vehicle/wheel/steel/rear.pmd"`（ETS2 的 `vehicle/truck/upgrade/wheel/front_N.pmd` 在
+Scania TDS 里不存在，`1.sii`…`8.sii` 因此解析不到模型）。`truck.pmg` 的 locator 给出挂点：
+
+| locator | 位置 |
+|---|---|
+| `wheel_f_0_0` / `wheel_f_1_0` | (∓1.056, 0.546, -1.989) 前轴左右 |
+| `wheel_r_0_0` / `wheel_r_1_0` | (∓0.895, 0.496, 1.986) 后轴左右 |
+| `wheel_f_2_0` / `wheel_f_3_0`、`wheel_r_2_7` / `wheel_r_3_7` | 6x2/6x4 附加轴 |
+
+车轮 PMG 两侧（前轮组 `l`/`r`，后轮组 `pl`/`pr`）在同一个模型里，场景按 locator 所在侧隐藏
+另一侧组；locator 旋转 `(1,0,0,0)` 即单位四元数。实测 4 个车轮实例挂在前/后轴，前轮落在
+`y≈0.55 m` 的轴心高度。
+
 ## 场景与调试开关
 
 `scenes/dev/ScaniaTruckTest.tscn`（脚本 `src/tests/ScaniaTruckTestScene.cs`）：
@@ -216,12 +279,14 @@ y 为负），直接放在模型原点会让内饰壳从驾驶室左前下方穿
 | 环境变量 | 作用 |
 |---|---|
 | `BUS_DRIVER_BASE` | Scania 安装目录（同时挂 `base/`、`def.scs`、`base.scs`） |
-| `BUSDRIVER_SCANIA_SELFTEST=1` | 无头自检：模型 51 网格、材质 0 缺失、涂装颜色、5 个碰撞盒、雨刷/内饰动画在播；PASS/FAIL + 退出码 |
+| `BUSDRIVER_SCANIA_SELFTEST=1` | 无头自检：PMD 51 网格、变体过滤（≥2 变体、隐藏组 >0）、材质 0 缺失、涂装颜色、5 个碰撞盒、4 个车轮、雨刷/内饰动画在播；PASS/FAIL + 退出码 |
 | `BUSDRIVER_SCANIA_CAPTURE=<png>` | 第 N 帧存图（`BUSDRIVER_SCANIA_CAPTURE_FRAMES`，默认 30） |
 | `BUSDRIVER_SCANIA_PAINT="r,g,b"` | 强制涂装颜色（调试） |
 | `BUSDRIVER_SCANIA_INTERIOR_OFFSET="x,y,z"` | 强制内饰挂点偏移（调试；默认读 `interior` locator） |
 | `BUSDRIVER_SCANIA_CAMERA_DIR="x,y,z"` | 相机方向（默认前方 +X 侧 3/4 视角；`-2.6,0.6,0` 为左侧视角） |
 | `BUSDRIVER_SCANIA_DEBUG_COLLISION=1` | 显示碰撞盒半透明覆盖层 |
+| `BUSDRIVER_SCANIA_DEBUG_SKIP_COLLISION=1` | 不建碰撞体（A/B 截图证明碰撞体 0 像素） |
+| `BUSDRIVER_SCANIA_VARIANTS="a_cabin,chs_4x2"` | 覆盖 PMD 变体遮罩（缺省从 cabin/chassis 配件 def 读 `variant:`） |
 
 场景的导出字段（`PmdPath`、`PaintJobPath`、`CollisionPmcPath`、`WiperPmd/Pma`、
 `InteriorPmd/AnimPmd/AnimPma`）都可在 Inspector 里换成别的卡车/配件。
@@ -255,19 +320,24 @@ $env:BUSDRIVER_SCANIA_CAPTURE='D:\tmp\scania_truck.png'
 | PMD | v4, 12 材质, 2 look, 51 网格, 11 变体, 12 组, 24 条材质路径（18 个不同 automat） |
 | PMG | v0x12, 51 网格, 12 组, 0 骨骼, 108 locator |
 | 几何 | 272,793 三角形 / 95,502 顶点 |
-| 场景 | 51 个 `MeshInstance3D`，材质全部命中（0 缺失），0 构建错误 |
+| 场景 | 变体过滤后 27 个 `MeshInstance3D`（12 组 → 可见 5 组），材质全部命中（0 缺失），0 构建错误 |
+| 变体遮罩 | `a_cabin` + `chs_4x2` → 可见 `chs_base, cab_base, cab_a, cab_eu, chs_4_2`；隐藏 7 组（`cab_b/cab_c/cab_uk`、`chs_6_2_base/chs_6_2/chs_6_2_4`、`yetd`） |
+| 阴影网格 | `eut2.shadowonly` 8 网格 + `eut2.fakeshadow` 1 网格 → `ShadowPass` 全透明；A/B 截图 sha256 完全一致 |
+| 车轮 | 4 个实例：前轴 (∓1.056, 0.546, -1.989)、后轴 (∓0.895, 0.496, 1.986)，模型 `vehicle/wheel/steel/{front,rear}.pmd` |
 | AABB | 3.46 × 3.92 × 6.91 m（中心 y≈2.12） |
 | 涂装 | `color1.sii` → `base_color=(0.3659, 0.3463, 0.3053) stock=true`；车身像素由 (245,247,251) 变为 (201,203,207)，红色覆盖截图证明 uniform 生效 |
 | 碰撞 | `truck.pmc` v6，5 个非法盒 0 个；覆盖层截图可见盒体积 |
 | 雨刷动画 | 5 骨骼 / 4 轨道 / 1.9928 s 循环；帧 20↔60 车窗区域 1156 像素变化，60↔100 1294 像素变化 → 雨刷在动 |
 | 内饰动画 | 32 骨骼；`wheel.pma` 0.9167 s 循环，蒙皮顶点残差 3.6e-7 |
 | 内饰挂点 | `interior` (-0.673, 2.636, -2.368) / `interior1` (0.673, 2.636, -2.368)；挂到 `InteriorRoot` 后内饰 AABB 落在 x -1.18..1.19、y 1.56..3.67、z -3.30..-1.19（驾驶室内），左视/后视截图无穿出 |
-| 材质测试 | 218 checks / 0 failed（12 路径解析、tobj 纹理、DDS 解码、分类） |
+| 材质测试 | 220 checks / 0 failed（12 路径解析、tobj 纹理、DDS 解码、eut2 分类含 ShadowPass） |
 | 全档案 census | 2,332 个 `/automat/*.mat`，0 解析失败，80 个效果名 |
 
 ## 已知缺口
 
 - **LOD 未切换**：`lod_02` / `lod_03` 能解析（0x12），但场景只渲染主模型，没有按距离切换。
+- **配件组合**：场景只读 `cabin/topline.sii` + `chassis/4x2_top.sii` 两个变体；完整配件系统
+  （多底盘/驾驶室逐一组合、`variant_uk` 自动选择）未接。车轮只挂 `f_wheel/steel` + `r_wheel/steel`。
 - **涂装变体**：只读 `paint_job/color1.sii` 的 `base_color`；其它 paint job、`stock` 语义与
   贴花层（`decal.over`）尚未按配件组合选择。
 - **内饰仪表**：`dashboard_path`、`glass_panes` 与其余 `.pma`（转速/车速/灯光等）未接 UI。

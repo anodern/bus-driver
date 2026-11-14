@@ -207,9 +207,83 @@ internal static class ScaniaTruckProbe {
             Check(false, $"truck PMG interior locators: {exception.GetType().Name}: {exception.Message}");
         }
 
+        // Road wheels: the truck PMG names one locator per wheel, and the accessory wheel units name
+        // the models. Scania TDS does not ship the ETS2 `front_N.pmd` wheels, so the steel units are the
+        // ones whose models resolve (and are what the dev scene builds).
+        try {
+            var wheelLocators = new Dictionary<string, PmgFile.Locator>(StringComparer.Ordinal);
+            for (int i = 0; i < pmg.locators.Length; i++) {
+                PmgFile.Locator locator = pmg.locators[i];
+                string name = locator.name.Text;
+                if (name.StartsWith("wheel_", StringComparison.Ordinal)) {
+                    wheelLocators[name] = locator;
+                }
+            }
+
+            foreach (string name in new[] { "wheel_f_0_0", "wheel_f_1_0", "wheel_r_0_0", "wheel_r_1_0" }) {
+                Check(wheelLocators.ContainsKey(name), $"truck PMG has no '{name}' locator");
+            }
+            if (wheelLocators.TryGetValue("wheel_f_0_0", out PmgFile.Locator? frontLeft)
+                && wheelLocators.TryGetValue("wheel_f_1_0", out PmgFile.Locator? frontRight)) {
+                Console.WriteLine($"ScaniaTruckProbe: wheel_f=({frontLeft.position.x:F3}, {frontLeft.position.y:F3}, {frontLeft.position.z:F3})");
+                Check(MathF.Abs(frontLeft.position.x + frontRight.position.x) < 1e-3f,
+                    "front-left/right wheel locators are not mirrored");
+                Check(frontLeft.position.y > 0.3f && frontLeft.position.y < 1.0f,
+                    $"front wheel centre height {frontLeft.position.y:F3} is not near the axle");
+            }
+
+            foreach ((string defPath, string label) in new[] {
+                         ("/def/vehicle/f_wheel/steel.sii", "front"),
+                         ("/def/vehicle/r_wheel/steel.sii", "rear"),
+                     }) {
+                Check(GamePaths.Vfs.Exists(defPath), $"{label} wheel unit missing: {defPath}");
+                var wheelDef = new DefReader(defPath);
+                string? model = wheelDef.keys.TryGetValue("model", out string? rawModel)
+                    ? GamePaths.NormalizeRelativePath(rawModel)
+                    : null;
+                Console.WriteLine($"ScaniaTruckProbe: {label} wheel model={model}");
+                Check(model != null && GamePaths.Vfs.Exists(model), $"{label} wheel model missing: {model}");
+            }
+        } catch (Exception exception) {
+            Check(false, $"truck PMG wheel locators: {exception.GetType().Name}: {exception.Message}");
+        }
+
+        // PMD variant masks: the truck model packs every cab/chassis variant. The truck definition
+        // selects cabin a_cabin + chassis chs_4x2; their union keeps the shared base groups and hides the
+        // other cab styles and the 6x2/6x4 chassis fenders the dev scene must not render.
+        try {
+            int cabinVariant = pmd.GetVariantIndex("a_cabin");
+            int chassisVariant = pmd.GetVariantIndex("chs_4x2");
+            Console.WriteLine($"ScaniaTruckProbe: variants a_cabin={cabinVariant} chs_4x2={chassisVariant} of {pmd.variantCount}");
+            Check(cabinVariant >= 0, "truck PMD has no 'a_cabin' variant");
+            Check(chassisVariant >= 0, "truck PMD has no 'chs_4x2' variant");
+
+            foreach (string name in new[] { "chs_base", "cab_base", "cab_a", "cab_eu", "chs_4_2" }) {
+                Check(IsGroupVisible(pmd, pmg, cabinVariant, chassisVariant, name),
+                    $"group '{name}' should stay visible for a_cabin + chs_4x2");
+            }
+            foreach (string name in new[] { "cab_b", "cab_c", "chs_6_2_base", "chs_6_2", "chs_6_2_4", "cab_uk" }) {
+                Check(!IsGroupVisible(pmd, pmg, cabinVariant, chassisVariant, name),
+                    $"group '{name}' should be hidden by a_cabin + chs_4x2");
+            }
+        } catch (Exception exception) {
+            Check(false, $"PMD variant masks: {exception.GetType().Name}: {exception.Message}");
+        }
+
         Console.WriteLine(failures == 0
             ? "ScaniaTruckProbe: PASS"
             : $"ScaniaTruckProbe: FAIL ({failures} failed)");
         return failures == 0 ? 0 : 3;
+    }
+
+    /// <summary>Union semantics of the variant masks: visible when either selected variant shows the group.</summary>
+    static bool IsGroupVisible(PmdFile pmd, PmgFile pmg, int cabinVariant, int chassisVariant, string groupName) {
+        for (int i = 0; i < pmg.groupCount; i++) {
+            if (string.Equals(pmg.groups[i].name.Text, groupName, StringComparison.OrdinalIgnoreCase)) {
+                return pmd.IsGroupVisible(cabinVariant, i) || pmd.IsGroupVisible(chassisVariant, i);
+            }
+        }
+
+        return false;
     }
 }

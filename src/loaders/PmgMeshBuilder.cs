@@ -28,6 +28,15 @@ public static class PmgMeshBuilder {
         public int DecalVertexColorFixups;
         public readonly List<string> Groups = new();
 
+        /// <summary>Variant names resolved and applied as a group-visibility filter (0 = no filtering).</summary>
+        public int VariantsApplied;
+
+        /// <summary>PMG groups skipped because the selected PMD variants hide them.</summary>
+        public int GroupsHidden;
+
+        /// <summary>Resolved variant names, in selection order.</summary>
+        public readonly List<string> SelectedVariants = new();
+
         /// <summary>Bones in the model's PMG bone table (0 when the model has none).</summary>
         public int PmgBoneCount;
 
@@ -95,13 +104,14 @@ public static class PmgMeshBuilder {
         int lookIndex = 0,
         Node3D? parent = null,
         bool flipZ = false,
-        bool includeCollision = true) {
-        return BuildInternal(pmdPath, lookIndex, parent, flipZ, includeCollision, null, null);
+        bool includeCollision = true,
+        IReadOnlyList<string>? variants = null) {
+        return BuildInternal(pmdPath, lookIndex, parent, flipZ, includeCollision, null, null, variants);
     }
 
     /// <summary>
     /// Builds a model with its active meshes split per bone under a <c>PmaRig</c> (see
-    /// <see cref="BuildWithReport(string, bool, PmgBoneTable?, out BuildReport, int, bool)"/>).
+    /// <see cref="BuildWithReport(string, bool, PmgBoneTable?, out BuildReport, int, bool, IReadOnlyList{string}?)"/>).
     /// </summary>
     public static Node3D Build(
         string pmdPath,
@@ -109,8 +119,9 @@ public static class PmgMeshBuilder {
         Node3D? parent,
         bool flipZ,
         bool includeCollision,
-        PmgBoneTable? bones) {
-        return BuildInternal(pmdPath, lookIndex, parent, flipZ, includeCollision, null, bones);
+        PmgBoneTable? bones,
+        IReadOnlyList<string>? variants = null) {
+        return BuildInternal(pmdPath, lookIndex, parent, flipZ, includeCollision, null, bones, variants);
     }
 
     /// <summary>
@@ -118,27 +129,34 @@ public static class PmgMeshBuilder {
     /// <see cref="MeshInstance3D"/> per PMG bone under a generated <c>PmaRig</c> — so the rig a
     /// <c>.pma</c> animation drives is the rig the mesh actually hangs from (see
     /// <see cref="PmgSkinBinding"/> for the vertex→bone rule and its evidence).
+    /// <para>
+    /// <paramref name="variants"/> optionally names PMD variants (e.g. the Scania truck's
+    /// <c>a_cabin</c> + <c>chs_4x2</c>) whose union of visible groups is kept; groups hidden by all of
+    /// them are skipped. Omitted/empty keeps the old "render every group" behaviour.
+    /// </para>
     /// </summary>
     public static Node3D BuildWithReport(
         string pmdPath,
         bool flipZ,
         out BuildReport report,
         int lookIndex = 0,
-        bool includeCollision = true) {
+        bool includeCollision = true,
+        IReadOnlyList<string>? variants = null) {
         report = new BuildReport { PmdPath = pmdPath };
-        return BuildInternal(pmdPath, lookIndex, null, flipZ, includeCollision, report, null);
+        return BuildInternal(pmdPath, lookIndex, null, flipZ, includeCollision, report, null, variants);
     }
 
-    /// <summary>Bone-aware variant of <see cref="BuildWithReport(string, bool, out BuildReport, int, bool)"/>.</summary>
+    /// <summary>Bone-aware variant of <see cref="BuildWithReport(string, bool, out BuildReport, int, bool, IReadOnlyList{string}?)"/>.</summary>
     public static Node3D BuildWithReport(
         string pmdPath,
         bool flipZ,
         PmgBoneTable? bones,
         out BuildReport report,
         int lookIndex = 0,
-        bool includeCollision = true) {
+        bool includeCollision = true,
+        IReadOnlyList<string>? variants = null) {
         report = new BuildReport { PmdPath = pmdPath };
-        return BuildInternal(pmdPath, lookIndex, null, flipZ, includeCollision, report, bones);
+        return BuildInternal(pmdPath, lookIndex, null, flipZ, includeCollision, report, bones, variants);
     }
 
     static Node3D BuildInternal(
@@ -148,7 +166,8 @@ public static class PmgMeshBuilder {
         bool flipZ,
         bool includeCollision,
         BuildReport? report,
-        PmgBoneTable? bones) {
+        PmgBoneTable? bones,
+        IReadOnlyList<string>? variants) {
         report ??= new BuildReport { PmdPath = pmdPath };
         var normalized = GamePaths.NormalizeRelativePath(pmdPath);
         report.FullPmdPath = normalized;
@@ -165,6 +184,8 @@ public static class PmgMeshBuilder {
         report.PmgMeshCount = pmg.meshCount;
         report.PmgLocatorCount = pmg.locatorCount;
         report.PmgBoneCount = bones?.Count ?? 0;
+
+        int[] variantIndices = ResolveVariants(pmd, variants, report);
 
         var rootName = pmdPath.Substring(pmdPath.LastIndexOf('/') + 1).Replace(".pmd", "");
         var root = new Node3D { Name = rootName };
@@ -187,6 +208,16 @@ public static class PmgMeshBuilder {
             int groupVisual = 0;
             int groupColl = 0;
             int groupLoc = group.locatorCount;
+
+            // PMD variant masks: one model can carry every cab/chassis variant (Scania truck.pmd has
+            // 4x2/6x2/6x4 chassis and a/b/c/UK/EU/yetd cabs in one file). Render only the union of the
+            // variants the vehicle definition actually selects.
+            if (variantIndices.Length > 0 && !pmd.IsGroupVisible(variantIndices, groupIndex)) {
+                report.GroupsHidden++;
+                report.Groups.Add(
+                    $"'{groupName}': hidden by variant(s) [{string.Join(", ", report.SelectedVariants)}]");
+                continue;
+            }
 
             var groupNode = new Node3D { Name = groupName };
             root.AddChild(groupNode);
@@ -400,6 +431,43 @@ public static class PmgMeshBuilder {
         }
 
         return root;
+    }
+
+    /// <summary>
+    /// Resolves requested variant names to PMD variant indices. Unknown names warn and are ignored; an
+    /// empty result means "no variant filtering" (every PMG group renders, the pre-variant behaviour).
+    /// </summary>
+    static int[] ResolveVariants(PmdFile pmd, IReadOnlyList<string>? variants, BuildReport report) {
+        if (variants == null || variants.Count == 0) {
+            return Array.Empty<int>();
+        }
+
+        var indices = new List<int>(variants.Count);
+        foreach (string name in variants) {
+            if (string.IsNullOrWhiteSpace(name)) {
+                continue;
+            }
+
+            int index = pmd.GetVariantIndex(name.Trim());
+            if (index < 0) {
+                GD.PushWarning(
+                    $"PmgMeshBuilder: '{report.PmdPath}' has no variant '{name}' " +
+                    $"(the model declares {pmd.variantCount}).");
+                continue;
+            }
+
+            if (!indices.Contains(index)) {
+                indices.Add(index);
+                report.SelectedVariants.Add(pmd.variants[index].Text);
+            }
+        }
+
+        report.VariantsApplied = indices.Count;
+        if (indices.Count > 0) {
+            GD.Print($"PmgMeshBuilder: '{report.PmdPath}' variant filter = [{string.Join(", ", report.SelectedVariants)}]");
+        }
+
+        return indices.ToArray();
     }
 
     /// <summary>

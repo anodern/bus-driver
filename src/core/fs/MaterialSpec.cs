@@ -38,6 +38,12 @@ public enum MaterialFamily {
     Water,
     /// <summary>Tinted glass (<c>bus.none_spec.add.env.tintadd</c>).</summary>
     Glass,
+    /// <summary>
+    /// 烘焙阴影投影面（<c>eut2.shadowonly</c> / <c>eut2.fakeshadow</c>）：无纹理、无光照，
+    /// 原版只用于把烘焙阴影乘进画面。绝不能退化成受光/兜底 PBR 面，否则会在车身内外画出
+    /// 一块块不透明白灰几何（见 Scania 卡车的 shadow-only 网格）。
+    /// </summary>
+    ShadowPass,
 }
 
 /// <summary>Fixed-function blend mode shipped in the effect's <c>.rs</c> state file.</summary>
@@ -265,7 +271,14 @@ public static class MaterialClassifier {
         bool isSpec = tokens.Contains("spec");
         bool isGlass = tokens.Contains("glass");
         bool isLum = tokens.Contains("lum");
-        // eut2.shadowonly / eut2.fakeshadow carry no texture and must stay out of the lit-surface families.
+        // eut2.shadowonly / eut2.fakeshadow: baked shadow projectors with no texture and no lighting.
+        // They get their own family so the converter can emit an invisible material instead of the
+        // neutral white fallback (which used to show up as flakes interwoven with the body).
+        if (tokens.Contains("shadowonly") || tokens.Contains("fakeshadow")) {
+            result.Family = MaterialFamily.ShadowPass;
+            return result;
+        }
+        // Other texture-less eut2 effects must stay out of the lit-surface families.
         if (!isDif && !isGlass && !isLum) {
             return result;
         }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using BusDriver.World;
@@ -27,6 +29,10 @@ public partial class ScaniaTruckTestScene : Node3D {
     const string DefaultInteriorPmd = "/vehicle/truck/scania_rcab_2009/interior/model.pmd";
     const string DefaultInteriorAnimPmd = "/vehicle/truck/scania_rcab_2009/interior/anim.pmd";
     const string DefaultInteriorAnimPma = "/vehicle/truck/scania_rcab_2009/interior/wheel.pma";
+    const string DefaultFrontWheelDef = "/def/vehicle/f_wheel/steel.sii";
+    const string DefaultRearWheelDef = "/def/vehicle/r_wheel/steel.sii";
+    const string DefaultCabinDef = "/def/vehicle/truck/scania.r/cabin/topline.sii";
+    const string DefaultChassisDef = "/def/vehicle/truck/scania.r/chassis/4x2_top.sii";
 
     [Export] public string PmdPath = DefaultPmd;
     [Export] public string PaintJobPath = DefaultPaintJob;
@@ -36,6 +42,14 @@ public partial class ScaniaTruckTestScene : Node3D {
     [Export] public string InteriorPmdPath = DefaultInteriorPmd;
     [Export] public string InteriorAnimPmdPath = DefaultInteriorAnimPmd;
     [Export] public string InteriorAnimPmaPath = DefaultInteriorAnimPma;
+    /// <summary>Accessory wheel unit whose <c>model:</c> is used for the front axle (steel = shipped model).</summary>
+    [Export] public string FrontWheelDefPath = DefaultFrontWheelDef;
+    /// <summary>Accessory wheel unit whose <c>model:</c> is used for the rear axle.</summary>
+    [Export] public string RearWheelDefPath = DefaultRearWheelDef;
+    /// <summary>Cabin accessory unit naming the selected cab variant (e.g. <c>a_cabin</c>).</summary>
+    [Export] public string CabinDefPath = DefaultCabinDef;
+    /// <summary>Chassis accessory unit naming the selected chassis variant (e.g. <c>chs_4x2</c>).</summary>
+    [Export] public string ChassisDefPath = DefaultChassisDef;
     [Export] public string SelftestEnvironmentVariable = "BUSDRIVER_SCANIA_SELFTEST";
     [Export] public string CaptureEnvironmentVariable = "BUSDRIVER_SCANIA_CAPTURE";
     /// <summary>Optional <c>"x,y,z"</c> debug override for the interior attachment offset.</summary>
@@ -51,6 +65,7 @@ public partial class ScaniaTruckTestScene : Node3D {
     bool _finished;
     PaintJobFile? _paintJob;
     int _collisionShapes;
+    int _wheelNodes;
     PmaAnimationPlayer? _wiperAnim;
     PmaAnimationPlayer? _interiorAnim;
 
@@ -86,6 +101,7 @@ public partial class ScaniaTruckTestScene : Node3D {
         BuildCollision();
         BuildInterior();
         BuildWipers();
+        BuildWheels();
         FrameCamera();
     }
 
@@ -127,9 +143,10 @@ public partial class ScaniaTruckTestScene : Node3D {
             return;
         }
 
+        List<string> variants = ResolveVariants(out string variantSource);
         PmgMeshBuilder.BuildReport report;
         try {
-            _model = PmgMeshBuilder.BuildWithReport(PmdPath, flipZ: false, out report);
+            _model = PmgMeshBuilder.BuildWithReport(PmdPath, flipZ: false, out report, variants: variants);
         } catch (Exception exception) {
             GD.PushError($"ScaniaTruckTest: build failed: {exception}");
             return;
@@ -141,6 +158,74 @@ public partial class ScaniaTruckTestScene : Node3D {
                  $"locators={report.PmgLocatorCount} instances={report.VisualMeshInstances} colliders={report.ColliderMeshes} " +
                  $"materialsApplied={report.MaterialsApplied} materialsMissing={report.MaterialsMissing} " +
                  $"materialErrors={report.MaterialErrors} meshErrors={report.MeshBuildErrors}");
+        GD.Print($"ScaniaTruckTest: variants=[{string.Join(", ", report.SelectedVariants)}] " +
+                 $"source={variantSource} hiddenGroups={report.GroupsHidden}");
+    }
+
+    /// <summary>
+    /// Scania ships every cab and chassis variant in one PMD (a/b/c cab, UK/EU, yetd, 4x2/6x2/6x4).
+    /// The vehicle definition appends one accessory unit per part and each names its <c>variant:</c>
+    /// (cabin <c>a_cabin</c>, chassis <c>chs_4x2</c>); the visible mesh groups are the union of those
+    /// variant masks. <c>BUSDRIVER_SCANIA_VARIANTS="a_cabin,chs_4x2"</c> overrides the lookup.
+    /// </summary>
+    List<string> ResolveVariants(out string source) {
+        string[] overrideNames = ParseVariantList(
+            System.Environment.GetEnvironmentVariable("BUSDRIVER_SCANIA_VARIANTS"));
+        if (overrideNames.Length > 0) {
+            source = "BUSDRIVER_SCANIA_VARIANTS";
+            return new List<string>(overrideNames);
+        }
+
+        var names = new List<string>();
+        foreach (string defPath in new[] { CabinDefPath, ChassisDefPath }) {
+            if (string.IsNullOrWhiteSpace(defPath) || !GamePaths.Vfs.Exists(defPath)) {
+                GD.PushWarning($"ScaniaTruckTest: variant def not found: '{defPath}'");
+                continue;
+            }
+
+            string? variant = TryReadDefKey(defPath, "variant");
+            if (!string.IsNullOrWhiteSpace(variant)) {
+                names.Add(variant.Trim());
+            }
+        }
+
+        source = $"cabin+chassis variants ({CabinDefPath}, {ChassisDefPath})";
+        return names;
+    }
+
+    /// <summary>
+    /// Reads one top-level <c>key : value</c> from an accessory unit. <see cref="DefReader"/> throws on
+    /// duplicate keys (Scania's <c>lods[]</c> repeats), so fall back to a per-line scan in that case.
+    /// </summary>
+    static string? TryReadDefKey(string defPath, string key) {
+        try {
+            var def = new DefReader(defPath);
+            return def.keys.TryGetValue(key, out string? value) ? value : null;
+        } catch (Exception) {
+            // fall through to the tolerant scan
+        }
+
+        using Stream stream = GamePaths.Vfs.OpenRead(defPath);
+        using var reader = new System.IO.StreamReader(stream);
+        string prefix = key + ":";
+        while (reader.ReadLine() is { } line) {
+            string trimmed = line.Trim();
+            if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+
+            return trimmed[prefix.Length..].Trim().TrimEnd(',').Trim();
+        }
+
+        return null;
+    }
+
+    static string[] ParseVariantList(string? text) {
+        if (string.IsNullOrWhiteSpace(text)) {
+            return Array.Empty<string>();
+        }
+
+        return text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     /// <summary>
@@ -155,6 +240,12 @@ public partial class ScaniaTruckTestScene : Node3D {
 
         try {
             var pmc = new PmcFile(CollisionPmcPath);
+            // A/B switch used to prove collision shapes never contribute pixels: with this set the body
+            // and its shapes are not created at all, so a capture must stay pixel-identical.
+            if (System.Environment.GetEnvironmentVariable("BUSDRIVER_SCANIA_DEBUG_SKIP_COLLISION") == "1") {
+                GD.Print($"ScaniaTruckTest: collision skipped (debug) pmc='{CollisionPmcPath}' blocks={pmc.Collisions.Length}");
+                return;
+            }
             var body = new StaticBody3D {
                 Name = "TruckCollision",
                 CollisionLayer = WorldPhysicsLayers.Terrain,
@@ -313,6 +404,93 @@ public partial class ScaniaTruckTestScene : Node3D {
         }
     }
 
+    /// <summary>
+    /// Loads the four road wheels from the truck's accessory wheel units and parks each one on its
+    /// truck-PMG locator. SCS wheel models carry both sides as sibling groups (front <c>l</c>/<c>r</c>,
+    /// rear <c>pl</c>/<c>pr</c>), so each instance hides the group that does not belong to its side
+    /// instead of rotating/mirroring the model.
+    /// </summary>
+    void BuildWheels() {
+        string pmgPath = PmdPath.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase);
+        if (!GamePaths.Vfs.Exists(pmgPath)) {
+            return;
+        }
+
+        string? frontModel = ReadWheelModel(FrontWheelDefPath);
+        string? rearModel = ReadWheelModel(RearWheelDefPath);
+        if (frontModel == null || rearModel == null) {
+            GD.PushWarning($"ScaniaTruckTest: wheel model missing (front='{frontModel}', rear='{rearModel}')");
+            return;
+        }
+
+        Dictionary<string, PmgFile.Locator> locators;
+        try {
+            var pmg = new PmgFile(pmgPath);
+            locators = new Dictionary<string, PmgFile.Locator>(StringComparer.Ordinal);
+            foreach (PmgFile.Locator locator in pmg.locators) {
+                locators[locator.name.Text] = locator;
+            }
+        } catch (Exception exception) {
+            GD.PushWarning($"ScaniaTruckTest: wheel locator lookup failed: {exception.Message}");
+            return;
+        }
+
+        // wheel_f_0_0 = front-left (group 'l'), wheel_f_1_0 = front-right (group 'r');
+        // wheel_r_0_0 = rear-left (group 'pl'), wheel_r_1_0 = rear-right (group 'pr').
+        AddWheel(locators, frontModel, "wheel_f_0_0", hideGroup: "r");
+        AddWheel(locators, frontModel, "wheel_f_1_0", hideGroup: "l");
+        AddWheel(locators, rearModel, "wheel_r_0_0", hideGroup: "pr");
+        AddWheel(locators, rearModel, "wheel_r_1_0", hideGroup: "pl");
+        GD.Print($"ScaniaTruckTest: wheels front='{frontModel}' rear='{rearModel}' instances={_wheelNodes}");
+    }
+
+    void AddWheel(Dictionary<string, PmgFile.Locator> locators, string modelPath, string locatorName, string hideGroup) {
+        if (!locators.TryGetValue(locatorName, out PmgFile.Locator locator)) {
+            GD.PushWarning($"ScaniaTruckTest: truck PMG has no '{locatorName}' locator");
+            return;
+        }
+
+        try {
+            Node3D wheel = PmgMeshBuilder.Build(modelPath, 0, null, false, false);
+            wheel.Name = locatorName;
+            foreach (Node child in wheel.GetChildren()) {
+                if (child is not Node3D group) {
+                    continue;
+                }
+                string groupName = group.Name.ToString();
+                if (groupName is "l" or "r" or "pl" or "pr") {
+                    group.Visible = groupName != hideGroup;
+                }
+            }
+            var holder = new Node3D {
+                Name = $"{locatorName}_mount",
+                Position = FsVec.ToGodot(locator.position),
+                // PMG locator quaternions are (w, x, y, z), same convention as PMC blocks.
+                Quaternion = new Quaternion(locator.rotation.y, locator.rotation.z, locator.rotation.w, locator.rotation.x),
+            };
+            AddChild(holder);
+            holder.AddChild(wheel);
+            _wheelNodes++;
+        } catch (Exception exception) {
+            GD.PushWarning($"ScaniaTruckTest: wheel '{locatorName}' build failed: {exception.Message}");
+        }
+    }
+
+    static string? ReadWheelModel(string defPath) {
+        if (!GamePaths.Vfs.Exists(defPath)) {
+            return null;
+        }
+        try {
+            var def = new DefReader(defPath);
+            return def.keys.TryGetValue("model", out string? model)
+                ? GamePaths.NormalizeRelativePath(model)
+                : null;
+        } catch (Exception exception) {
+            GD.PushWarning($"ScaniaTruckTest: wheel def '{defPath}' failed: {exception.Message}");
+            return null;
+        }
+    }
+
     public PmgMeshBuilder.BuildReport LastReport { get; private set; }
 
     void FrameCamera() {
@@ -397,6 +575,9 @@ public partial class ScaniaTruckTestScene : Node3D {
             Check(report.MeshBuildErrors == 0, $"{report.MeshBuildErrors} mesh build errors");
             Check(report.MaterialsApplied >= 10, $"only {report.MaterialsApplied} materials applied");
             Check(report.MaterialsMissing == 0, $"{report.MaterialsMissing} materials missing");
+            Check(report.VariantsApplied >= 2,
+                $"variant filter applied {report.VariantsApplied} variant(s), expected cabin + chassis");
+            Check(report.GroupsHidden > 0, "no PMG group was hidden by the variant masks");
         }
 
         // Paint job: base_color reached the material globals and the paint material picked it up.
@@ -410,6 +591,9 @@ public partial class ScaniaTruckTestScene : Node3D {
 
         // Collision: one box shape per .pmc collision block.
         Check(_collisionShapes > 0, "no collision shapes built from truck.pmc");
+
+        // Wheels: each road wheel must be placed on its PMG wheel locator.
+        Check(_wheelNodes == 4, $"built {_wheelNodes} wheel instances, expected 4");
 
         // Interior: authored around the driver's eye point, so it must be parked on the truck PMG
         // `interior` locator instead of sitting at the model origin (which pokes out of the cab).

@@ -46,6 +46,20 @@ public static class MaterialConverter {
             };
         }
 
+        // 烘焙阴影投影面（eut2.shadowonly / eut2.fakeshadow）：无纹理、无光照，原版只用于把烘焙阴影
+        // 乘进画面。若按通用兜底路径渲染，会在车身内外出现一片片不透明白灰几何（Scania 卡车的
+        // shadow-only 网格正是用户看到的“与车身交织的白色物体”）。这里返回全透明材质：网格保留
+        // （网格计数/骨骼绑定不受影响），但不产生任何像素。
+        if (spec.Family == MaterialFamily.ShadowPass) {
+            return new StandardMaterial3D {
+                ResourceName = spec.MatPath,
+                AlbedoColor = new Color(1f, 1f, 1f, 0f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                DisableReceiveShadows = true,
+            };
+        }
+
         string? shaderName = SelectShader(spec);
         if (shaderName == null) {
             FallbackCount++;
