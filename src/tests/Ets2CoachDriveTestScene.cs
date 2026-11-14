@@ -506,6 +506,14 @@ public partial class Ets2CoachDriveTestScene : Node3D {
             $"no unobtainable chassis wheel locator (got {visuals.UnknownGroupCount})");
         check(visuals.NodeCount >= wheelCount,
             $"ETS2 mesh nodes driven by the physics (got {visuals.NodeCount} nodes for {wheelCount} wheels)");
+        int bound = 0;
+        for (int i = 0; i < visuals.GroupCount; i++) {
+            if (visuals.IsBoundToWheelHierarchyOf(i)) {
+                bound++;
+            }
+        }
+        check(bound == visuals.GroupCount,
+            $"every ETS2 wheel group is parented under its physics wheel's Visual ({bound}/{visuals.GroupCount})");
 
         // Roll distance check: a wheel of radius r that rolled x metres without slip turns x/r radians. Slip
         // and the short brake phase make the measured angle smaller, so only a generous window is asserted.

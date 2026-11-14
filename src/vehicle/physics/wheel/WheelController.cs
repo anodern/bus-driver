@@ -64,6 +64,12 @@ public partial class WheelController : Node3D {
     public bool IsGrounded { get; private set; }
     public float Load { get; private set; }
     public float AngularVelocity { get; private set; }
+    /// <summary>
+    /// Unwrapped accumulated roll angle applied to the <c>Visual</c> child, radians (diagnostics only).
+    /// <see cref="WheelController"/> itself wraps its internal axle angle; this keeps the total so tests and
+    /// debug tooling can compare it with travelled distance / radius.
+    /// </summary>
+    public float VisualSpinTotal { get; private set; }
     public float Rpm => AngularVelocity * 60f / Mathf.Tau;
     public float CounterTorque { get; private set; }
     public WheelHit Hit => _hit;
@@ -947,6 +953,7 @@ public partial class WheelController : Node3D {
             return;
         }
         _axleAngle = Mathf.Wrap(_axleAngle + AngularVelocity * dt, -Mathf.Tau, Mathf.Tau);
+        VisualSpinTotal += AngularVelocity * dt;
         // NWH order: roll about the axle first, then steer the assembly (steer * roll).
         // See GetSteeredBasis: +Y rotation is a LEFT turn in this right-handed frame, so negate.
         var roll = new Basis(Vector3.Right, _axleAngle);

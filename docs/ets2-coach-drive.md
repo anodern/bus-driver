@@ -14,7 +14,7 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 所以 `base/`、`base.scs`、`def.scs`（`bus1` 地图与所有原版车辆定义）保持最高优先级，不被 ETS2 覆盖。
 默认出生点是 `schoolbus2` 线路第 2 个站点（MBD 节点 14347，Road 层的 BUS 站位），车头朝向线路方向。
 
-状态：**自检 34/34 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
+状态：**自检 35/35 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
 轮胎外侧朝外、前轮随转向角偏转）。ETS2 的 30 个车轮网格由物理轮的转速、转向角**和悬挂行程**驱动
 （见「车轮视觉」），刹车点头时轮胎保持贴地。
 客车也**出现在 `vehicle` 控制台车辆列表**里，可在 `RouteDriveTest` / `MapDriveTest` 运行中换车
@@ -25,10 +25,10 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 | 文件 | 行数 | 作用 |
 |------|-----:|------|
 | `src/loaders/Ets2CoachDriveRig.cs` | 740 | 新增：ETS2 视觉 + 项目物理的装配器（`Ets2CoachDriveDef` / `Ets2CoachDriveRig`） |
-| `src/loaders/Ets2CoachWheelVisuals.cs` | 407 | 新增：把 ETS2 车轮网格按 locator 分组绑定到物理轮，用轮角速度/转向角/悬挂行程驱动（见「车轮视觉」） |
+| `src/loaders/Ets2CoachWheelVisuals.cs` | 368 | 新增：把 ETS2 车轮网格按 locator 分组 reparent 到物理轮 `Visual` 下（转向/滚动/悬挂由层级动画提供，见「车轮视觉」） |
 | `src/core/fs/Ets2CoachCatalog.cs` | 164 | 新增：ETS2 客车目录（`def/vehicle/bus_desktop/*.sii` → `ets2:` 条目，引擎无关） |
 | `src/loaders/Ets2CoachVehicleFactory.cs` | 89 | 新增：控制台换车的客车装配入口（mod 物理参数 + 选中车体） |
-| `src/tests/Ets2CoachDriveTestScene.cs` | 800 | 新增：地图流式加载 + 相机/HUD/自检/截图（含车轮绑定/滚动/转向/刹车点头断言） |
+| `src/tests/Ets2CoachDriveTestScene.cs` | 810 | 新增：地图流式加载 + 相机/HUD/自检/截图（含车轮绑定层级/滚动/转向/刹车点头断言） |
 | `src/tests/Ets2CoachDriveTestScene.cs.uid` | 1 | Godot 脚本 UID（必须提交） |
 | `scenes/dev/Ets2CoachDriveTest.tscn` | 6 | 新增：开发场景 |
 | `mods/ets2_coach_mod.disabled/**` | 121 | 新增：默认禁用的 mod 示例（改名即启用） |
@@ -129,41 +129,43 @@ visualTransform = new Transform3D(
 
 ## 车轮视觉（`Ets2CoachWheelVisuals`）
 
-ETS2 的 30 个车轮网格（每轮 5 个：轮胎、轮辋、轮毂螺母、气门嘴、刹车盘等）本来是客车模型的普通子节点，
-随车身一起刚性移动，不会自己转。`Ets2CoachWheelVisuals` 把它们重新接到物理轮上：
+ETS2 的 30 个车轮网格（每轮 5 个：轮胎、轮辋、轮毂螺母、气门嘴、刹车盘等）由加载器放在 chassis PMG 的
+locator 上。`Ets2CoachWheelVisuals` 是**绑定层**：把每个 locator 组从 ETS2 视觉根 **reparent** 到对应
+`WheelController` 的 `Visual` 子节点下。之后转向、滚动、悬挂全部由 `WheelController.UpdateVisual` 的层级
+动画提供，不再有每帧写 30 个节点 transform 的代码：
 
-* **分组**：按 PMG locator 名分组（`wheel_a_0`…`wheel_b_1`，与加载器写进节点名的 locator 一致），
-  一组 = 一个物理轮；用**车体坐标系 XZ 最近距离**（≤1.0 m）把组和 `VehicleController.GetWheels()`
-  的物理轮配对，因此 3 轴 6 轮的左右/轴序不依赖 locator 命名规则。
-* **滚动**：`SpinTotal += WheelController.AngularVelocity × dt`（不 wrap，便于自检比对距离/半径），
-  视觉角在 `[-π, π)` 内 wrap 后写回节点，`SpinAngle = wrap(SpinTotal)`。
-* **转向**：`SteerAngle` 单位为度，视觉按 **`Basis(Y, −SteerAngle)`** 施加（`SteerAngle > 0` = 右转，
-  而模型车头朝 −Z，所以右转对应 −Y 旋转）；随动轴（`a_2`，`SteerCoefficient = −0.4`）由同一个公式
-  自然得到反向偏转。
-* **轴序**：滚动绕模型 **+X**，且角度取 `−spin`（模型朝 −Z，正角速度 = 前进）；转向在滚动之外先施加。
+* **分组与配对**：按 PMG locator 名分组（`wheel_a_0`…`wheel_b_1`），一组 = 一个物理轮；用**车体坐标系
+  XZ 最近距离**（≤1.0 m）把组配到 `VehicleController.GetWheels()` 的物理轮，因此左右/轴序不依赖 locator
+  命名规则。配不上的组留在视觉根下（静态，写 warning）；配不上的物理轮换成空 `RigidEts2Wheel`（隐藏
+  默认圆柱，避免两套轮子）。
+* **reparent 的烘焙**：容器局部变换 = 定位器姿态相对 `Visual` 静止位姿的逆（
+  `(Wheel.Transform × T(0,−RestSpringLength,0))⁻¹ × visualTransform × locator`），网格节点本身置单位变换。
+  静止姿态与改造前完全一致；之后 `Visual` 的 `steer × roll` 旋转与 `(0,−spring.Length,0)` 位移直接作用
+  在容器上。
+* **坐标系**：ETS2 模型是 `+X 右 / +Z 尾`，rig 的视觉根已经绕 Y 转了 180°；容器把这个 180° 烘进自己的
+  basis，于是 `WheelController` 在车体系里绕 +Y 的 `−SteerAngle`、绕 +X 的正 spin 作用到模型上，正好等价
+  于旧实现的模型系 `−spin`（`R_y180 · R_x(θ) = R_x(−θ) · R_y180`），不需要任何符号补丁。随动轴
+  （`a_2`，`SteerCoefficient = −0.4`）也由同一个 `Visual` 变换自然得到反向偏转。
+* **悬挂**：`Visual` 的 `−spring.Length` 位移让轮胎跟随弹簧压缩/伸长（刹车点头时前轴抬起、后轴落下），
+  与项目自有巴士/卡车车轮共用同一套语义，不需要手工位移。`LiftOf()` 只作为诊断保留。
 * **静止姿态不做 locator 旋转**：`Ets2BusLoadOptions.UseWheelLocatorRotation` 默认 **false**。客车底盘的
   `wheel_*` locator 带一个绕模型 Z 轴 180° 的旋转，直接套用会把每个轮胎**翻成内侧朝外**（轮辋/螺母
   面朝车身）；而 SCS 车轮模型本身已按 `left`/`right` 两个 PMD variant 分别建模（内侧/外侧镜像由 variant
   负责），所以只取 locator 的位置即可。自检会断言静止轮轴方向仍为模型 +X（`RestAxleOf`），防止有人
   重新打开这个开关。
-* **悬挂跟随（2026-11-14 晚修复）**：组节点还会沿车体上轴（= 模型根 Y）平移
-  `LiftOf() = RestCompression 长度 − WheelController.SpringLength`，也就是物理轮自己的
-  `Visual` 子节点用的那条 `−spring.Length` 位移。弹簧压缩（刹车点头时前轴）→ 轮心相对车身上升；
-  弹簧伸长（后轴）→ 轮心下降。这样车身俯仰时轮胎仍贴着路面，不会出现"后轮随车尾一起抬起"。
-  `RestCompression` 长度取 `SuspensionTravel × (1 − VehicleSpawnHelper.RestCompression)`，
-  与 rig 标定弹簧时用的静压缩一致。自检断言每个 `HubErrorOf(i)`（ETS2 网格原点 vs 物理轮轮心）
-  < 0.01 m、以及平地接地时 `GroundContactErrorOf(i)`（胎底 vs 接触点）< 5 mm。
-* 绑定失败（locator 找不到或距离过远）会写进 `rig.Warnings`，自检会失败而不是静默。
+* **绑定失败**（locator 找不到或距离过远）会写进 `rig.Warnings`，自检会失败而不是静默。
 
-自检对车轮的断言（除通用 14 项外新增 15 项）：
+自检对车轮的断言（除通用 14 项外新增 16 项）：
 
 1. 绑定成功、`groups == wheels`（6）、0 个未匹配物理轮、0 个未知 locator；
-2. 至少有 6 个网格节点被驱动；
-3. `|SpinTotal|` 达到期望值（`travelled / radius`，31.7 m / 0.517 m ≈ 61.3 rad）的 60%–125%；
-4. 正滚动方向使**接地点向后移动**（车体坐标 `Δz < 0`，用解析式 `−(X × down)` 归一化后判定，防止轴/号写反）；
-5. 按住 `steer_left` 45 帧后，每个 `|SteerAngle| ≥ 5°` 的轮的**可见偏角**（由其 locator 静止姿态作参考）
+2. 每个 locator 组确实挂在对应物理轮的 `Visual` 子节点下（`IsBoundToWheelHierarchyOf`，防止退回“每帧写
+   transform”的旧实现）；
+3. 至少有 6 个网格节点挂在物理轮下；
+4. `|SpinTotal|` 达到期望值（`travelled / radius`，31.7 m / 0.517 m ≈ 61.3 rad）的 60%–125%；
+5. 正滚动方向使**接地点向后移动**（车体坐标 `Δz < 0`，用解析式 `−(X × down)` 归一化后判定，防止轴/号写反）；
+6. 按住 `steer_left` 45 帧后，每个 `|SteerAngle| ≥ 5°` 的轮的**可见偏角**（由其 locator 静止姿态作参考）
    与 `−SteerAngle` 误差 < 2°，且至少 2 个轮在转；
-6. 静止轮轴方向 ≈ 模型 +X（轮胎外侧朝外，未被 locator 旋转翻面）。
+7. 静止轮轴方向 ≈ 模型 +X（轮胎外侧朝外，未被 locator 旋转翻面）。
 
 ## 实测物理参数（自检输出，MAN Lion's Coach `man.lions_24`）
 
@@ -290,7 +292,7 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
   `Ets2CoachDriveTest SKIP (ETS2 coach data not mounted)`，退出码 0（CI 保持绿）。
 * 真正失败（视觉/物理/行驶断言不过）：打印 `Ets2CoachDriveTest FAIL …`，退出码 1。
 
-自检内容（34 项 = 通用 14 项 + 车轮 15 项 + 刹车点头 5 项）：
+自检内容（35 项 = 通用 14 项 + 车轮 16 项 + 刹车点头 5 项）：
 
 1. 轴数 ≥ 2 且 `wheels = 2 × axles`（MAN 为 3 轴 6 轮）；
 2. 车身网格数 > 100（实测 206）且视觉根已挂进物理体；
@@ -300,8 +302,8 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
 6. 键盘式输入（`Input.ActionPress("throttle")` + `pedal_boost`，即真实 `GodotVehicleInputSource`）
    驾驶 **390 帧（6.5 s）**：水平位移 > 30 m、沿车体 +Z 前进 > 25 m、最高车速 > 15 km/h；
 7. 结束后最多 1 个车轮瞬间离地（路面拱起可接受）、车体没有下沉/弹起（±1.0 m）；
-8. 车轮视觉（见「车轮视觉」）：绑定、`groups=6`、滚动量 ≈ 距离/半径、接地点向后、可见转向角 ≈ `−SteerAngle`、
-   轮胎外侧朝外（静止轮轴 = 模型 +X）；
+8. 车轮视觉（见「车轮视觉」）：绑定、`groups=6`、每个组确实挂在物理轮 `Visual` 下（`IsBoundToWheelHierarchyOf`）、
+   滚动量 ≈ 距离/半径、接地点向后、可见转向角 ≈ `−SteerAngle`、轮胎外侧朝外（静止轮轴 = 模型 +X）；
 9. 刹车点头（新增 5 项，见「悬挂跟随修复」）：车身俯仰 < −0.15°、ETS2 轮心跟随物理轮心 < 1 cm、
    平地接地轮胎离地 < 5 mm、采样到 ≥10 帧平地接触、悬挂位移 > 5 mm。
 
@@ -502,32 +504,38 @@ Ets2CoachDriveTest PASS
 （轮心相对车身下降），原版巴士的 `WheelController.Visual` 每帧用 `(0, −spring.Length, 0)` 体现这件事，
 而 ETS2 轮胎固定不动，于是后胎跟着车尾一起抬起来。
 
-修复：`ApplyAll()` 给每组节点额外加沿模型根 Y 的 `RestSpringLength − SpringLength`
-（`RestSpringLength = SuspensionTravel × (1 − RestCompression)`，即 rig 标定弹簧用的静压缩长度）。
-这与 `WheelController.UpdateVisual` 的 `−spring.Length` 完全同源，所以轮胎的轮心始终等于物理轮轮心
-（`HubErrorOf()`），接地时胎底始终在接触点上（`GroundContactErrorOf()`）。
+修复（两版）：
 
-新增 5 项自检（在既有的 29 项之后；先传回出生点、直线加速 240 帧再全刹 90 帧，避免长距离行驶后
-压到路缘导致接地测量失真）：
+1. **第一版（`bce4b95`，已删除）**：在每帧变换里手工加 `RestSpringLength − SpringLength` 的位移。它修好了
+   现象，但等于在同一份"轮子视觉约定"上再抄一遍 `WheelController.UpdateVisual`——约定一改就会漂移
+   （这次 bug 本身就是这么来的）。
+2. **当前版本（`2026-11-14` 二次重构）**：`Ets2CoachWheelVisuals` 不再每帧写 transform，而是把每个
+   locator 组 **reparent 到物理轮的 `Visual` 子节点**（见「车轮视觉」）。转向、滚动、`(0,−spring.Length,0)`
+   悬挂位移都由 `WheelController.UpdateVisual` 的层级动画直接提供：悬挂跟随成为结构保证，`HubErrorOf()`
+   恒为 0，不会再出现"物理约定升级、ETS2 视觉忘了同步"。
+
+自检（35 项；其中刹车点头 5 项在既有断言之后；先传回出生点、直线加速 240 帧再全刹 90 帧，避免长距离
+行驶后压到路缘导致接地测量失真）：
 
 ```
-[ets2-coach] brake dive: 21.6->3.6 km/h pitch=-0.21deg worstHubError=0.0003m
+[ets2-coach] brake dive: 21.6->3.6 km/h pitch=-0.21deg worstHubError=0.0000m
   worstContactError=0.0012m maxLift=0.017m flatFrames=90 minGrounded=6/6
 [ets2-coach] brake dive worst contact: frame=20 group=0 bodyY=1.000 wheel=Axle0_R grounded=True
   spring=0.188 radius=0.517 hub=(...,76.79495,...) bottom=(...,76.27776,...) hit=(...,76.278946,...) normal=(0,1,0)
-[ets2-coach] selftest checks=34 failed=0
+[ets2-coach] selftest checks=35 failed=0
 Ets2CoachDriveTest PASS
 ```
 
-* `worstHubError = 0.3 mm`：6 个 ETS2 轮心与物理轮轮心一致；修复前这个值就等于悬挂位移（重刹时 1–2 cm，
-  路面颠簸/压过路缘时可到 10 cm 以上）。
+* `worstHubError = 0.0000 m`：6 个 ETS2 轮心与物理轮轮心严格一致（结构保证）；第一版是 0.3 mm，
+  而修复前该值就等于悬挂位移（重刹时 1–2 cm，路面颠簸/压过路缘时可到 10 cm 以上）。
 * `worstContactError = 1.2 mm`：平地接地时胎底与接触点重合；修复前后轮会悬空同样的量。
-* `maxLift = 17 mm`：悬挂确实推动轮胎网格上下运动（不是把轮胎重新焊死）。
+* `maxLift = 17 mm`：悬挂确实推动轮胎网格上下运动（轮胎不是被焊死）。
 * `pitch = −0.21°`、`minGrounded=6/6`：车身确实前倾且不抬轮（客车的弹簧/三轴比原版巴士硬，点头角小）。
+* 新增断言 `IsBoundToWheelHierarchyOf`：每个组必须真的挂在物理轮 `Visual` 下，防止以后又退回手写变换。
 
-回归：`RouteDriveTest` 自检（含 `BUSDRIVER_ROUTE_SELFTEST_ETS2=1` 换车往返）PASS；`--ets2-extra-tests` 91、
-`--ets2-def-tests` 1523、`--ets2-model-tests` 170、`--ets2-anim-tests` 143、`--mods-tests` 37、`DebugConsoleTest` 28
-全绿。
+回归：`RouteDriveTest` 自检（含 `BUSDRIVER_ROUTE_SELFTEST_ETS2=1` 换车往返）PASS；`VehicleDynamicsTest` 14/14、
+`Ets2BusTest` PASS、`--ets2-extra-tests` 91、`--ets2-def-tests` 1523、`--ets2-model-tests` 170、
+`--ets2-anim-tests` 143、`--mods-tests` 37、`DebugConsoleTest` 28 全绿。
 
 ## 已知限制与后续 hook
 

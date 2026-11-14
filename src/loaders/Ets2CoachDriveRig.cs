@@ -454,21 +454,22 @@ public sealed class Ets2CoachDriveRig {
         vehicle.AttachVisualBody(root);
         rig.VisualRoot = root;
 
-        // The ETS2 wheels are rigid children of the body, so the default cylinder visuals of the
-        // physical wheels must not show (they would double the wheels and drift with the suspension).
-        foreach (WheelController wheel in vehicle.GetWheels()) {
-            wheel.ReplaceVisualMesh(new Node3D { Name = "RigidEts2Wheel" });
-        }
-
-        // …and because they are rigid children they would never turn. Pair every chassis wheel locator with
-        // its physical wheel so the tyres roll and steer with the physics (Ets2CoachWheelVisuals).
+        // Pair every chassis wheel locator group with its physical wheel and move the group under that
+        // wheel's Visual child. The wheel hierarchy (WheelController.UpdateVisual) then supplies steering,
+        // rolling and suspension travel — the same transform chain the project's own bus wheels use — and
+        // the default cylinder visuals are replaced in the process.
         Ets2CoachWheelVisuals? wheelVisuals =
             Ets2CoachWheelVisuals.Attach(visual.WheelInstances, visualTransform, vehicle, rig.Warnings);
         if (wheelVisuals != null) {
             vehicle.AddChild(wheelVisuals);
             rig.WheelVisuals = wheelVisuals;
-        } else if (visual.WheelInstances.Count > 0) {
-            rig.Warnings.Add("wheels: ETS2 wheel visuals could not be attached (no physical wheel matched)");
+        } else {
+            foreach (WheelController wheel in vehicle.GetWheels()) {
+                wheel.ReplaceVisualMesh(new Node3D { Name = "RigidEts2Wheel" });
+            }
+            if (visual.WheelInstances.Count > 0) {
+                rig.Warnings.Add("wheels: ETS2 wheel visuals could not be attached (no physical wheel matched)");
+            }
         }
 
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);

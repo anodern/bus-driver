@@ -7,41 +7,36 @@ using Godot;
 namespace BusDriver;
 
 /// <summary>
-/// Spins and steers the ETS2 coach wheel meshes that <see cref="Ets2BusVehicleLoader"/> places on the
-/// chassis locators, using the project's physics wheels as the source of truth.
+/// Binds the ETS2 coach wheel meshes to the project's physics wheels by reparenting every chassis wheel
+/// locator group (<c>wheel_a_0</c>, <c>wheel_b_2</c>, …) under the matching
+/// <see cref="WheelController"/>'s <c>Visual</c> child. The wheel hierarchy — not a per-frame transform
+/// writer — then provides steering, rolling and suspension travel.
 /// <para>
-/// <see cref="Ets2CoachDriveRig"/> normally leaves the ETS2 wheels rigid children of the body (they are
-/// the visual representation of the physical wheels, and the default cylinder visuals are hidden). That
-/// makes the coach sit and roll correctly, but a rigid child never turns: the tyres stay frozen while the
-/// bus drives and steers. This node fixes that by pairing every chassis wheel locator group
-/// (<c>wheel_a_0</c>, <c>wheel_b_2</c>, …) with the nearest <see cref="WheelController"/> and rotating the
-/// group's instance nodes each physics frame.
+/// <see cref="WheelController.UpdateVisual"/> already drives its <c>Visual</c> child with
+/// <c>steer × roll</c> about the body axes plus a <c>(0, −SpringLength, 0)</c> offset. The ETS2 wheel model
+/// lives in the coach model frame (+X right, +Z rear, forward = −Z) under a root that the rig rotates 180°
+/// about Y, so the binder bakes each locator placement into a container transform relative to the
+/// <c>Visual</c>'s nominal rest pose and clears the mesh-node transforms. From then on a wheel inherits the
+/// exact transform chain the project's own bus wheels use — brake-dive compression included.
 /// </para>
 /// <para>
-/// Frame math: the ETS2 wheel nodes live in the coach model frame (+X right, +Z rear, forward = −Z) under
-/// a root that the rig rotates 180° about Y. Steering is a rotation about +Y of <c>−SteerAngle</c> and the
-/// roll is a rotation about +X of <c>−spin</c> (the model drives toward −Z, so its wheels turn the opposite
-/// way from the project frame where +Z is forward). The wheel nodes are rotated about their own locator
-/// origin, so they line up exactly with the physics wheel centres placed from the same transforms.
-/// </para>
-/// <para>
-/// <b>Suspension travel:</b> the group origin is also shifted along the coach up axis by the physical
-/// spring's travel relative to its nominal rest length (<c>RestCompression</c>). Without that the tyres
-/// would be welded to the body: under brake dive the body pitches, the physical wheel hubs rise/fall in
-/// body space while the meshes stay put, and the rear tyres visibly lift off the road. The offset uses
-/// the same <c>-spring.Length</c> displacement that <see cref="WheelController"/> applies to its own
-/// <c>Visual</c> child, so the ETS2 tyres track the physical contact patches.
+/// The binder keeps the locator→wheel pairing and the diagnostics the self-tests need (spin total, visible
+/// steer angle, hub/contact error). It performs no per-frame work.
 /// </para>
 /// </summary>
 public partial class Ets2CoachWheelVisuals : Node3D {
-    /// <summary>One chassis wheel locator (a left/right pair index) with all its accessory meshes.</summary>
+    /// <summary>One chassis wheel locator group with all its accessory meshes.</summary>
     sealed class WheelGroup {
         public string Locator = "";
         public WheelController Wheel = null!;
+        public Node3D Container = null!;
         public readonly List<WheelInstance> Instances = new();
+        /// <summary>Locator origin in the vehicle body frame (used for pairing only).</summary>
         public Vector3 Anchor;
-        public float SpinAngle;
-        public float SpinTotal;
+        /// <summary>Original locator placement in the ETS2 model-root frame.</summary>
+        public Transform3D Base;
+        /// <summary>Axle direction in the body frame at rest (for the visible-steer measurement).</summary>
+        public Vector3 RestAxleBody;
         /// <summary>Spring length the locator placement was authored for (nominal rest compression).</summary>
         public float RestSpringLength;
     }
@@ -63,7 +58,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
     /// <summary>Wheel locator groups that drive a physical wheel.</summary>
     public int GroupCount => _groups.Count;
 
-    /// <summary>ETS2 mesh nodes (tyre/rim/disc/hub/nuts) that are being rotated.</summary>
+    /// <summary>ETS2 mesh nodes (tyre/rim/disc/hub/nuts) now parented under the physics wheels.</summary>
     public int NodeCount {
         get {
             int count = 0;
@@ -84,8 +79,8 @@ public partial class Ets2CoachWheelVisuals : Node3D {
     public IReadOnlyList<string> Warnings => _warnings;
 
     /// <summary>
-    /// Pairs every ETS2 chassis wheel locator group with the closest physics wheel and returns a node that
-    /// keeps them rotating. Returns null when the loader produced no wheel instances.
+    /// Pairs every ETS2 chassis wheel locator group with the closest physics wheel and reparents the group
+    /// under that wheel's <c>Visual</c>. Returns null when the loader produced no wheel instances.
     /// </summary>
     /// <param name="wheelInstances">Wheel instances recorded by <see cref="Ets2BusVehicleLoader"/>.</param>
     /// <param name="visualTransform">
@@ -114,7 +109,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
     void Build(IReadOnlyList<Ets2WheelInstance> wheelInstances, VehicleController vehicle) {
         // Group the accessory meshes by chassis locator: one locator = one physical wheel (tyre + rim parts
-        // share the locator transform and must rotate together).
+        // share the locator transform and must move together).
         var groups = new Dictionary<string, WheelGroup>(StringComparer.Ordinal);
         var order = new List<WheelGroup>();
         foreach (Ets2WheelInstance instance in wheelInstances) {
@@ -124,6 +119,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
             if (!groups.TryGetValue(instance.Locator, out WheelGroup? group)) {
                 group = new WheelGroup {
                     Locator = instance.Locator,
+                    Base = instance.Transform,
                     Anchor = _visualTransform * instance.Transform.Origin,
                 };
                 groups[instance.Locator] = group;
@@ -132,12 +128,12 @@ public partial class Ets2CoachWheelVisuals : Node3D {
             group.Instances.Add(new WheelInstance(instance.Node, instance.Transform));
         }
 
-        if (order.Count == 0) {
-            return;
-        }
-
         IReadOnlyList<WheelController> wheels = vehicle.GetWheels();
         var used = new bool[wheels.Count];
+        if (order.Count == 0) {
+            _warnings.Add("wheels: the loader produced no chassis wheel locator groups");
+        }
+
         foreach (WheelGroup group in order) {
             int best = -1;
             float bestDistance = float.MaxValue;
@@ -167,11 +163,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
             used[best] = true;
             group.Wheel = wheels[best];
-            // Locator placement was authored for the vehicle at nominal rest compression; the per-frame
-            // offset is measured against that length so the existing static alignment is preserved and only
-            // the suspension travel (compression/extension) moves the mesh.
-            float travel = Mathf.Max(group.Wheel.Preset?.SuspensionTravel ?? 0.3f, 1e-3f);
-            group.RestSpringLength = travel * (1f - VehicleSpawnHelper.RestCompression);
+            BindGroup(group);
             _groups.Add(group);
         }
 
@@ -179,82 +171,71 @@ public partial class Ets2CoachWheelVisuals : Node3D {
             if (!used[i]) {
                 UnmatchedWheelCount++;
                 _warnings.Add($"physics wheel '{wheels[i].Name}' has no chassis locator; it has no ETS2 mesh");
-            }
-        }
-
-        ApplyAll();
-    }
-
-    public override void _PhysicsProcess(double delta) {
-        UpdateVisuals((float)delta);
-    }
-
-    /// <summary>Frames advanced (diagnostics).</summary>
-    public int Frames { get; private set; }
-
-    /// <summary>Largest absolute wheel angular velocity seen, rad/s (diagnostics).</summary>
-    public float MaxAngularVelocity { get; private set; }
-
-    /// <summary>Sum of the deltas the node was stepped with, seconds (diagnostics).</summary>
-    public float SteppedSeconds { get; private set; }
-
-    /// <summary>Advances the wheel rotations by <paramref name="delta"/> seconds and applies them.</summary>
-    public void UpdateVisuals(float delta) {
-        if (_groups.Count == 0) {
-            return;
-        }
-        float dt = Mathf.Clamp(delta, 0f, 0.1f);
-        Frames++;
-        SteppedSeconds += dt;
-        foreach (WheelGroup group in _groups) {
-            float omega = group.Wheel.AngularVelocity;
-            MaxAngularVelocity = Mathf.Max(MaxAngularVelocity, Mathf.Abs(omega));
-            group.SpinTotal += omega * dt;
-            group.SpinAngle = Mathf.Wrap(group.SpinTotal, -Mathf.Tau, Mathf.Tau);
-        }
-        ApplyAll();
-    }
-
-    void ApplyAll() {
-        foreach (WheelGroup group in _groups) {
-            Basis animate = AnimateBasis(group.SpinAngle, group.Wheel.SteerAngle);
-            // Follow the physical spring: compressed (shorter than rest) lifts the hub along the coach up
-            // axis, extended lowers it — the same −spring.Length displacement WheelController uses for its
-            // own Visual child. The offset is added in the coach root frame, whose Y is the body up axis.
-            Vector3 lift = new(0f, group.RestSpringLength - group.Wheel.SpringLength, 0f);
-            for (int i = 0; i < group.Instances.Count; i++) {
-                WheelInstance instance = group.Instances[i];
-                instance.Node.Transform = new Transform3D(animate * instance.Base.Basis, instance.Base.Origin + lift);
+                // Keep the project's default cylinder out of the scene: the ETS2 body has no wheel there.
+                wheels[i].ReplaceVisualMesh(new Node3D { Name = "RigidEts2Wheel" });
             }
         }
     }
 
     /// <summary>
-    /// Steering + roll basis in the ETS2 model frame. Steering is a −Y rotation (<c>SteerAngle &gt; 0</c> is
-    /// a right turn; the model's forward is −Z, so a right turn rotates its nose toward +X) and the roll is a
-    /// −X rotation because the model drives toward −Z.
+    /// Reparents one locator group under <see cref="WheelGroup.Wheel"/>'s <c>Visual</c>. The container's
+    /// local transform is the locator placement re-expressed relative to the <c>Visual</c> at nominal rest
+    /// (<c>−RestSpringLength</c>), so the rest pose is unchanged and every later <c>Visual</c> update
+    /// (steer, roll, spring travel) moves the tyres with the physics.
     /// </summary>
-    static Basis AnimateBasis(float spinRadians, float steerDegrees) {
-        var steer = new Basis(Vector3.Up, -Mathf.DegToRad(steerDegrees));
-        var roll = new Basis(Vector3.Right, -spinRadians);
-        return steer * roll;
+    void BindGroup(WheelGroup group) {
+        float travel = Mathf.Max(group.Wheel.Preset?.SuspensionTravel ?? 0.3f, 1e-3f);
+        group.RestSpringLength = travel * (1f - VehicleSpawnHelper.RestCompression);
+
+        Transform3D bodyLocal = _visualTransform * group.Base;
+        group.RestAxleBody = bodyLocal.Basis.X.Normalized();
+
+        Transform3D visualRest = new(Transform3D.Identity.Basis,
+            new Vector3(0f, -group.RestSpringLength, 0f));
+        Transform3D containerLocal = (group.Wheel.Transform * visualRest).AffineInverse() * bodyLocal;
+
+        var container = new Node3D { Name = group.Locator, Transform = containerLocal };
+        group.Container = container;
+        foreach (WheelInstance instance in group.Instances) {
+            Node3D node = instance.Node;
+            node.GetParent()?.RemoveChild(node);
+            // The locator placement now lives in the container; the mesh node itself is authored at the
+            // locator origin with an identity transform.
+            node.Transform = Transform3D.Identity;
+            container.AddChild(node);
+        }
+
+        // Hides the project's default cylinder and mounts the ETS2 group where WheelController.UpdateVisual
+        // expects its wheel visual.
+        group.Wheel.ReplaceVisualMesh(container);
     }
 
     /// <summary>Locator name of a group (for logging/tests).</summary>
     public string LocatorOf(int index) => _groups[index].Locator;
 
+    /// <summary>
+    /// True when the group container really sits under the physical wheel's <c>Visual</c> child, i.e. the
+    /// engine hierarchy (not a per-frame writer) drives the tyres. Guards the reparenting contract.
+    /// </summary>
+    public bool IsBoundToWheelHierarchyOf(int index) {
+        WheelGroup group = _groups[index];
+        Node? visual = group.Container.GetParent();
+        return visual != null && string.Equals(visual.Name.ToString(), "Visual", StringComparison.Ordinal)
+                              && ReferenceEquals(visual.GetParent(), group.Wheel);
+    }
+
     /// <summary>Accumulated roll angle of a group in radians (positive = rolling forward).</summary>
-    public float SpinAngleOf(int index) => _groups[index].SpinAngle;
+    public float SpinAngleOf(int index) =>
+        Mathf.Wrap(_groups[index].Wheel.VisualSpinTotal, -Mathf.Tau, Mathf.Tau);
 
     /// <summary>Unwrapped accumulated roll angle in radians (positive = rolling forward; not mod 2π).</summary>
-    public float SpinTotalOf(int index) => _groups[index].SpinTotal;
+    public float SpinTotalOf(int index) => _groups[index].Wheel.VisualSpinTotal;
 
-    /// <summary>Placement / current node basis of a group, for diagnostics.</summary>
+    /// <summary>Placement / current container basis of a group, for diagnostics.</summary>
     public string DebugOf(int index) {
         WheelGroup group = _groups[index];
-        WheelInstance instance = group.Instances[0];
-        Basis rest = instance.Base.Basis;
-        Basis node = instance.Node.Transform.Basis;
+        Basis rest = group.Base.Basis;
+        Basis node = group.Container.Transform.Basis;
         return $"{group.Locator}: baseX={rest.X} baseY={rest.Y} baseZ={rest.Z} " +
                $"scale=({rest.X.Length():0.###},{rest.Y.Length():0.###},{rest.Z.Length():0.###}) " +
                $"nodeX={node.X} nodeY={node.Y} nodeZ={node.Z} " +
@@ -268,7 +249,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
     /// correct placement keeps this at +X; anything else means the locator rotation turned the wheel
     /// inside-out (<see cref="Ets2BusLoadOptions.UseWheelLocatorRotation"/> must stay off).
     /// </summary>
-    public Vector3 RestAxleOf(int index) => _groups[index].Instances[0].Base.Basis.X.Normalized();
+    public Vector3 RestAxleOf(int index) => _groups[index].Base.Basis.X.Normalized();
 
     /// <summary>Physics steering angle of the group's wheel in degrees.</summary>
     public float SteerAngleOf(int index) => _groups[index].Wheel.SteerAngle;
@@ -278,7 +259,8 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
     /// <summary>
     /// Suspension displacement currently applied to a group, metres: positive = spring compressed (hub lifted
-    /// relative to the rest placement), negative = extended (hub lowered). Diagnostics/test hook.
+    /// relative to the rest placement), negative = extended (hub lowered). Diagnostics/test hook; the actual
+    /// offset is applied by <see cref="WheelController"/> to its <c>Visual</c> child.
     /// </summary>
     public float LiftOf(int index) => _groups[index].RestSpringLength - _groups[index].Wheel.SpringLength;
 
@@ -290,11 +272,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         WheelGroup group = _groups[index];
         Vector3 hub = group.Wheel.GlobalPosition -
                      group.Wheel.GlobalTransform.Basis.Y.Normalized() * group.Wheel.SpringLength;
-        float worst = 0f;
-        foreach (WheelInstance instance in group.Instances) {
-            worst = Mathf.Max(worst, instance.Node.GlobalPosition.DistanceTo(hub));
-        }
-        return worst;
+        return group.Container.GlobalPosition.DistanceTo(hub);
     }
 
     /// <summary>
@@ -316,9 +294,8 @@ public partial class Ets2CoachWheelVisuals : Node3D {
 
     /// <summary>
     /// How far the visible tyre bottom is from its ground contact point, along the surface normal, metres.
-    /// Only defined on a flat road-like contact (<see cref="IsFlatContactOf"/>; 0 otherwise): a body-welded
-    /// tyre hovers above the road under brake dive, so this is the user-visible property of the suspension
-    /// fix. Curbs/steps invalidate the tyre-bottom proxy and are filtered out.
+    /// Only defined on a flat road-like contact (<see cref="IsFlatContactOf"/>; 0 otherwise). With the meshes
+    /// under <c>WheelController.Visual</c> this is a structural check: it does not use the lift formula.
     /// </summary>
     public float GroundContactErrorOf(int index) {
         if (!IsFlatContactOf(index)) {
@@ -326,7 +303,7 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         }
         WheelGroup group = _groups[index];
         Vector3 up = group.Wheel.GlobalTransform.Basis.Y.Normalized();
-        Vector3 tyreBottom = group.Instances[0].Node.GlobalPosition - up * group.Wheel.Radius;
+        Vector3 tyreBottom = group.Container.GlobalPosition - up * group.Wheel.Radius;
         return Mathf.Abs((tyreBottom - group.Wheel.Hit.Point).Dot(group.Wheel.Hit.Normal.Normalized()));
     }
 
@@ -335,32 +312,30 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         WheelGroup group = _groups[index];
         Vector3 up = group.Wheel.GlobalTransform.Basis.Y.Normalized();
         Vector3 hub = group.Wheel.GlobalPosition - up * group.Wheel.SpringLength;
-        Vector3 bottom = group.Instances[0].Node.GlobalPosition - up * group.Wheel.Radius;
+        Vector3 bottom = group.Container.GlobalPosition - up * group.Wheel.Radius;
         return $"wheel={group.Wheel.Name} grounded={group.Wheel.IsGrounded} " +
                $"spring={group.Wheel.SpringLength:F3} radius={group.Wheel.Radius:F3} " +
                $"hub={hub} bottom={bottom} hit={group.Wheel.Hit.Point} " +
                $"normal={group.Wheel.Hit.Normal} up={up}";
     }
 
-    /// <summary>Number of ETS2 mesh nodes rotated in a group.</summary>
+    /// <summary>Number of ETS2 mesh nodes in a group.</summary>
     public int NodeCountOf(int index) => _groups[index].Instances.Count;
 
-    /// <summary>World position of a group's wheel centre (first mesh node), for camera framing / debug.</summary>
-    public Vector3 NodeGlobalPositionOf(int index) =>
-        _groups[index].Instances[0].Node.GlobalPosition;
+    /// <summary>World position of a group's wheel centre (container origin), for camera framing / debug.</summary>
+    public Vector3 NodeGlobalPositionOf(int index) => _groups[index].Container.GlobalPosition;
 
     /// <summary>
     /// Steering angle actually visible on the ETS2 mesh, in degrees, measured in the vehicle body frame
     /// relative to the wheel's rest placement. The wheel's lateral (axle) axis is used because the spin
-    /// roll is about that axis and therefore leaves it untouched, so only steering moves it; the virtual
+    /// roll is about that axis and therefore leaves it untouched, so only steering moves it; the visual
     /// "steer by −SteerAngle" convention makes this value −SteerAngle.
     /// Positive = nose to the vehicle's left (+X).
     /// </summary>
     public float VisualSteerDegreesOf(int index) {
         WheelGroup group = _groups[index];
-        WheelInstance instance = group.Instances[0];
-        Vector3 current = _visualTransform.Basis * instance.Node.Transform.Basis.X;
-        Vector3 rest = _visualTransform.Basis * instance.Base.Basis.X;
+        Vector3 current = group.Wheel.GlobalTransform.Basis.Inverse() * group.Container.GlobalTransform.Basis.X;
+        Vector3 rest = group.RestAxleBody;
         current.Y = 0f;
         rest.Y = 0f;
         if (current.LengthSquared() < 1e-8f || rest.LengthSquared() < 1e-8f) {
@@ -374,13 +349,13 @@ public partial class Ets2CoachWheelVisuals : Node3D {
     /// <summary>
     /// Direction the contact patch moves per radian of positive roll, in the vehicle body frame, normalised.
     /// The bottom-most material point of the tyre is straight down in the coach model frame (−Y of the model;
-    /// the locator basis may flip the wheel model itself, which is why the offset is taken in the model frame,
+    /// the container basis may flip the wheel model itself, which is why the offset is taken in the model frame,
     /// not in wheel-local coordinates). Rolling forward pushes that point backwards, so the test suite asserts
     /// a negative Z component in the body frame (model +Z = backwards).
     /// </summary>
     public Vector3 BottomMotionPerRadianOf(int index) {
-        // The animated basis is steer * Basis(+X, −spin), so a point at the tyre bottom (model −Y) moves along
-        // −d/dspin of that rotation: −(X × bottom) = −(x̂ × −ŷ) = +ẑ in the model frame (= backwards).
+        // WheelController rolls the Visual child by Basis(+X, spin) in the body frame; the coach model's X is
+        // the body's −X, so a point at the model tyre bottom moves along −(X × down) = +Z in the model frame.
         Vector3 motion = -Vector3.Right.Cross(Vector3.Down);
         return (_visualTransform.Basis * motion).Normalized();
     }
@@ -390,16 +365,13 @@ public partial class Ets2CoachWheelVisuals : Node3D {
         var text = new System.Text.StringBuilder();
         text.Append("groups=").Append(_groups.Count).Append(" nodes=").Append(NodeCount)
             .Append(" unmatchedWheels=").Append(UnmatchedWheelCount)
-            .Append(" unknownGroups=").Append(UnknownGroupCount)
-            .Append(" frames=").Append(Frames)
-            .Append(" stepped=").Append(SteppedSeconds.ToString("0.00", CultureInfo.InvariantCulture))
-            .Append("s maxOmega=").Append(MaxAngularVelocity.ToString("0.0", CultureInfo.InvariantCulture));
+            .Append(" unknownGroups=").Append(UnknownGroupCount);
         foreach (WheelGroup group in _groups) {
             text.Append(" [").Append(group.Locator)
                 .Append(" wheel=").Append(group.Wheel.Name)
                 .Append(" meshes=").Append(group.Instances.Count)
                 .Append(" r=").Append(group.Wheel.Radius.ToString("0.###", CultureInfo.InvariantCulture))
-                .Append(" spin=").Append(group.SpinAngle.ToString("0.0", CultureInfo.InvariantCulture))
+                .Append(" spin=").Append(SpinAngleOf(_groups.IndexOf(group)).ToString("0.0", CultureInfo.InvariantCulture))
                 .Append(']');
         }
         return text.ToString();
