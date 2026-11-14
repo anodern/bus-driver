@@ -38,9 +38,14 @@ public partial class ScaniaTruckTestScene : Node3D {
     [Export] public string InteriorAnimPmaPath = DefaultInteriorAnimPma;
     [Export] public string SelftestEnvironmentVariable = "BUSDRIVER_SCANIA_SELFTEST";
     [Export] public string CaptureEnvironmentVariable = "BUSDRIVER_SCANIA_CAPTURE";
+    /// <summary>Optional <c>"x,y,z"</c> debug override for the interior attachment offset.</summary>
+    [Export] public string InteriorOffsetEnvironmentVariable = "BUSDRIVER_SCANIA_INTERIOR_OFFSET";
 
     Node3D _model;
     Node3D _interior;
+    Node3D _interiorRoot;
+    Vector3 _interiorOffset;
+    string _interiorLocator = "";
     Camera3D _camera;
     int _frames;
     bool _finished;
@@ -204,10 +209,16 @@ public partial class ScaniaTruckTestScene : Node3D {
             return;
         }
 
+        // The interior is authored in the driver's eye space: the truck PMG carries its attachment
+        // locator (`interior` = LHD, `interior1` = RHD), so build everything under that offset.
+        _interiorOffset = ResolveInteriorOffset();
+        _interiorRoot = new Node3D { Name = "InteriorRoot", Position = _interiorOffset };
+        AddChild(_interiorRoot);
+        GD.Print($"ScaniaTruckTest: interior root locator='{_interiorLocator}' offset=({_interiorOffset.X:F3}, {_interiorOffset.Y:F3}, {_interiorOffset.Z:F3})");
+
         try {
-            _interior = PmgMeshBuilder.Build(InteriorPmdPath, 0, null, false, false);
+            _interior = PmgMeshBuilder.Build(InteriorPmdPath, 0, _interiorRoot, false, false);
             _interior.Name = "Interior";
-            AddChild(_interior);
         } catch (Exception exception) {
             GD.PushWarning($"ScaniaTruckTest: interior build failed: {exception.Message}");
         }
@@ -219,9 +230,8 @@ public partial class ScaniaTruckTestScene : Node3D {
         try {
             string animPmgPath = InteriorAnimPmdPath.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase);
             PmgBoneTable bones = PmgBoneTable.Load(animPmgPath);
-            Node3D animated = PmgMeshBuilder.Build(InteriorAnimPmdPath, 0, null, false, false, bones);
+            Node3D animated = PmgMeshBuilder.Build(InteriorAnimPmdPath, 0, _interiorRoot, false, false, bones);
             animated.Name = "InteriorAnimated";
-            AddChild(animated);
             GD.Print($"ScaniaTruckTest: interior animated='{InteriorAnimPmdPath}' bones={bones.Count}");
 
             if (GamePaths.Vfs.Exists(InteriorAnimPmaPath)) {
@@ -232,6 +242,50 @@ public partial class ScaniaTruckTestScene : Node3D {
         } catch (Exception exception) {
             GD.PushWarning($"ScaniaTruckTest: interior animation failed: {exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Offset of the interior model in truck space. Scania-era interiors are authored around the
+    /// driver's eye point; the truck PMG names the matching attachment locators (<c>interior</c> for
+    /// LHD, <c>interior1</c> for RHD), so reuse those instead of guessing a constant.
+    /// </summary>
+    Vector3 ResolveInteriorOffset() {
+        string? overrideText = System.Environment.GetEnvironmentVariable(InteriorOffsetEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(overrideText) && PaintJobFile.TryParseVector(overrideText, out Vec3 parsed)) {
+            _interiorLocator = "env:" + InteriorOffsetEnvironmentVariable;
+            return FsVec.ToGodot(parsed);
+        }
+
+        string pmgPath = PmdPath.Replace(".pmd", ".pmg", StringComparison.OrdinalIgnoreCase);
+        if (!GamePaths.Vfs.Exists(pmgPath)) {
+            return Vector3.Zero;
+        }
+
+        try {
+            var pmg = new PmgFile(pmgPath);
+            // The archives list `interior1` (right-hand drive) before `interior` (left-hand drive);
+            // this dev scene shows the standard European LHD cab, so prefer `interior`.
+            PmgFile.Locator? chosen = null;
+            foreach (PmgFile.Locator locator in pmg.locators) {
+                string name = locator.name.Text;
+                if (name == "interior") {
+                    chosen = locator;
+                    break;
+                }
+                if (name == "interior1") {
+                    chosen ??= locator;
+                }
+            }
+            if (chosen is { } selected) {
+                _interiorLocator = selected.name.Text;
+                return FsVec.ToGodot(selected.position);
+            }
+            GD.PushWarning("ScaniaTruckTest: truck PMG has no 'interior' locator; interior stays at the model origin");
+        } catch (Exception exception) {
+            GD.PushWarning($"ScaniaTruckTest: interior locator lookup failed: {exception.Message}");
+        }
+
+        return Vector3.Zero;
     }
 
     /// <summary>Builds the wiper arm with its bone rig and plays the looping wiper clip.</summary>
@@ -275,8 +329,14 @@ public partial class ScaniaTruckTestScene : Node3D {
         Vector3 center = hasBounds ? bounds.GetCenter() : Vector3.Zero;
         float radius = hasBounds ? bounds.Size.Length() * 0.5f : 3f;
         radius = Mathf.Max(radius, 0.5f);
-        // Scania/SCS models face -Z in model space, so stand in front of the cab (+X for a 3/4 view).
-        _camera.GlobalPosition = center + new Vector3(1.5f, 0.85f, -2.6f).Normalized() * radius * 1.9f;
+        // Scania/SCS models face -Z in model space, so the default stands in front of the cab
+        // (+X gives a 3/4 view). Override with BUSDRIVER_SCANIA_CAMERA_DIR="x,y,z" for other angles.
+        Vector3 direction = new(1.5f, 0.85f, -2.6f);
+        if (PaintJobFile.TryParseVector(System.Environment.GetEnvironmentVariable("BUSDRIVER_SCANIA_CAMERA_DIR"), out Vec3 parsedDirection)
+            && parsedDirection.x * parsedDirection.x + parsedDirection.y * parsedDirection.y + parsedDirection.z * parsedDirection.z > 1e-6f) {
+            direction = FsVec.ToGodot(parsedDirection);
+        }
+        _camera.GlobalPosition = center + direction.Normalized() * radius * 1.9f;
         _camera.LookAt(center, Vector3.Up);
         _camera.Far = Mathf.Max(200f, radius * 20f);
         GD.Print($"ScaniaTruckTest: bounds center={center} size={(hasBounds ? bounds.Size.ToString() : "?")} radius={radius:F2}");
@@ -350,6 +410,13 @@ public partial class ScaniaTruckTestScene : Node3D {
 
         // Collision: one box shape per .pmc collision block.
         Check(_collisionShapes > 0, "no collision shapes built from truck.pmc");
+
+        // Interior: authored around the driver's eye point, so it must be parked on the truck PMG
+        // `interior` locator instead of sitting at the model origin (which pokes out of the cab).
+        Check(_interiorRoot != null, "interior root was not created");
+        Check(_interiorLocator.Length > 0, "interior attachment locator was not resolved");
+        Check(_interiorOffset.Length() > 0.1f, $"interior offset {_interiorOffset} points at the model origin");
+        Check(_interior != null, "interior model was not built");
 
         // Animations: rig built, clip attached, playback advancing.
         Check(_wiperAnim != null, "wiper animation not attached");

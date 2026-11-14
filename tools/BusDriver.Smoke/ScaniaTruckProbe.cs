@@ -179,6 +179,34 @@ internal static class ScaniaTruckProbe {
             Check(false, $"interior/anim.pmg bones: {exception.GetType().Name}: {exception.Message}");
         }
 
+        // Interior attachment: Scania interiors are authored around the driver's eye point and attach
+        // at the truck PMG `interior` (LHD) / `interior1` (RHD) locators. Building the interior at the
+        // model origin makes the shell poke out of the cab (observed in the dev scene).
+        try {
+            PmgFile.Locator? lhd = null;
+            PmgFile.Locator? rhd = null;
+            for (int i = 0; i < pmg.locators.Length; i++) {
+                PmgFile.Locator locator = pmg.locators[i];
+                if (locator.name.Text == "interior") {
+                    lhd = locator;
+                } else if (locator.name.Text == "interior1") {
+                    rhd = locator;
+                }
+            }
+            Check(lhd != null, "truck PMG has no 'interior' locator (LHD)");
+            Check(rhd != null, "truck PMG has no 'interior1' locator (RHD)");
+            if (lhd is { } left) {
+                Console.WriteLine($"ScaniaTruckProbe: interior locator=({left.position.x:F3}, {left.position.y:F3}, {left.position.z:F3})");
+                Check(left.position.y > 1.5f && left.position.y < 4.0f, $"interior locator height {left.position.y:F3} outside the cab");
+                Check(MathF.Abs(left.position.x) > 0.1f, "interior locator sits on the centre line");
+            }
+            if (lhd is { } l && rhd is { } r) {
+                Check(MathF.Abs(l.position.x + r.position.x) < 1e-3f, "LHD/RHD interior locators are not mirrored");
+            }
+        } catch (Exception exception) {
+            Check(false, $"truck PMG interior locators: {exception.GetType().Name}: {exception.Message}");
+        }
+
         Console.WriteLine(failures == 0
             ? "ScaniaTruckProbe: PASS"
             : $"ScaniaTruckProbe: FAIL ({failures} failed)");

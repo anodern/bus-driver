@@ -194,6 +194,21 @@ logScope, pmgPath, autoPlay:true)` 播放。
 `interior/standard.sii` 里还有大量 `.pma`（转速/车速/油量/灯光/转向灯/雨刷杆等），
 加载器目前只接了雨刷与 `wheel.pma` 作为代表；仪表 UI（`dashboard_path`）尚未接入。
 
+### 内饰挂点（`interior` locator）
+
+内饰模型不是卡车空间坐标：`interior/model.pmd` / `interior/anim.pmd` 按驾驶员眼点建模（原点附近
+y 为负），直接放在模型原点会让内饰壳从驾驶室左前下方穿出——早期截图里那坨“白色盒子”就是它，
+不是碰撞体（碰撞体是 `StaticBody3D` + `CollisionShape3D`，从不渲染）。正确做法是读卡车 PMG 的挂点：
+
+| locator | 卡车空间位置 | 用途 |
+|---|---|---|
+| `interior` | (-0.673, 2.636, -2.368) | 左舵（LHD）内饰挂点 |
+| `interior1` | (0.673, 2.636, -2.368) | 右舵（UK/RHD）内饰挂点 |
+
+两个 locator 的 name token 都只存在 token 里（`nameOffset = -1`），用 `Token.Text` 解码即可。
+`ScaniaTruckTestScene` 把静态与动画内饰都挂到 `InteriorRoot`（位置=该 locator，左舵优先），
+`BUSDRIVER_SCANIA_INTERIOR_OFFSET="x,y,z"` 可手动覆盖调试。
+
 ## 场景与调试开关
 
 `scenes/dev/ScaniaTruckTest.tscn`（脚本 `src/tests/ScaniaTruckTestScene.cs`）：
@@ -204,6 +219,8 @@ logScope, pmgPath, autoPlay:true)` 播放。
 | `BUSDRIVER_SCANIA_SELFTEST=1` | 无头自检：模型 51 网格、材质 0 缺失、涂装颜色、5 个碰撞盒、雨刷/内饰动画在播；PASS/FAIL + 退出码 |
 | `BUSDRIVER_SCANIA_CAPTURE=<png>` | 第 N 帧存图（`BUSDRIVER_SCANIA_CAPTURE_FRAMES`，默认 30） |
 | `BUSDRIVER_SCANIA_PAINT="r,g,b"` | 强制涂装颜色（调试） |
+| `BUSDRIVER_SCANIA_INTERIOR_OFFSET="x,y,z"` | 强制内饰挂点偏移（调试；默认读 `interior` locator） |
+| `BUSDRIVER_SCANIA_CAMERA_DIR="x,y,z"` | 相机方向（默认前方 +X 侧 3/4 视角；`-2.6,0.6,0` 为左侧视角） |
 | `BUSDRIVER_SCANIA_DEBUG_COLLISION=1` | 显示碰撞盒半透明覆盖层 |
 
 场景的导出字段（`PmdPath`、`PaintJobPath`、`CollisionPmcPath`、`WiperPmd/Pma`、
@@ -244,6 +261,7 @@ $env:BUSDRIVER_SCANIA_CAPTURE='D:\tmp\scania_truck.png'
 | 碰撞 | `truck.pmc` v6，5 个非法盒 0 个；覆盖层截图可见盒体积 |
 | 雨刷动画 | 5 骨骼 / 4 轨道 / 1.9928 s 循环；帧 20↔60 车窗区域 1156 像素变化，60↔100 1294 像素变化 → 雨刷在动 |
 | 内饰动画 | 32 骨骼；`wheel.pma` 0.9167 s 循环，蒙皮顶点残差 3.6e-7 |
+| 内饰挂点 | `interior` (-0.673, 2.636, -2.368) / `interior1` (0.673, 2.636, -2.368)；挂到 `InteriorRoot` 后内饰 AABB 落在 x -1.18..1.19、y 1.56..3.67、z -3.30..-1.19（驾驶室内），左视/后视截图无穿出 |
 | 材质测试 | 218 checks / 0 failed（12 路径解析、tobj 纹理、DDS 解码、分类） |
 | 全档案 census | 2,332 个 `/automat/*.mat`，0 解析失败，80 个效果名 |
 
