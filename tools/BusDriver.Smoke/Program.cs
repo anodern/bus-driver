@@ -110,6 +110,10 @@ internal static class Program {
             return Ets2ModelTests.Run() == 0 ? 0 : 19;
         }
 
+        if (args.Length > 0 && args[0] == "--ets2-anim-tests") {
+            return Ets2AnimTests.Run() == 0 ? 0 : 20;
+        }
+
         if (args.Length > 0 && args[0].StartsWith("--scs-", StringComparison.Ordinal)) {
             return ScsArchiveCommands.Run(args);
         }

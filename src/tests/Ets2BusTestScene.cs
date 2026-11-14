@@ -46,6 +46,9 @@ public partial class Ets2BusTestScene : Node3D {
     int _exitCode;
     Vector3 _cameraDirection = new(1.5f, 0.85f, -2.6f);
     string _vehicleDefPath = DefaultVehicleDef;
+    string _animation = "";
+    float _animationPhase = -1f;
+    float _cameraDistance = 1.9f;
 
     public override void _Ready() {
         _selftest = EnvBool("BUSDRIVER_ETS2_SELFTEST");
@@ -73,7 +76,21 @@ public partial class Ets2BusTestScene : Node3D {
         if (!string.IsNullOrWhiteSpace(def)) {
             _vehicleDefPath = Normalize(def);
         }
-        GD.Print($"[ets2] capture={_capture} selftest={_selftest} def={_vehicleDefPath} frames={_captureFrames}");
+        _animation = (Env("BUSDRIVER_ETS2_ANIM") ?? "").Trim().ToLowerInvariant();
+        string? phase = Env("BUSDRIVER_ETS2_ANIM_T");
+        if (!string.IsNullOrWhiteSpace(phase) &&
+            float.TryParse(phase, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedPhase)) {
+            _animationPhase = Mathf.Clamp(parsedPhase, 0f, 1f);
+        }
+        string? distance = Env("BUSDRIVER_ETS2_CAMERA_DIST");
+        if (!string.IsNullOrWhiteSpace(distance) &&
+            float.TryParse(distance, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedDistance) &&
+            parsedDistance > 0.05f) {
+            _cameraDistance = parsedDistance;
+        }
+        GD.Print($"[ets2] capture={_capture} selftest={_selftest} def={_vehicleDefPath} frames={_captureFrames} " +
+                 $"anim={(_animation.Length > 0 ? _animation : "off")} animT={_animationPhase:0.###} " +
+                 $"cameraDist={_cameraDistance:0.##}");
     }
 
     void BuildEnvironment() {
@@ -158,10 +175,14 @@ public partial class Ets2BusTestScene : Node3D {
                 IncludeCabin = !EnvBool("BUSDRIVER_ETS2_NO_CABIN"),
                 IncludeInterior = !EnvBool("BUSDRIVER_ETS2_NO_INTERIOR"),
                 IncludeDoors = !EnvBool("BUSDRIVER_ETS2_NO_DOORS"),
+                IncludeWiper = !EnvBool("BUSDRIVER_ETS2_NO_WIPER"),
                 IncludeWheels = !EnvBool("BUSDRIVER_ETS2_NO_WHEELS"),
                 IncludeAddons = !EnvBool("BUSDRIVER_ETS2_NO_ADDONS"),
                 IncludeWindows = !EnvBool("BUSDRIVER_ETS2_NO_WINDOWS"),
+                IncludeCollisions = !EnvBool("BUSDRIVER_ETS2_NO_COLLISION"),
                 FlipV = EnvBool("BUSDRIVER_ETS2_FLIP_V"),
+                Animation = _animation,
+                AnimationPhase = _animationPhase,
             };
             string? paint = Env("BUSDRIVER_ETS2_PAINT");
             if (!string.IsNullOrWhiteSpace(paint)) {
@@ -232,6 +253,12 @@ public partial class Ets2BusTestScene : Node3D {
                      $"look={part.Look} variant={part.Variant} meshes={part.Build?.MeshInstances ?? 0} " +
                      $"tris={part.Build?.Triangles ?? 0} mats={part.Build?.MaterialSlots ?? 0} {bounds}");
         }
+        GD.Print($"[ets2] rigs bones={vehicle.Bones} rigParts={vehicle.RigParts} wiper={vehicle.WiperModelPath}");
+        foreach (Ets2BusAnimationClip clip in vehicle.AnimationClips) {
+            GD.Print($"[ets2] anim {clip.Name,-6} path={clip.AnimPath} frames={clip.FrameCount} " +
+                     $"channels={clip.ChannelCount} mode={clip.Mode} rigBones={clip.Player?.BoneNodes.Count ?? 0}");
+        }
+        GD.Print($"[ets2] collision boxes={vehicle.CollisionBoxes} pieces={vehicle.CollisionPieces}");
         GD.Print($"[ets2] totals meshes={vehicle.MeshInstances} shadow={vehicle.ShadowMeshInstances} " +
                  $"tris={vehicle.Triangles} materialSlots={vehicle.MaterialSlots} textured={vehicle.TexturedMaterials} " +
                  $"missingMaterials={vehicle.MissingMaterials} missingTextures={vehicle.MissingTextures} " +
@@ -264,7 +291,7 @@ public partial class Ets2BusTestScene : Node3D {
             center = bounds.GetCenter();
             radius = MathF.Max(2, bounds.Size.Length() * 0.5f);
         }
-        Vector3 offset = _cameraDirection.Normalized() * radius * 1.9f;
+        Vector3 offset = _cameraDirection.Normalized() * radius * _cameraDistance;
         _camera.GlobalPosition = center + offset;
         _camera.LookAt(center, Vector3.Up);
         _camera.Far = MathF.Max(200, radius * 20);
@@ -314,6 +341,23 @@ public partial class Ets2BusTestScene : Node3D {
             "cabin body built");
         Ets2PartBox(vehicle, Ets2BusPartKind.Cabin, out int cabinMeshes, out int cabinTris);
 
+        Check(failures, vehicle.Bones > 0, $"PMG bones > 0 (got {vehicle.Bones})");
+        Check(failures, vehicle.RigParts > 0, $"parts with a bone rig > 0 (got {vehicle.RigParts})");
+        Check(failures, vehicle.CollisionBoxes > 0, $"PMC collision boxes > 0 (got {vehicle.CollisionBoxes})");
+
+        Ets2BusAnimationClip? wiperClip = vehicle.AnimationClips.FirstOrDefault(c => c.Name == "wiper");
+        Ets2BusAnimationClip? doorsClip = vehicle.AnimationClips.FirstOrDefault(c => c.Name == "doors");
+        Check(failures, wiperClip != null, "wiper PMA clip attached to the wiper rig");
+        Check(failures, doorsClip != null, "entrance doors PMA clip attached to the doors rig");
+        if (wiperClip != null) {
+            float moved = AnimationMotionRadians(wiperClip);
+            Check(failures, moved > 0.05f, $"wiper bones move with the clip (max {moved:0.###} rad)");
+        }
+        if (doorsClip != null) {
+            float moved = AnimationMotionRadians(doorsClip);
+            Check(failures, moved > 0.05f, $"door bones move with the clip (max {moved:0.###} rad)");
+        }
+
         Check(failures, vehicle.HasBounds, "coach bounds available");
         if (vehicle.HasBounds) {
             Aabb bounds = vehicle.Bounds;
@@ -328,7 +372,8 @@ public partial class Ets2BusTestScene : Node3D {
 
         GD.Print($"[ets2] selftest: parts={vehicle.Parts.Count} cabinMeshes={cabinMeshes} cabinTris={cabinTris} " +
                  $"meshes={vehicle.MeshInstances} tris={vehicle.Triangles} wheels={vehicle.WheelInstances.Count} " +
-                 $"textured={vehicle.TexturedMaterials} failures={failures.Count}");
+                 $"textured={vehicle.TexturedMaterials} bones={vehicle.Bones} anims={vehicle.AnimationClips.Count} " +
+                 $"boxes={vehicle.CollisionBoxes} failures={failures.Count}");
         foreach (string failure in failures) {
             GD.PrintErr($"[ets2] selftest FAIL: {failure}");
         }
@@ -341,8 +386,7 @@ public partial class Ets2BusTestScene : Node3D {
         }
     }
 
-    static void Ets2PartBox(Ets2BusVehicle vehicle, Ets2BusPartKind kind, out int meshes, out int triangles) {
-        meshes = 0;
+    static void Ets2PartBox(Ets2BusVehicle vehicle, Ets2BusPartKind kind, out int meshes, out int triangles) {        meshes = 0;
         triangles = 0;
         foreach (Ets2BusPart part in vehicle.Parts) {
             if (part.Kind != kind || part.Build == null) {
@@ -350,6 +394,41 @@ public partial class Ets2BusTestScene : Node3D {
             }
             meshes += part.Build.MeshInstances;
             triangles += part.Build.Triangles;
+        }
+    }
+
+    /// <summary>
+    /// Samples a clip at several phases and returns the largest bone rotation change (radians)
+    /// relative to the clip's phase-0 pose. Proves that a PMA clip actually deforms its rig instead
+    /// of only existing on paper; the player's previous playback state is restored afterwards.
+    /// </summary>
+    static float AnimationMotionRadians(Ets2BusAnimationClip entry) {
+        Ets2PmaPlayer? player = entry.Player;
+        if (player == null || entry.Clip == null || player.BoneNodes.Count == 0) {
+            return 0f;
+        }
+
+        Ets2PmaPlaybackMode savedMode = player.Mode;
+        bool savedAuto = player.AutoAdvance;
+        float savedPhase = player.CycleDuration > 0.0001f ? player.Time / player.CycleDuration : 0f;
+        try {
+            player.Mode = entry.Mode == Ets2PmaPlaybackMode.None ? Ets2PmaPlaybackMode.Loop : entry.Mode;
+            player.AutoAdvance = false;
+            player.SetPhase(0f);
+            var baseline = player.BoneNodes.Select(bone => bone.Quaternion).ToArray();
+            float max = 0f;
+            foreach (float phase in new[] { 0.05f, 0.1f, 0.2f, 0.3f, 0.5f, 0.7f }) {
+                player.SetPhase(phase);
+                for (int bone = 0; bone < baseline.Length; bone++) {
+                    float dot = Mathf.Clamp(baseline[bone].Dot(player.BoneNodes[bone].Quaternion), -1f, 1f);
+                    max = MathF.Max(max, 2f * MathF.Acos(dot));
+                }
+            }
+            return max;
+        } finally {
+            player.Mode = savedMode;
+            player.AutoAdvance = savedAuto;
+            player.SetPhase(savedMode == Ets2PmaPlaybackMode.None ? 0f : savedPhase);
         }
     }
 

@@ -358,6 +358,14 @@ public static class Ets2BusMeshBuilder {
         public int SkippedCubeTextures;
         public Aabb Bounds;
         public bool HasBounds;
+        /// <summary>Bone rig of a skinned PMG (doors/wiper/shade); null for rigid models.</summary>
+        public Ets2PmaPlayer? Rig;
+        /// <summary>PMG bone count (0 for rigid models).</summary>
+        public int Bones;
+        /// <summary>Mesh instances produced by the rigid per-bone split of skinned meshes.</summary>
+        public int RigidMeshInstances;
+        /// <summary>Triangles whose vertices were dominated by different bones (rigid split seam).</summary>
+        public int CrossBoneTriangles;
         public Dictionary<string, Transform3D> Locators { get; } = new(StringComparer.Ordinal);
         public List<string> Warnings { get; } = new();
         public List<string> Errors { get; } = new();
@@ -428,6 +436,14 @@ public static class Ets2BusMeshBuilder {
         var root = new Node3D { Name = request.PartName };
         build.Root = root;
 
+        // Skinned models (doors, wiper, windscreen shade) get a bone rig with the PMG bind pose. The
+        // rig is also the playback driver: callers attach a PMA clip through Ets2PmaPlayer.SetClip.
+        if (pmg.BoneCount > 0) {
+            build.Bones = pmg.BoneCount;
+            build.Rig = Ets2PmaPlayer.CreateRig(pmg);
+            root.AddChild(build.Rig);
+        }
+
         bool filterGroups = variantIndices.Count > 0 && pmd.GroupCount == pmg.GroupCount && pmg.GroupCount > 1;
         build.Groups = pmg.GroupCount;
         var groupNodes = new Node3D[pmg.GroupCount];
@@ -473,6 +489,27 @@ public static class Ets2BusMeshBuilder {
                     CountMissingTextures(slot, build);
                 }
 
+                (Vec3 min, Vec3 max) = mesh.ComputePositionBounds();
+                var meshAabb = new Aabb(ToVector3(min), ToVector3(max) - ToVector3(min));
+                if (build.HasBounds) {
+                    build.Bounds = build.Bounds.Merge(meshAabb);
+                } else {
+                    build.Bounds = meshAabb;
+                    build.HasBounds = true;
+                }
+
+                // Skinned meshes are split per dominant bone and parented under the bone nodes with
+                // the inverse bind transform; the bone node then supplies the animated pose.
+                if (build.Rig != null && build.Bones > 0 && mesh.IsSkinned) {
+                    int splitInstances = AddRigidBoneMeshes(mesh, material, context, build, pmg, meshIndex);
+                    if (splitInstances > 0) {
+                        build.RigidMeshInstances += splitInstances;
+                        build.MeshInstances += splitInstances;
+                        build.Triangles += mesh.TriangleCount;
+                        continue;
+                    }
+                }
+
                 ArrayMesh? arrayMesh = BuildArrayMesh(mesh, material, context);
                 if (arrayMesh == null) {
                     build.Warnings.Add($"mesh {meshIndex}: no drawable geometry");
@@ -489,15 +526,6 @@ public static class Ets2BusMeshBuilder {
                 groupNode.AddChild(instance);
                 build.MeshInstances++;
                 build.Triangles += mesh.TriangleCount;
-
-                (Vec3 min, Vec3 max) = mesh.ComputePositionBounds();
-                var meshAabb = new Aabb(ToVector3(min), ToVector3(max) - ToVector3(min));
-                if (build.HasBounds) {
-                    build.Bounds = build.Bounds.Merge(meshAabb);
-                } else {
-                    build.Bounds = meshAabb;
-                    build.HasBounds = true;
-                }
             }
         }
 
@@ -562,6 +590,150 @@ public static class Ets2BusMeshBuilder {
         }
         string result = builder.ToString();
         return result.Length == 0 ? "node" : result;
+    }
+
+    /// <summary>
+    /// Splits a skinned PMG mesh into one <see cref="MeshInstance3D"/> per dominant bone. Each vertex
+    /// is assigned to the bone with the largest of its four inline weights (all shipped coach door /
+    /// wiper / shade meshes are fully rigid, one bone per vertex), triangles are grouped by their
+    /// majority bone, the vertex positions stay in model space, and the instance's local transform is
+    /// the inverse bind matrix — so a bone node at its bind pose renders the original mesh exactly.
+    /// </summary>
+    /// <returns>Number of instances created; 0 when the mesh has to fall back to a single rigid mesh.</returns>
+    static int AddRigidBoneMeshes(Ets2PmgMesh mesh, CachedMaterial? material, Ets2BusBuildContext context,
+        Ets2ModelBuild build, Ets2Pmg pmg, int meshIndex) {
+        Ets2PmaPlayer? rig = build.Rig;
+        if (rig == null || mesh.VertexCount <= 0 || mesh.Indices.Length < 3) {
+            return 0;
+        }
+        if (mesh.BoneIndices.Length < mesh.VertexCount * 4 || mesh.BoneWeights.Length < mesh.VertexCount * 4) {
+            return 0;
+        }
+        int boneCount = pmg.Bones.Length;
+        var dominant = new int[mesh.VertexCount];
+        for (int vertex = 0; vertex < mesh.VertexCount; vertex++) {
+            int best = -1;
+            int bestWeight = 0;
+            for (int influence = 0; influence < 4; influence++) {
+                int weight = mesh.BoneWeights[vertex * 4 + influence];
+                int bone = mesh.BoneIndices[vertex * 4 + influence];
+                if (weight > bestWeight) {
+                    bestWeight = weight;
+                    best = bone;
+                }
+            }
+            if (bestWeight <= 0 || best < 0 || best >= boneCount || best >= rig.BoneNodes.Count) {
+                return 0;
+            }
+            dominant[vertex] = best;
+        }
+
+        int triangleCount = mesh.Indices.Length / 3;
+        var groups = new SortedDictionary<int, List<int>>();
+        for (int triangle = 0; triangle < triangleCount; triangle++) {
+            int a = mesh.Indices[triangle * 3];
+            int b = mesh.Indices[triangle * 3 + 1];
+            int c = mesh.Indices[triangle * 3 + 2];
+            if (a >= dominant.Length || b >= dominant.Length || c >= dominant.Length) {
+                return 0;
+            }
+            int bone = dominant[a];
+            if (dominant[b] != bone || dominant[c] != bone) {
+                // Majority vote; the seam stays attached to one bone (rigid split, no skin blending).
+                build.CrossBoneTriangles++;
+                bone = dominant[b] == dominant[c] ? dominant[b] : bone;
+            }
+            if (!groups.TryGetValue(bone, out List<int>? list)) {
+                list = new List<int>();
+                groups[bone] = list;
+            }
+            list.Add(triangle);
+        }
+
+        int created = 0;
+        foreach (KeyValuePair<int, List<int>> group in groups) {
+            int bone = group.Key;
+            ArrayMesh? subMesh = BuildArrayMeshSubset(mesh, material, context, group.Value, out int triangles);
+            if (subMesh == null || triangles == 0) {
+                continue;
+            }
+            Node3D boneNode = rig.BoneNodes[bone];
+            var instance = new MeshInstance3D {
+                Name = SafeNodeName($"bone{bone}_mesh{meshIndex}"),
+                Mesh = subMesh,
+                Transform = Ets2PmaPlayer.RowMajorToTransform(pmg.Bones[bone].TransformReversed),
+            };
+            if (material?.Material != null) {
+                instance.MaterialOverride = material.Material;
+            }
+            boneNode.AddChild(instance);
+            created++;
+        }
+        return created;
+    }
+
+    /// <summary>Builds an <see cref="ArrayMesh"/> from a subset of a mesh's triangles (rigid split).</summary>
+    static ArrayMesh? BuildArrayMeshSubset(Ets2PmgMesh mesh, CachedMaterial? material,
+        Ets2BusBuildContext context, IReadOnlyList<int> triangles, out int triangleCount) {
+        triangleCount = 0;
+        if (triangles.Count == 0) {
+            return null;
+        }
+
+        var remap = new int[mesh.VertexCount];
+        Array.Fill(remap, -1);
+        var used = new List<int>(triangles.Count * 3);
+        var indices = new List<int>(triangles.Count * 3);
+        foreach (int triangle in triangles) {
+            for (int corner = 0; corner < 3; corner++) {
+                int vertex = mesh.Indices[triangle * 3 + corner];
+                if (remap[vertex] < 0) {
+                    remap[vertex] = used.Count;
+                    used.Add(vertex);
+                }
+                indices.Add(remap[vertex]);
+            }
+        }
+        if (used.Count == 0) {
+            return null;
+        }
+
+        var vertices = new Vector3[used.Count];
+        var normals = new Vector3[used.Count];
+        bool hasNormals = mesh.Normals.Length == mesh.VertexCount;
+        bool hasUvs = mesh.Uvs.Length == mesh.VertexCount;
+        Vector2 uvScale = material?.UvScale ?? Vector2.One;
+        float vSign = material?.FlipV == true ? -1.0f : 1.0f;
+        bool texelSpace = hasUvs && UsesTexelSpaceUvs(mesh.Uvs);
+        Vector2 scale = texelSpace ? new Vector2(uvScale.X, uvScale.Y * vSign) : new Vector2(1.0f, vSign);
+        var uvs = new Vector2[used.Count];
+        for (int i = 0; i < used.Count; i++) {
+            int source = used[i];
+            vertices[i] = ToVector3(mesh.Positions[source]);
+            normals[i] = hasNormals ? ToVector3(mesh.Normals[source]) : Vector3.Up;
+            if (hasUvs) {
+                uvs[i] = new Vector2(mesh.Uvs[source].x * scale.X, mesh.Uvs[source].y * scale.Y);
+            }
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+        if (mesh.HasColors && mesh.Colors.Length == mesh.VertexCount) {
+            var colors = new Color[used.Count];
+            for (int i = 0; i < used.Count; i++) {
+                colors[i] = ToColor(mesh.Colors[used[i]]);
+            }
+            arrays[(int)Mesh.ArrayType.Color] = colors;
+        }
+
+        var arrayMesh = new ArrayMesh();
+        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        triangleCount = indices.Count / 3;
+        return arrayMesh;
     }
 
     /// <summary>Builds one PMG mesh into an <see cref="ArrayMesh"/> with per-material UV normalisation.</summary>
