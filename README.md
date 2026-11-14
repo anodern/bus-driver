@@ -21,6 +21,10 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
      extraction is needed: see [docs/scs-hashfs-v2.md](docs/scs-hashfs-v2.md),
      [docs/ets2-bus-formats.md](docs/ets2-bus-formats.md) and
      [docs/ets2-model-formats.md](docs/ets2-model-formats.md).
+     To mount ETS2 **below** the Bus Driver data instead (coach bodies/models on a Bus Driver map, e.g.
+     the drivable-coach mod), set `BUS_DRIVER_ETS2_EXTRA=<install>` (or `BUS_DRIVER_ETS2_MODE=extra`):
+     `prefab.def` and `bus1.mbd` keep coming from the Bus Driver installation while ETS2 coach
+     definitions and meshes resolve from the install. See [docs/vfs.md](docs/vfs.md#mount-order).
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
 See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, [docs/scs-hashfs.md](docs/scs-hashfs.md) for the legacy HashFS v1 format and archive tools, and [docs/scs-hashfs-v2.md](docs/scs-hashfs-v2.md) for HashFS v2 (ETS2 1.50+), GDeflate textures and ETS2 mounting.

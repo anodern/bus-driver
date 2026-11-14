@@ -12,6 +12,14 @@ public partial class GameBootstrap : Node {
     [Export] public string Ets2InstallOverride = "";
     /// <summary>Which ETS2 DLC archives to mount: "all" (default), "none", or stems like "bus,iceland" (same as BUS_DRIVER_ETS2_DLC).</summary>
     [Export] public string Ets2DlcOverride = "";
+    /// <summary>
+    /// ETS2 install root mounted <b>additively</b> below the Bus Driver base layers (same as
+    /// BUS_DRIVER_ETS2_EXTRA): the Bus Driver map/vehicles stay mounted while coach definitions and
+    /// models resolve from ETS2. This is what the drivable-coach mod uses.
+    /// </summary>
+    [Export] public string Ets2ExtraOverride = "";
+    /// <summary>How ETS2 is mounted: empty/"replace" (default) or "extra"/"additive" (same as BUS_DRIVER_ETS2_MODE).</summary>
+    [Export] public string Ets2ModeOverride = "";
 
     public override void _Ready() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -38,6 +46,20 @@ public partial class GameBootstrap : Node {
         if (!string.IsNullOrWhiteSpace(Ets2DlcOverride)) {
             System.Environment.SetEnvironmentVariable(
                 BusDriver.Core.Vfs.GameDataMount.Ets2DlcVariable, Ets2DlcOverride);
+        }
+        if (!string.IsNullOrWhiteSpace(Ets2ModeOverride)) {
+            System.Environment.SetEnvironmentVariable(
+                BusDriver.Core.Vfs.GameDataMount.Ets2ModeVariable, Ets2ModeOverride);
+        }
+        if (!string.IsNullOrWhiteSpace(Ets2ExtraOverride)) {
+            System.Environment.SetEnvironmentVariable(
+                BusDriver.Core.Vfs.GameDataMount.Ets2ExtraVariable, Ets2ExtraOverride);
+            // An exported BUS_DRIVER_ETS2 would win (replace mode); the inspector field is explicit
+            // intent for an additive mount, so clear the replace variable unless it was also set above.
+            if (string.IsNullOrWhiteSpace(Ets2InstallOverride)) {
+                System.Environment.SetEnvironmentVariable(
+                    BusDriver.Core.Vfs.GameDataMount.Ets2InstallVariable, null);
+            }
         }
 
         // Project configuration overlay: mounted read-only as the lowest-priority VFS layer. It adds

@@ -98,6 +98,10 @@ internal static class Program {
             return GDeflateTests.Run(args);
         }
 
+        if (args.Length > 0 && args[0] == "--ets2-extra-tests") {
+            return Ets2ExtraLayerTests.Run() == 0 ? 0 : 21;
+        }
+
         if (args.Length > 0 && args[0] == "--scs-v2-tests") {
             return HashFsV2Tests.Run() == 0 ? 0 : 18;
         }

@@ -92,10 +92,28 @@ public static class GameDataMount {
     public const string Ets2DlcVariable = "BUS_DRIVER_ETS2_DLC";
 
     /// <summary>
+    /// Environment variable that points at an ETS2/ATS install whose archive stack is mounted
+    /// <b>additively</b>: the Bus Driver base layers (map, <c>prefab.def</c>, vehicles) stay mounted at
+    /// higher priority and the ETS2 stack is appended below them, so ETS2 definitions and assets resolve
+    /// without replacing the Bus Driver game data. The value is an install root (a directory that owns
+    /// <c>base.scs</c> and <c>def.scs</c>) or a path to one of its <c>.scs</c> archives.
+    /// </summary>
+    public const string Ets2ExtraVariable = "BUS_DRIVER_ETS2_EXTRA";
+
+    /// <summary>
+    /// Environment variable that flips how <see cref="Ets2InstallVariable"/> is interpreted:
+    /// <c>replace</c> (default — the ETS2 stack replaces the Bus Driver base layers) or
+    /// <c>extra</c>/<c>additive</c> (the same install is mounted below the Bus Driver base layers).
+    /// </summary>
+    public const string Ets2ModeVariable = "BUS_DRIVER_ETS2_MODE";
+
+    /// <summary>
     /// Resolves a Euro Truck Simulator 2 install root: an explicit override, <c>BUS_DRIVER_ETS2</c> or
     /// <c>BUS_DRIVER_BASE</c> value that is a directory containing both <c>base.scs</c> and
     /// <c>def.scs</c>. Paths to an archive inside the install (for example <c>base.scs</c>) resolve
     /// through their parent directory. Returns null when the path does not look like such an install.
+    /// This ignores <see cref="Ets2ExtraVariable"/>; use <see cref="Resolve"/> or <see cref="Describe"/>
+    /// for the full mount modes.
     /// </summary>
     public static string? ResolveEts2InstallRoot(string? installOverride = null) {
         string?[] candidates = {
@@ -105,30 +123,74 @@ public static class GameDataMount {
         };
 
         foreach (string? candidate in candidates) {
-            if (string.IsNullOrWhiteSpace(candidate)) {
-                continue;
+            if (ResolveInstallPath(candidate) is { } root) {
+                return root;
             }
+        }
 
-            string path;
-            try {
-                path = Path.GetFullPath(candidate.Trim());
-            } catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException) {
-                continue;
-            }
+        return null;
+    }
 
-            if (File.Exists(path) && path.EndsWith(".scs", StringComparison.OrdinalIgnoreCase)) {
-                string? directory = Path.GetDirectoryName(path);
-                if (string.IsNullOrEmpty(directory)) {
-                    continue;
-                }
-                path = directory;
-            }
+    /// <summary>
+    /// Resolves the additive ETS2 root (see <see cref="Ets2ExtraVariable"/>), or null when ETS2 should
+    /// replace the Bus Driver base layers / not be mounted at all. <paramref name="warnings"/> receives
+    /// a note when both environments are set and replace mode wins.
+    /// </summary>
+    public static string? ResolveEts2AdditiveRoot(List<string>? warnings = null) {
+        string mode = (Environment.GetEnvironmentVariable(Ets2ModeVariable) ?? "").Trim();
+        bool forceAdditive = mode.Equals("extra", StringComparison.OrdinalIgnoreCase)
+                          || mode.Equals("additive", StringComparison.OrdinalIgnoreCase)
+                          || mode.Equals("layers", StringComparison.OrdinalIgnoreCase);
 
-            if (Directory.Exists(path) &&
-                File.Exists(Path.Combine(path, "base.scs")) &&
-                File.Exists(Path.Combine(path, "def.scs"))) {
-                return path;
+        string? extraRoot = ResolveInstallPath(Environment.GetEnvironmentVariable(Ets2ExtraVariable));
+        string? replaceRoot = ResolveInstallPath(Environment.GetEnvironmentVariable(Ets2InstallVariable));
+
+        if (extraRoot != null) {
+            if (replaceRoot != null && !forceAdditive) {
+                warnings?.Add(
+                    $"{Ets2InstallVariable} (replace mode) takes precedence over {Ets2ExtraVariable}; " +
+                    $"unset {Ets2InstallVariable} or set {Ets2ModeVariable}=extra to mount ETS2 additively");
+                return null;
             }
+            return extraRoot;
+        }
+
+        if (replaceRoot != null && forceAdditive) {
+            return replaceRoot;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Normalizes a user-supplied install path: accepts an install root directory or a single
+    /// <c>.scs</c> archive inside it, and returns the root only when it owns <c>base.scs</c> and
+    /// <c>def.scs</c>. Returns null for anything else.
+    /// </summary>
+    static string? ResolveInstallPath(string? candidate) {
+        if (string.IsNullOrWhiteSpace(candidate)) {
+            return null;
+        }
+
+        string path;
+        try {
+            path = Path.GetFullPath(candidate.Trim());
+        } catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException) {
+            return null;
+        }
+
+        if (File.Exists(path) && path.EndsWith(".scs", StringComparison.OrdinalIgnoreCase)) {
+            string? directory = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(directory)) {
+                return null;
+            }
+            path = directory;
+        }
+
+        if (Directory.Exists(path) &&
+            File.Exists(Path.Combine(path, "base.scs")) &&
+            File.Exists(Path.Combine(path, "def.scs"))) {
+            return path;
         }
 
         return null;
@@ -229,18 +291,32 @@ public static class GameDataMount {
             MountMod(mod, layers, layerDescriptions, warnings);
         }
 
-        string? ets2Root = ResolveEts2InstallRoot(baseOverride);
-        var baseLayers = ets2Root != null
-            ? ResolveEts2Layers(ets2Root, warnings)
+        // ETS2/ATS support has two modes. Replace mode (BUS_DRIVER_ETS2) swaps the Bus Driver base
+        // layers for the ETS2 archive stack; additive mode (BUS_DRIVER_ETS2_EXTRA or
+        // BUS_DRIVER_ETS2_MODE=extra) keeps the Bus Driver base mounted and appends the ETS2 stack
+        // below it, which is what the drivable-coach mod uses: the bus1 map still comes from the Bus
+        // Driver installation while coach definitions/models resolve from ETS2.
+        string? ets2AdditiveRoot = ResolveEts2AdditiveRoot(warnings);
+        string? ets2ReplaceRoot = ets2AdditiveRoot == null ? ResolveEts2InstallRoot(baseOverride) : null;
+
+        List<BaseLayer> baseLayers = ets2AdditiveRoot == null && ets2ReplaceRoot != null
+            ? ResolveEts2Layers(ets2ReplaceRoot, warnings)
             : ResolveBaseLayers(baseOverride, warnings);
         foreach (var baseLayer in baseLayers) {
             layers.Add(baseLayer.Vfs);
             layerDescriptions.Add(baseLayer.Description);
         }
 
+        if (ets2AdditiveRoot != null) {
+            foreach (var ets2Layer in ResolveEts2Layers(ets2AdditiveRoot, warnings)) {
+                layers.Add(ets2Layer.Vfs);
+                layerDescriptions.Add($"ets2 (additive): {ets2Layer.Description}");
+            }
+        }
+
         string physicalBasePath;
-        if (ets2Root != null) {
-            physicalBasePath = ets2Root;
+        if (ets2ReplaceRoot != null) {
+            physicalBasePath = ets2ReplaceRoot;
         } else if (baseLayers.Count > 0) {
             physicalBasePath = baseLayers[0].PhysicalPath;
         } else {
@@ -266,6 +342,8 @@ public static class GameDataMount {
             ConfigDirectory = configDirectory,
             Warnings = warnings,
             Mods = modScan.Mods,
+            Ets2InstallRoot = ets2ReplaceRoot ?? ets2AdditiveRoot,
+            Ets2Additive = ets2AdditiveRoot != null,
         };
     }
 

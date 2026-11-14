@@ -37,6 +37,24 @@
    stays below. `BUS_DRIVER_ETS2_DLC` narrows the DLC set (`all` by default; `none`; or a
    comma/semicolon list of stems such as `bus`). See [scs-hashfs-v2.md](scs-hashfs-v2.md#mounting).
 
+   **Additive ETS2 mounting** (`BUS_DRIVER_ETS2_EXTRA=<install>`, or `BUS_DRIVER_ETS2_MODE=extra` to
+   reinterpret `BUS_DRIVER_ETS2`) keeps the Bus Driver base layers and appends the whole ETS2 stack
+   *below* them:
+
+   ```
+   mods/                                  (highest)
+   base/  →  base.scs  (+ def.scs)        Bus Driver map, prefab.def, vehicles
+   ETS2 dlc_*.scs (relative_priority)     coach definitions/models, automat, materials
+   ETS2 def.scs → base_vehicle → base_share → base_map → base → effect → locale → core → version → base_cfg
+   config/                                (lowest)
+   ```
+
+   That is how a coach DLC vehicle is loaded into a Bus Driver map: `prefab.def` and `bus1.mbd` still
+   come from the Bus Driver data while `def/vehicle/bus_desktop/*.sii` and `vehicle/bus/...` resolve
+   from ETS2. If both `BUS_DRIVER_ETS2` and `BUS_DRIVER_ETS2_EXTRA` are set, replace mode wins and a
+   warning explains how to switch (`BUS_DRIVER_ETS2_MODE=extra`). `MountResult.Ets2Additive` /
+   `MountResult.Ets2InstallRoot` report the resulting mode.
+
 If nothing is found, a fallback empty `DirectoryFs` under `{executable}/base` is used and `ValidateBase()` fails with a clear message.
 ETS2 installs intentionally report `Missing prefab.def` from `ValidateBase()` — ETS2 uses `prefab2`
 data, not Bus Driver's `prefab.def`.
@@ -96,10 +114,12 @@ format, verification evidence and CLI tools.
 |-----------|-----|
 | Copy `base/` next to executable | Default zero-config workflow (M0) |
 | `BUS_DRIVER_BASE=E:\path\to\base` | Point at extracted data, a `.scs` file, or a whole ETS2 install |
-| `BUS_DRIVER_ETS2=<install>` | Mount a Euro Truck Simulator 2 install (all `base_*.scs`, `def.scs`, enabled DLC) |
+| `BUS_DRIVER_ETS2=<install>` | Mount a Euro Truck Simulator 2 install (all `base_*.scs`, `def.scs`, enabled DLC) — replaces the Bus Driver base layers |
 | `BUS_DRIVER_ETS2_DLC=bus` | Narrow which `dlc_*.scs` archives mount (`all` by default, `none`, or a stem list) |
+| `BUS_DRIVER_ETS2_EXTRA=<install>` | Mount the ETS2 stack **below** the Bus Driver base layers (drivable-coach mod) |
+| `BUS_DRIVER_ETS2_MODE=replace\|extra` | How `BUS_DRIVER_ETS2` is interpreted (`replace` default) |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
-| `GameBootstrap.Ets2InstallOverride` / `Ets2DlcOverride` | Godot inspector equivalents of the two ETS2 variables below |
+| `GameBootstrap.Ets2InstallOverride` / `Ets2DlcOverride` / `Ets2ExtraOverride` / `Ets2ModeOverride` | Godot inspector equivalents of the ETS2 variables above |
 | `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1 / v2), `.zip` |
 | `BUS_DRIVER_MODS=E:\path\to\mods` | Replace mod discovery roots |
 
@@ -122,6 +142,7 @@ dotnet run --project tools/BusDriver.Smoke -- --vfs-mount-tests
 # HashFS v2 / ETS2 archives
 dotnet run --project tools/BusDriver.Smoke -- --scs-info "<ETS2>/dlc_bus.scs"
 dotnet run --project tools/BusDriver.Smoke -- --scs-v2-tests
+dotnet run --project tools/BusDriver.Smoke -- --ets2-extra-tests
 dotnet run --project tools/BusDriver.Smoke -- --ets2-def-tests
 dotnet run --project tools/BusDriver.Smoke -- --ets2-model-tests
 dotnet run --project tools/BusDriver.Smoke -- --gdeflate-tests
