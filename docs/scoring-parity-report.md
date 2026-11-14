@@ -184,6 +184,7 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\bd-console-parity"
 ### 10.7 剩余 inference 事件的静态证据（2026-11-14，observed）
 
 - `0x03`：`FUN_004f7290` 每帧 `[obj+0x20] += dt`，超过 `0.5` 时把该值重置为 `−10.0` 并在活动控制器存在（`+0x3C == 0 && +0x38 != 0`）时发 `add_score(3, empty, 0)`（固定 −40）；周期约 10.5 s；唯一调用者 `FUN_004801e0@0x480765`。玩法语义仍 unknown，不接线。
-- `0x07`：`FUN_00476d10` per-actor 信号更新：signal 类型 2、`ABS(distance) > [0x70D89C]`、`[signal+0x6D] == 0`、组数/标志、`actor+0x28` 的 `+0xB0/+0xAC` 判断满足时发 `add_score(7, empty, 0)`（−10）；语义仍 unknown，不接线。
-- `0x09`：`FUN_004770c0` 信号相关 actor 状态：取玩家对象 `[ctrl+0x28]+0x1D4`，按 `vtable+0x38` 类型 3/2 分支、`ctrl+0x9050` 去重、`FUN_0047e2e0` 计数，条件满足发 `add_score(9, empty, 0)`（+10）；语义仍 unknown，不接线。
+- `0x07`：`FUN_00476d10` per-actor 信号更新：玩家 actor `(*game+0x50)()` 的当前信号对象 `[[actor+0x28]+0x1D4]` 类型须为 2；`FUN_004801e0(game, signal)` 的距离经 `FUN_004773f0` 量化成索引；`ctrl+0x904C` 记录上一次索引、`ctrl+0x9054` 记录上一信号对象，**同一索引/同一信号不重复发**；还需 `|FUN_00593d80(game+0xe4, 朝向)| > [0x70D89C]`、`[actor+0x6D]==0`、signal 标志位通过，并且按索引从 `+0xB0`/`+0xAC` 取出的 per-approach float **恰为 0.0**，满足才 `add_score(7, empty, 0)`（−10）；尾部调 `FUN_004770c0` 并记录索引/信号对象。
+- `0x07` 现场截图（2026-11-14，observed）：schoolbus2 自动演示同一次运行捕获 5 张（`recon/shots-r23c/`，不入库，事件时刻 34.82/44.36/45.15/56.29/67.03 s，`ret=0x00477082`）。34.82 s 的画面为红灯路口，HUD 红脸 + `分数 -010` + 顶部「扣分 -10」，0.9 s 后同一路口触发 `0x0E`（−200），呈「先小罚后大罚」；其余画面出现在公交站/城市街道附近，说明触发对象随车辆当前信号对象而变。`+0xB0/+0xAC` 的物理语义（可能为通行窗口/相位剩余）仍未取证，**不接线**。
+- `0x09`：`FUN_004770c0`：先 `ctrl+0x905C -= dt`；玩家信号对象类型 3 且 `vtable+0x48() > 2` 时清零；类型 2 且 `ctrl+0x9050` 索引变化、计时器 `<= 0` 时，取 `+0xB0/+0xAC` 的 per-approach float，`> 0.0` 即 `add_score(9, empty, 0)`（+10），随后 `ctrl+0x905C = ctrl+0x9058`（冷却/节流）并记录索引。与 `0x07` 成对：同一索引变化时 float 为 0 罚 −10、大于 0 奖 +10；float 语义仍未取证，不接线。
 - `0x0B`：`FUN_004de880` 乘客上客状态机：`[actor+100] == 0` 且活动控制器 `vtable+0x48()` 返回 false 时发 `add_score(0x0B, empty, 0)`（−5）；其余分支执行上客/下车流程。与玩家驾驶操作无关，本仓不接线。
