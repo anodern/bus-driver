@@ -19,6 +19,11 @@ public static class MatMaterialFactory {
             if (ScaniaMaterialFactory.TryCreate(mat, out Material? scania) && scania != null) {
                 return scania;
             }
+            // 实验：把 bus.* 也交给 Scania 受光表面着色器（BUSDRIVER_SCANIA_EUT2_FOR_ALL=1）。
+            if (ScaniaMaterialFactory.ForceForAllEnabled
+                && ScaniaMaterialFactory.TryCreateForAnyEffect(mat, out Material? forced) && forced != null) {
+                return forced;
+            }
             Material busMaterial = MaterialConverter.Create(mat);
             if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MATERIAL_DEBUG") == "1") {
                 MaterialSpec spec = MaterialSpec.FromMat(mat);

@@ -50,6 +50,26 @@ public static class ScaniaMaterialFactory {
         }
     }
 
+    static bool _forceForAll;
+    static bool _forceInitialized;
+
+    /// <summary>
+    /// 实验开关：<c>BUSDRIVER_SCANIA_EUT2_FOR_ALL=1</c> 时把<strong>所有</strong>受光表面材质
+    /// （包括 Bus Driver 的 <c>bus.*</c>）也交给本工厂的 <c>scs_eut2_surface</c> 着色器，
+    /// 用来回答"bus 车辆改用 Scania 着色器能否正常渲染"，默认关闭。
+    /// </summary>
+    public static bool ForceForAllEnabled {
+        get {
+            if (_forceInitialized) {
+                return _forceForAll;
+            }
+            _forceInitialized = true;
+            string? raw = System.Environment.GetEnvironmentVariable("BUSDRIVER_SCANIA_EUT2_FOR_ALL");
+            _forceForAll = raw is "1" or "true" or "True" or "on" or "ON";
+            return _forceForAll;
+        }
+    }
+
     static void EnsureInitialized() {
         if (_initialized) {
             return;
@@ -79,7 +99,14 @@ public static class ScaniaMaterialFactory {
     /// 尝试用 Scania/SCS <c>eut2</c> 材质链创建材质。返回 false 表示"不是 eut2、或用例应交回
     /// <see cref="MaterialConverter"/> 处理"，调用方随后走原逻辑。
     /// </summary>
-    public static bool TryCreate(MatFile mat, out Material? material) {
+    public static bool TryCreate(MatFile mat, out Material? material) =>
+        TryCreateCore(mat, allowAnyEffect: false, out material);
+
+    /// <summary>实验入口：任意 effect 名都尝试用 Scania 受光表面着色器（见 <see cref="ForceForAllEnabled"/>）。</summary>
+    public static bool TryCreateForAnyEffect(MatFile mat, out Material? material) =>
+        TryCreateCore(mat, allowAnyEffect: true, out material);
+
+    static bool TryCreateCore(MatFile mat, bool allowAnyEffect, out Material? material) {
         material = null;
         EnsureInitialized();
         if (!_enabled) {
@@ -87,7 +114,7 @@ public static class ScaniaMaterialFactory {
         }
 
         string effect = mat.shader ?? string.Empty;
-        if (!effect.StartsWith("eut2.", StringComparison.OrdinalIgnoreCase)) {
+        if (!allowAnyEffect && !effect.StartsWith("eut2.", StringComparison.OrdinalIgnoreCase)) {
             return false;
         }
 

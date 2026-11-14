@@ -111,3 +111,23 @@ $env:BUSDRIVER_SCANIA_CAPTURE='D:/tmp/scania_bus.png'
 - 未移植法线贴图（Scania TDS 数据里车辆材质基本没有 normalmap），未做 HDR/Bloom 标定；`env_strength=0.45` 是 LDR 场景下的观感标定，不是原版数值。
 - LOD 切换、更多配件组合、仪表/内饰 `.pma` 驱动仍是既有缺口（见 scs-scania-formats.md §已知缺口）。
 - `BUSDRIVER_MATERIAL_DEBUG=1` 可打印逐材质分流日志（`[eut2] surface …` / `[bus] …`），用于排查未覆盖的 effect。
+
+## 7. 实验：让 Bus Driver 车辆改用 eut2 受光表面着色器
+
+`BUSDRIVER_SCANIA_EUT2_FOR_ALL=1`（默认关闭）会把所有受光表面族材质（含 `bus.*`）都交给
+`scs_eut2_surface.gdshader`，用于回答"bus 车辆改用 Scania 着色器能否正常渲染"。实测（`scenes/dev/VehicleLoadTest.tscn`，
+`BUSDRIVER_VEHICLE_SII` 选车，默认轨道相机）：
+
+| 车辆 | 分流材质 | 与 bus 族的像素差 | 现象 |
+|---|---|---|---|
+| `remark`（默认） | 14×`bus.dif_spec.add.env` + 5×`bus.dif` | **0.00%**（maxdiff 8） | 外观一致 |
+| `avenue1` | 10×`bus.dif_spec.add.env` + 9×`bus.dif_spec` + 4×`bus.dif_opac.add.env` | 1.05%（21,731 px，集中在车窗） | **挡风玻璃变不透明纯黑**，车内不可见 |
+
+原因：`bus.dif_opac.add.env` 是两 pass 的半透明环境族（pass1 over 混合 + pass2 加法环境项，见
+`MaterialConverter` 的 `IsDifOpacEnv` 分支），而 `scs_eut2_surface` 是单 pass 不透明着色器，没有
+`ALPHA`/混合语义；另外 bus 材质的环境反射走场景/legacy env，而 eut2 着色器的 `env_cube` 需要材质自带
+`ReflectionTobj`，bus 材质在分流日志里是 `env=False`。
+
+结论：**不透明受光表面可以直接复用该着色器（外观基本一致），但透明/半透明族（`dif_opac`、`tintadd`、
+`*.a`）不能**；玻璃、贴花、自发光、阴影面本来就转发给 bus 族，因此该开关只适合做实验/对照，不建议作为
+bus 车辆的默认路径。若要统一，需要给 `scs_eut2_surface` 增加 alpha-blend 变体并补全局环境反射兜底。
