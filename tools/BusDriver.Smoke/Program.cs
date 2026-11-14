@@ -102,6 +102,10 @@ internal static class Program {
             return HashFsV2Tests.Run() == 0 ? 0 : 18;
         }
 
+        if (args.Length > 0 && args[0] == "--ets2-model-tests") {
+            return Ets2ModelTests.Run() == 0 ? 0 : 19;
+        }
+
         if (args.Length > 0 && args[0].StartsWith("--scs-", StringComparison.Ordinal)) {
             return ScsArchiveCommands.Run(args);
         }
