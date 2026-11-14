@@ -354,7 +354,7 @@ public partial class RouteDriveController : Node {
         // table of checkpoints to drive through (recon FUN_004e27f0, ctrl+0x4C/0x50) and the same
         // add_score(0x06) call fires on arrival, with no docking, doors or dwell.
         if (Route.ControllerKind == MissionControllerKind.Prison) {
-            UpdatePrisonCheckpoint(stop, target);
+            UpdatePrisonCheckpoint(stop, target, dt);
             return;
         }
 
@@ -467,7 +467,18 @@ public partial class RouteDriveController : Node {
     /// checkpoint list (recon FUN_004e27f0) and awards the checkpoint with the same add_score(0x06)
     /// call as a bus-line stop; serving happens immediately, without docking, doors or dwell.
     /// </summary>
-    void UpdatePrisonCheckpoint(RouteStopDefinition stop, int target) {
+    void UpdatePrisonCheckpoint(RouteStopDefinition stop, int target, float deltaSeconds) {
+        // Prison off-route penalty (0x0A): the original prison tick FUN_004e3e00 → FUN_004e35d0
+        // measures the player against the current waypoint and scores -10 every 10 s while farther
+        // than 200 m. The next checkpoint is used as the waypoint proxy here.
+        if (Session == null) {
+            return;
+        }
+        if (Session.TickPrisonOffRoute(deltaSeconds, DistanceToNextStop)) {
+            LastMessage = "Off route: -10";
+            GD.Print($"RouteDriveController: {LastMessage}");
+        }
+
         if (DistanceToNextStop > ArrivalRadius) {
             LastMessage = $"Checkpoint #{stop.Order} ({StopLabel(target)}): {DistanceToNextStop:0} m";
             return;

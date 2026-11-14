@@ -77,6 +77,25 @@ public sealed class RouteSession {
     public const float MinCollisionImpactSpeedMs = 0.1f;
 
     /// <summary>
+    /// Prison off-route radius (m). The original 0x0A branch (<c>FUN_004e35d0</c>, called from the
+    /// prison controller tick <c>FUN_004e3e00</c>) compares the squared distance from the player to
+    /// the current waypoint (<c>ctrl+0xDC..0xE4</c>) with 40000.0 (constant <c>0x6FE6E4</c>).
+    /// </summary>
+    public const float PrisonOffRouteRadiusMeters = 200f;
+
+    /// <summary>
+    /// Seconds between prison off-route penalties: the original timer (<c>ctrl+0x140</c>) resets to
+    /// -10.0 (constant <c>0x66B9A8</c>) after every 0x0A emission.
+    /// </summary>
+    public const float PrisonOffRoutePenaltySeconds = 10f;
+
+    /// <summary>Waypoint-proximity accumulator rate: <c>ctrl+0x128</c> moves ±5.0/s (0x6AB430).</summary>
+    public const float PrisonOffRouteAccumulatorRate = 5f;
+
+    /// <summary>Waypoint-proximity accumulator upper bound: 25.0 (0x6AB428).</summary>
+    public const float PrisonOffRouteAccumulatorMax = 25f;
+
+    /// <summary>
     /// Points per transported passenger in the debriefing total (observed original: 20 passengers →
     /// 1000 points, docs/scoring-parity-report.md §6).
     /// </summary>
@@ -151,6 +170,8 @@ public sealed class RouteSession {
     /// <summary>Wrong-stop reports per stop index; 0x00 scores -100 × this count (per-stop counter).</summary>
     readonly int[] _wrongStopCounts;
     float _collisionLockRemaining;
+    float _offRouteTimerSeconds = -PrisonOffRoutePenaltySeconds;
+    float _offRouteAccumulator;
 
     public RouteDefinition Route { get; }
     public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
@@ -172,6 +193,18 @@ public sealed class RouteSession {
 
     /// <summary>Seconds left before another 0x0C collision can be scored (0 = unlocked).</summary>
     public float CollisionLockRemainingSeconds => _collisionLockRemaining;
+
+    /// <summary>
+    /// Prison off-route timer (<c>ctrl+0x140</c>): starts at -10 s, advances while the player is more
+    /// than <see cref="PrisonOffRouteRadiusMeters"/> away from the waypoint and resets on proximity.
+    /// </summary>
+    public float OffRouteTimerSeconds => _offRouteTimerSeconds;
+
+    /// <summary>
+    /// Prison waypoint-proximity accumulator (<c>ctrl+0x128</c>): +5/s within the radius (cap 25),
+    /// -5/s beyond it (floor 0).
+    /// </summary>
+    public float OffRouteAccumulator => _offRouteAccumulator;
 
     public bool IsFinished => Phase == RouteSessionPhase.Finished;
     public RouteStopDefinition? CurrentTargetStop =>
@@ -332,6 +365,45 @@ public sealed class RouteSession {
                 ? $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：事故罚分 -100"
                 : $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：本线路不计分");
         return accepted;
+    }
+
+    /// <summary>
+    /// Prison-only off-route penalty (event 0x0A, fixed -10). The original call graph is
+    /// <c>FUN_004e3e00</c> (prison controller tick) → <c>FUN_004e35d0</c>: it measures the player
+    /// against the current waypoint (<c>ctrl+0xDC..0xE4</c>, seeded from a node position by the prison
+    /// controller init and later updated by the quest handler). Within
+    /// <see cref="PrisonOffRouteRadiusMeters"/> the timer resets to -10 s and the accumulator grows by
+    /// 5/s (cap 25); beyond the radius the accumulator decays and the timer advances with dt, emitting
+    /// 0x0A every <see cref="PrisonOffRoutePenaltySeconds"/>. The bus-lane controller has no call site
+    /// for this function; this port feeds the distance to the next checkpoint as the waypoint proxy
+    /// and treats the trigger as project-defined.
+    /// </summary>
+    /// <returns>True when this tick crossed the 10 s boundary and the ledger accepted 0x0A.</returns>
+    public bool TickPrisonOffRoute(float deltaSeconds, float distanceToWaypointMeters) {
+        if (Phase == RouteSessionPhase.Finished || Score.Policy != MissionScoringPolicy.Prison || deltaSeconds <= 0f) {
+            return false;
+        }
+
+        if (distanceToWaypointMeters <= PrisonOffRouteRadiusMeters) {
+            _offRouteAccumulator = MathF.Min(
+                PrisonOffRouteAccumulatorMax,
+                _offRouteAccumulator + deltaSeconds * PrisonOffRouteAccumulatorRate);
+            _offRouteTimerSeconds = -PrisonOffRoutePenaltySeconds;
+            return false;
+        }
+
+        _offRouteAccumulator = MathF.Max(
+            0f, _offRouteAccumulator - deltaSeconds * PrisonOffRouteAccumulatorRate);
+        // The original checks the timer before adding dt (0x4E36D8 compares 0.0 with ctrl+0x140, then
+        // 0x4E3711 adds dt on the common tail), so the first 0x0A fires on the frame after the timer
+        // reaches 0 and the reset -10.0 is followed by the same dt addition.
+        bool penalized = false;
+        if (_offRouteTimerSeconds >= 0f) {
+            penalized = Score.AddEvent(ScoreEvent.TrafficManeuverPenalty, 0f);
+            _offRouteTimerSeconds = -PrisonOffRoutePenaltySeconds;
+        }
+        _offRouteTimerSeconds += deltaSeconds;
+        return penalized;
     }
 
     /// <summary>

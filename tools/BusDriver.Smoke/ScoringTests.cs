@@ -41,6 +41,7 @@ internal static class ScoringTests {
         Checked("traffic rule: junction approach detection", TrafficRuleGeometry);
         Checked("traffic rule: session wiring", TrafficRuleSession);
         Checked("stop precision reward", StopPrecisionReward);
+        Checked("prison off-route penalty", PrisonOffRoutePenalty);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -989,6 +990,72 @@ internal static class ScoringTests {
         Check("stop precision prison still raises event",
             prison.Events.Any(e => e.Type == RouteSessionEventType.StopPrecision),
             $"{prison.Events.Count} events");
+    }
+
+    static void PrisonOffRoutePenalty() {
+        // Original 0x0A (docs/scoring-parity-report.md §2, FUN_004e35d0 called from the prison tick
+        // FUN_004e3e00): squared waypoint distance vs 40000.0 (200 m), timer ctrl+0x140 resets to
+        // -10.0 (10 s), accumulator ctrl+0x128 moves ±5/s capped at 25.
+        Check("off-route radius constant",
+            MathF.Abs(RouteSession.PrisonOffRouteRadiusMeters - 200f) < 1e-4f,
+            $"{RouteSession.PrisonOffRouteRadiusMeters}");
+        Check("off-route penalty seconds constant",
+            MathF.Abs(RouteSession.PrisonOffRoutePenaltySeconds - 10f) < 1e-4f,
+            $"{RouteSession.PrisonOffRoutePenaltySeconds}");
+
+        var prison = new RouteSession(SyntheticRoute(MissionControllerKind.Prison, drive: [10, 10, 10], dwell: [0, 0, 0]));
+        prison.Start();
+
+        for (int i = 0; i < 3; i++) {
+            prison.TickPrisonOffRoute(0.5f, 12f);
+        }
+        CheckNear("off-route timer armed by proximity", -10f, prison.OffRouteTimerSeconds, 1e-4f);
+        CheckNear("off-route accumulator grows near waypoint", 7.5f, prison.OffRouteAccumulator, 1e-4f);
+        Check("off-route no penalty near waypoint",
+            prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty) == 0,
+            $"{prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty)}");
+
+        for (int i = 0; i < 19; i++) {
+            Check("off-route not yet penalized", !prison.TickPrisonOffRoute(0.5f, 250f));
+        }
+        Check("off-route no penalty before 10 s",
+            prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty) == 0,
+            $"{prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty)}");
+        CheckNear("off-route accumulator decays far from waypoint", 0f, prison.OffRouteAccumulator, 1e-4f);
+        CheckNear("off-route timer reaches zero", -0.5f, prison.OffRouteTimerSeconds, 1e-4f);
+
+        // Timer is checked before dt is added: the boundary frame arms the next frame.
+        Check("off-route boundary frame not penalized", !prison.TickPrisonOffRoute(0.5f, 250f));
+        CheckNear("off-route timer at boundary", 0f, prison.OffRouteTimerSeconds, 1e-4f);
+        Check("off-route penalized after boundary", prison.TickPrisonOffRoute(0.5f, 250f));
+        Check("off-route event count", prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty) == 1,
+            $"{prison.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty)}");
+        Check("off-route penalty points", prison.Score.PenaltyPoints == 10, $"{prison.Score.PenaltyPoints}");
+        CheckNear("off-route timer reset after penalty", -9.5f, prison.OffRouteTimerSeconds, 1e-4f);
+
+        prison.TickPrisonOffRoute(0.5f, 5f);
+        CheckNear("off-route timer reset by proximity", -10f, prison.OffRouteTimerSeconds, 1e-4f);
+
+        for (int i = 0; i < 10; i++) {
+            prison.TickPrisonOffRoute(1f, 5f);
+        }
+        CheckNear("off-route accumulator cap", 25f, prison.OffRouteAccumulator, 1e-4f);
+
+        // The bus-lane controller has no call site for FUN_004e35d0: the rule is prison-only.
+        var bus = new RouteSession(SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10], dwell: [0, 0]));
+        bus.Start();
+        Check("off-route ignored on bus lane", !bus.TickPrisonOffRoute(1f, 250f));
+        Check("off-route no bus-lane event",
+            bus.Score.GetEventCount(ScoreEvent.TrafficManeuverPenalty) == 0);
+        CheckNear("off-route bus-lane timer untouched", -10f, bus.OffRouteTimerSeconds, 1e-4f);
+
+        // A finished prison mission no longer accumulates off-route risk.
+        Check("off-route stop accepted", prison.ArriveAtStop(1).Accepted);
+        prison.CompleteStop();
+        Check("off-route second stop accepted", prison.ArriveAtStop(2).Accepted);
+        prison.CompleteStop();
+        Check("off-route finished", prison.Phase == RouteSessionPhase.Finished);
+        Check("off-route ignored when finished", !prison.TickPrisonOffRoute(1f, 250f));
     }
 
     static void TrafficRuleSession() {

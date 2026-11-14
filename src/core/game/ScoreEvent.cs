@@ -30,7 +30,7 @@ public enum ScoreEvent {
     ActorReward = 0x08,
     /// <summary>0x09: +10, traffic.cpp state comparison (inference, low).</summary>
     TrafficReward = 0x09,
-    /// <summary>0x0A: −10, self state comparison (inference, low).</summary>
+    /// <summary>0x0A: −10, prison off-route timer (observed emit site 0x4E36F3).</summary>
     TrafficManeuverPenalty = 0x0A,
     /// <summary>0x0B: −5, light penalty (inference, medium).</summary>
     MinorPenalty = 0x0B,
@@ -197,7 +197,10 @@ public static class ScoreEventCatalog {
                 evidence: ScoreEventEvidence.Observed,
                 semantics: "traffic state reward (+10, runtime observed)"),
             new ScoreEventRule(ScoreEvent.TrafficManeuverPenalty, -10,
-                evidence: ScoreEventEvidence.Inference, semantics: "traffic maneuver penalty"),
+                evidence: ScoreEventEvidence.Observed,
+                semantics: "prison off-route penalty: waypoint distance > 200 m (0x6FE6E4 = 40000.0 squared) " +
+                           "for 10 s (timer ctrl+0x140 resets to -10.0) scores -10; emit site 0x4E36F3 (FUN_004e35d0), " +
+                           "called from the prison controller tick FUN_004e3e00"),
             new ScoreEventRule(ScoreEvent.MinorPenalty, -5,
                 evidence: ScoreEventEvidence.Inference, semantics: "light penalty"),
             new ScoreEventRule(ScoreEvent.Collision, -100, qualityRatioA: 0.2f, qualityRatioB: 0.4f,
