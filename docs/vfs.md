@@ -99,6 +99,7 @@ format, verification evidence and CLI tools.
 | `BUS_DRIVER_ETS2=<install>` | Mount a Euro Truck Simulator 2 install (all `base_*.scs`, `def.scs`, enabled DLC) |
 | `BUS_DRIVER_ETS2_DLC=bus` | Narrow which `dlc_*.scs` archives mount (`all` by default, `none`, or a stem list) |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
+| `GameBootstrap.Ets2InstallOverride` / `Ets2DlcOverride` | Godot inspector equivalents of the two ETS2 variables below |
 | `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1 / v2), `.zip` |
 | `BUS_DRIVER_MODS=E:\path\to\mods` | Replace mod discovery roots |
 

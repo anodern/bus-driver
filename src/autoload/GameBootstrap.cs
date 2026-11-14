@@ -8,6 +8,10 @@ namespace BusDriver;
 public partial class GameBootstrap : Node {
     [Export] public string BasePathOverride = "";
     [Export] public string DataPathOverride = "";
+    /// <summary>Euro Truck Simulator 2 install root to mount instead of a Bus Driver base (same as BUS_DRIVER_ETS2).</summary>
+    [Export] public string Ets2InstallOverride = "";
+    /// <summary>Which ETS2 DLC archives to mount: "all" (default), "none", or stems like "bus,iceland" (same as BUS_DRIVER_ETS2_DLC).</summary>
+    [Export] public string Ets2DlcOverride = "";
 
     public override void _Ready() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -24,6 +28,17 @@ public partial class GameBootstrap : Node {
         }
 
         var baseOverride = string.IsNullOrWhiteSpace(BasePathOverride) ? null : BasePathOverride;
+
+        // ETS2 install overrides: the mount layer resolves the whole install (base_*.scs + def.scs +
+        // enabled dlc_*.scs) when it sees BUS_DRIVER_ETS2 or the inspector fields below.
+        if (!string.IsNullOrWhiteSpace(Ets2InstallOverride)) {
+            System.Environment.SetEnvironmentVariable(
+                BusDriver.Core.Vfs.GameDataMount.Ets2InstallVariable, Ets2InstallOverride);
+        }
+        if (!string.IsNullOrWhiteSpace(Ets2DlcOverride)) {
+            System.Environment.SetEnvironmentVariable(
+                BusDriver.Core.Vfs.GameDataMount.Ets2DlcVariable, Ets2DlcOverride);
+        }
 
         // Project configuration overlay: mounted read-only as the lowest-priority VFS layer. It adds
         // the data-driven powertrain profile catalog and optional vehicle-definition overlays without
