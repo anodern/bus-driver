@@ -196,30 +196,64 @@ internal static class ScsArchiveCommands {
 
     static int Extract(string[] args) {
         if (args.Length < 3) {
-            return Fail("usage: --scs-extract <archive.scs> <outputDir>");
+            return Fail("usage: --scs-extract <archive.scs> <outputDir> [prefix]");
         }
         string outputDir = Path.GetFullPath(args[2]);
+        string? prefix = args.Length > 3 && args[3].Length > 0 ? args[3] : null;
         using var archive = new ScsArchiveFs(RequiredArchive(args));
         Directory.CreateDirectory(outputDir);
 
         int files = 0;
+        int deferred = 0;
+        int failures = 0;
         long bytes = 0;
         foreach (var name in archive.EnumerateFiles("")) {
+            if (prefix != null && !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
             string target = Path.Combine(outputDir, name.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using (var stream = archive.OpenRead(name))
-            using (var file = File.Create(target)) {
-                stream.CopyTo(file);
-                bytes += stream.Length;
+            try {
+                using (var stream = archive.OpenRead(name))
+                using (var file = File.Create(target)) {
+                    stream.CopyTo(file);
+                    bytes += stream.Length;
+                }
+                files++;
+            } catch (NotSupportedException) when (archive.HashFsV2 != null && IsGDeflate(archive.HashFsV2, name)) {
+                // HashFS v2 stores textures as GDeflate tile streams; the texture pipeline decodes them
+                // to DDS. Keep the raw stream on disk (and the image metadata beside it) so a failed
+                // decode can be retried without re-opening the archive.
+                var payload = archive.HashFsV2.ReadPayload(archive.HashFsV2.HashPath(name));
+                File.WriteAllBytes(target + ".gdeflate", payload.Raw);
+                archive.HashFsV2.TryGetTextureInfo(archive.HashFsV2.HashPath(name), out var info);
+                File.WriteAllText(target + ".gdeflate.txt",
+                    $"width={info.Width}\nheight={info.Height}\nmips={info.MipMapCount}\n" +
+                    $"cube={info.IsCube}\nformatFlags=0x{info.FormatFlags:x2}\nformatSelector={info.FormatSelector}\n" +
+                    $"storedSize={payload.StoredSize}\nuncompressedSize={payload.UncompressedSize}\n");
+                deferred++;
+            } catch (Exception ex) {
+                failures++;
+                Console.WriteLine($"  extract error {name}: {ex.Message}");
             }
-            files++;
-            if (files % 2000 == 0) {
+            if (files % 2000 == 0 && files > 0) {
                 Console.WriteLine($"  ... {files} files / {bytes} bytes");
             }
         }
 
         Console.WriteLine($"extracted {files} file(s), {bytes} byte(s) to {outputDir}");
-        return 0;
+        if (deferred > 0) {
+            Console.WriteLine($"deferred {deferred} GDeflate texture payload(s) as <name>.gdeflate (+ metadata sidecar)");
+        }
+        if (failures > 0) {
+            Console.WriteLine($"failed {failures} entr(ies)");
+        }
+        return failures == 0 ? 0 : 1;
+    }
+
+    static bool IsGDeflate(HashFsV2Archive archive, string name) {
+        return archive.TryResolve(name, out var entry) && entry.IsTexture &&
+               entry.Compression == HashFsV2Archive.CompressionGDeflate;
     }
 
     static int Verify(string[] args) {
