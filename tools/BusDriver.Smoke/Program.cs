@@ -94,6 +94,14 @@ internal static class Program {
             return HashFsTests.Run() == 0 ? 0 : 13;
         }
 
+        if (args.Length > 0 && args[0] == "--gdeflate-tests") {
+            return GDeflateTests.Run(args);
+        }
+
+        if (args.Length > 0 && args[0] == "--scs-v2-tests") {
+            return HashFsV2Tests.Run() == 0 ? 0 : 18;
+        }
+
         if (args.Length > 0 && args[0].StartsWith("--scs-", StringComparison.Ordinal)) {
             return ScsArchiveCommands.Run(args);
         }
@@ -229,6 +237,10 @@ internal static class Program {
 
             var auditMbd = new MbdFile("/map/bus1.mbd");
             return TerrainLoadingAuditProbe.Run(auditMbd);
+        }
+
+        if (args.Length > 0 && args[0] == "--ets2-def-tests") {
+            return Ets2DefProbe.Run(args);
         }
 
         if (args.Length > 0 && args[0] == "--mover-info") {
