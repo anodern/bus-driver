@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace BusDriver.Core.Vfs;
 
 /// <summary>
@@ -72,6 +74,64 @@ public static class GameDataMount {
                 yield return (hasDirectory ? directory : null, hasArchive ? archive : null);
             }
         }
+    }
+
+    /// <summary>
+    /// Environment variable that points at a Euro Truck Simulator 2 (or American Truck Simulator)
+    /// install root — a directory that owns <c>base.scs</c> and <c>def.scs</c>. When set (or when the
+    /// base override looks like such an install), <see cref="Resolve"/> mounts the full 1.50+ archive
+    /// stack instead of a single <c>base/</c> directory.
+    /// </summary>
+    public const string Ets2InstallVariable = "BUS_DRIVER_ETS2";
+
+    /// <summary>
+    /// Environment variable that limits which <c>dlc_*.scs</c> archives are mounted when an ETS2
+    /// install is resolved: <c>all</c> (default), <c>none</c>, or a comma/semicolon separated list of
+    /// DLC stems (<c>bus</c>, <c>dlc_bus</c>, <c>dlc_bus.scs</c> all match <c>dlc_bus.scs</c>).
+    /// </summary>
+    public const string Ets2DlcVariable = "BUS_DRIVER_ETS2_DLC";
+
+    /// <summary>
+    /// Resolves a Euro Truck Simulator 2 install root: an explicit override, <c>BUS_DRIVER_ETS2</c> or
+    /// <c>BUS_DRIVER_BASE</c> value that is a directory containing both <c>base.scs</c> and
+    /// <c>def.scs</c>. Paths to an archive inside the install (for example <c>base.scs</c>) resolve
+    /// through their parent directory. Returns null when the path does not look like such an install.
+    /// </summary>
+    public static string? ResolveEts2InstallRoot(string? installOverride = null) {
+        string?[] candidates = {
+            installOverride,
+            Environment.GetEnvironmentVariable(Ets2InstallVariable),
+            Environment.GetEnvironmentVariable("BUS_DRIVER_BASE"),
+        };
+
+        foreach (string? candidate in candidates) {
+            if (string.IsNullOrWhiteSpace(candidate)) {
+                continue;
+            }
+
+            string path;
+            try {
+                path = Path.GetFullPath(candidate.Trim());
+            } catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException) {
+                continue;
+            }
+
+            if (File.Exists(path) && path.EndsWith(".scs", StringComparison.OrdinalIgnoreCase)) {
+                string? directory = Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(directory)) {
+                    continue;
+                }
+                path = directory;
+            }
+
+            if (Directory.Exists(path) &&
+                File.Exists(Path.Combine(path, "base.scs")) &&
+                File.Exists(Path.Combine(path, "def.scs"))) {
+                return path;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -169,14 +229,19 @@ public static class GameDataMount {
             MountMod(mod, layers, layerDescriptions, warnings);
         }
 
-        var baseLayers = ResolveBaseLayers(baseOverride, warnings);
+        string? ets2Root = ResolveEts2InstallRoot(baseOverride);
+        var baseLayers = ets2Root != null
+            ? ResolveEts2Layers(ets2Root, warnings)
+            : ResolveBaseLayers(baseOverride, warnings);
         foreach (var baseLayer in baseLayers) {
             layers.Add(baseLayer.Vfs);
             layerDescriptions.Add(baseLayer.Description);
         }
 
         string physicalBasePath;
-        if (baseLayers.Count > 0) {
+        if (ets2Root != null) {
+            physicalBasePath = ets2Root;
+        } else if (baseLayers.Count > 0) {
             physicalBasePath = baseLayers[0].PhysicalPath;
         } else {
             physicalBasePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "base"));
@@ -317,6 +382,162 @@ public static class GameDataMount {
 
         strippedRoot = wrapper;
         return new PrefixedFs(archive, wrapper);
+    }
+
+    /// <summary>
+    /// Mount layers for a Euro Truck Simulator 2 / American Truck Simulator 1.50+ install, highest
+    /// priority first: <c>dlc_*.scs</c> ordered by the <c>relative_priority</c> of their manifest,
+    /// then <c>def.scs</c>, the split base archives and the small support archives. Every archive is
+    /// optional — an unreadable one only contributes a warning.
+    /// </summary>
+    static List<BaseLayer> ResolveEts2Layers(string installRoot, List<string> warnings) {
+        var result = new List<BaseLayer>();
+        result.AddRange(ResolveEts2DlcArchives(installRoot, warnings));
+
+        // Definition and split base archives, highest priority first. In practice these carry
+        // disjoint subtrees; the order keeps definitions and vehicles above the bulk base archive.
+        string[] baseArchives = {
+            "def.scs",
+            "base_vehicle.scs",
+            "base_share.scs",
+            "base_map.scs",
+            "base.scs",
+            "effect.scs",
+            "locale.scs",
+            "core.scs",
+            "version.scs",
+            "base_cfg.scs",
+        };
+        foreach (string name in baseArchives) {
+            string path = Path.Combine(installRoot, name);
+            if (!File.Exists(path)) {
+                continue;
+            }
+
+            if (TryOpenArchive(path, out IVirtualFileSystem? vfs, out string? error)) {
+                string container = vfs is ScsArchiveFs scs ? scs.Container : "archive";
+                result.Add(new BaseLayer(vfs!, path, $"{name} ({container}): {path}"));
+            } else {
+                warnings.Add($"{name} ignored ({error}): {path}");
+            }
+        }
+
+        if (result.Count == 0) {
+            warnings.Add($"ETS2 install has no readable .scs archives: {installRoot}");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Mounts the installed DLC archives in game order: higher manifest <c>relative_priority</c> wins,
+    /// ties broken by archive name (later alphabetically wins, matching the mod convention).
+    /// <c>BUS_DRIVER_ETS2_DLC</c> can restrict the set to <c>all</c>, <c>none</c>, or a stem list.
+    /// </summary>
+    static List<BaseLayer> ResolveEts2DlcArchives(string installRoot, List<string> warnings) {
+        var result = new List<BaseLayer>();
+
+        string trimmed = Environment.GetEnvironmentVariable(Ets2DlcVariable)?.Trim() ?? "";
+        bool includeAll = trimmed.Length == 0 || trimmed.Equals("all", StringComparison.OrdinalIgnoreCase);
+        bool includeNone = trimmed.Equals("none", StringComparison.OrdinalIgnoreCase) || trimmed == "-";
+        var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!includeAll && !includeNone) {
+            foreach (string part in trimmed.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
+                wanted.Add(part);
+            }
+        }
+
+        string[] files;
+        try {
+            files = Directory.GetFiles(installRoot, "dlc_*.scs");
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            warnings.Add($"DLC archives not scanned ({exception.GetType().Name}: {exception.Message}): {installRoot}");
+            return result;
+        }
+
+        Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+        var archives = new List<(int Priority, string Stem, string Path, IVirtualFileSystem Vfs)>();
+        foreach (string path in files) {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (!includeAll) {
+                if (includeNone) {
+                    continue;
+                }
+                bool requested = wanted.Contains(stem) ||
+                                 (stem.Length > 4 && wanted.Contains(stem[4..])) ||
+                                 wanted.Contains(Path.GetFileName(path));
+                if (!requested) {
+                    continue;
+                }
+            }
+
+            if (!TryOpenArchive(path, out IVirtualFileSystem? vfs, out string? error)) {
+                warnings.Add($"DLC archive ignored ({error}): {path}");
+                continue;
+            }
+
+            archives.Add((ReadDlcPriority(vfs!, stem), stem, path, vfs!));
+        }
+
+        archives.Sort(static (left, right) => {
+            int byPriority = right.Priority.CompareTo(left.Priority);
+            return byPriority != 0
+                ? byPriority
+                : StringComparer.OrdinalIgnoreCase.Compare(right.Stem, left.Stem);
+        });
+
+        foreach (var archive in archives) {
+            string container = archive.Vfs is ScsArchiveFs scs ? scs.Container : "archive";
+            result.Add(new BaseLayer(archive.Vfs, archive.Path,
+                $"{archive.Stem}.scs ({container}, priority {archive.Priority}): {archive.Path}"));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Reads <c>relative_priority</c> from the DLC manifest that sits at the archive root
+    /// (<c>dlc_bus.scs</c> → <c>dlc_bus.manifest.sii</c>); returns 0 when the manifest is absent or
+    /// unparsable.
+    /// </summary>
+    static int ReadDlcPriority(IVirtualFileSystem archive, string stem) {
+        string manifestPath = stem + ".manifest.sii";
+        try {
+            if (!archive.Exists(manifestPath)) {
+                return 0;
+            }
+
+            string text;
+            using (Stream stream = archive.OpenRead(manifestPath))
+            using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                text = reader.ReadToEnd();
+            }
+
+            int index = text.IndexOf("relative_priority", StringComparison.Ordinal);
+            if (index < 0) {
+                return 0;
+            }
+            int colon = text.IndexOf(':', index);
+            if (colon < 0) {
+                return 0;
+            }
+
+            int i = colon + 1;
+            while (i < text.Length && char.IsWhiteSpace(text[i])) {
+                i++;
+            }
+            int start = i;
+            if (i < text.Length && (text[i] == '-' || text[i] == '+')) {
+                i++;
+            }
+            while (i < text.Length && char.IsDigit(text[i])) {
+                i++;
+            }
+            if (i == start) {
+                return 0;
+            }
+            return int.TryParse(text.AsSpan(start, i - start), out int value) ? value : 0;
+        } catch (Exception exception) when (exception is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException or DecoderFallbackException) {
+            return 0;
+        }
     }
 
     static List<BaseLayer> ResolveBaseLayers(string? baseOverride, List<string> warnings) {

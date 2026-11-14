@@ -140,8 +140,8 @@ listing logic.
 
 ## Known limitations
 
-- **HashFS v2** (ETS2 ≥ 1.50 / ATS): GDeflate tiles and a different table — must use
-  `scs_extractor` for now. Opening one throws `NotSupportedException` with that instruction.
+- **HashFS v2** (ETS2 ≥ 1.50 / ATS): supported by a separate reader, see
+  [`scs-hashfs-v2.md`](scs-hashfs-v2.md) (`ScsArchiveFs.Container == "hashfs2"`).
 - **Orphan entries**: repacked archives may contain a table entry no listing references
   (`locale.scs` has one 992 B high-entropy payload whose path cannot be reconstructed);
   `UnresolvedEntryCount` reports them as diagnostics, they are not silently dropped.

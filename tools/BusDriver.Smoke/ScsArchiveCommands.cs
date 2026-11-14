@@ -44,17 +44,66 @@ internal static class ScsArchiveCommands {
             Console.WriteLine($"entries  : {hashFs.EntryCount} at 0x{hashFs.EntryTableOffset:x}");
         }
 
+        var hashFs2 = archive.HashFsV2;
+        if (hashFs2 != null) {
+            Console.WriteLine($"version  : {hashFs2.Version}");
+            Console.WriteLine($"salt     : {hashFs2.Salt}");
+            Console.WriteLine($"hash     : {hashFs2.HashMethod}");
+            Console.WriteLine($"entries  : {hashFs2.EntryCount} at 0x{hashFs2.EntryTableOffset:x} " +
+                              $"({hashFs2.EntryTableSize} B compressed)");
+            Console.WriteLine($"metadata : {hashFs2.MetaWordCount} words at 0x{hashFs2.MetaTableOffset:x} " +
+                              $"({hashFs2.MetaTableSize} B compressed)");
+            Console.WriteLine($"security : 0x{hashFs2.SecurityOffset:x}");
+
+            var v2Entries = hashFs2.Entries;
+            int stored = 0, zlib = 0, gdeflate = 0, otherCompression = 0, textures = 0, directories = 0;
+            foreach (var entry in v2Entries) {
+                if (entry.IsDirectory) {
+                    directories++;
+                    continue;
+                }
+                switch (entry.Compression) {
+                    case HashFsV2Archive.CompressionNone: stored++; break;
+                    case HashFsV2Archive.CompressionZlib: zlib++; break;
+                    case HashFsV2Archive.CompressionGDeflate: gdeflate++; break;
+                    default: otherCompression++; break;
+                }
+                if (entry.IsTexture) {
+                    textures++;
+                }
+            }
+            Console.WriteLine($"stored   : {stored}");
+            Console.WriteLine($"zlib     : {zlib}");
+            Console.WriteLine($"gdeflate : {gdeflate}");
+            if (otherCompression > 0) {
+                Console.WriteLine($"other    : {otherCompression}");
+            }
+            Console.WriteLine($"textures : {textures} tobj entries");
+            Console.WriteLine($"dirs     : {directories} (index)");
+        }
+
         var files = new List<string>(archive.EnumerateFiles(""));
         long total = 0;
         int readErrors = 0;
+        int deferredTextures = 0;
         foreach (var name in files) {
             try {
                 using var stream = archive.OpenRead(name);
                 total += stream.Length;
+            } catch (NotSupportedException) when (hashFs2 != null && name.EndsWith(".tobj", StringComparison.OrdinalIgnoreCase)) {
+                deferredTextures++;
             } catch (Exception ex) {
                 readErrors++;
-                Console.WriteLine($"  read error {name}: {ex.Message}");
+                if (readErrors <= 20) {
+                    Console.WriteLine($"  read error {name}: {ex.Message}");
+                }
             }
+        }
+        if (readErrors > 20) {
+            Console.WriteLine($"  ... {readErrors - 20} more read error(s)");
+        }
+        if (deferredTextures > 0) {
+            Console.WriteLine($"deferred : {deferredTextures} GDeflate texture payload(s) — decode via TobjTexture");
         }
 
         Console.WriteLine($"files    : {files.Count}");
@@ -67,6 +116,21 @@ internal static class ScsArchiveCommands {
             }
             Console.WriteLine("top-level directories:");
             foreach (var dir in hashFs.GetDirectoryNames().Where(d => d.Length == 0 || !d.Contains('/')).OrderBy(d => d, StringComparer.Ordinal)) {
+                Console.WriteLine($"  {(dir.Length == 0 ? "<root>" : dir)}");
+            }
+        } else if (hashFs2 != null) {
+            Console.WriteLine($"dirs     : {hashFs2.DirectoryCount}");
+            Console.WriteLine($"unresolved entries: {hashFs2.UnresolvedEntryCount}");
+            var unresolved = hashFs2.UnresolvedHashes;
+            if (unresolved.Count > 0) {
+                Console.WriteLine("unresolved hashes: " +
+                                  string.Join(", ", unresolved.Take(8).Select(h => h.ToString("x16"))));
+            }
+            foreach (var diagnostic in hashFs2.Diagnostics.Take(20)) {
+                Console.WriteLine($"  diagnostic: {diagnostic}");
+            }
+            Console.WriteLine("top-level directories:");
+            foreach (var dir in hashFs2.GetDirectoryNames().Where(d => d.Length == 0 || !d.Contains('/')).OrderBy(d => d, StringComparer.Ordinal)) {
                 Console.WriteLine($"  {(dir.Length == 0 ? "<root>" : dir)}");
             }
         }
@@ -95,9 +159,10 @@ internal static class ScsArchiveCommands {
         using var archive = new ScsArchiveFs(RequiredArchive(args));
         string path = args[2];
         byte[] data;
-        if (path.StartsWith('#') && archive.HashFs != null && ulong.TryParse(path[1..], System.Globalization.NumberStyles.HexNumber, null, out ulong rawHash)) {
+        if (path.StartsWith('#') && ulong.TryParse(path[1..], System.Globalization.NumberStyles.HexNumber, null, out ulong rawHash) &&
+            (archive.HashFs != null || archive.HashFsV2 != null)) {
             // Entries with no directory listing entry (orphans / single-blob archives) are readable by hash.
-            data = archive.HashFs.ReadEntry(rawHash);
+            data = archive.HashFs != null ? archive.HashFs.ReadEntry(rawHash) : archive.HashFsV2!.ReadEntry(rawHash);
         } else {
             using var stream = archive.OpenRead(path);
             using var buffer = new MemoryStream();
