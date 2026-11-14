@@ -277,7 +277,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 
 - 原版监狱控制器把任务数据当 “checkpoints to drive through” 的列表（`FUN_004e27f0`，`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前序号），另有直升机 quest item（`mission_data+0xA8`）。
 - `RouteDriveController.UpdatePrisonCheckpoint` 对 Prison 线路在车辆进入 `ArrivalRadius` 时立即 `ArriveAtStop` + `CompleteStop`（记 `0x06` `+100`），不要求停稳/对准/开门/等待；公交线停靠流程不变。
-- `RouteDriveTest` 自检对 Prison 走独立 checkpoint 断言：12 个 checkpoint 依次清点（每个 `+100`）、`AtStop` 不出现、车门不打开、停站标牌/crowd 检查跳过（由 schoolbus2 覆盖）；`prison1` PASS，总分 `2200`（准点 1000 + 驾驶 1200、乘客 0）。
+- `RouteDriveTest` 自检对 Prison 走独立 checkpoint 断言：12 个 checkpoint 依次清点（每个 `+100`）、`AtStop` 不出现、车门不打开、停站标牌/crowd 检查跳过（由 schoolbus2 覆盖）；`prison1` PASS，总分 `2190`（准点 1000 + 驾驶 1190、乘客 0；2026-11-14 起 `0x0A` 偏航罚分在自检起点等待触发 1 次 −10）。
 - 未实现：直升机 quest item 的拾取玩法（数据已装配，见下）、checkpoint 专属计分（`0x0A/0x0D/0x10` 的真实触发源）、checkpoint 视觉高亮语义。
 - 验证：build 0 errors/481 warnings；`--mission-tests` 216、`--scoring-tests` 354；`RouteDriveTest` prison1 与 schoolbus2（1960）均 PASS。
 - **quest point 数据装配（2026-11-14，observed）**：`RouteAssembler.ResolveQuestPoints` 按 mission name 匹配 MBD `quest_point_item`（origin 0x0D），把 node 索引与坐标写入 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`；shipped bus1 为 prison1=63、prison3=40、prison4=133 个节点，`--mission-tests` 与 `--dump-route` 可核对；拾取/直升机玩法未实现。
