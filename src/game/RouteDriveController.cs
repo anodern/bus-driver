@@ -97,6 +97,14 @@ public partial class RouteDriveController : Node {
     bool _serviceParkingBrakeOwned;
     VehicleController? _contactVehicle;
 
+    /// <summary>
+    /// Beacon that follows the prison quest marker (helicopter waypoint, FUN_004e3730). The retail
+    /// HUD points at this marker (0x56F980); the sphere keeps the current waypoint visible.
+    /// </summary>
+    public MeshInstance3D? QuestMarkerVisual => _questMarkerVisual;
+
+    MeshInstance3D? _questMarkerVisual;
+
     // ---- P3 energy tracking / depot charging / session persistence ------------------------------
     /// <summary>Environment switch for the end-of-route depot charge ("0"/"false" disables it).</summary>
     public const string DepotChargeEnv = "BUSDRIVER_ROUTE_DEPOT_CHARGE";
@@ -335,6 +343,42 @@ public partial class RouteDriveController : Node {
                 UpdateDepotCharging(dt);
                 break;
         }
+
+        UpdatePrisonQuestMarkerVisual();
+    }
+
+    /// <summary>
+    /// The retail prison tick advances a quest marker along the quest polyline (FUN_004e3730) and
+    /// the HUD points at it (0x56F980). The marker is not a scoring object; this beacon exists so
+    /// the chase waypoint stays visible while the off-route rule (0x0A) is validated.
+    /// </summary>
+    void UpdatePrisonQuestMarkerVisual() {
+        if (Session == null || Route.ControllerKind != MissionControllerKind.Prison ||
+            !Session.PrisonQuestMarkerInitialized || !IsInsideTree()) {
+            if (_questMarkerVisual != null) {
+                _questMarkerVisual.Visible = false;
+            }
+            return;
+        }
+
+        if (_questMarkerVisual == null) {
+            var material = new StandardMaterial3D {
+                AlbedoColor = new Color(1f, 0.55f, 0.1f),
+                EmissionEnabled = true,
+                Emission = new Color(1f, 0.5f, 0f),
+                EmissionEnergyMultiplier = 1.5f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            };
+            _questMarkerVisual = new MeshInstance3D {
+                Name = "PrisonQuestMarker",
+                Mesh = new SphereMesh { Radius = 1.5f, Height = 3f, Material = material },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            AddChild(_questMarkerVisual);
+        }
+
+        _questMarkerVisual.Visible = true;
+        _questMarkerVisual.GlobalPosition = ToGodot(Session.PrisonQuestMarkerPosition);
     }
 
     void UpdateApproach(float dt, float speed) {

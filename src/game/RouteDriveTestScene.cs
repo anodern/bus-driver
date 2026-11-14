@@ -2124,6 +2124,22 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                              $"progress={prisonSession.PrisonQuestSegmentProgress:0.000} " +
                              $"speed={prisonSession.PrisonQuestMarkerSpeed:0.0} " +
                              $"pos=({marker.x:0.0},{marker.y:0.0},{marker.z:0.0})");
+
+                    MeshInstance3D? markerVisual = _controller.QuestMarkerVisual;
+                    if (markerVisual == null || !markerVisual.Visible) {
+                        GD.PushError("RouteDriveTest self-test prison quest marker: beacon missing");
+                        failures++;
+                    } else {
+                        Vector3 expectedMarker = RouteDriveController.ToGodot(marker);
+                        if (markerVisual.GlobalPosition.DistanceTo(expectedMarker) > 0.05f) {
+                            GD.PushError("RouteDriveTest self-test prison quest marker: beacon drifted " +
+                                         $"from ({expectedMarker.X:0.0},{expectedMarker.Y:0.0},{expectedMarker.Z:0.0})");
+                            failures++;
+                        }
+                        GD.Print($"RouteDriveTest self-test prison quest marker beacon: " +
+                                 $"visible at ({markerVisual.GlobalPosition.X:0.0}," +
+                                 $"{markerVisual.GlobalPosition.Y:0.0},{markerVisual.GlobalPosition.Z:0.0})");
+                    }
                 }
             }
 
