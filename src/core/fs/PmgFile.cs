@@ -8,7 +8,7 @@ using System.Text;
 namespace BusDriver.Core.fs {
     public class PmgFile {
         //header
-        public byte version;  //0x11
+        public byte version;  //0x11 = Bus Driver 2007, 0x12 = Scania TDS 2012 / newer SCS titles
         public byte[] signature;// = new byte[3];
         public int meshCount;
         public int groupCount;
@@ -96,7 +96,7 @@ namespace BusDriver.Core.fs {
             br.BaseStream.Seek(meshOffset,SeekOrigin.Begin);
             meshes = new Mesh[meshCount];
             for(int i = 0;i<meshCount;i++) {
-                meshes[i] = new Mesh(br);
+                meshes[i] = new Mesh(br, version);
             }
 
             for(int i = 0;i<meshCount;i++) {
@@ -234,11 +234,11 @@ namespace BusDriver.Core.fs {
         public class Mesh {
             public uint triangleCount;
             public uint vertsCount;
-            //存疑
-            //public UVMask uvMask;
-            //public int uvChannel;
-            //public int boneChannel;
+            // v0x11: +0x08 bindStride; v0x12: +0x08/+0x0C unknown ints, +0x10 bindStride, +0x14 material.
+            // `unint0` holds the bind stride for both versions (0 = static mesh, >0 = bone slots per vertex).
             public int unint0;
+            public int unknownInt0;
+            public int unknownInt1;
 
             public int material;
 
@@ -336,10 +336,17 @@ namespace BusDriver.Core.fs {
                 bindBones.Length == bindGroupSlotCount * bindStride &&
                 bindWeights.Length == bindStride * bindGroupSlotCount;
 
-            public Mesh(BinaryReader br) {
+            public Mesh(BinaryReader br, byte version) {
                 triangleCount = br.ReadUInt32();
                 vertsCount = br.ReadUInt32();
-                //uvMask = new UVMask();
+                // PMG 0x12 (Scania TDS 2012, and newer SCS titles) inserts two ints here. Observed
+                // values are 0xFFFFFFF0 and 1 for every mesh of every 0x12 file probed; their meaning
+                // is not decoded yet (candidates: uv/bone masks). Decoding them is not needed for
+                // geometry or material lookup.
+                if (version >= 0x12) {
+                    unknownInt0 = br.ReadInt32();
+                    unknownInt1 = br.ReadInt32();
+                }
                 unint0 = br.ReadInt32();
                 material = br.ReadInt32();
 

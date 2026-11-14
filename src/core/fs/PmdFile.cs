@@ -100,12 +100,25 @@ namespace BusDriver.Core.fs {
             for(uint i = 0; i < materialPathLength; i++) {
                 materialPaths[i] = br.ReadByte();
             }
-            matPath = Encoding.ASCII.GetString(materialPaths, 0, materialPaths.Length).Split('\0');
+            // Paths are NUL-separated; the block is padded, so drop empty tail entries.
+            matPath = Encoding.ASCII.GetString(materialPaths, 0, materialPaths.Length)
+                .Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
             br.Close();
         }
 
-        public string GetMatPath(int look,int mat) {
-            return matPath[look * lookCount + mat];
+        /// <summary>
+        /// Material path for a (look, material) pair. The offset table is laid out
+        /// look-major: index = look * materialCount + material (not look * lookCount + material).
+        /// </summary>
+        public string GetMatPath(int look, int mat) {
+            if (matPath == null || matPath.Length == 0) {
+                return null;
+            }
+            int index = look * (int)materialCount + mat;
+            if (index < 0 || index >= matPath.Length) {
+                return null;
+            }
+            return matPath[index];
         }
 
         /// <summary>
