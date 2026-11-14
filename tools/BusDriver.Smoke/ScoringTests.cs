@@ -42,6 +42,7 @@ internal static class ScoringTests {
         Checked("traffic rule: session wiring", TrafficRuleSession);
         Checked("stop precision reward", StopPrecisionReward);
         Checked("prison off-route penalty", PrisonOffRoutePenalty);
+        Checked("prison quest marker", PrisonQuestMarker);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -1056,6 +1057,54 @@ internal static class ScoringTests {
         prison.CompleteStop();
         Check("off-route finished", prison.Phase == RouteSessionPhase.Finished);
         Check("off-route ignored when finished", !prison.TickPrisonOffRoute(1f, 250f));
+    }
+
+    static void PrisonQuestMarker() {
+        // FUN_004e3730 (prison quest handler): the helicopter waypoint advances along the
+        // quest_point_item polyline at ctrl+0x128; FUN_004e35d0 ramps that speed ±5 m/s (cap 25)
+        // depending on whether the player is within the 200 m off-route radius. 0x0A measures the
+        // player against this marker (ctrl+0xDC..0xE4), so the marker is the prison waypoint.
+        Check("quest marker speed ramp constant",
+            MathF.Abs(RouteSession.PrisonQuestMarkerSpeedRamp - 5f) < 1e-4f,
+            $"{RouteSession.PrisonQuestMarkerSpeedRamp}");
+        Check("quest marker speed cap constant",
+            MathF.Abs(RouteSession.PrisonQuestMarkerSpeedMax - 25f) < 1e-4f,
+            $"{RouteSession.PrisonQuestMarkerSpeedMax}");
+
+        var route = SyntheticRoute(MissionControllerKind.Prison, drive: [1000, 1000], dwell: [0, 0]);
+        route.QuestPointPositions.Add(new Vec3(0, 0, 0));
+        route.QuestPointPositions.Add(new Vec3(100, 0, 0));
+        route.QuestPointPositions.Add(new Vec3(100, 100, 0));
+        var session = new RouteSession(route);
+        session.Start();
+
+        Check("quest marker seeds from the first point", session.TickPrisonQuestPath(1f, new Vec3(0, 0, 0)));
+        CheckNear("quest marker speed after 1 s", 5f, session.PrisonQuestMarkerSpeed, 1e-4f);
+        CheckNear("quest marker x after 1 s", 5f, session.PrisonQuestMarkerPosition.x, 1e-4f);
+        CheckNear("quest marker y after 1 s", 0f, session.PrisonQuestMarkerPosition.y, 1e-4f);
+
+        Check("quest marker ignores non-positive dt", !session.TickPrisonQuestPath(0f, new Vec3(0, 0, 0)));
+
+        // Stay on the marker: speed ramps to the 25 m/s cap and the marker traverses both segments.
+        for (int i = 0; i < 40; i++) {
+            session.TickPrisonQuestPath(1f, session.PrisonQuestMarkerPosition);
+        }
+        Check("quest marker reaches the last segment",
+            session.PrisonQuestSegmentIndex == route.QuestPointPositions.Count - 1,
+            $"{session.PrisonQuestSegmentIndex}");
+        CheckNear("quest marker speed capped", 25f, session.PrisonQuestMarkerSpeed, 1e-4f);
+        CheckNear("quest marker clamps at last point x", 100f, session.PrisonQuestMarkerPosition.x, 0.01f);
+        CheckNear("quest marker clamps at last point y", 100f, session.PrisonQuestMarkerPosition.y, 0.01f);
+        Check("quest marker stops moving at the end", !session.TickPrisonQuestPath(1f, new Vec3(100, 100, 0)));
+        CheckNear("quest marker distance helper", 0f,
+            session.DistanceToPrisonQuestMarker(new Vec3(100, 100, 0)), 0.01f);
+
+        var busRoute = SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10], dwell: [0, 0]);
+        busRoute.QuestPointPositions.Add(new Vec3(0, 0, 0));
+        var bus = new RouteSession(busRoute);
+        bus.Start();
+        Check("quest marker inert on bus lanes", !bus.TickPrisonQuestPath(1f, new Vec3(0, 0, 0)));
+        Check("quest marker not initialised on bus lanes", !bus.PrisonQuestMarkerInitialized);
     }
 
     static void TrafficRuleSession() {

@@ -2105,6 +2105,26 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
                 }
                 GD.Print($"RouteDriveTest self-test prison checkpoints: {checkpointEvents} cleared, " +
                          $"driving bonus={debriefing.DrivingBonusPoints}");
+
+                // S4: the prison tick advances a quest marker (FUN_004e3730) and 0x0A measures the
+                // player against it; assert the marker was seeded from the MBD quest points.
+                RouteSession prisonSession = _controller.Session;
+                if (!prisonSession.PrisonQuestMarkerInitialized) {
+                    GD.PushError("RouteDriveTest self-test prison quest marker: never initialised");
+                    failures++;
+                } else {
+                    Vec3 marker = prisonSession.PrisonQuestMarkerPosition;
+                    if (!float.IsFinite(marker.x) || !float.IsFinite(marker.y) ||
+                        !float.IsFinite(marker.z)) {
+                        GD.PushError("RouteDriveTest self-test prison quest marker: non-finite position");
+                        failures++;
+                    }
+                    GD.Print($"RouteDriveTest self-test prison quest marker: " +
+                             $"segment={prisonSession.PrisonQuestSegmentIndex}/{_route.QuestPointCount - 1} " +
+                             $"progress={prisonSession.PrisonQuestSegmentProgress:0.000} " +
+                             $"speed={prisonSession.PrisonQuestMarkerSpeed:0.0} " +
+                             $"pos=({marker.x:0.0},{marker.y:0.0},{marker.z:0.0})");
+                }
             }
 
             // P3 energy summary: the mission must report the electrified ledger and the tracked window.

@@ -474,7 +474,16 @@ public partial class RouteDriveController : Node {
         if (Session == null) {
             return;
         }
-        if (Session.TickPrisonOffRoute(deltaSeconds, DistanceToNextStop)) {
+
+        // The original prison tick advances a quest marker (helicopter waypoint, FUN_004e3730) and
+        // measures 0x0A against it; when the route has no quest data fall back to the checkpoint
+        // distance so the penalty still works (project-defined proxy).
+        Vec3 playerPosition = ToVec(Vehicle.GlobalPosition);
+        Session.TickPrisonQuestPath(deltaSeconds, playerPosition);
+        float waypointDistance = Session.PrisonQuestMarkerInitialized
+            ? Session.DistanceToPrisonQuestMarker(playerPosition)
+            : DistanceToNextStop;
+        if (Session.TickPrisonOffRoute(deltaSeconds, waypointDistance)) {
             LastMessage = "Off route: -10";
             GD.Print($"RouteDriveController: {LastMessage}");
         }
@@ -1035,4 +1044,6 @@ public partial class RouteDriveController : Node {
     }
 
     public static Vector3 ToGodot(Vec3 value) => new(value.x, value.y, value.z);
+
+    public static Vec3 ToVec(Vector3 value) => new(value.X, value.Y, value.Z);
 }

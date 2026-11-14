@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BusDriver.Core;
 
 namespace BusDriver.Core.Game;
 
@@ -96,6 +97,23 @@ public sealed class RouteSession {
     public const float PrisonOffRouteAccumulatorMax = 25f;
 
     /// <summary>
+    /// Prison quest-marker speed ramp (m/s per second): the original quest handler
+    /// <c>FUN_004e3730</c> advances the helicopter waypoint along the quest polyline at
+    /// <c>ctrl+0x128</c>, which <c>FUN_004e35d0</c> moves by ±5.0/s (constant <c>0x6AB430</c>)
+    /// depending on whether the player is within <see cref="PrisonOffRouteRadiusMeters"/> of it.
+    /// </summary>
+    public const float PrisonQuestMarkerSpeedRamp = 5f;
+
+    /// <summary>Prison quest-marker speed cap: 25.0 m/s (constant <c>0x6AB428</c>).</summary>
+    public const float PrisonQuestMarkerSpeedMax = 25f;
+
+    /// <summary>
+    /// Segments shorter than this (0.0005, constant <c>0x6AB720</c>) are skipped by the original
+    /// quest interpolation loop instead of producing a divide-by-zero progress step.
+    /// </summary>
+    public const float PrisonQuestSegmentEpsilonMeters = 0.0005f;
+
+    /// <summary>
     /// Points per transported passenger in the debriefing total (observed original: 20 passengers →
     /// 1000 points, docs/scoring-parity-report.md §6).
     /// </summary>
@@ -172,6 +190,11 @@ public sealed class RouteSession {
     float _collisionLockRemaining;
     float _offRouteTimerSeconds = -PrisonOffRoutePenaltySeconds;
     float _offRouteAccumulator;
+    Vec3 _questMarkerPosition;
+    int _questSegmentIndex;
+    float _questSegmentProgress;
+    float _questMarkerSpeed;
+    bool _questMarkerInitialized;
 
     public RouteDefinition Route { get; }
     public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
@@ -205,6 +228,21 @@ public sealed class RouteSession {
     /// -5/s beyond it (floor 0).
     /// </summary>
     public float OffRouteAccumulator => _offRouteAccumulator;
+
+    /// <summary>Current quest-marker segment index (prison routes; <c>ctrl+0x134</c> in the original).</summary>
+    public int PrisonQuestSegmentIndex => _questSegmentIndex;
+
+    /// <summary>Progress inside the current quest segment, 0..1 (<c>ctrl+0x12C</c>).</summary>
+    public float PrisonQuestSegmentProgress => _questSegmentProgress;
+
+    /// <summary>Current quest-marker speed in m/s (<c>ctrl+0x128</c>; ramps 5/s toward 25).</summary>
+    public float PrisonQuestMarkerSpeed => _questMarkerSpeed;
+
+    /// <summary>World position of the quest marker / current prison waypoint.</summary>
+    public Vec3 PrisonQuestMarkerPosition => _questMarkerPosition;
+
+    /// <summary>True once the marker was seeded from the first quest point.</summary>
+    public bool PrisonQuestMarkerInitialized => _questMarkerInitialized;
 
     public bool IsFinished => Phase == RouteSessionPhase.Finished;
     public RouteStopDefinition? CurrentTargetStop =>
@@ -404,6 +442,79 @@ public sealed class RouteSession {
         }
         _offRouteTimerSeconds += deltaSeconds;
         return penalized;
+    }
+
+    /// <summary>
+    /// Advances the prison quest marker (the "helicopter" waypoint) along the quest polyline for this
+    /// frame, mirroring <c>FUN_004e3730</c>: the marker speed (<c>ctrl+0x128</c>) ramps +5 m/s per
+    /// second while the player stays within <see cref="PrisonOffRouteRadiusMeters"/> of the marker and
+    /// decays -5 m/s otherwise (cap 25, floor 0); the marker then advances along the
+    /// <c>quest_point_item</c> nodes and clamps at the last one. The 0x0A off-route check compares the
+    /// player against this marker, matching the original where the prison tick writes the marker into
+    /// <c>ctrl+0xDC..0xE4</c>.
+    /// </summary>
+    /// <returns>True when the marker exists and moved this frame.</returns>
+    public bool TickPrisonQuestPath(float deltaSeconds, Vec3 playerPosition) {
+        IReadOnlyList<Vec3> path = Route.QuestPointPositions;
+        if (Score.Policy != MissionScoringPolicy.Prison || path.Count == 0 || deltaSeconds <= 0f ||
+            Phase == RouteSessionPhase.Finished) {
+            return false;
+        }
+
+        if (!_questMarkerInitialized) {
+            _questMarkerPosition = path[0];
+            _questSegmentIndex = 0;
+            _questSegmentProgress = 0f;
+            _questMarkerSpeed = 0f;
+            _questMarkerInitialized = true;
+        }
+
+        float markerDistance = Distance(playerPosition, _questMarkerPosition);
+        _questMarkerSpeed = markerDistance <= PrisonOffRouteRadiusMeters
+            ? MathF.Min(PrisonQuestMarkerSpeedMax, _questMarkerSpeed + deltaSeconds * PrisonQuestMarkerSpeedRamp)
+            : MathF.Max(0f, _questMarkerSpeed - deltaSeconds * PrisonQuestMarkerSpeedRamp);
+
+        float travel = _questMarkerSpeed * deltaSeconds;
+        bool moved = false;
+        while (travel > 0f && _questSegmentIndex < path.Count - 1) {
+            Vec3 from = path[_questSegmentIndex];
+            Vec3 to = path[_questSegmentIndex + 1];
+            float segmentLength = Distance(from, to);
+            if (segmentLength < PrisonQuestSegmentEpsilonMeters) {
+                _questSegmentIndex++;
+                _questSegmentProgress = 0f;
+                _questMarkerPosition = path[_questSegmentIndex];
+                continue;
+            }
+
+            float remaining = (1f - _questSegmentProgress) * segmentLength;
+            float step = MathF.Min(travel, remaining);
+            _questSegmentProgress += step / segmentLength;
+            travel -= step;
+            if (_questSegmentProgress >= 1f - 1e-6f) {
+                _questSegmentIndex++;
+                _questSegmentProgress = 0f;
+                _questMarkerPosition = path[_questSegmentIndex];
+            } else {
+                _questMarkerPosition = new Vec3(
+                    from.x + (to.x - from.x) * _questSegmentProgress,
+                    from.y + (to.y - from.y) * _questSegmentProgress,
+                    from.z + (to.z - from.z) * _questSegmentProgress);
+            }
+            moved = true;
+        }
+        return moved;
+    }
+
+    /// <summary>Player distance to the prison quest marker (the original 0x0A waypoint).</summary>
+    public float DistanceToPrisonQuestMarker(Vec3 playerPosition) =>
+        Distance(playerPosition, _questMarkerPosition);
+
+    static float Distance(Vec3 a, Vec3 b) {
+        float dx = a.x - b.x;
+        float dy = a.y - b.y;
+        float dz = a.z - b.z;
+        return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 
     /// <summary>
