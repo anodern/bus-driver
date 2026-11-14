@@ -12,10 +12,18 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
    - **Archive:** a `base.scs` next to (or instead of) `base/` is mounted too — ZIP (Bus Driver 2007) and HashFS v1 (Scania TDS / pre-1.50 ETS2) both work without unpacking. When both exist, `base/` wins per file and the archive fills the gaps.
    - **Override:** environment variable `BUS_DRIVER_BASE=E:\path\to\base` (extracted directory, install root, or a `.scs` file).
    - **Editor:** set `BasePathOverride` on the `GameBootstrap` autoload.
-   - **Mods:** drop folders, `.scs` (ZIP or HashFS v1) or `.zip` files into `mods/` next to the project/executable. Mods layer above base data; names are applied alphabetically, so later names win. Rename with a leading `.` or a `.disabled` suffix to switch a mod off. See [docs/vfs.md#mods](docs/vfs.md#mods).
+   - **Mods:** drop folders, `.scs` (ZIP / HashFS v1 / HashFS v2) or `.zip` files into `mods/` next to the project/executable. Mods layer above base data; names are applied alphabetically, so later names win. Rename with a leading `.` or a `.disabled` suffix to switch a mod off. See [docs/vfs.md#mods](docs/vfs.md#mods).
+   - **Euro Truck Simulator 2 (1.50+, including the Coaches DLC):** point `BUS_DRIVER_ETS2` at the install
+     (`D:\Users\SteamLibrary\steamapps\common\Euro Truck Simulator 2`) and the whole install mounts — every
+     `dlc_*.scs` ordered by its manifest `relative_priority`, then `def.scs`, `base_vehicle`,
+     `base_share`, `base_map`, `base`, `effect`, `locale`, `core`. `BUS_DRIVER_ETS2_DLC=bus` narrows the
+     DLC set. HashFS v2 archives are read directly and GDeflate `tobj` textures decode to DDS, so no
+     extraction is needed: see [docs/scs-hashfs-v2.md](docs/scs-hashfs-v2.md),
+     [docs/ets2-bus-formats.md](docs/ets2-bus-formats.md) and
+     [docs/ets2-model-formats.md](docs/ets2-model-formats.md).
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
-See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, and [docs/scs-hashfs.md](docs/scs-hashfs.md) for the HashFS v1 format and archive tools.
+See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, [docs/scs-hashfs.md](docs/scs-hashfs.md) for the legacy HashFS v1 format and archive tools, and [docs/scs-hashfs-v2.md](docs/scs-hashfs-v2.md) for HashFS v2 (ETS2 1.50+), GDeflate textures and ETS2 mounting.
 
 The project has already been upgraded to Godot 4.8; use the 4.8 .NET editor and console executable for scene tests. Older 4.6.3 measurements in the material and performance reports are historical baselines, not 4.8 validation results.
 

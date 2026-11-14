@@ -7,8 +7,8 @@
 `GameDataMount.Resolve()` builds a `CompositeFs` with these layers (highest priority first):
 
 1. **Mods** — every enabled entry of a `mods/` folder: loose directories plus `.scs`/`.zip` archives
-   (ZIP and HashFS v1 containers). Deterministic order — sorted alphabetically by name, later names win
-   over earlier ones. See [Mods](#mods).
+   (ZIP, HashFS v1 and HashFS v2 containers). Deterministic order — sorted alphabetically by name, later
+   names win over earlier ones. See [Mods](#mods).
 2. **Base** — resolved from the first *location* that contains data. A location contributes up to three
    layers: its `base/` directory (highest), the sibling `def.scs` definition archive when present
    (Scania TDS and other SCS titles), and its `base.scs` archive (lowest), so an extracted or patched
@@ -28,7 +28,18 @@
    `base.scs`; both are mounted, so files missing from the extracted tree (4,309 of 10,897 in the
    shipped copy) still resolve from the archive.
 
+   **Euro Truck Simulator 2 (1.50+) installs** are detected before that resolution: a directory that
+   ships `base.scs` and `def.scs` is mounted as a whole install instead of a single base location.
+   Its layers, highest priority first, are every enabled `dlc_*.scs` (sorted by the
+   `relative_priority` in `<stem>.manifest.sii`, so the coaches DLC at 107 wins), then
+   `def.scs`, `base_vehicle.scs`, `base_share.scs`, `base_map.scs`, `base.scs`, `effect.scs`,
+   `locale.scs`, `core.scs`, `version.scs`, `base_cfg.scs`. Mods stay above all of them and `config/`
+   stays below. `BUS_DRIVER_ETS2_DLC` narrows the DLC set (`all` by default; `none`; or a
+   comma/semicolon list of stems such as `bus`). See [scs-hashfs-v2.md](scs-hashfs-v2.md#mounting).
+
 If nothing is found, a fallback empty `DirectoryFs` under `{executable}/base` is used and `ValidateBase()` fails with a clear message.
+ETS2 installs intentionally report `Missing prefab.def` from `ValidateBase()` — ETS2 uses `prefab2`
+data, not Bus Driver's `prefab.def`.
 
 ## Mods
 
@@ -77,16 +88,18 @@ format, verification evidence and CLI tools.
 |--------|---------|
 | ZIP-based `.scs` (`PK`) | Yes (`ScsZipArchiveFs` via `System.IO.Compression`): Bus Driver (2007) legacy `base.scs` and pre-HashFS mods. Verified on the shipped archive (11,446 entries → 10,897 files, 549 dirs; store + deflate, CRC-valid) |
 | HashFS v1 (`SCS#` v1 + `CITY`) | Yes (`HashFsV1Archive`): Scania Truck Driving Simulator / pre-1.50 ETS2. Verified byte-exactly against `scs_extractor` (19,166 base files) |
-| HashFS v2 (`SCS#` v2, ETS2 ≥ 1.50) | No — extract with `scs_extractor` into `base/` for now; opening one throws `NotSupportedException` with that instruction |
+| HashFS v2 (`SCS#` v2, ETS2 ≥ 1.50) | Yes (`HashFsV2Archive`): all 114 ETS2 archives (650,369 entries) mount, names resolve for 650,362 of them. Payloads support stored, zlib and GDeflate compression, and texture objects (`.tobj`) decode to DDS via `TobjTexture` — see [scs-hashfs-v2.md](scs-hashfs-v2.md) |
 
 ## Overrides
 
 | Mechanism | Use |
 |-----------|-----|
 | Copy `base/` next to executable | Default zero-config workflow (M0) |
-| `BUS_DRIVER_BASE=E:\path\to\base` | Point at extracted data or a `.scs` file |
+| `BUS_DRIVER_BASE=E:\path\to\base` | Point at extracted data, a `.scs` file, or a whole ETS2 install |
+| `BUS_DRIVER_ETS2=<install>` | Mount a Euro Truck Simulator 2 install (all `base_*.scs`, `def.scs`, enabled DLC) |
+| `BUS_DRIVER_ETS2_DLC=bus` | Narrow which `dlc_*.scs` archives mount (`all` by default, `none`, or a stem list) |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
-| `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1), `.zip` |
+| `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1 / v2), `.zip` |
 | `BUS_DRIVER_MODS=E:\path\to\mods` | Replace mod discovery roots |
 
 ## Smoke tests
@@ -104,6 +117,13 @@ dotnet run --project tools/BusDriver.Smoke -- --mods-tests
 dotnet run --project tools/BusDriver.Smoke -- --mods-info [modsDir]
 dotnet run --project tools/BusDriver.Smoke -- --base-info [installRoot]
 dotnet run --project tools/BusDriver.Smoke -- --vfs-mount-tests
+
+# HashFS v2 / ETS2 archives
+dotnet run --project tools/BusDriver.Smoke -- --scs-info "<ETS2>/dlc_bus.scs"
+dotnet run --project tools/BusDriver.Smoke -- --scs-v2-tests
+dotnet run --project tools/BusDriver.Smoke -- --ets2-def-tests
+dotnet run --project tools/BusDriver.Smoke -- --ets2-model-tests
+dotnet run --project tools/BusDriver.Smoke -- --gdeflate-tests
 ```
 
 **Godot:** run `scenes/dev/FsSmokeTest.tscn`. `GameBootstrap` autoload mounts VFS on startup.
