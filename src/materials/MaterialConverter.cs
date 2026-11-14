@@ -225,11 +225,17 @@ public static class MaterialConverter {
                 if (spec.GlossTobj != null) {
                     SetTexture(material, "gloss_texture", spec.GlossTobj);
                 }
-                bool usePaint = spec.Paint && spec.Tint is { Length: >= 3 };
+                // 车漆：paint 效应（如 eut2.dif.spec.add.env.paint / bus.*.paint）按材质的 tint 上色；
+                // 没有 tint 时取车辆涂装单元的 base_color（MaterialGlobals.PaintColor），未设置即白色。
+                bool usePaint = spec.Paint;
+                Vector3 paintColor = Vector3.One;
+                if (spec.Paint) {
+                    paintColor = spec.Tint is { Length: >= 3 }
+                        ? new Vector3(spec.Tint[0], spec.Tint[1], spec.Tint[2])
+                        : MaterialGlobals.PaintColor;
+                }
                 material.SetShaderParameter("use_paint", usePaint);
-                material.SetShaderParameter("paint_color", usePaint
-                    ? new Vector3(spec.Tint![0], spec.Tint[1], spec.Tint[2])
-                    : Vector3.One);
+                material.SetShaderParameter("paint_color", paintColor);
                 break;
             case MaterialFamily.SurfaceEnvAlpha:
                 ApplySurfaceEnvAlpha(material, spec);

@@ -129,6 +129,56 @@ internal static class ScaniaTruckProbe {
             }
         }
 
+        // Paint job accessory: the truck shop stores body colour in a paint_job SII unit.
+        const string paintJobPath = "/def/vehicle/truck/scania.r/paint_job/color1.sii";
+        PaintJobFile? paintJob = PaintJobFile.TryLoad(paintJobPath);
+        string paintColorText = paintJob?.BaseColor is { } paintColor
+            ? $"({paintColor.x:F4}, {paintColor.y:F4}, {paintColor.z:F4})"
+            : "(none)";
+        Console.WriteLine($"ScaniaTruckProbe: paint_job={paintJobPath} found={paintJob != null} " +
+                          $"base_color={paintColorText}");
+        Check(paintJob != null, $"paint job not found: {paintJobPath}");
+        Check(paintJob?.BaseColor != null, "paint job has no base_color");
+        if (paintJob?.BaseColor is { } color) {
+            Check(color.x >= 0f && color.x <= 1f && color.y >= 0f && color.y <= 1f && color.z >= 0f && color.z <= 1f,
+                $"base_color {paintColorText} outside 0..1");
+        }
+
+        // Collision body: truck.pmc holds the box collider set (v6, 5 boxes in the default look/variant).
+        const string collisionPmcPath = "/vehicle/truck/scania_rcab_2009/truck.pmc";
+        try {
+            var pmc = new PmcFile(collisionPmcPath);
+            Console.WriteLine($"ScaniaTruckProbe: pmc={collisionPmcPath} version={pmc.Version} boxes={pmc.Collisions.Length}");
+            Check(pmc.Version == 6, $"PMC version {pmc.Version}, expected 6");
+            Check(pmc.Collisions.Length == 5, $"PMC box count {pmc.Collisions.Length}, expected 5");
+            int invalidBoxes = 0;
+            foreach (PmcFile.PmcBlock block in pmc.Collisions) {
+                if (!block.IsValid) {
+                    invalidBoxes++;
+                }
+            }
+            Check(invalidBoxes == 0, $"{invalidBoxes} PMC boxes have invalid sizes");
+        } catch (Exception exception) {
+            Check(false, $"PMC {collisionPmcPath}: {exception.GetType().Name}: {exception.Message}");
+        }
+
+        // Animation rigs: bone tables the wiper and interior clips drive.
+        try {
+            PmgBoneTable wiperBones = PmgBoneTable.Load("/vehicle/truck/scania_rcab_2009/wipers.pmg");
+            Console.WriteLine($"ScaniaTruckProbe: wiper bones={wiperBones.Count}");
+            Check(wiperBones.Count == 5, $"wiper bone count {wiperBones.Count}, expected 5");
+        } catch (Exception exception) {
+            Check(false, $"wipers.pmg bones: {exception.GetType().Name}: {exception.Message}");
+        }
+
+        try {
+            PmgBoneTable interiorBones = PmgBoneTable.Load("/vehicle/truck/scania_rcab_2009/interior/anim.pmg");
+            Console.WriteLine($"ScaniaTruckProbe: interior anim bones={interiorBones.Count}");
+            Check(interiorBones.Count == 32, $"interior anim bone count {interiorBones.Count}, expected 32");
+        } catch (Exception exception) {
+            Check(false, $"interior/anim.pmg bones: {exception.GetType().Name}: {exception.Message}");
+        }
+
         Console.WriteLine(failures == 0
             ? "ScaniaTruckProbe: PASS"
             : $"ScaniaTruckProbe: FAIL ({failures} failed)");

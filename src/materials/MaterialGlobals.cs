@@ -31,6 +31,15 @@ public static class MaterialGlobals {
     public static float EmissionEnergyCalibration { get; set; } = 1f;
 
     /// <summary>
+    /// Vehicle paint-job body colour (linear, from the <c>paint_job</c> unit's <c>base_color</c>).
+    /// The pbr_surface_env shader multiplies it into every material whose effect advertises a paint
+    /// mask (<see cref="BusDriver.Core.fs.MaterialSpec.Paint"/>, e.g. <c>eut2.dif.spec.add.env.paint</c>);
+    /// a material's own <c>tint</c> still wins when present. Vehicle loaders set this before building
+    /// their materials and reset it to <see cref="Vector3.One"/> afterwards.
+    /// </summary>
+    public static Vector3 PaintColor { get; set; } = Vector3.One;
+
+    /// <summary>
     /// Street lamps / vehicle lights switch, driven by <c>sun_data.def</c>'s "lamps" column
     /// (<see cref="SunDef.Lamps"/>). Set by <c>EnvironmentLighting</c>; readable by world/vehicle light
     /// spawners so they only create light nodes when the preset expects them.
