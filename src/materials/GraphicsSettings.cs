@@ -43,5 +43,10 @@ public static class GraphicsSettings {
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ALPHA_SPEC_MASK") == "0") {
             AlphaSpecularMask = false;
         }
+        // 原版"常量环境色 × vehicle_reflection 立方图"加法项：开启后 add.env 族不再依赖
+        // Godot Sky/SSR（暗部车漆会反射周围暗环境，出现软黑斑），改用材质自带立方图。
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_LEGACY_ENV") == "1") {
+            StyleLegacyEnv = true;
+        }
     }
 }

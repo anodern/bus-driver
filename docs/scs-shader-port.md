@@ -71,7 +71,7 @@ A/B 开关：`BUSDRIVER_SCANIA_EUT2=0` 可关闭整条 eut2 链，退回 bus 族
 | 漫反射 | `2·D·tex`，`2` 由 `vertex_color_gain=2` 吸收 | `tex·diffuse·AO`，`diffuse` 逐材质；顶点色是真实 AO |
 | 高光 | `tex.a·S`，`use_specular_mask` 控制 | `tex.a·specular`，镜面颜色逐材质（0…1.5） |
 | 粗糙度 | 由 `dif_spec` 名称给固定档 | 逐材质 `shininess` 换算 |
-| 环境反射 | 默认交给 Godot Sky/SSR；`BUSDRIVER_LEGACY_ENV` 时才采样原版立方图 | 直接采样材质自带 `vehicle_reflection` 立方图，`env_factor` 逐材质，roughness 选 mip |
+| 环境反射 | 默认交给 Godot Sky/SSR；3 段式 `vehicle_reflection` 默认不挂，`BUSDRIVER_LEGACY_ENV=1` 才采样重建后的立方图 | 采样材质自带 `vehicle_reflection`（3 段式柱面已重建为 cube，见 [材质契约 §4.8](material-shader-contract.md#48-环境立方图3-段式柱面环境的识别与重建2026-11-14)），`env_factor` 逐材质 |
 | 车漆 | `car_colors.def` + `tex.a` 遮罩 | `paint_job` 的 `base_color` + `.paint` 变体的 `tex.a` 遮罩 |
 | 顶点色 | 参与漫反射 | 参与漫反射（烘焙 AO） |
 | 阴影网格 | 无对应族（bus 数据无 shadowonly） | `eut2.shadowonly/fakeshadow` 透明化，避免白色投影面 |

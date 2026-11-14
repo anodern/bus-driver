@@ -207,13 +207,48 @@ uniform float env_energy = 1.0;
 - `render_mode blend_add, depth_draw_never, unshaded, cull_back, fog_disabled;`；**不声明**第 2 节公共 uniform（精简 pass）。
 - R_world = INV_VIEW_MATRIX * reflect(-normalize(VIEW), normalize(NORMAL))；fresnel = clamp(pow(1-N·V,4)*fresnel_amount + fresnel_bias, 0, 1)；ALBEDO = cube(R_world)·env_tint·fresnel·env_energy; ALPHA = 1.0。
 - 原版 pass2 的 `v.specular` 是顶点着色器算出的**受光镜面高光**（`LIT(N·H, shininess)·sun.specular`），不是材质常量（2026-10-22 修正：此前误把 `.mat specular` 当常量叠加，车窗整片 +≈1 白光而发白）。受光高光由 pass1 的 PBR `SPECULAR` 承担，pass2 只加环境项。
-- Converter 在 dif_opac.add.env（pass1=pbr_surface_alphablend）和 Glass（pass1=glass_tint）上按 ReflectionTobj 存在性挂载；缺 cube/无 shader 时保持单 pass 并 WarnOnce。
+- Converter 在 dif_opac.add.env（pass1=pbr_surface_alphablend）和 Glass（pass1=glass_tint）上按 ReflectionTobj 存在性挂载；缺 cube/无 shader 时保持单 pass 并 WarnOnce。3 段式柱面环境（见 §4.8）默认不挂载，只有 `BUSDRIVER_LEGACY_ENV=1` 才挂。
 
 ### 4.7 `pbr_surface_env_alphablend.gdshader`（P1f，透明受光 env 单 pass）
 - 族：`MaterialFamily.SurfaceEnvAlpha`（`add.env` 且 `!decal` 且 Blend=Over/TintAdd；原 85 个材质）。
 - `render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx`；公共 uniform 同第 2 节；族 uniform：`gloss_texture`、`use_legacy_env`、`legacy_reflection`、`environment_tint`、`fresnel_amount=0.85`、`fresnel_bias=0.04`、`env_energy=1`。
 - `ALBEDO = tex.rgb·albedo_tint.rgb·vcol`（tintadd 时 `albedo_tint=Diffuse×Tint`，over 时 `=Diffuse`）；`ALPHA = tex.a·albedo_tint.a·COLOR.a`；`SPECULAR=specular_amount·tex.a`；`EMISSION=fresnel·gloss·tex.a·environment_tint·cube·env_energy`（匹配原版 α·(tex.a·S + f·tex.a·env)）。
 - `tint_opacity` 未写时不作透明度（这些 tintadd/over 材质均未写）；alpha test 用显式 discard。
+
+### 4.8 环境立方图：3 段式柱面环境的识别与重建（2026-11-14）
+
+原版 Bus Driver（以及 Scania TDS）的 `vehicle_reflection.tobj` **不是六面立方图**：
+
+| face 槽 | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| 路径 | `generic_s` | `generic_s` | `generic_t` | `generic_b` | `generic_s` | `generic_s` |
+
+`generic_s.dds` 是一张 **360° 柱面全景**（天空 + 地平线 + 地面），`generic_t/b.dds` 是顶/底盖。
+此前 `CreateCubemap` 把整张柱面图原样塞进 6 个 cube face，反射方向采到的是整幅全景 → 暗部车窗
+上出现大片拉伸的灰黑“云影”（即用户反馈的“暗处奇怪黑影”）。
+
+- `DdsTextureFactory.IsCylindricalEnv(tobj)`：识别上述 `s,s,t,b,s,s` 模式。
+- `DdsTextureFactory.CreateCylindricalEnvCubemap(tobj)`：按方向重建 6 面 256² RGBA8 + mip：
+  - 侧面（±X/±Z）：`u = atan2(x,z)/2π + 0.5`（横向环绕），`v = 0.5 − asin(y)/π`；
+  - ±Y：`generic_t/b` 的鱼眼径向映射（`r = θ/(π/2)`，中心=天顶/地底，边缘=地平线）；
+  - 双线性采样、按 tobj 路径缓存；缺图/失败返回 null（回退 SSR）。
+- `CubemapLibrary.Get`：3 段式走重建；真正的 6 面 cube（例如 ETS2 的 `vehicle_reflection`）不变。
+- **bus 玻璃/车漆默认不挂 legacy env**：`MaterialConverter.ShouldUseLegacyEnv` 对 3 段式只在
+  `BUSDRIVER_LEGACY_ENV=1` 时返回 true；默认用 Godot SSR/Sky 反射真实场景，避免多云的整片天空在
+  暗部被 fresnel 放大成灰黑斑。`BUSDRIVER_NO_CUBE_ENV=1` 可连真正的 cube 也丢弃（A/B 用）。
+- Scania 链（`ScaniaMaterialFactory`）仍采样重建后的 cube（按 `env_factor` 缩放），`ScaniaTruckTest PASS`。
+
+A/B（公交场站 `schoolbus2` 出生点，XML6125，同机位）：
+
+```powershell
+$env:BUSDRIVER_MAP_SPAWN_POS='2244.76,76.279,-3925.98'
+$env:BUSDRIVER_MAP_VEHICLE='vehicle/driveable/XML61251.sii'
+$env:BUSDRIVER_MAP_YAW='64.208'
+$env:BUSDRIVER_MAP_CAMERA_POS='2237.9,78.1,-3934.8'
+$env:BUSDRIVER_MAP_CAMERA_TARGET='2244.8,77.6,-3926.0'
+# 默认：车窗干净（SSR）；=1：重建后的柱面 env（原版多云天空反射）
+$env:BUSDRIVER_LEGACY_ENV='0'
+```
 
 ## 5. 色彩/雾标定结论（2026-10-18，实测）
 

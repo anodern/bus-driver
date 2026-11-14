@@ -320,7 +320,7 @@ public static class MaterialConverter {
         }
 
         Cubemap? cube = null;
-        if (spec.ReflectionTobj != null) {
+        if (ShouldUseLegacyEnv(spec)) {
             try {
                 cube = CubemapLibrary.Get(spec.ReflectionTobj);
             } catch (Exception e) {
@@ -364,6 +364,16 @@ public static class MaterialConverter {
     /// 反射立方取 <see cref="MaterialSpec.ReflectionTobj"/>（材质 texture_reflection 槽）；
     /// 缺失或立方创建失败时保持单 pass（pass1 的 PBR 高光兜底）并只告警一次。
     /// </summary>
+    /// <summary>
+    /// 是否让材质采样原版环境立方图。3 段式柱面环境（Bus Driver / Scania 的
+    /// <c>vehicle_reflection.tobj</c>）是一张多云的整片天空，暗部按 fresnel 强反射时看起来像
+    /// 灰黑“云影”；默认交给 Godot SR/Sky 反射真实场景，<c>BUSDRIVER_LEGACY_ENV=1</c> 才启用。
+    /// 真正的 6 面立方图不受影响。
+    /// </summary>
+    static bool ShouldUseLegacyEnv(MaterialSpec spec) =>
+        spec.ReflectionTobj != null &&
+        (!DdsTextureFactory.IsCylindricalEnv(spec.ReflectionTobj) || GraphicsSettings.StyleLegacyEnv);
+
     static void AttachEnvReflectionPass(ShaderMaterial pass1, MaterialSpec spec) {
         Shader? shader = LoadShader("env_reflection_add");
         if (shader == null) {
@@ -372,7 +382,7 @@ public static class MaterialConverter {
             return;
         }
         Cubemap? cube = null;
-        if (spec.ReflectionTobj != null) {
+        if (ShouldUseLegacyEnv(spec)) {
             try {
                 cube = CubemapLibrary.Get(spec.ReflectionTobj);
             } catch (Exception e) {
@@ -382,8 +392,11 @@ public static class MaterialConverter {
             }
         }
         if (cube == null) {
-            WarnOnce($"envpass2-no-cube:{spec.EffectName}",
-                $"MaterialConverter: no reflection cubemap for {spec.EffectName}, keeping single pass (first: {spec.MatPath})");
+            // 3 段式环境默认走 SSR 时是**预期**不挂 pass2，不告警；只有“想要却拿不到”才告警。
+            if (ShouldUseLegacyEnv(spec)) {
+                WarnOnce($"envpass2-no-cube:{spec.EffectName}",
+                    $"MaterialConverter: no reflection cubemap for {spec.EffectName}, keeping single pass (first: {spec.MatPath})");
+            }
             return;
         }
 
