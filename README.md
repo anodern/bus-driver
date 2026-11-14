@@ -25,6 +25,10 @@ Port of Unity `Assets/Scripts/fs` from the original Bus Driver (2007) data layou
      the drivable-coach mod), set `BUS_DRIVER_ETS2_EXTRA=<install>` (or `BUS_DRIVER_ETS2_MODE=extra`):
      `prefab.def` and `bus1.mbd` keep coming from the Bus Driver installation while ETS2 coach
      definitions and meshes resolve from the install. See [docs/vfs.md](docs/vfs.md#mount-order).
+     For **editor runs** (`F6`) — which inherit no shell environment — put the install in a git-ignored
+     `ets2.local.cfg` at the project root (`extra = <install>`, optional `dlc = bus`); `GameBootstrap`
+     reads it before mounting. Nothing needs to be copied into `mods/`: the `dlc_*.scs` archives are
+     read straight from the installation. See [docs/ets2-coach-drive.md](docs/ets2-coach-drive.md).
 3. Open this folder in Godot and build C# (Project → Tools → C# → Create C# solution if needed).
 
 See [docs/vfs.md](docs/vfs.md) for mount order and mod overlays, [docs/scs-hashfs.md](docs/scs-hashfs.md) for the legacy HashFS v1 format and archive tools, and [docs/scs-hashfs-v2.md](docs/scs-hashfs-v2.md) for HashFS v2 (ETS2 1.50+), GDeflate textures and ETS2 mounting.

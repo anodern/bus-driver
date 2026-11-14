@@ -55,6 +55,16 @@
    warning explains how to switch (`BUS_DRIVER_ETS2_MODE=extra`). `MountResult.Ets2Additive` /
    `MountResult.Ets2InstallRoot` report the resulting mode.
 
+   **Running a scene from the editor (F6).** The Godot editor process does not inherit the shell
+   environment, so the variables above never reach an F6 run and every ETS2 scene would skip itself.
+   `GameBootstrap` therefore falls back to `ets2.local.cfg` in the project root (git-ignored,
+   machine-specific): `extra = <install>` (additive, implies `mode=extra`), `install = <install>`,
+   `mode = replace|extra`, `dlc = all|none|bus,...`, `base = <path>`. Precedence is process
+   environment variable &gt; `GameBootstrap` inspector export &gt; `ets2.local.cfg`, so the file can
+   never override an explicit run. A successful read logs
+   `[bootstrap] ETS2 mount from ets2.local.cfg: install=- extra=… mode=extra dlc=bus`.
+   The DLC archives stay in the ETS2 installation — nothing needs to be copied into `mods/`.
+
 If nothing is found, a fallback empty `DirectoryFs` under `{executable}/base` is used and `ValidateBase()` fails with a clear message.
 ETS2 installs intentionally report `Missing prefab.def` from `ValidateBase()` — ETS2 uses `prefab2`
 data, not Bus Driver's `prefab.def`.
@@ -120,6 +130,7 @@ format, verification evidence and CLI tools.
 | `BUS_DRIVER_ETS2_MODE=replace\|extra` | How `BUS_DRIVER_ETS2` is interpreted (`replace` default) |
 | `GameBootstrap.BasePathOverride` | Godot inspector override |
 | `GameBootstrap.Ets2InstallOverride` / `Ets2DlcOverride` / `Ets2ExtraOverride` / `Ets2ModeOverride` | Godot inspector equivalents of the ETS2 variables above |
+| `ets2.local.cfg` (project root, git-ignored) | Editor `F6` fallback: `extra`/`install`/`mode`/`dlc`/`base` for runs that inherit no shell environment |
 | `mods/` folder | Mod overlays: folders, `.scs` (ZIP / HashFS v1 / v2), `.zip` |
 | `BUS_DRIVER_MODS=E:\path\to\mods` | Replace mod discovery roots |
 

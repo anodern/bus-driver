@@ -31,6 +31,7 @@ internal static class Ets2ExtraLayerTests {
             SyntheticReplaceIsDefault();
             SyntheticModeExtraFlipsInstallVariable();
             SyntheticMissingExtraIsIgnored();
+            LocalConfigParsing();
             RealInstallAdditive();
         } finally {
             RestoreEnvironment(saved);
@@ -217,6 +218,76 @@ internal static class Ets2ExtraLayerTests {
         Check(mount.Ets2InstallRoot == null, "an invalid BUS_DRIVER_ETS2_EXTRA value reports no ETS2 install");
         Check(mount.Warnings.Count == 0, $"an invalid optional extra path is not a warning: {string.Join(" | ", mount.Warnings)}");
         Check(ReadText("def/world/prefab.def") == "busdriver-prefab", "the Bus Driver mount still works");
+    }
+
+    /// <summary>
+    /// <c>ets2.local.cfg</c> is the editor-only fallback that lets an F6 run mount ETS2 without shell
+    /// environment variables (the Godot editor inherits none). Verify the grammar, the implied additive
+    /// mode and the diagnostics.
+    /// </summary>
+    static void LocalConfigParsing() {
+        var warnings = new List<string>();
+        Ets2LocalConfig? config = Ets2LocalConfig.Parse(new[] {
+            "# ETS2 install for editor F6 runs",
+            "",
+            "  ; also a comment",
+            "install = \"C:\\Games\\ETS2\"",
+            "dlc = bus,iceland",
+            "mode = replace",
+        }, null, warnings);
+        Check(config != null, "local config parsed");
+        Check(config?.Install == "C:\\Games\\ETS2", "install value parsed and quotes stripped");
+        Check(config?.Extra == null, "install-only config has no extra root");
+        Check(config?.Dlc == "bus,iceland", "dlc list preserved verbatim");
+        Check(config?.Mode == "replace", "explicit replace mode parsed");
+        Check(warnings.Count == 0, "valid config produces no warnings");
+
+        // A lone extra= is the common drivable-coach case: it implies additive mode.
+        warnings.Clear();
+        config = Ets2LocalConfig.Parse(new[] { "extra=D:\\ETS2" }, null, warnings);
+        Check(config?.Extra == "D:\\ETS2", "extra root parsed");
+        Check(config?.Mode == "extra", "extra implies mode=extra");
+        Check(warnings.Count == 0, "lone extra= is not ambiguous");
+
+        // Both roots configured: additive wins and the developer is told to clean the file.
+        warnings.Clear();
+        config = Ets2LocalConfig.Parse(new[] { "install=D:\\A", "extra=D:\\B" }, null, warnings);
+        Check(config?.Install == null, "install dropped when extra is also set");
+        Check(config?.Extra == "D:\\B", "extra wins over install");
+        Check(warnings.Any(w => w.Contains("extra", StringComparison.OrdinalIgnoreCase)), "both-roots warning emitted");
+
+        // Colon separators, case-insensitive keys, last duplicate wins.
+        warnings.Clear();
+        config = Ets2LocalConfig.Parse(new[] { "INSTALL: D:\\first", "install = D:\\second" }, null, warnings);
+        Check(config?.Install == "D:\\second", "last duplicate wins");
+        Check(warnings.Count == 0, "duplicate keys are not warnings");
+
+        // Diagnostics must not throw on malformed input and must point at the offending line.
+        warnings.Clear();
+        config = Ets2LocalConfig.Parse(new[] { "nonsense", "unknown_key = 1", "mode = fast", "dlc =" }, null, warnings);
+        Check(warnings.Count == 4, $"malformed lines warn (got {warnings.Count})");
+        Check(config?.Mode == null, "invalid mode rejected");
+        Check(warnings[0].Contains(":1:"), "warning carries the line number");
+
+        // A comment-only file is not a config at all.
+        warnings.Clear();
+        Check(Ets2LocalConfig.Parse(new[] { "", "# nothing" }, null, warnings) == null, "comment-only file yields no config");
+
+        // Load(): a missing file is silent, an existing file is read, a non-ETS2 directory warns.
+        string missing = Path.Combine(NewTempDirectory("cfg"), Ets2LocalConfig.FileName);
+        warnings.Clear();
+        Check(Ets2LocalConfig.Load(missing, warnings) == null, "missing file returns null");
+        Check(warnings.Count == 0, "missing file is silent");
+
+        string directory = NewTempDirectory("cfg-present");
+        string path = Path.Combine(directory, Ets2LocalConfig.FileName);
+        WriteFile(path, $"extra = {directory}{Environment.NewLine}dlc = none{Environment.NewLine}");
+        warnings.Clear();
+        Ets2LocalConfig? loaded = Ets2LocalConfig.Load(path, warnings);
+        Check(loaded?.Dlc == "none", "existing file loaded from disk");
+        Check(
+            warnings.Any(w => w.Contains("base.scs", StringComparison.OrdinalIgnoreCase)),
+            "a non-ETS2 path warns about base.scs/def.scs");
     }
 
     /// <summary>

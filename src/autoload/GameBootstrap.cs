@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Text;
 using BusDriver.Core;
+using BusDriver.Core.Vfs;
 using BusDriver.World;
 using Godot;
 
@@ -72,7 +74,12 @@ public partial class GameBootstrap : Node {
             }
         }
 
-        GamePaths.MountGameData(baseOverride);
+        // ets2.local.cfg fallback: the Godot editor does not inherit the shell environment, so a
+        // developer can pin the ETS2 install in a git-ignored file and press F6 on a scene. Values are
+        // applied only where the environment variable is still unset (env > inspector > file).
+        string? localBase = ApplyLocalEts2Config(baseOverride);
+
+        GamePaths.MountGameData(baseOverride ?? localBase);
 
         if (!GamePaths.ValidateBase(out var message)) {
             GD.PushError(message);
@@ -85,4 +92,58 @@ public partial class GameBootstrap : Node {
         // local text file (BUSDRIVER_VEG_PATTERN_FILE). No-op by default (recreated pattern is kept).
         VegetationPatternCalibration.EnsureConfigured();
     }
+
+    /// <summary>
+    /// Reads <c>ets2.local.cfg</c> from the project root and fills the ETS2 mount environment variables
+    /// that are still unset, so a scene can be run straight from the editor with F6. Returns the Bus
+    /// Driver base override declared in the file (or null).
+    /// </summary>
+    string? ApplyLocalEts2Config(string? baseOverride) {
+        string projectRoot = ProjectSettings.GlobalizePath("res://");
+        if (string.IsNullOrWhiteSpace(projectRoot)) {
+            return null;
+        }
+
+        string configPath = System.IO.Path.Combine(projectRoot, Ets2LocalConfig.FileName);
+        var warnings = new List<string>();
+        Ets2LocalConfig? config = Ets2LocalConfig.Load(configPath, warnings);
+        foreach (string warning in warnings) {
+            GD.PushWarning("[bootstrap] " + warning);
+        }
+        if (config == null) {
+            return null;
+        }
+
+        ApplyIfEmpty(GameDataMount.Ets2InstallVariable, config.Install);
+        ApplyIfEmpty(GameDataMount.Ets2ExtraVariable, config.Extra);
+        ApplyIfEmpty(GameDataMount.Ets2ModeVariable, config.Mode);
+        ApplyIfEmpty(GameDataMount.Ets2DlcVariable, config.Dlc);
+        ApplyIfEmpty("BUS_DRIVER_BASE", config.Base);
+
+        GD.Print(
+            $"[bootstrap] ETS2 mount from {Ets2LocalConfig.FileName}: " +
+            $"install={Show(System.Environment.GetEnvironmentVariable(GameDataMount.Ets2InstallVariable))} " +
+            $"extra={Show(System.Environment.GetEnvironmentVariable(GameDataMount.Ets2ExtraVariable))} " +
+            $"mode={Show(System.Environment.GetEnvironmentVariable(GameDataMount.Ets2ModeVariable))} " +
+            $"dlc={Show(System.Environment.GetEnvironmentVariable(GameDataMount.Ets2DlcVariable))}");
+
+        // The file's base only matters when neither the inspector nor the shell selected one.
+        if (baseOverride != null ||
+            !string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("BUS_DRIVER_BASE"))) {
+            return null;
+        }
+        return config.Base;
+    }
+
+    static void ApplyIfEmpty(string variable, string? value) {
+        if (string.IsNullOrWhiteSpace(value)) {
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable(variable))) {
+            return;
+        }
+        System.Environment.SetEnvironmentVariable(variable, value);
+    }
+
+    static string Show(string? value) => string.IsNullOrWhiteSpace(value) ? "-" : value;
 }

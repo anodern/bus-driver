@@ -181,6 +181,40 @@ ETS2 def 路径，场景负责用 ETS2 加载器组视觉、用项目物理驾�
 
 前置：`.NET 10`；Bus Driver 数据在仓库根 `base/`（gitignore）；ETS2 1.50+ 安装 + 客车 DLC。
 
+### 方式 A：Godot 编辑器里按 F6（推荐）
+
+**编辑器进程不继承终端里的环境变量**，所以 `$env:BUS_DRIVER_ETS2_*` 只对命令行启动的 Godot 有效；
+在编辑器里按 F6 时 `GameBootstrap` 只能在挂载前读到别的来源。把安装路径写进项目根目录的
+`ets2.local.cfg`（已 gitignore，属于本机配置，不进仓库）：
+
+```ini
+# ets2.local.cfg（项目根目录）
+# extra=  追加：Bus Driver 数据（bus1 地图、原版定义）在上，ETS2 在下
+extra = D:\Users\SteamLibrary\steamapps\common\Euro Truck Simulator 2
+dlc   = bus
+```
+
+可用键：`extra`（追加，等价 `BUS_DRIVER_ETS2_EXTRA`；单独出现时自动等价 `mode=extra`）、
+`install`（替换 Bus Driver 数据，等价 `BUS_DRIVER_ETS2`，此时 bus1 不可用）、`mode`（`replace`/`extra`）、
+`dlc`（`all`/`none`/`bus,iceland`）、`base`（Bus Driver 数据覆盖，等价 `BUS_DRIVER_BASE`）。
+优先序：**进程环境变量 > `GameBootstrap` Inspector 字段 > `ets2.local.cfg`**。
+
+然后：
+
+1. Godot 编辑器打开 `scenes/dev/Ets2CoachDriveTest.tscn`
+2. 右上角 ▶ 下拉选 **Current Scene**，或直接按 **F6**
+3. 输出里出现 `[bootstrap] ETS2 mount from ets2.local.cfg: install=- extra=… mode=extra dlc=bus`
+   和 `[ets2-coach] def=… mass=19000kg axles=3 …` 即挂载成功，`W`/`S`/`A`/`D` 即可驾驶
+
+想确认是不是 ETS2 真的挂上了，看挂载日志那一行是否包含 `ets2 (additive): dlc_bus.scs (hashfs2, priority 107)`。
+
+**DLC 文件不需要（也不建议）放进 `mods/`**：`dlc_bus.scs` 留在 ETS2 安装目录，由 HashFS v2 读取器
+直接从安装根挂载（就是 `extra=` 那一行）；`mods/ets2_coach_mod/` 里只有一个可选的 `.sii` 物理定义，
+不含任何 DLC 数据。把 430 MB 的 `dlc_bus.scs` 拷进 `mods/` 也不会让客车"自带"共享资源——
+它依赖 `base_vehicle.scs`/`base_share.scs`/`base.scs` 里的车轮、材质、灯光等，仍然需要整个安装。
+
+### 方式 B：命令行 / 无头（环境变量）
+
 ```powershell
 # 0) 构建 C#（主工程）
 dotnet build "Bus Driver.csproj" -v q --nologo

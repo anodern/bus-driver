@@ -120,3 +120,6 @@ addons/godot-git-plugin
 # Python 工具缓存
 __pycache__/
 *.pyc
+
+# 本机 ETS2 挂载设置（编辑器 F6 用；不含分发包数据，仅本机路径）
+ets2.local.cfg
