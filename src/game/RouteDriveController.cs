@@ -73,6 +73,16 @@ public partial class RouteDriveController : Node {
     /// <summary>Debug/self-test time multiplier applied to every tick (1 = real time).</summary>
     public float DebugTimeScale = 1f;
 
+    /// <summary>
+    /// Scales <c>impactSpeed²</c> into the 0x03 hard-impact accumulator. The original call site
+    /// multiplies the squared contact magnitude by a global factor that could not be recovered
+    /// (parity report §10.7), so 0.01 keeps one 8 m/s hit just above the 0.5 threshold.
+    /// </summary>
+    const float ImpactEnergyScale = 0.01f;
+
+    /// <summary>Smallest impact speed (m/s) that feeds the accumulator, to ignore rolling contacts.</summary>
+    const float ImpactMinimumSpeedMs = 1f;
+
     [ExportGroup("Stop detection")]
     /// <summary>Horizontal distance (m) below which the bus counts as being at the stop.</summary>
     [Export] public float ArrivalRadius = 12f;
@@ -293,17 +303,32 @@ public partial class RouteDriveController : Node {
     }
 
     void OnVehicleBodyEntered(Node body) {
-        if (Session == null || body is not RigidBody3D other) {
-            return;
-        }
-        if ((other.CollisionLayer & WorldPhysicsLayers.Traffic) == 0) {
+        if (Session == null || Vehicle == null) {
             return;
         }
 
-        float relativeSpeed = (Vehicle.LinearVelocity - other.LinearVelocity).Length();
-        if (Session.ReportCollision(relativeSpeed)) {
-            LastMessage = $"Collision with traffic: -100 ({relativeSpeed:0.0} m/s)";
-            GD.Print($"RouteDriveController: collision, score {Session.Score.FinalScore}");
+        if (body is RigidBody3D rigid && (rigid.CollisionLayer & WorldPhysicsLayers.Traffic) != 0) {
+            float relativeSpeed = (Vehicle.LinearVelocity - rigid.LinearVelocity).Length();
+            if (Session.ReportCollision(relativeSpeed)) {
+                LastMessage = $"Collision with traffic: -100 ({relativeSpeed:0.0} m/s)";
+                GD.Print($"RouteDriveController: collision, score {Session.Score.FinalScore}");
+            }
+            return;
+        }
+
+        if (body is not StaticBody3D && body is not RigidBody3D) {
+            return;
+        }
+
+        // Hard-impact accumulator (original event 0x03): the retail contact solver feeds squared
+        // contact magnitudes into a damage accumulator and scores -40 once it passes 0.5.
+        float impactSpeed = Vehicle.LinearVelocity.Length();
+        if (impactSpeed < ImpactMinimumSpeedMs) {
+            return;
+        }
+        if (Session.ReportImpact(impactSpeed * impactSpeed * ImpactEnergyScale)) {
+            LastMessage = $"Hard impact: -40 ({impactSpeed:0.0} m/s)";
+            GD.Print($"RouteDriveController: hard impact, score {Session.Score.FinalScore}");
         }
     }
 

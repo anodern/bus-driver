@@ -43,6 +43,7 @@ internal static class ScoringTests {
         Checked("stop precision reward", StopPrecisionReward);
         Checked("prison off-route penalty", PrisonOffRoutePenalty);
         Checked("prison quest marker", PrisonQuestMarker);
+        Checked("impact accumulator", ImpactAccumulator);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -1105,6 +1106,35 @@ internal static class ScoringTests {
         bus.Start();
         Check("quest marker inert on bus lanes", !bus.TickPrisonQuestPath(1f, new Vec3(0, 0, 0)));
         Check("quest marker not initialised on bus lanes", !bus.PrisonQuestMarkerInitialized);
+    }
+
+    static void ImpactAccumulator() {
+        // Original 0x03 (FUN_004f7290): the contact solver adds squared contact magnitudes to a
+        // damage accumulator; only a sum above 0.5 scores -40 and resets the accumulator to -10.0.
+        CheckNear("impact threshold", 0.5f, RouteSession.ImpactPenaltyThreshold, 1e-6f);
+        CheckNear("impact reset value", -10f, RouteSession.ImpactPenaltyReset, 1e-6f);
+
+        var route = SyntheticRoute(MissionControllerKind.BusLane, drive: [1000, 1000], dwell: [0, 0]);
+        var session = new RouteSession(route);
+        session.Start();
+        CheckNear("impact accumulator starts at zero", 0f, session.ImpactAccumulator, 1e-6f);
+        Check("impact below threshold is ignored", !session.ReportImpact(0.25f));
+        CheckNear("impact below threshold accumulates", 0.25f, session.ImpactAccumulator, 1e-6f);
+        Check("impact crossing the threshold scores", session.ReportImpact(0.3f));
+        Check("impact penalty is -40", session.Score.PenaltyPoints == 40 && session.Score.PenaltyCount == 1);
+        Check("impact records 0x03 once", session.Score.GetEventCount(ScoreEvent.SchedulePressure) == 1);
+        CheckNear("impact accumulator resets to -10", -10f, session.ImpactAccumulator, 1e-6f);
+        Check("impact event raised", session.Events.Any(e => e.Type == RouteSessionEventType.Impact));
+        Check("negative impact is ignored", !session.ReportImpact(-1f));
+        Check("accumulator unchanged by negative impact", session.ImpactAccumulator < 0f);
+
+        var prisonRoute = SyntheticRoute(MissionControllerKind.Prison, drive: [1000, 1000], dwell: [0, 0]);
+        var prison = new RouteSession(prisonRoute);
+        prison.Start();
+        Check("prison impact not scored", !prison.ReportImpact(1f) && prison.Score.PenaltyPoints == 0);
+        // The damage accumulator resets on every emission even when the controller policy filters
+        // the score event (the filter lives in the controller, not in the contact solver).
+        CheckNear("prison impact accumulator resets", -10f, prison.ImpactAccumulator, 1e-6f);
     }
 
     static void TrafficRuleSession() {

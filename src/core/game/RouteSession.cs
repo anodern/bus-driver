@@ -29,6 +29,8 @@ public enum RouteSessionEventType {
     TrafficRuleViolated,
     /// <summary>Stop-approach precision reward (original event 0x15).</summary>
     StopPrecision,
+    /// <summary>Hard-impact accumulator crossed its threshold (original event 0x03, -40).</summary>
+    Impact,
 }
 
 public sealed class RouteSessionEvent {
@@ -106,6 +108,16 @@ public sealed class RouteSession {
 
     /// <summary>Prison quest-marker speed cap: 25.0 m/s (constant <c>0x6AB428</c>).</summary>
     public const float PrisonQuestMarkerSpeedMax = 25f;
+
+    /// <summary>
+    /// Hard-impact accumulator threshold (original event 0x03): <c>FUN_004f7290</c> adds the squared
+    /// contact magnitude to <c>[damage+0x20]</c> and emits <c>add_score(3, empty, 0)</c> once the sum
+    /// exceeds 0.5, then resets the accumulator to -10.0.
+    /// </summary>
+    public const float ImpactPenaltyThreshold = 0.5f;
+
+    /// <summary>Value the impact accumulator is reset to after an emission (constant <c>0xc1200000</c>, -10.0).</summary>
+    public const float ImpactPenaltyReset = -10f;
 
     /// <summary>
     /// Segments shorter than this (0.0005, constant <c>0x6AB720</c>) are skipped by the original
@@ -195,6 +207,7 @@ public sealed class RouteSession {
     float _questSegmentProgress;
     float _questMarkerSpeed;
     bool _questMarkerInitialized;
+    float _impactAccumulator;
 
     public RouteDefinition Route { get; }
     public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
@@ -228,6 +241,12 @@ public sealed class RouteSession {
     /// -5/s beyond it (floor 0).
     /// </summary>
     public float OffRouteAccumulator => _offRouteAccumulator;
+
+    /// <summary>
+    /// Hard-impact accumulator (<c>[damage+0x20]</c>): every impact adds its squared magnitude and
+    /// crossing <see cref="ImpactPenaltyThreshold"/> scores 0x03, resetting this to -10.
+    /// </summary>
+    public float ImpactAccumulator => _impactAccumulator;
 
     /// <summary>Current quest-marker segment index (prison routes; <c>ctrl+0x134</c> in the original).</summary>
     public int PrisonQuestSegmentIndex => _questSegmentIndex;
@@ -402,6 +421,30 @@ public sealed class RouteSession {
             accepted
                 ? $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：事故罚分 -100"
                 : $"碰撞（{impactSpeedMetersPerSecond:0.0} m/s）：本线路不计分");
+        return accepted;
+    }
+
+    /// <summary>
+    /// Hard-impact accumulator (event 0x03, fixed -40). The original <c>FUN_004f7290</c> is called by
+    /// the contact solver (<c>FUN_004801e0</c>) with the squared contact magnitude scaled by a global
+    /// factor; it adds to <c>[damage+0x20]</c> and emits 0x03 only when the sum passes 0.5, resetting
+    /// the accumulator to -10.0. The magnitude scale is a project-defined calibration because the
+    /// original unit was not recovered (see parity report §10.7).
+    /// </summary>
+    public bool ReportImpact(float impactMagnitude) {
+        if (Phase == RouteSessionPhase.Finished || impactMagnitude <= 0f) {
+            return false;
+        }
+
+        _impactAccumulator += impactMagnitude;
+        if (_impactAccumulator <= ImpactPenaltyThreshold) {
+            return false;
+        }
+
+        _impactAccumulator = ImpactPenaltyReset;
+        bool accepted = Score.AddEvent(ScoreEvent.SchedulePressure, 0f);
+        Raise(RouteSessionEventType.Impact, NextStopIndex,
+            accepted ? "撞击累积超限：撞击罚分 -40" : "撞击累积超限：本线路不计分");
         return accepted;
     }
 
