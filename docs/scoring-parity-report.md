@@ -39,10 +39,10 @@
 | `0x12` 里程·无违规 | `+40` | observed | 部分实现（目录） | 同上 |
 | `0x13` 里程·无不满 | `+90` | observed | 部分实现（目录） | 同上 |
 | `0x14` 里程 | `+170` | observed | **已实现** | 累计 > `1609.344 m` 每任务一次（标志复位点 unknown） |
-| `0x15` 未暴露变量奖励 | `value` | observed | 部分实现（变量分入口） | 发出点 `0x4E231A`（`FUN_004e2150`，值 = 两个曲线输出之和，实测 52.48/55.91/58.48/60.0）；玩法语义 unknown |
+| `0x15` 停靠精度奖励 | `value`（0–60） | observed | **已实现**（触发为项目定义） | 发出点 `0x4E231A`（`FUN_004e2150`）：对玩家与下一站标记的局部系偏移/航向差做三段 falloff（`FUN_004e20f0`：横向 0.25→0.5 m、纵向 1.0→2.5 m、航向 11→23°，各 20 分），求和后 `add_score(0x15, value)`；实测 52.48/55.91/58.48/60.0，与「完美对位 = 60」一致。调用者 `FUN_004e1de0`（公交线每帧引导）取时刻表下一站标记位置 + (0,5,0)，并从玩家对象取 7 个 float（位置+四元数）比较。本仓 `RouteSession.ReportStopPrecision` 用同样三段 falloff（`ComputeStopPrecisionValue`）在到站接受时记录 0x15（原版走接近过程，本仓在到达时一次，属项目定义触发）；`ScoringTests` 断言公式边界与总线/监狱策略行为 |
 | `0x16` 开门提示 | `0`（空操作） | observed | **已实现**（空操作 + 监狱转发） | 发出点 `0x4E241E`（`FUN_004e2340`，开门提示拼 `@@ui_open_door_prefix/suffix@@`）；运行时值恒 0 |
 
-统计：**已实现 8 条**（`0x00/0x02/0x05/0x06/0x0C/0x0E/0x0F/0x14`，另 `0x16` 为空操作；其中 `0x00` 的**触发条件**为本仓项目定义映射，见该行说明）、**部分实现 14 条**、**未实现 0 条**（未取证的规则不做实现，故不列“未实现”冒充）。
+统计：**已实现 9 条**（`0x00/0x02/0x05/0x06/0x0C/0x0E/0x0F/0x14/0x15`，另 `0x16` 为空操作；其中 `0x00` 与 `0x15` 的**触发条件**为本仓项目定义映射，见各行说明）、**部分实现 13 条**、**未实现 0 条**（未取证的规则不做实现，故不列“未实现”冒充）。
 
 ## 3. 质量分与汇总
 
@@ -103,10 +103,10 @@
 
 - **结算总分（observed，2026-11-13）**：实机截图 2379 = 1000 + 970 + 409 − 0 验证 `TotalScore = 乘客数×50 + 准点百分比×10 + (奖励−罚分)`；顶栏运行中「总分 409」只含驾驶分。本仓已按此公式计算 `RouteDebriefing.TotalScore`，并用作结算/榜单/存档分数；`ScoringTests.RetailPanelSample` 直接断言 `ComputeTotalScore(20, 97, 409) == 2379`（以及 `0/100/1200 → 2200`），防止公式漂移。
 - 已取证的 **分值、质量比例、冷却、一次性、监狱白名单、准点分公式、里程节拍、存档格式与插入规则** 均已在引擎无关层实现并有测试；`ScoreEventCatalog` 的 `Evidence` 字段与本文一致。
-- **8 条事件已接入运行时触发源**（错误站、晚点、到站、碰撞、信号违规、遵守规则、里程、空操作提示）；`0x0E/0x0F` 由 `TrafficRuleTracker` 的「玩家车 → 路口 approach 组」几何越线检测驱动，信号相位与 AI 车流共用 `TrafficSignalController`；其余 inference/unknown 事件（`0x01/0x03/0x07/0x09/0x0B` 等）仍无触发源或被有意留空（`0x07` 的发出点 `0x47707C` 已定位到 `FUN_00476d10` 内的距离/灯组条件，但事件语义仍是 inference，未接线）。
+- **9 条事件已接入运行时触发源**（错误站、晚点、到站、碰撞、信号违规、遵守规则、里程、停靠精度、空操作提示）；`0x0E/0x0F` 由 `TrafficRuleTracker` 的「玩家车 → 路口 approach 组」几何越线检测驱动，信号相位与 AI 车流共用 `TrafficSignalController`；其余 inference/unknown 事件（`0x01/0x03/0x07/0x09/0x0B` 等）仍无触发源或被有意留空（`0x07` 的发出点 `0x47707C` 已定位到 `FUN_00476d10` 内的距离/灯组条件，但事件语义仍是 inference，未接线）。
 - **评级**：二进制里 `FUN_004e06e0` 只把 `{2,20,200,2000}` 写入结算数据单元 `base_mission_ctrl_u`，未定位任何比较/渲染点；2026-11-13 原版实机结算截图也没有评级/星级/等级 UI——按现有证据把评级视为**非玩家可见**，本仓不实现、不显示（若后续找到渲染点再补）。
 - **监狱线玩法（observed，2026-11-13 反编译 `FUN_004e27f0`）**：监狱控制器 `init` 断言需要「helicopter points 的 quest item」（`mission_data+0xA8`）与「checkpoints to drive through 的 time table」（`mission_data+0xA4`），随后按 checkpoint 列表逐点初始化（`ctrl+0x4C` = checkpoint 数、`ctrl+0x50` = 当前 checkpoint 序号、位置取自 node item）。即原版监狱任务是**按顺序穿过 checkpoint 的限时任务**，没有公交线的乘客/停站语义；本仓按该证据把 checkpoint 当作「到达即清点」的 drive-through 目标（`RouteDriveController.UpdatePrisonCheckpoint`：进入 `ArrivalRadius` 立即 `ArriveAtStop` + `CompleteStop`，记 `0x06` `+100`，无停靠/车门/等待），结算按监狱 4/6 行；2026-11-14 已把 MBD `quest_point_item`（origin 0x0D）按 mission name 匹配装配进 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`（shipped bus1：prison1=63、prison3=40、prison4=133 个节点，`--mission-tests` 断言）；直升机拾取玩法与 checkpoint 专属计分触发源仍未实现。2026-11-14 进一步反汇编 `FUN_004e3730`/`FUN_004e3e00`：quest item 是按顺序「靠近即推进」的点位路径（`ctrl+0x134` 当前点索引、`[mission_data+0xA8]+0x94` 点数、`ctrl+0x128` 累积量与阈值 `0x6AB720`；推进时把当前/下一点复制到 `ctrl+0xF8`/`0x110`，经 `0x56F980` 更新 HUD 目标标记并把目标位置写入 `ctrl+0xDC..0xE8`），函数内没有 `add_score` → 拾取本身不产生评分事件；本仓只在 `RouteDriveTest` 自检中断言装配数量（prison1=63、公交线=0），不实现拾取。
-- **`0x04`/`0x15` 发出点、`0x0D`/`0x10` 变量分语义、`_rand()` 分支、质量分内部衰减** 仍为 unknown，不冒充。
+- **`0x04` 发出点、`0x0D`/`0x10` 变量分语义、`_rand()` 分支、质量分内部衰减** 仍为 unknown，不冒充。
 - S5 的“逐事件金标比对”需要原版录像/操作序列，目前**未执行**；本报告只完成事件级对照与实现状态盘点。
 
 ## 9. 复现命令
@@ -178,3 +178,4 @@ $env:BUSDRIVER_CONSOLE_HOME = "$env:TEMP\bd-console-parity"
 - 返回地址钩子（环条目 20 B，含 `ret`）：四个此前未见/未绑定的发出点已定位——`0x05` → `0x49A0DD`（`FUN_00499c70`，vtable `+0x30`，值 0）；`0x09` → `0x477217`（与文档一致）；`0x15` → `0x4E231A`（`FUN_004e2150`，值 = 两个浮点输入之和，实测 52.48/55.91/58.48/60.0）；`0x16` → `0x4E241E`（`FUN_004e2340`，开门提示拼 `@@ui_open_door_prefix@@`/`@@ui_open_door_suffix@@`，值恒 0）。`0x02`/`0x0B`/`0x0E`/`0x07` 的返回地址与文档发出点一致。
 - 校验：钩子运行中游戏不崩溃；`dotnet build` 0 errors、`--scoring-tests` 363/0（0x01 由固定分改为变量分；32 条真实事件序列回放按更正后的 id 锁定 bonus 575 / penalty 3016 / final −2441，其中 `0x10` ×9 = −900、`0x15` ×2 = +110）；默认 smoke `FsSmokeRunner OK`。
 - 回放还暴露 `0x07`「5 s 冷却」不成立（真实两次相隔 0.9 s 均落分），账本已移除该冷却；`0x03` 真实值参为 0（固定 −40）、`0x16` 值恒 0（空操作），均已在目录/测试中注明。
+- **`0x15` 语义落地（2026-11-14，observed + 项目定义触发）**：`rea decompile 0x4e2150` 得到 `FUN_004e2150(int *ctrl)`：`in_ECX[0..2] - in_EAX[0..2]` 取两点差，`in_EAX[3..6]` 取反后经 `FUN_00456f20` 旋到目标局部系；`FUN_004e20f0(|local_24|, 0.25, 0.5, 20)`、`FUN_004e20f0(|local_1c|, 1.0, 2.5, 20)`、`FUN_0063bbe0(11,23,20)`→弧度转角后 `FUN_004e20f0(angle_deg, ...)`，三项均非 0 时 `add_score(0x15, 空串, sum)`。`rea decompile 0x4e20f0` 确认 falloff 公式：`(1 - clamp((|x| - full)/(zero - full), 0, 1)) × max`，即完美对位 60 分、超过 zero 为 0。调用者 `FUN_004e1de0` 每帧取时刻表下一站标记位置 + `(0,5,0)`、玩家对象 7 个 float（位置+四元数），再 `FUN_004d76c0(obj, 3.25)`/`FUN_004f29d0(obj)` 后调用。本仓实现：`RouteSession.ComputeStopPrecisionValue/ReportStopPrecision`（常量 `StopPrecision*Meters/Degrees`、每项 20 分），`RouteDriveController.UpdateApproach` 在到站接受后用停靠位姿与 `stop.ApproachForward` 计算横向/纵向偏移与 `StopAngleDegrees` 触发（仅公交线；监狱策略丢弃 0x15）；`ScoringTests.StopPrecisionReward` 断言 60/30/0 边界、会话 +60、Finished 拒绝、监狱过滤但事件仍抛。验证：`dotnet build` 0 errors、`--scoring-tests` 383/0。
