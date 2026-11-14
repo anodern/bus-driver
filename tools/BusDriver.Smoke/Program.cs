@@ -106,6 +106,10 @@ internal static class Program {
             return ModMountTests.Run() == 0 ? 0 : 15;
         }
 
+        if (args.Length > 0 && args[0] == "--scania-asset-tests") {
+            return ScaniaAssetTests.Run(args.Length > 1 ? args[1] : null) == 0 ? 0 : 17;
+        }
+
         if (args.Length > 0 && args[0] == "--mods-info") {
             return BaseMountCommands.RunModsInfo(args);
         }
@@ -129,6 +133,10 @@ internal static class Program {
 
         if (args.Length > 0 && args[0] == "--pmg-skinning-probe") {
             return PmgSkinningProbe.Run();
+        }
+
+        if (args.Length > 0 && args[0] == "--scania-truck-probe") {
+            return ScaniaTruckProbe.Run(args);
         }
 
         if (args.Length > 0 && args[0] == "--mover-probe") {

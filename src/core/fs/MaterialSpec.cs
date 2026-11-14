@@ -137,6 +137,13 @@ public static class MaterialClassifier {
             _ => MaterialBlend.Opaque,
         };
 
+        // Scania TDS (2012) and later SCS titles (ETS2, 18 WoS) name effects "eut2.<base>.<tags>"
+        // (eut2.dif.spec, eut2.glass, eut2.dif.lum, eut2.dif.spec.add.env.paint, …). Bus Driver names are
+        // never prefixed with "eut2.", so handling them here keeps the legacy rules untouched.
+        if (n.StartsWith("eut2.", StringComparison.Ordinal)) {
+            return ClassifyEut2(result, tokens);
+        }
+
         if (isWater) {
             result.Family = MaterialFamily.Water;
             result.AlphaTest = false;
@@ -244,6 +251,52 @@ public static class MaterialClassifier {
             return result;
         }
         result.Family = isDifSpec ? MaterialFamily.Surface : MaterialFamily.SurfaceDiffuse;
+        return result;
+    }
+
+    /// <summary>
+    /// Classification for SCS "eut2.*" effect names (Scania TDS 2012 / ETS2 era). Only the tags present in
+    /// shipped Scania truck materials are interpreted: glass, dif[.spec], dif.lum, add.env[.paint],
+    /// decal.over and the texture-less shadow-pass effects. Unknown combinations with a "dif" token fall
+    /// back to a lit surface so the albedo texture still renders instead of the material disappearing.
+    /// </summary>
+    static MaterialClassification ClassifyEut2(MaterialClassification result, string[] tokens) {
+        bool isDif = tokens.Contains("dif");
+        bool isSpec = tokens.Contains("spec");
+        bool isGlass = tokens.Contains("glass");
+        bool isLum = tokens.Contains("lum");
+        // eut2.shadowonly / eut2.fakeshadow carry no texture and must stay out of the lit-surface families.
+        if (!isDif && !isGlass && !isLum) {
+            return result;
+        }
+        if (isGlass) {
+            result.Family = MaterialFamily.Glass;
+            result.Blend = MaterialBlend.Over;
+            result.AlphaTest = false;
+            return result;
+        }
+        if (isLum) {
+            result.Family = MaterialFamily.Emissive;
+            result.UsesLuminanceMask = true;
+            return result;
+        }
+        if (tokens.Contains("env")) {
+            result.UsesEnv = true;
+            bool transparentEnv = !result.Decal
+                && result.Blend is MaterialBlend.Over or MaterialBlend.TintAdd;
+            result.Family = transparentEnv ? MaterialFamily.SurfaceEnvAlpha : MaterialFamily.SurfaceEnv;
+            return result;
+        }
+        if (result.Decal && result.Blend == MaterialBlend.Over) {
+            result.Family = MaterialFamily.DecalOver;
+            return result;
+        }
+        if (result.AlphaTest) {
+            result.Family = MaterialFamily.SurfaceCutout;
+            return result;
+        }
+        result.UsesSpecular = isSpec;
+        result.Family = isSpec ? MaterialFamily.Surface : MaterialFamily.SurfaceDiffuse;
         return result;
     }
 }
