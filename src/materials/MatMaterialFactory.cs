@@ -1,3 +1,4 @@
+using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
 
@@ -14,7 +15,17 @@ namespace BusDriver;
 public static class MatMaterialFactory {
     public static Material Create(MatFile mat) {
         if (GraphicsSettings.Profile == GraphicsProfile.Modern) {
-            return MaterialConverter.Create(mat);
+            // SCS "eut2" 材质（Scania TDS 2012 / ETS2 早期数据包）走独立移植链；bus.* 仍走原转换器。
+            if (ScaniaMaterialFactory.TryCreate(mat, out Material? scania) && scania != null) {
+                return scania;
+            }
+            Material busMaterial = MaterialConverter.Create(mat);
+            if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MATERIAL_DEBUG") == "1") {
+                MaterialSpec spec = MaterialSpec.FromMat(mat);
+                string tex0 = spec.TexturePaths.Length > 0 ? spec.TexturePaths[0] : "<none>";
+                CoreLog.Info($"[bus] effect={spec.EffectName} family={spec.Family} tex0={tex0} paint={spec.Paint} spec={spec.SpecularAmount:F2}");
+            }
+            return busMaterial;
         }
         return CreateClassic(mat);
     }

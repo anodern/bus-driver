@@ -43,6 +43,16 @@ public class MatFile {
     public float? alpha_ref;
     /// <summary>Terrain/ground material class (see <c>material.db</c>), e.g. <c>road</c>/<c>grass</c>.</summary>
     public string? matter;
+    /// <summary>
+    /// SCS <c>eut2</c> lighting flag (0 or 1): when 1 the lit term also receives scene ambient.
+    /// Scania TDS surface materials set 1 for most body parts, 0 for glass/decals/paint.
+    /// </summary>
+    public float add_ambient;
+    /// <summary>
+    /// SCS <c>eut2</c> reflection flag (0 or 1). Every Scania TDS automat ships 0, so the ported
+    /// shader only adds the baked environment cubemap when <c>env_factor</c> is non-zero.
+    /// </summary>
+    public float reflection;
 
     /// <summary>
     /// Parses a material. <paramref name="loadTextures"/> = false parses paths/parameters only
@@ -104,6 +114,8 @@ public class MatFile {
         if (reader.keys.TryGetValue("queue_bias", out temp)) queue_bias = (int)ParseFloat(temp, 0f);
         if (reader.keys.TryGetValue("alpha_ref", out temp)) alpha_ref = ParseFloat(temp, 0f);
         if (reader.keys.TryGetValue("matter", out temp)) matter = Unquote(temp);
+        if (reader.keys.TryGetValue("add_ambient", out temp)) add_ambient = ParseFloat(temp, 0f);
+        if (reader.keys.TryGetValue("reflection", out temp)) reflection = ParseFloat(temp, 0f);
         for (int i = 0; i < aux.Length; i++) {
             if (reader.keys.TryGetValue("aux[" + i + "]", out temp)) {
                 aux[i] = ParseFloats(temp, 0);

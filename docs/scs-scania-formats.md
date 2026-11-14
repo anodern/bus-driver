@@ -21,6 +21,7 @@
 | PMD 变体遮罩（`variant`） | ✅ `PmdFile.IsGroupVisible` + `PmgMeshBuilder` 变体过滤（4x2 只渲染 5/12 组） |
 | 阴影投影网格（`eut2.shadowonly` / `eut2.fakeshadow`） | ✅ `MaterialFamily.ShadowPass` → 全透明材质（几何保留、0 像素） |
 | 车轮（`f_wheel` / `r_wheel` 配件） | ✅ 读配件 `model:`，在 PMG `wheel_f_*` / `wheel_r_*` locator 挂 4 个车轮模型 |
+| eut2 着色器（`eut2.*` 受光表面族） | ✅ 独立移植链，见 [docs/scs-shader-port.md](scs-shader-port.md)（`BUSDRIVER_SCANIA_EUT2=0` 可 A/B 退回 bus 族） |
 
 ## 挂载：`def.scs` 是独立容器
 
@@ -142,6 +143,13 @@ material : "eut2.dif.spec"
 
 未映射的非车辆家族（地形 weight/mult 混合、`unlit.*`、`sign`、`sky`、`building.*`、
 `grass`/`leaves` 等）回退到转换器的“带贴图漫反射”默认路径；它们不影响卡车加载。
+
+## eut2 着色器移植
+
+`eut2.*` 受光材质（`dif.spec` / `add.env[.paint|.nofresnel]` / `weight`）由独立移植链
+`shaders/materials/scs_eut2_surface.gdshader` + `src/materials/ScaniaMaterialFactory.cs` 处理，
+玻璃/贴花/自发光/阴影面复用既有 bus 族。材质公式、与 bus 族逐项对照、A/B 像素差与限制见
+[**docs/scs-shader-port.md**](scs-shader-port.md)。
 
 ## `.tobj` 与 `.dds`
 

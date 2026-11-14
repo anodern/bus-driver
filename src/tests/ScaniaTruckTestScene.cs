@@ -145,6 +145,7 @@ public partial class ScaniaTruckTestScene : Node3D {
 
         List<string> variants = ResolveVariants(out string variantSource);
         PmgMeshBuilder.BuildReport report;
+        ScaniaMaterialFactory.ResetCounters();
         try {
             _model = PmgMeshBuilder.BuildWithReport(PmdPath, flipZ: false, out report, variants: variants);
         } catch (Exception exception) {
@@ -160,6 +161,7 @@ public partial class ScaniaTruckTestScene : Node3D {
                  $"materialErrors={report.MaterialErrors} meshErrors={report.MeshBuildErrors}");
         GD.Print($"ScaniaTruckTest: variants=[{string.Join(", ", report.SelectedVariants)}] " +
                  $"source={variantSource} hiddenGroups={report.GroupsHidden}");
+        GD.Print($"ScaniaTruckTest: materials {ScaniaMaterialFactory.Describe()}");
     }
 
     /// <summary>
@@ -579,6 +581,15 @@ public partial class ScaniaTruckTestScene : Node3D {
                 $"variant filter applied {report.VariantsApplied} variant(s), expected cabin + chassis");
             Check(report.GroupsHidden > 0, "no PMG group was hidden by the variant masks");
         }
+
+        // Scania eut2 材质链：受光表面走 scs_eut2_surface，玻璃/贴花/阴影复用 bus 族，不得回落。
+        Check(ScaniaMaterialFactory.Enabled, "Scania eut2 material path is disabled (BUSDRIVER_SCANIA_EUT2)");
+        Check(ScaniaMaterialFactory.SurfaceCount >= 8,
+            $"only {ScaniaMaterialFactory.SurfaceCount} meshes used the eut2 surface shader");
+        Check(ScaniaMaterialFactory.GlassCount >= 1,
+            $"no glass material was created through the eut2 chain ({ScaniaMaterialFactory.Describe()})");
+        Check(ScaniaMaterialFactory.FallbackCount == 0,
+            $"eut2 surfaces fell back to bus shaders ({ScaniaMaterialFactory.Describe()})");
 
         // Paint job: base_color reached the material globals and the paint material picked it up.
         Check(_paintJob?.BaseColor is { }, "paint job unit / base_color not resolved");
