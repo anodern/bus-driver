@@ -16,6 +16,8 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 
 状态：**自检 29/29 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
 轮胎外侧朝外、前轮随转向角偏转）。ETS2 的 30 个车轮网格由物理轮的转速与转向角驱动（见「车轮视觉」）。
+客车也**出现在 `vehicle` 控制台车辆列表**里，可在 `RouteDriveTest` / `MapDriveTest` 运行中换车
+（见「在 RouteDriveTest / MapDriveTest 里用控制台换车」）。
 
 ## 文件
 
@@ -23,6 +25,8 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 |------|-----:|------|
 | `src/loaders/Ets2CoachDriveRig.cs` | 740 | 新增：ETS2 视觉 + 项目物理的装配器（`Ets2CoachDriveDef` / `Ets2CoachDriveRig`） |
 | `src/loaders/Ets2CoachWheelVisuals.cs` | 310 | 新增：把 ETS2 车轮网格按 locator 分组绑定到物理轮，用轮角速度/转向角驱动（见「车轮视觉」） |
+| `src/core/fs/Ets2CoachCatalog.cs` | 164 | 新增：ETS2 客车目录（`def/vehicle/bus_desktop/*.sii` → `ets2:` 条目，引擎无关） |
+| `src/loaders/Ets2CoachVehicleFactory.cs` | 89 | 新增：控制台换车的客车装配入口（mod 物理参数 + 选中车体） |
 | `src/tests/Ets2CoachDriveTestScene.cs` | 684 | 新增：地图流式加载 + 相机/HUD/自检/截图（含车轮绑定/滚动/转向断言） |
 | `src/tests/Ets2CoachDriveTestScene.cs.uid` | 1 | Godot 脚本 UID（必须提交） |
 | `scenes/dev/Ets2CoachDriveTest.tscn` | 6 | 新增：开发场景 |
@@ -323,13 +327,73 @@ $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_WHEEL  = '0'
 | `BUSDRIVER_ETS2_DRIVE_FRAMES` | 390 | 自检驾驶帧数（60 fps → 6.5 s） |
 | `BUSDRIVER_ETS2_DRIVE_LOG` | 0 | >0 时每 N 帧打印 `t/speed/gear/rpm/pos` |
 | `BUSDRIVER_ETS2_DRIVE_SPAWN` | 站位 | `"x,y,z[,headingDeg]"` 覆盖出生点；未落在 Road 层时自动向左右/前后搜索最近道路并吸附 |
-| `BUSDRIVER_ETS2_ANIM` | — | 透传给加载器：`wiper` / `doors` / `both`（PMA 动画，见限制） |
+| `BUSDRIVER_ETS2_ANIM` | — | 透传给加载器：`wiper` / `doors` / `both`（PMA 动画，见限制）；控制台换车同样读取它 |
+| `BUSDRIVER_ROUTE_SELFTEST_ETS2` | 0 | 1 = `RouteDriveTest` 自检末尾追加控制台换车段（ETS2 未挂载时 skipped） |
 | `BUSDRIVER_MAP_LOAD_ALL` | 0 | 1 = 一次性加载全图（慢，调试用） |
 | `BUSDRIVER_MAP_PRELOAD_TIMEOUT` | 1800 | 出生区块预加载超时帧数 |
 
 默认出生点：`(2078.835, 76.179, -4006.164)`，heading `-115.792°`——`schoolbus2` 第 2 个站点
 （MBD 节点 14347，Road 层 BUS 站位）。注意 `schoolbus2` 起点站（节点 10310）落在 terrain 层，
 所以没有用它；场景对任意出生点都会做“是否在可行驶层”的检查并尝试吸附到最近道路。
+
+## 在 RouteDriveTest / MapDriveTest 里用控制台换车（2026-11-14 晚）
+
+客车现在**出现在 `vehicle` 命令的车辆列表里**，可以在运行中的任务/自由驾驶场景直接切换，不再需要
+单独的 `Ets2CoachDriveTest` 场景：
+
+```
+`（反引号）打开控制台
+vehicle list                    # Bus Driver 的 vehicle/driveable/*.sii + ETS2 客车
+vehicle ets2:man_lions_24       # 换到客车（保留位姿；任务会话/评分继续）
+vehicle XMQ61271                # 换回任务车辆
+```
+
+`vehicle list` 里 ETS2 条目的写法是 `ets2:<游戏内路径>`，例如
+`man_lions_24  (ets2:def/vehicle/bus_desktop/man_lions_24.sii)`；当前车辆前有 `*`。
+解析优先级：先匹配 Bus Driver 的 `vehicle/driveable/*.sii`，未命中才查 `def/vehicle/bus_desktop/*.sii`
+（同名时原版车辆胜出）。可接受的写法：
+
+| 写法 | 例 |
+|------|----|
+| 列表里的完整条目 | `vehicle ets2:def/vehicle/bus_desktop/man_lions_24.sii` |
+| 带 prefix 的绝对路径 | `vehicle ets2:/def/vehicle/bus_desktop/man_lions_24.sii` |
+| 主干名 | `vehicle ets2:man_lions_24` / `vehicle man_lions_24` |
+
+实现（3 个新文件 + 2 个场景接线）：
+
+| 文件 | 作用 |
+|------|------|
+| `src/core/fs/Ets2CoachCatalog.cs` | 引擎无关：枚举 `def/vehicle/bus_desktop/*.sii`、`ets2:` 命名空间与名字/路径解析（核心层，`--ets2-extra-tests` 覆盖 24 项） |
+| `src/loaders/Ets2CoachVehicleFactory.cs` | 用 mod 的物理定义 + 选中的 ETS2 车体调用 `Ets2CoachDriveRig.Build`，返回可直接驾驶的 `VehicleController`；失败时保留旧车 |
+| `src/game/RouteDriveTestScene.cs` | `ListVehicles()` 合并两类车辆；`SwitchVehicle()` 分流；新增 opt-in 自检段 `BUSDRIVER_ROUTE_SELFTEST_ETS2=1` |
+| `src/vehicle/physics/dev/MapDriveTestScene.cs` | 同一套列表/切换（自由驾驶场景） |
+| `src/loaders/Ets2CoachDriveRig.cs` | `Build(..., Ets2CoachDriveDef? definition)`：复用 mod 的物理参数，只替换车体 def |
+
+行为与边界：
+
+* 车辆在**当前位姿**重建（速度清零、yaw 保留），任务会话、分数、乘客、地图流加载都不重置
+  （走 `RouteDriveController.SetVehicleForDebug`，与 Bus Driver 内部换车同一路径）。
+* 客车没有电动适配器，切走时捕获的 `ElectrifiedSessionState` 不会被恢复：切回纯电车辆是全新电池状态。
+* 物理仍是 MAN 的调校（19 t、53° 转向角、`d2676` 动力链）；换 `scania_touring_23` / `volvo_9700_23`
+  只换车体（轴数/轴距/发动机/变速仍按各自 def 推导），整车参数不随车种重标定。
+* 装配是同步的（约 24 万三角形），控制台会短暂卡一下；ETS2 未挂载时列表里没有 `ets2:` 条目，
+  敲了只会得到 `vehicle: unknown vehicle …`。
+* `mods/ets2_coach_mod` 只是可选覆盖：没有它也能用（内置默认值）。
+
+无头验证（`BUSDRIVER_ROUTE_SELFTEST=1` + `BUSDRIVER_ROUTE_SELFTEST_ETS2=1`，ETS2 additive + `dlc_bus`）：
+
+```
+Ets2Coach: built 'def/vehicle/bus_desktop/man_lions_24.sii' from 'ets2:def/vehicle/bus_desktop/man_lions_24.sii'
+  (def=/def/ets2_coach/man_lions_24.sii, meshes=206, tris=239631, axles=3, wheels=6, mass=19000 kg, anim=off)
+RouteDriveTest self-test ETS2: `vehicle ets2:def/vehicle/bus_desktop/man_lions_24.sii` -> code=-2
+RouteDriveTest self-test ETS2: coach 'man_lions_24' (Ets2Coach) wheels=6 grounded=6 meshes=188
+RouteDriveTest self-test ETS2: `vehicle XMQ61271` -> code=-2
+RouteDriveTest self-test ETS2: back on 'vehicle/driveable/XMQ61271.sii' wheels=4 grounded=4
+RouteDriveTest PASS
+```
+
+该自检段在任务结算/存档/评分断言之后执行，所以换车不会影响既有的线任务自检；ETS2 未挂载时打印
+`console coach switch skipped` 且不计失败。`vehicle list` 的 `*` 标记、6 轮接地与切回任务车辆都在段内断言。
 
 ## 验证记录（2026-11-14）
 
@@ -409,7 +473,7 @@ Ets2CoachDriveTest PASS
 螺母圈与 MAN 轮毂标志；`_VIEW=side` 整车侧面也一致。相关截图（非仓库内容）：
 `D:/tmp/wheel_before_0.png`、`D:/tmp/wheel_after_{0,1}.png`、`D:/tmp/coach_wheels_side.png`。
 
-回归（`BUS_DRIVER_ETS2*` 未设置）：`--ets2-extra-tests` 67、`--ets2-def-tests` 1523、`--ets2-model-tests` 170、
+回归（`BUS_DRIVER_ETS2*` 未设置）：`--ets2-extra-tests` 91、`--ets2-def-tests` 1523、`--ets2-model-tests` 170、
 `--ets2-anim-tests` 143、`--scs-v2-tests` 87、`--gdeflate-tests` 924、`--scs-tests` 62、`--mods-tests` 37
 全部 0 failed；`--vfs-mount-tests` 20/20，但**启用 `mods/ets2_coach_mod` 时会失败 2 项**（挂载层多出 mod 层，
 断言按「无 mod」口径写），改名回 `.disabled` 即恢复 20/20 —— 本地启用 mod 的预期副作用，不是回归。
@@ -437,8 +501,9 @@ Ets2CoachDriveTest PASS
    加载器会打印 `f_intake_bar: no variant selected; all PMG groups are visible`（无视觉影响）。
 7. **内饰/仪表**：内饰已随视觉加载，但没有驾驶舱相机，也没有把 ETS2 仪表动画映射到项目
    `VehicleDashboardHud`（HUD 显示项目自己的物理仪表）。
-8. **其他车种未验证**：把 mod 的 `ets2_vehicle` 改成 `scania_touring_23` / `volvo_9700_23` 可以走
-   同一条加载链（轴数/轴距/发动机/变速按各自 def 推导），但只实测了 MAN Lion's Coach。
+8. **其他车种未实测**：`vehicle ets2:scania_touring_23` / `vehicle ets2:volvo_9700_23` 可以走
+   同一条加载链（轴数/轴距/发动机/变速按各自 def 推导，整车物理仍是 MAN 的调校），但只实测了
+   MAN Lion's Coach。
 9. **前提**：ETS2 1.50+（HashFS v2）+ 客车 DLC + M6 的 additive 挂载；Bus Driver 数据必须存在。
 
 ## 相关文档

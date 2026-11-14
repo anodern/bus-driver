@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using BusDriver.Core;
+using BusDriver.Core.fs;
 using BusDriver.Core.Vfs;
 
 namespace BusDriver.Smoke;
@@ -32,6 +33,7 @@ internal static class Ets2ExtraLayerTests {
             SyntheticModeExtraFlipsInstallVariable();
             SyntheticMissingExtraIsIgnored();
             LocalConfigParsing();
+            SyntheticCoachCatalog();
             RealInstallAdditive();
         } finally {
             RestoreEnvironment(saved);
@@ -291,6 +293,70 @@ internal static class Ets2ExtraLayerTests {
     }
 
     /// <summary>
+    /// The console vehicle list merges the ETS2 coach bodies into one namespace
+    /// (<c>ets2:def/vehicle/bus_desktop/&lt;name&gt;.sii</c>). Verify discovery, all accepted argument
+    /// spellings/canonicalisation, the folder boundary, and the "no ETS2 mount → empty" case.
+    /// </summary>
+    static void SyntheticCoachCatalog() {
+        string busDriver = NewTempDirectory("bd-catalog");
+        string ets2 = NewTempDirectory("ets2-catalog");
+        string mods = NewTempDirectory("mods-catalog");
+
+        BuildBusDriverInstall(busDriver);
+        BuildEts2Install(ets2);
+
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2ExtraVariable, ets2);
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2InstallVariable, null);
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2ModeVariable, null);
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2DlcVariable, "all");
+        Environment.SetEnvironmentVariable("BUS_DRIVER_MODS", mods);
+
+        GamePaths.MountGameData(busDriver, mods);
+        MountResult mount = GameDataMount.Describe();
+
+        const string entry = "ets2:def/vehicle/bus_desktop/synthetic_coach.sii";
+        IReadOnlyList<string> entries = Ets2CoachCatalog.List(mount.Vfs);
+        Check(entries.Count == 1, $"the catalog lists the synthetic coach ({entries.Count} entries)");
+        Check(entries.Count == 1 && entries[0] == entry, $"entry spelling is 'ets2:<game path>': " +
+                                                         $"{(entries.Count > 0 ? entries[0] : "<none>")}");
+        Check(Ets2CoachCatalog.DefinitionPath(entry) == "def/vehicle/bus_desktop/synthetic_coach.sii",
+              "the entry maps back to the game-relative definition path");
+        Check(Ets2CoachCatalog.EntryStem(entry) == "synthetic_coach", "the entry stem drops the folders");
+        Check(Ets2CoachCatalog.IsEntry(entry) && !Ets2CoachCatalog.IsEntry("vehicle/driveable/remark1.sii"),
+              "IsEntry only accepts the ets2: marker");
+
+        Check(Resolve(mount.Vfs, "ets2:synthetic_coach") == entry, "ets2:<stem> resolves");
+        Check(Resolve(mount.Vfs, "ets2:synthetic_coach.sii") == entry, "ets2:<stem>.sii resolves");
+        Check(Resolve(mount.Vfs, "synthetic_coach") == entry, "the bare stem resolves");
+        Check(Resolve(mount.Vfs, "SYNTHETIC_COACH") == entry,
+              "a different case resolves to the canonical entry spelling");
+        Check(Resolve(mount.Vfs, entry) == entry, "the full ets2:<path> entry resolves");
+        Check(Resolve(mount.Vfs, "ets2:/def/vehicle/bus_desktop/synthetic_coach.sii") == entry,
+              "a leading slash after the marker resolves");
+        Check(Resolve(mount.Vfs, "def/vehicle/bus_desktop/synthetic_coach.sii") == entry,
+              "the bare definition path resolves");
+        Check(Resolve(mount.Vfs, "ets2:def/vehicle/bus/synthetic/chassis.sii").Length == 0,
+              "a definition outside the coach folder is rejected");
+        Check(Resolve(mount.Vfs, "ets2:no_such_coach").Length == 0, "an unknown stem is rejected");
+        Check(Resolve(mount.Vfs, "no_such_coach").Length == 0, "an unknown bare stem is rejected");
+        Check(Resolve(mount.Vfs, "  ").Length == 0, "blank input is rejected");
+        Check(Ets2CoachCatalog.List(null).Count == 0, "a null VFS lists no coaches");
+        Check(!Ets2CoachCatalog.TryResolve(null, entry, out _), "a null VFS resolves nothing");
+
+        // A Bus Driver-only mount must not invent coach entries (the feature is inert without ETS2).
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2ExtraVariable, null);
+        Environment.SetEnvironmentVariable(GameDataMount.Ets2InstallVariable, null);
+        GamePaths.MountGameData(busDriver, mods);
+        Check(Ets2CoachCatalog.List(GamePaths.Vfs).Count == 0,
+              "a Bus Driver-only mount exposes no ETS2 coach entries");
+        Check(Resolve(GamePaths.Vfs, "synthetic_coach").Length == 0,
+              "a Bus Driver-only mount resolves no ETS2 coach stem");
+    }
+
+    static string Resolve(IVirtualFileSystem vfs, string argument) =>
+        Ets2CoachCatalog.TryResolve(vfs, argument, out string entry) ? entry : "";
+
+    /// <summary>
     /// Real-data check against this machine: the ETS2 coach definition must resolve while the Bus
     /// Driver map data (bus1 + prefab.def) still comes from the Bus Driver installation. Skips silently
     /// when either install is unavailable.
@@ -323,6 +389,17 @@ internal static class Ets2ExtraLayerTests {
         Check(mount.Vfs.Exists("map/bus1.mbd"), "the Bus Driver bus1 map still resolves");
         Check(mount.LayerDescriptions.Any(d => d.Contains("priority 107", StringComparison.Ordinal)),
               "the coaches DLC is mounted with its manifest priority");
+
+        // Console catalog: the mounted retail data must expose the Coaches DLC bodies, and the MAN used by
+        // the drive scene must resolve from its stem (this is what `vehicle ets2:man_lions_24` executes).
+        IReadOnlyList<string> coaches = Ets2CoachCatalog.List(mount.Vfs);
+        const string man = "ets2:def/vehicle/bus_desktop/man_lions_24.sii";
+        Check(coaches.Count >= 3, $"the real mount lists the Coaches DLC bodies ({coaches.Count} entries)");
+        Check(coaches.Contains(man), $"the MAN Lion's Coach is in the catalog ({string.Join(", ", coaches)})");
+        Check(Resolve(mount.Vfs, "man_lions_24") == man, "the MAN stem resolves to its catalog entry");
+        Check(Resolve(mount.Vfs, "ets2:scania_touring_23") ==
+              "ets2:def/vehicle/bus_desktop/scania_touring_23.sii",
+              "a second coach of the DLC resolves from its stem");
     }
 
     // ------------------------------------------------------------------ helpers

@@ -11,6 +11,7 @@ using BusDriver.Core.fs;
 using BusDriver.Core.Game;
 using BusDriver.Core.traffic.graph;
 using BusDriver.Core.traffic.simulation;
+using BusDriver.Core.Terminal;
 using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Traffic;
 using BusDriver.Traffic.Dev.Map;
@@ -53,6 +54,13 @@ namespace BusDriver.Game;
 /// <c>route &lt;mission&gt;</c> through the debug console, the reloaded scene asserts the requested
 /// mission was assembled and the route console host re-registered, prints
 /// <c>RouteDriveTest switch selftest PASS/FAIL</c> and exits 0/1.</para>
+///
+/// <para><b>Console vehicle switch</b>: while running, the <c>vehicle</c> command lists the Bus Driver
+/// <c>vehicle/driveable/*.sii</c> units and, when ETS2 data is mounted additively, the Coaches DLC bodies
+/// as <c>ets2:def/vehicle/bus_desktop/*.sii</c> entries: <c>vehicle ets2:man_lions_24</c> replaces the
+/// mission vehicle at its current pose without resetting the route session (debug tool, see
+/// <see cref="Ets2CoachCatalog"/> / <see cref="Ets2CoachVehicleFactory"/>). The opt-in
+/// <c>BUSDRIVER_ROUTE_SELFTEST_ETS2=1</c> stage exercises the round trip at the end of the self-test.</para>
 /// </summary>
 public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldConsoleHost, IRouteConsoleHost {
     /// <summary>
@@ -538,19 +546,46 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
     }
 
-    public IReadOnlyList<string> ListVehicles() => VehicleSiiLibrary.ListDriveableSii();
+    public IReadOnlyList<string> ListVehicles() {
+        var paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in VehicleSiiLibrary.ListDriveableSii()) {
+            paths.Add(path);
+        }
+        // ETS2 Coaches DLC bodies are composed by Ets2CoachDriveRig instead of VehicleLoader, so they get
+        // their own `ets2:` namespace in the same list. Empty unless an ETS2 install is mounted (additive
+        // mode keeps the Bus Driver units above them); see Ets2CoachCatalog.
+        foreach (string path in Ets2CoachCatalog.List(GamePaths.Vfs)) {
+            paths.Add(path);
+        }
+        return new List<string>(paths);
+    }
 
     /// <summary>
     /// Debug-only vehicle swap (console `vehicle &lt;name&gt;`): respawns at the old pose and keeps the
     /// mission session running. The controller keeps the route state; the new SII may have a different
     /// body/capacity, so the HUD and the session totals can disagree — this is a developer tool.
+    ///
+    /// <para>The argument may also be an ETS2 coach catalog entry (<c>ets2:man_lions_24</c>,
+    /// <c>ets2:def/vehicle/bus_desktop/man_lions_24.sii</c> or the bare stem) when the ETS2 data is
+    /// mounted; that path builds a <see cref="VehicleController"/> through
+    /// <see cref="Ets2CoachVehicleFactory"/> instead of <c>VehicleLoader</c>.</para>
     /// </summary>
     public bool SwitchVehicle(string argument, out string message) {
         if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
             message = "vehicle: no vehicle to replace";
             return false;
         }
-        if (!VehicleSiiLibrary.TryResolve(argument, out string path)) {
+
+        // Bus Driver units first: a `vehicle/driveable/*.sii` of the same name always wins over an ETS2
+        // coach stem, so the console stays deterministic when both families are mounted.
+        bool ets2Coach = false;
+        string path;
+        if (VehicleSiiLibrary.TryResolve(argument, out string siiPath)) {
+            path = siiPath;
+        } else if (Ets2CoachCatalog.TryResolve(GamePaths.Vfs, argument, out string coachPath)) {
+            path = coachPath;
+            ets2Coach = true;
+        } else {
             message = $"vehicle: unknown vehicle '{argument}' (try 'vehicle list')";
             return false;
         }
@@ -563,18 +598,28 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         Vector3 oldRotation = _vehicle.Rotation;
         VehicleController oldVehicle = _vehicle;
         // Respawn policy: the electrified energy/distance/totals survive a vehicle switch (the new unit
-        // continues the same mission session; a teleport-like position change adds no distance).
+        // continues the same mission session; a teleport-like position change adds no distance). An ETS2
+        // coach has no electrified adapter, so the captured session is simply not restored.
         ElectrifiedSessionState? carriedSession = oldVehicle.CaptureElectrifiedSession(
             _controller?.Session?.ElapsedSeconds ?? 0f, paused: false);
 
         VehicleController newVehicle;
         try {
-            newVehicle = VehicleLoader.LoadFromSii(
-                "/" + path,
-                this,
-                groundY: oldPosition.Y,
-                readPlayerInput: true,
-                electrified: _electrifiedProfile);
+            if (ets2Coach) {
+                if (!Ets2CoachVehicleFactory.TryBuild(this, path, oldPosition.Y,
+                        out VehicleController? coach, out string coachError) || coach == null) {
+                    message = coachError;
+                    return false;
+                }
+                newVehicle = coach;
+            } else {
+                newVehicle = VehicleLoader.LoadFromSii(
+                    "/" + path,
+                    this,
+                    groundY: oldPosition.Y,
+                    readPlayerInput: true,
+                    electrified: _electrifiedProfile);
+            }
         } catch (Exception e) {
             message = $"vehicle: failed to load '{path}': {e.Message}";
             return false;
@@ -602,7 +647,10 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         oldVehicle.QueueFree();
         message = $"vehicle: debug-switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}; " +
-                  "route session, score and passengers were not reset";
+                  (ets2Coach
+                      ? "ETS2 coach body, route session/score kept; switch back with `vehicle " +
+                        VehicleSiiLibrary.Stem(_route.VehicleSiiPath) + "`"
+                      : "route session, score and passengers were not reset");
         GD.PushWarning("RouteDriveTest: " + message);
         return true;
     }
@@ -2207,6 +2255,13 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         failures += CheckFinalScoreDisplay();
         failures += CheckTrafficRuleWiring();
 
+        // Opt-in ETS2 console stage (BUSDRIVER_ROUTE_SELFTEST_ETS2=1): switch the finished mission to a
+        // Coaches DLC body through the `vehicle` command and back. Runs last so the swap cannot perturb
+        // the mission/energy/score assertions above.
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_SELFTEST_ETS2") == "1") {
+            failures += await CheckEts2CoachConsoleSwitchAsync();
+        }
+
         if (failures == 0) {
             GD.Print("RouteDriveTest PASS");
             GetTree().Quit(0);
@@ -2214,6 +2269,123 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             GD.PushError($"RouteDriveTest FAIL ({failures})");
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Opt-in stage (<c>BUSDRIVER_ROUTE_SELFTEST_ETS2=1</c>): the console <c>vehicle</c> command must list
+    /// the mounted ETS2 coach bodies, switch the running mission to one at its current pose, keep the
+    /// route session and the traffic alive, and switch back to the mission unit. Skips (no failure) when
+    /// ETS2 or the Coaches DLC are not mounted, so the default headless baseline stays unchanged.
+    /// </summary>
+    async Task<int> CheckEts2CoachConsoleSwitchAsync() {
+        int failures = 0;
+        IReadOnlyList<string> coaches = Ets2CoachCatalog.List(GamePaths.Vfs);
+        if (coaches.Count == 0) {
+            GD.Print("RouteDriveTest self-test ETS2: no def/vehicle/bus_desktop/*.sii mounted, " +
+                     "console coach switch skipped");
+            return 0;
+        }
+
+        ConsoleSession? session = DebugConsole.Instance?.Session;
+        if (session == null) {
+            GD.PushError("RouteDriveTest self-test ETS2: debug console is not available");
+            return 1;
+        }
+
+        string coachEntry = coaches[0];
+        string coachStem = Ets2CoachCatalog.EntryStem(coachEntry);
+        string missionVehicle = _vehicleSiiPath;
+        VehicleController before = _vehicle;
+        RouteSession? routeSession = _controller.Session;
+
+        int code = DebugConsole.Instance!.Execute($"vehicle {coachEntry}");
+        string? line = session.Log.Newest?.Text;
+        GD.Print($"RouteDriveTest self-test ETS2: `vehicle {coachEntry}` -> code={code} line='{line}'");
+        if (code != -2) {
+            GD.PushError($"RouteDriveTest self-test ETS2: console switch returned {code} (expected -2)");
+            failures++;
+        }
+        if (ReferenceEquals(_vehicle, before) || _vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {
+            GD.PushError("RouteDriveTest self-test ETS2: console switch did not replace the vehicle");
+            return failures + 1;
+        }
+        if (!string.Equals(_vehicleSiiPath, coachEntry, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest self-test ETS2: active path '{_vehicleSiiPath}' != '{coachEntry}'");
+            failures++;
+        }
+        if (!ReferenceEquals(_controller.Session, routeSession)) {
+            GD.PushError("RouteDriveTest self-test ETS2: the switch recreated the route session");
+            failures++;
+        }
+
+        int wheels = _vehicle.GetWheels().Count;
+        int meshes = CountMeshInstances(_vehicle);
+        for (int i = 0; i < 180 && _vehicle.GroundedWheelCount < wheels; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        GD.Print($"RouteDriveTest self-test ETS2: coach '{coachStem}' ({_vehicle.Name}) " +
+                 $"wheels={wheels} grounded={_vehicle.GroundedWheelCount} meshes={meshes} " +
+                 $"pos={_vehicle.GlobalPosition}");
+        if (wheels < 6) {
+            GD.PushError($"RouteDriveTest self-test ETS2: coach has {wheels} wheels (expected 6)");
+            failures++;
+        }
+        if (meshes < 100) {
+            GD.PushError($"RouteDriveTest self-test ETS2: coach body has {meshes} mesh instances");
+            failures++;
+        }
+        if (_vehicle.GroundedWheelCount < wheels) {
+            GD.PushError($"RouteDriveTest self-test ETS2: only {_vehicle.GroundedWheelCount}/{wheels} " +
+                         "coach wheels grounded");
+            failures++;
+        }
+
+        // `vehicle list` must offer the coach and mark it as the active entry (both families in one list).
+        DebugConsole.Instance.Execute("vehicle list");
+        bool listed = session.Log.Snapshot().Any(l =>
+            l.Text.Contains(coachStem, StringComparison.OrdinalIgnoreCase));
+        bool starred = session.Log.Snapshot().Any(l =>
+            l.Text.StartsWith("* ", StringComparison.Ordinal) &&
+            l.Text.Contains(coachStem, StringComparison.OrdinalIgnoreCase));
+        if (!listed || !starred) {
+            GD.PushError($"RouteDriveTest self-test ETS2: `vehicle list` did not list/mark '{coachStem}' " +
+                         $"(listed={listed}, starred={starred})");
+            failures++;
+        }
+
+        // Switch back to the mission unit: the same command, the Bus Driver SII family.
+        string backArgument = VehicleSiiLibrary.Stem(missionVehicle);
+        int backCode = DebugConsole.Instance.Execute($"vehicle {backArgument}");
+        string? backLine = session.Log.Newest?.Text;
+        GD.Print($"RouteDriveTest self-test ETS2: `vehicle {backArgument}` -> code={backCode} " +
+                 $"line='{backLine}'");
+        if (backCode != -2 ||
+            !string.Equals(_vehicleSiiPath, missionVehicle, StringComparison.OrdinalIgnoreCase)) {
+            GD.PushError($"RouteDriveTest self-test ETS2: switch back to '{backArgument}' failed " +
+                         $"(code={backCode}, path='{_vehicleSiiPath}')");
+            failures++;
+        } else {
+            for (int i = 0; i < 120 && _vehicle.GroundedWheelCount == 0; i++) {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            GD.Print($"RouteDriveTest self-test ETS2: back on '{_vehicleSiiPath}' " +
+                     $"wheels={_vehicle.GetWheels().Count} grounded={_vehicle.GroundedWheelCount}");
+            if (_vehicle.GetWheels().Count < 4) {
+                GD.PushError($"RouteDriveTest self-test ETS2: mission unit has " +
+                             $"{_vehicle.GetWheels().Count} wheels after switching back");
+                failures++;
+            }
+        }
+
+        return failures;
+    }
+
+    static int CountMeshInstances(Node node) {
+        int count = node is MeshInstance3D ? 1 : 0;
+        foreach (Node child in node.GetChildren()) {
+            count += CountMeshInstances(child);
+        }
+        return count;
     }
 
     // ------------------------------------------------------------------------------------------

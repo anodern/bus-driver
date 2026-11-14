@@ -29,15 +29,18 @@ public interface IVehicleConsoleHost {
     string CurrentVehiclePose => "";
 
     /// <summary>
-    /// Game-relative paths (<c>vehicle/driveable/*.sii</c>) of every SII the host can spawn, sorted.
+    /// Game-relative paths of every vehicle the host can spawn, sorted: Bus Driver's
+    /// <c>vehicle/driveable/*.sii</c> plus, when ETS2 data is mounted, ETS2 coach bodies written as
+    /// <c>ets2:def/vehicle/bus_desktop/*.sii</c> (see <c>Ets2CoachCatalog</c>).
     /// The command layer uses this for <c>vehicle list</c> and name resolution.
     /// </summary>
     IReadOnlyList<string> ListVehicles();
 
     /// <summary>
-    /// Spawns the vehicle named by <paramref name="argument"/> (SII stem, game path or full
-    /// <c>/vehicle/driveable/xxx.sii</c>) at the current pose and releases the old one.
-    /// On failure the old vehicle is kept untouched.</summary>
+    /// Spawns the vehicle named by <paramref name="argument"/> (SII stem, game path, full
+    /// <c>/vehicle/driveable/xxx.sii</c>, or an <c>ets2:</c> coach entry) at the current pose and
+    /// releases the old one. On failure the old vehicle is kept untouched.
+    /// </summary>
     bool SwitchVehicle(string argument, out string message);
 
     /// <summary>Lifts the current vehicle 2.5 m, zeroes velocities and levels roll/pitch (console <c>unstuck</c>).</summary>

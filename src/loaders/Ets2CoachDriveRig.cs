@@ -231,12 +231,16 @@ public sealed class Ets2CoachDriveRig {
     /// Builds the rig. Never throws: on failure <see cref="Error"/> is set and the scene prints it (the
     /// dev scene then exits with a SKIP/PASS-equivalent code so a missing ETS2 install is not a test
     /// failure).
+    /// <para><paramref name="definition"/> overrides the overlay unit read from <paramref name="gamePath"/>
+    /// (the console vehicle switch uses it to keep the mod's physics knobs while pointing the rig at the
+    /// coach definition the user asked for).</para>
     /// </summary>
     public static Ets2CoachDriveRig Build(IVirtualFileSystem vfs, Node parent, float groundY,
-        string gamePath = "", bool readPlayerInput = true, string animation = "") {
+        string gamePath = "", bool readPlayerInput = true, string animation = "",
+        Ets2CoachDriveDef? definition = null) {
         var rig = new Ets2CoachDriveRig { GroundY = groundY };
         try {
-            BuildCore(rig, vfs, parent, groundY, gamePath, readPlayerInput, animation);
+            BuildCore(rig, vfs, parent, groundY, gamePath, readPlayerInput, animation, definition);
         } catch (Exception exception) {
             rig.Error = $"{exception.GetType().Name}: {exception.Message}";
         }
@@ -244,8 +248,8 @@ public sealed class Ets2CoachDriveRig {
     }
 
     static void BuildCore(Ets2CoachDriveRig rig, IVirtualFileSystem vfs, Node parent, float groundY,
-        string gamePath, bool readPlayerInput, string animation) {
-        rig.Def = Ets2CoachDriveDef.Load(vfs, gamePath);
+        string gamePath, bool readPlayerInput, string animation, Ets2CoachDriveDef? definition) {
+        rig.Def = definition ?? Ets2CoachDriveDef.Load(vfs, gamePath);
         if (!vfs.Exists(rig.Def.Ets2VehiclePath)) {
             rig.Error = $"ETS2 coach definition not mounted: '{rig.Def.Ets2VehiclePath}' " +
                         "(set BUS_DRIVER_ETS2_EXTRA + BUS_DRIVER_ETS2_MODE=extra, DLC bus)";

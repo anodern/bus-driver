@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using BusDriver.ConsoleHosts;
+using BusDriver.Core;
+using BusDriver.Core.fs;
 using Godot;
 using BusDriver.Vehicle;
 using BusDriver.World;
@@ -190,7 +192,18 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         }
     }
 
-    public IReadOnlyList<string> ListVehicles() => VehicleSiiLibrary.ListDriveableSii();
+    public IReadOnlyList<string> ListVehicles() {
+        var paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in VehicleSiiLibrary.ListDriveableSii()) {
+            paths.Add(path);
+        }
+        // ETS2 Coaches DLC bodies are composed by Ets2CoachDriveRig, not VehicleLoader; they are listed
+        // under the `ets2:` namespace (empty unless an ETS2 install is mounted).
+        foreach (string path in Ets2CoachCatalog.List(GamePaths.Vfs)) {
+            paths.Add(path);
+        }
+        return new List<string>(paths);
+    }
 
     /// <summary>Respawns the driven bus at its current pose (dev/console only).</summary>
     public bool SwitchVehicle(string argument, out string message) {
@@ -198,7 +211,16 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             message = "vehicle: no vehicle to replace";
             return false;
         }
-        if (!VehicleSiiLibrary.TryResolve(argument, out string path)) {
+
+        // Bus Driver SII first; an ETS2 coach entry (`ets2:...`) is built by the coach rig instead.
+        bool ets2Coach = false;
+        string path;
+        if (VehicleSiiLibrary.TryResolve(argument, out string siiPath)) {
+            path = siiPath;
+        } else if (Ets2CoachCatalog.TryResolve(GamePaths.Vfs, argument, out string coachPath)) {
+            path = coachPath;
+            ets2Coach = true;
+        } else {
             message = $"vehicle: unknown vehicle '{argument}' (try 'vehicle list')";
             return false;
         }
@@ -213,12 +235,21 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
 
         VehicleController newVehicle;
         try {
-            newVehicle = VehicleLoader.LoadFromSii(
-                "/" + path,
-                this,
-                groundY: oldPosition.Y,
-                readPlayerInput: true,
-                electrified: _electrifiedProfile);
+            if (ets2Coach) {
+                if (!Ets2CoachVehicleFactory.TryBuild(this, path, oldPosition.Y,
+                        out VehicleController? coach, out string coachError) || coach == null) {
+                    message = coachError;
+                    return false;
+                }
+                newVehicle = coach;
+            } else {
+                newVehicle = VehicleLoader.LoadFromSii(
+                    "/" + path,
+                    this,
+                    groundY: oldPosition.Y,
+                    readPlayerInput: true,
+                    electrified: _electrifiedProfile);
+            }
         } catch (Exception e) {
             // Old vehicle was never touched, so the scene keeps driving it.
             message = $"vehicle: failed to load '{path}': {e.Message}";
@@ -242,7 +273,8 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         SyncDebugHud(newVehicle, _camera);
 
         oldVehicle.QueueFree();
-        message = $"vehicle: switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}";
+        message = $"vehicle: switched to '{VehicleSiiLibrary.Stem(path)}' ({newVehicle.Name}) at {oldPosition}" +
+                  (ets2Coach ? " (ETS2 coach)" : "");
         GD.Print("MapDriveTest: " + message);
         return true;
     }
