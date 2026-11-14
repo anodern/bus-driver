@@ -1,0 +1,329 @@
+# ETS2 客车在 Bus Driver 地图上驾驶（M7）
+
+`scenes/dev/Ets2CoachDriveTest.tscn` 把 **ETS2 1.50 + 客车 DLC（`dlc_bus.scs`）中的 MAN Lion's Coach**
+加载进 Bus Driver (2007) 的 `bus1` 地图，并用项目自己的 `VehicleController` 物理驾驶它：
+
+```
+ETS2 视觉（Ets2BusVehicleLoader，206 网格 / 239,631 三角形 / 30 车轮实例）
+  + 项目物理（3 轴 6 轮、19 t、6×2 转向+随动轴、d2676 发动机、12 挡 TipMatic、气压制动/ABS/缓速器）
+  + bus1 的区块流式加载（WorldChunkManager）
+  → 可键盘驾驶、带仪表的完整场景
+```
+
+ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**下面**（`BUS_DRIVER_ETS2_MODE=extra`），
+所以 `base/`、`base.scs`、`def.scs`（`bus1` 地图与所有原版车辆定义）保持最高优先级，不被 ETS2 覆盖。
+默认出生点是 `schoolbus2` 线路第 2 个站点（MBD 节点 14347，Road 层的 BUS 站位），车头朝向线路方向。
+
+状态：**自检 14/14 PASS**，无头退出码 0；侧视 / 前视 / 3/4 截图已目检（车身直立、6 轮贴地、朝向正确）。
+
+## 文件
+
+| 文件 | 行数 | 作用 |
+|------|-----:|------|
+| `src/loaders/Ets2CoachDriveRig.cs` | 724 | 新增：ETS2 视觉 + 项目物理的装配器（`Ets2CoachDriveDef` / `Ets2CoachDriveRig`） |
+| `src/tests/Ets2CoachDriveTestScene.cs` | 582 | 新增：地图流式加载 + 相机/HUD/自检/截图 |
+| `src/tests/Ets2CoachDriveTestScene.cs.uid` | 1 | Godot 脚本 UID（必须提交） |
+| `scenes/dev/Ets2CoachDriveTest.tscn` | 6 | 新增：开发场景 |
+| `mods/ets2_coach_mod.disabled/**` | 121 | 新增：默认禁用的 mod 示例（改名即启用） |
+| `docs/ets2-coach-drive.md` | — | 本文 |
+
+没有修改 `base/`、`src/vehicle/loaders/*`、`src/vehicle/physics/*`、`project.godot`。
+
+## 架构
+
+```
+GameBootstrap → GamePaths.MountGameData()
+│
+├── bus1 数据（高优先级）：base/ 目录 + base.scs + def.scs …… 地图 / prefab / 原版车辆
+├── ETS2 追加层（BUS_DRIVER_ETS2_MODE=extra，低优先级）：
+│     base*.scs、dlc_bus.scs（relative_priority 107）、def.scs ……
+└── mod 层（可选，最高）：mods/ets2_coach_mod/def/ets2_coach/man_lions_24.sii
+        │
+        ▼
+Ets2BusVehicleLoader.Load(vfs, "/def/vehicle/bus_desktop/man_lions_24.sii")
+   ETS2 accessory 链 → PMG/PMD + 材质 → Node3D（chassis/cabin/interior/doors/windows/addons/wheels）
+        │
+        ▼
+Ets2CoachDriveRig.Build(vfs, parent, groundY, defPath, animation)
+   1. 读取 mod def（可选）→ Ets2CoachDriveDef（质量/轴距系数/悬架/制动/风阻/碰撞盒/车漆）
+   2. 从 chassis PMG 的 wheel_* locator 推导轴几何（轴数、轴距、轮距、轮胎半径）
+   3. 读取 chassis / engine / transmission 的 accessory_data 单元 → VehiclePreset
+   4. new VehicleController{ Preset, ReadPlayerInput, AutoBuild=true }（自动建 3 轴 6 轮 + 车身盒）
+   5. 剥离视觉根里的 PMC 碰撞代理（CollisionObject3D）
+   6. 视觉根 Y 旋转 180° + 原点偏移后 AttachVisualBody()
+   7. 物理轮默认圆柱视觉替换为空节点（ETS2 车轮是刚体车身的一部分）
+        │
+        ▼
+Ets2CoachDriveTestScene：WorldChunkManager 流式 bus1 + VehicleMultiViewCamera / 截图相机 + 仪表 HUD
+```
+
+复用关系：M6 的 additive ETS2 挂载、M4/M5 的 `Ets2BusVehicleLoader`（含 PMA/PMC）、
+`src/vehicle/physics` 的 `VehicleController` / `VehicleSpawnHelper` / `VehiclePreset*` 原样使用，
+没有改一行核心物理。
+
+## 坐标映射（最容易错的地方）
+
+| 坐标系 | +Z | +X | +Y |
+|--------|----|----|----|
+| 项目车辆物理（`VehicleController`） | **前** | 左（**物理右 = −X**） | 上 |
+| ETS2 模型（PMG/PMD） | **后**（前 = −Z） | 右 | 上 |
+
+因此视觉根用 **绕 Y 轴 180°** 的旋转把 ETS2 模型映射到项目车体坐标系，并把模型原点
+（ETS2 模型原点在地面）平移到项目物理车体原点：
+
+```csharp
+// Ets2CoachDriveRig.Build()
+visualTransform = new Transform3D(
+    new Basis(new Vector3(0, 1, 0), Mathf.Pi),          // Y-180: ETS2 +Z 后 → 项目 +Z 前
+    new Vector3(0, -bodyOriginHeight, modelAxleZ));     // 车身原点 = 轴距质心、离地 body_origin_height
+```
+
+* `modelAxleZ = Σ(kerb_weight_i × modelAxleZ_i) / Σ(kerb_weight_i)`：把视觉原点放在轴距质心，
+  物理车体因此关于原点对称，`CenterOfMass.z = 0`。
+* 轴距：`AxlePreset.PositionZ = modelAxleZ − locatorZ`；轮胎半径直接取 chassis 车轮 locator 的
+  Y 坐标（ETS2 的 `wheel_*` locator 原点就是轮心，MAN 实测 0.515–0.517 m）。
+* `MountHeight = Radius + SuspensionTravel × (1 − 0.35) − bodyOriginHeight`：
+  `VehicleSpawnHelper.RestCompression = 0.35`，静态时悬挂正好压缩 35%。
+* 截图验证：侧视图中前轴在左、驱动+随动双轴在右，6 轮贴地、车身水平；前视图能看到 MAN 车标、
+  挡风玻璃/雨刮/后视镜，车头朝向车道前方；3/4 视图无漂浮/穿地。
+
+## ETS2 → 项目字段映射
+
+### 1) 视觉 / 配件链
+
+| ETS2 来源 | 字段 | 项目结果 |
+|-----------|------|----------|
+| `def/vehicle/bus_desktop/man_lions_24.sii` | `accessories[]`（51 个槽） | `Ets2VehicleChain` 解析 chassis/cabin/interior/doors/headl/paint/tank/轮毂等配件 → `Ets2BusVehicleLoader` 组装 Node3D |
+| chassis PMG | `wheel_a_0/1`、`wheel_b_0/1`、`wheel_a_2/3` locator | 3 轴：a_0 前转向轴、b_0 驱动轴、a_2 随动转向轴；每轴左右轮距/半径/纵向位置 |
+| `paint_job/color7m_b.sii` | 车漆 look | 默认 DLC 车漆（截图为深蓝）；mod `paint_rgb` 可覆盖 |
+| vehicle/data.sii | cameras / defaults | 本场景用 `VehicleMultiViewCamera`（Orbit 默认），未使用 ETS2 相机锚点 |
+
+### 2) 物理（chassis / engine / transmission 的 `accessory_*_data` 单元）
+
+| ETS2 def 字段 | 值（MAN） | 项目参数 | 处理 |
+|---------------|-----------|----------|------|
+| `kerb_weight[0..2]` | 5200 / 6200 / 4100 kg | 轴荷比例 | `SpringMaxForce = (Mass×9.81×share/2) / 0.28175`（smoothstep(0.35)=0.28175），静止恰好 35% 压缩 |
+| `powered_axle[]` | false/true/false | `IsPowered` / `PowerBias` / `HandbrakeCoefficient` | 驱动轴 `Differential = LimitedSlip`，手刹只作用驱动轴 |
+| `steerable_axle[]` | true/false/true | `IsSteering` / `SteerCoefficient` | 第 1 轴 1.0；第 3 轴 = `tag_steer_coefficient`（默认 **−0.4**，反相位随动转向） |
+| `max_steering_angle` | 53° | `VehiclePreset.MaxSteerAngle` | 直接使用（clamp 5..70） |
+| `cog_height` | 1.25 m | `CenterOfMass.y` | `1.25 − body_origin_height(1.0) = 0.25`（车体坐标系） |
+| `residual_travel[]` | 0.12/0.08/0.08 m | 悬架行程 | **未逐轴使用**，统一 `suspension_travel = 0.30`（见限制） |
+| `model` / `collision` (.pmd/.pmc) | chs_139_6x24 | 视觉 / 碰撞 | 视觉照常加载；PMC 代理剥离，改用 AABB 盒 |
+| engine `torque` | 2650 Nm | `EnginePreset.MaxTorque` | 直接使用 |
+| engine `rpm_limit` | 2100 rpm | `EnginePreset.MaxRpm` | 直接使用；`IdleRpm = 0.26×MaxRpm ≈ 546` |
+| engine `torque_curve[]` | (rpm, fraction) 7 点 | `EnginePreset.TorqueCurve` | X 归一化 `(rpm−idle)/(max−idle)`，逐点取样；`PeakTorqueRpm ≈ 1400` |
+| transmission `ratios_forward[0..11]` | 16.69 … 1.0 | `TransmissionPreset.ForwardGearRatios` | 12 挡直取 |
+| `ratios_reverse[0]` | −15.54 | `ReverseGearRatio` | 取绝对值；4 个倒挡只建模 1 个（见限制） |
+| `differential_ratio` | 2.53 | `FinalDriveRatio` | 直接使用 |
+| `retarder` | 3 | `DrivingAids.RetarderLevels` | 3 挡缓速器，上限 3000 Nm |
+| —（ETS2 无整备质量总重） | — | `VehiclePreset.Mass` | 默认 **19000 kg**（kerb 15.5 t + ~3.5 t 油/载荷），mod `mass` 可改 |
+| —（ETS2 前进挡为 AMT） | — | 换挡策略 | `Automatic = true`、`TorqueConverterEnabled = false`（TipMatic 是 AMT，用项目自动离合起步） |
+| —（ETS2 无项目制动力矩） | — | `MaxBrakeTorque` / `HandbrakeTorque` / `DragArea` | 24000 / 30000 Nm、8.6 m²（mod 可覆盖） |
+
+## 实测物理参数（自检输出，MAN Lion's Coach `man.lions_24`）
+
+| 轴 | locator | PositionZ | MountHeight | TrackWidth | 半径 | 转向 | 驱动 | 设计轴荷 | SpringMaxForce |
+|----|---------|----------:|------------:|-----------:|-----:|------|------|---------:|---------------:|
+| 0 | `a_0` | +4.75 m | −0.29 m | 2.04 m | 0.517 m | 1.00 | 否 | 6,374 kg | 110,969 N |
+| 1 | `b_0` | −1.82 m | −0.29 m | 1.80 m | 0.515 m | — | 是 | 7,600 kg | 132,309 N |
+| 2 | `a_2` | −3.28 m | −0.29 m | 2.04 m | 0.517 m | −0.40 | 否 | 5,026 kg | 87,495 N |
+
+* 质量 19,000 kg；质心 (0, 0.25, 0)（车体坐标，即离地 1.25 m）。
+* 车体碰撞盒：extents ≈ (1.38, 1.73, 6.63) m，offset ≈ (0, 1.18, 0.52) m（由模型 AABB 0.93/0.95 缩放，
+  底 0.45 m、顶 3.90 m）。
+* 视觉包围盒 2.97 × 4.23 × 13.96 m（模型原点 (−1.49, 0.01, −5.68)），总长 ~14 m。
+
+## mod 示例（`mods/ets2_coach_mod.disabled/`）
+
+目录名带 `.disabled` 时 `GameDataMount` 会跳过（与 `*.off`、`.` 开头同理），因此**提交在仓库里默认不生效**，
+普通 Bus Driver 启动完全不受影响。启用只需改名：
+
+```
+mods/ets2_coach_mod.disabled   →   mods/ets2_coach_mod
+```
+
+它只新增一个项目自定义 SII 单元（`ets2_coach_drive_data`），不替换、不修改任何原版
+`driveable_vehicle_data`：
+
+```sii
+ets2_coach_drive_data : .man_lions_24
+{
+    ets2_vehicle: "/def/vehicle/bus_desktop/man_lions_24.sii"
+    mass: 19000
+    body_origin_height: 1.0
+    max_steer_angle: 53
+    tag_steer_coefficient: -0.4
+    suspension_travel: 0.30
+    max_brake_torque: 24000
+    handbrake_torque: 30000
+    drag_area: 8.6
+    collider_width_factor: 0.93
+    collider_length_factor: 0.95
+    collider_bottom_height: 0.45
+    collider_top_height: 3.9
+    include_interior: true
+    include_addons: true
+    # paint_rgb: (0.75, 0.12, 0.10)
+}
+```
+
+每个字段都是可选的（缺省用代码内默认值，即上表）。启用后场景日志从
+`def=builtin ets2=…` 变成 `def=/def/ets2_coach/man_lions_24.sii (mod) ets2=…`；自检同样 14/14 PASS。
+
+**为什么 mod 定义由新代码消费、而不是走通用 `VehicleLoader`**：项目通用车辆加载器只解析
+Bus Driver 的旧 PMG/PMD，ETS2 的 HashFS v2 PMG/PMD 不在它的支持范围内（且不在本任务范围内改动它）。
+因此示例的正确用法是 **mod 定义 + `Ets2CoachDriveTest.tscn` 开发场景**：mod 提供可调物理参数与
+ETS2 def 路径，场景负责用 ETS2 加载器组视觉、用项目物理驾驶。
+
+启用后 `--mods-tests` 仍应保持 37/37（已验证禁用状态下 37 checks 0 failed）。
+
+## 运行
+
+前置：`.NET 10`；Bus Driver 数据在仓库根 `base/`（gitignore）；ETS2 1.50+ 安装 + 客车 DLC。
+
+```powershell
+# 0) 构建 C#（主工程）
+dotnet build "Bus Driver.csproj" -v q --nologo
+
+# 1) ETS2 以 additive 方式追加到 Bus Driver 数据之下
+$env:BUS_DRIVER_ETS2_EXTRA = 'D:\Users\SteamLibrary\steamapps\common\Euro Truck Simulator 2'
+$env:BUS_DRIVER_ETS2_MODE  = 'extra'
+$env:BUS_DRIVER_ETS2_DLC   = 'bus'
+
+# 2) 交互驾驶（窗口）
+& 'D:\Application\Godot_v4.8-beta1_mono_win64\Godot_v4.8-beta1_mono_win64_console.exe' `
+  --path . scenes/dev/Ets2CoachDriveTest.tscn
+```
+
+驾驶：`W`/`S`/`A`/`D`，按住 `Shift` = 油门全行程（键盘默认只给部分行程），`Space` = 驻车制动。
+`Esc`/控制台等沿用项目全局自动加载。
+
+### 无头自检
+
+```powershell
+$env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
+& '...\Godot_v4.8-beta1_mono_win64_console.exe' --path . --headless --fixed-fps 60 `
+  scenes/dev/Ets2CoachDriveTest.tscn
+```
+
+* 正常：`Ets2CoachDriveTest PASS`，退出码 0。
+* 未挂载 ETS2 客车数据（无 `dlc_bus.scs` 或 def 不可见）：打印
+  `Ets2CoachDriveTest SKIP (ETS2 coach data not mounted)`，退出码 0（CI 保持绿）。
+* 真正失败（视觉/物理/行驶断言不过）：打印 `Ets2CoachDriveTest FAIL …`，退出码 1。
+
+自检内容（14 项）：
+
+1. 轴数 ≥ 2 且 `wheels = 2 × axles`（MAN 为 3 轴 6 轮）；
+2. 车身网格数 > 100（实测 206）且视觉根已挂进物理体；
+3. 6 轮全部接地、轮载 > 1000 N；
+4. 出生射线落在可行驶碰撞层（打印 `colliderLayer=0x1`，road=True）；
+5. 车体直立（up·Y > 0.9）、车体原点离地 ≈ `body_origin_height`（±0.6 m）；
+6. 键盘式输入（`Input.ActionPress("throttle")` + `pedal_boost`，即真实 `GodotVehicleInputSource`）
+   驾驶 **390 帧（6.5 s）**：水平位移 > 30 m、沿车体 +Z 前进 > 25 m、最高车速 > 15 km/h；
+7. 结束后最多 1 个车轮瞬间离地（路面拱起可接受）、车体没有下沉/弹起（±1.0 m）。
+
+### 截图（去掉 --headless）
+
+```powershell
+$env:BUSDRIVER_ETS2_DRIVE_CAPTURE = 'D:/tmp/ets2coach_drive_side.png'
+$env:BUSDRIVER_ETS2_DRIVE_VIEW    = 'side'          # side | front | rear | top | three_quarter
+$env:BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES = '120'    # 先让悬挂/区块稳定
+& '...\Godot_v4.8-beta1_mono_win64_console.exe' --path . scenes/dev/Ets2CoachDriveTest.tscn
+```
+
+`--headless` 不渲染，截图必须去掉。视角方向是**车体相对**的（`+Z`=前、`+X`=左）。
+
+### 环境变量
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `BUSDRIVER_ETS2_DRIVE_SELFTEST` | 0 | 1 = 无头自检后退出（0/1） |
+| `BUSDRIVER_ETS2_DRIVE_CAPTURE` | — | PNG 路径；设置后进入截图模式（自动退出 0） |
+| `BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES` | 90 | 截图前等待帧数 |
+| `BUSDRIVER_ETS2_DRIVE_VIEW` | three_quarter | `side` / `front` / `rear` / `top` / `three_quarter` |
+| `BUSDRIVER_ETS2_DRIVE_FRAMES` | 390 | 自检驾驶帧数（60 fps → 6.5 s） |
+| `BUSDRIVER_ETS2_DRIVE_LOG` | 0 | >0 时每 N 帧打印 `t/speed/gear/rpm/pos` |
+| `BUSDRIVER_ETS2_DRIVE_SPAWN` | 站位 | `"x,y,z[,headingDeg]"` 覆盖出生点；未落在 Road 层时自动向左右/前后搜索最近道路并吸附 |
+| `BUSDRIVER_ETS2_ANIM` | — | 透传给加载器：`wiper` / `doors` / `both`（PMA 动画，见限制） |
+| `BUSDRIVER_MAP_LOAD_ALL` | 0 | 1 = 一次性加载全图（慢，调试用） |
+| `BUSDRIVER_MAP_PRELOAD_TIMEOUT` | 1800 | 出生区块预加载超时帧数 |
+
+默认出生点：`(2078.835, 76.179, -4006.164)`，heading `-115.792°`——`schoolbus2` 第 2 个站点
+（MBD 节点 14347，Road 层 BUS 站位）。注意 `schoolbus2` 起点站（节点 10310）落在 terrain 层，
+所以没有用它；场景对任意出生点都会做“是否在可行驶层”的检查并尝试吸附到最近道路。
+
+## 验证记录（2026-11-14）
+
+构建：`dotnet build "Bus Driver.csproj" -v q --nologo` → **0 个错误**（warnings 为既有基线）。
+
+无头自检（ETS2 additive + `dlc_bus`）：
+
+```
+[ets2-coach] scene: map=/map/bus1.mbd streaming=True selftest=True capture=-
+[ets2-coach] spawn chunk loaded in 10 frames (chunks=11 origins=219)
+[ets2-coach] spawn ground y=76.28 colliderLayer=0x1 (road bit=True)
+[ets2-coach] def=builtin ets2=/def/vehicle/bus_desktop/man_lions_24.sii
+[ets2-coach] mass=19000kg axles=3 wheels=6 grounded=6/6 meshes=206 tris=239631 anim=-
+[ets2-coach]   axle0 locator=a_0 z=4.75 mountY=-0.29 track=2.04 r=0.517 steer=1.00 drive=no kerb=6374kg spring=110969N
+[ets2-coach]   axle1 locator=b_0 z=-1.82 mountY=-0.29 track=1.80 r=0.515 steer=no drive=yes kerb=7600kg spring=132309N
+[ets2-coach]   axle2 locator=a_2 z=-3.28 mountY=-0.29 track=2.04 r=0.517 steer=-0.40 drive=no kerb=5026kg spring=87495N
+[ets2-coach] model bounds pos=(-1.49,0.01,-5.68) size=(2.97,4.23,13.96)
+[ets2-coach] body origin y=1.00m above ground; visual=(0, -1, 1.8107721) yaw=-180.0deg
+[ets2-coach] drive frames=390 travelled=31.7m forward=31.7m maxSpeed=29.4km/h endSpeed=29.6km/h bodyY=1.06m yaw=-117.5deg
+[ets2-coach] selftest checks=14 failed=0
+Ets2CoachDriveTest PASS
+```
+
+mod 验证：把目录改名为 `mods/ets2_coach_mod` 后重跑自检 →
+
+```
+[ets2-coach] def=/def/ets2_coach/man_lions_24.sii (mod) ets2=/def/vehicle/bus_desktop/man_lions_24.sii
+[ets2-coach] selftest checks=14 failed=0
+Ets2CoachDriveTest PASS
+```
+
+随后已改回 `.disabled`；`dotnet run --project tools/BusDriver.Smoke -- --mods-tests` → **37 checks, 0 failed**
+（禁用目录存在时被正确跳过）。
+
+截图（1920×1080，`D:/tmp/ets2coach_drive_{side,front,three_quarter}.png`，非仓库内容）目检结论：
+
+* `side`：客车停在 BUS 站位标线上，前轴 + 双后轴共 6 轮全部落在沥青路面，车身水平、无下沉/漂浮，
+  车头（挡风玻璃一侧）朝向车道前方，与站点及道路方向一致；车身深蓝（DLC 车漆）。
+* `front`：MAN 车标、挡风玻璃、雨刮、后视镜可见；车辆位于车道内、正对行驶方向。
+* `three_quarter`：整车比例（长约 14 m、宽约 3 m）与地图路灯/站牌尺度一致。
+
+## 已知限制与后续 hook
+
+1. **车轮视觉与物理轮分离**：ETS2 的 30 个车轮实例是**车身刚体的子节点**（随车身一起动），而
+   `VehicleController` 的物理轮是逻辑轮 + 圆柱视觉。本实现把物理轮的默认圆柱视觉替换为空节点，
+   避免出现两套轮子，因此**看不到车轮转向/滚动动画**，悬挂压缩也不体现在 ETS2 车轮上。
+   后续 hook：加载器给每个实例的命名是 `wheel_{letter}_{offset+side}_{slot}`，且
+   `Ets2BusVehicle.WheelInstances` 提供 locator/Transform；可把它们 reparent 到 `WheelController`
+   的 Visual 节点，用 `SteerAngle` 和轮角速度驱动（需要在本 rig 内新增，不必改加载器）。
+2. **PMA 动画未接线**：M5 已提供 `Ets2Pma` / `Ets2Animations` / `Ets2PmaPlayer`，加载器选项
+   `Ets2BusLoadOptions.Animation` 支持 `wiper` / `doors` / `both`；本 rig 已把 `BUSDRIVER_ETS2_ANIM`
+   透传给加载器，但场景没有创建播放器、没有按键绑定（雨刮/车门不会动）。这是明确的 hook 点。
+3. **PMC 碰撞被简化**：视觉根中的 `StaticBody3D`/`Area3D`（PMC 碰撞代理）被剥离，改用单个
+   `BodyColliderExtents` AABB 盒（约 2.76 × 3.45 × 13.26 m，离地 0.45–3.9 m）。
+   后视镜、保险杠角、车门等局部形状不单独参与碰撞。
+4. **悬架行程未逐轴**：ETS2 `residual_travel[]` 为 0.12/0.08/0.08 m，本实现统一用
+   `suspension_travel = 0.30 m`（项目轮模型的舒适范围）；弹簧按轴荷标定到 35% 静压缩。
+5. **AMT/倒挡近似**：ETS2 TipMatic 12F/4R 有 4 个倒挡，这里只建 1 个（−15.54）；
+   换挡点 1600/1000 rpm 是经验值（未消费 ETS2 的 `rpm_range_low_gear/high_gear`）；
+   缓速器 3 挡、上限 3000 Nm。起步为项目自动离合（无液力变矩器），加速比真车略慢
+   （19 t 在 6.5 s 内到 ~29 km/h）。
+6. **车漆**：默认使用 DLC `paint_job/color7m_b`，截图为深蓝近黑；可用 mod `paint_rgb` 覆盖。
+   加载器会打印 `f_intake_bar: no variant selected; all PMG groups are visible`（无视觉影响）。
+7. **内饰/仪表**：内饰已随视觉加载，但没有驾驶舱相机，也没有把 ETS2 仪表动画映射到项目
+   `VehicleDashboardHud`（HUD 显示项目自己的物理仪表）。
+8. **其他车种未验证**：把 mod 的 `ets2_vehicle` 改成 `scania_touring_23` / `volvo_9700_23` 可以走
+   同一条加载链（轴数/轴距/发动机/变速按各自 def 推导），但只实测了 MAN Lion's Coach。
+9. **前提**：ETS2 1.50+（HashFS v2）+ 客车 DLC + M6 的 additive 挂载；Bus Driver 数据必须存在。
+
+## 相关文档
+
+* [`docs/ets2-bus-scene.md`](ets2-bus-scene.md)：ETS2 客车纯视觉场景（M4/M5，PMA/PMC）
+* [`docs/ets2-bus-formats.md`](ets2-bus-formats.md)、[`docs/ets2-model-formats.md`](ets2-model-formats.md)：SII / PMG / PMD 格式
+* [`docs/scs-hashfs-v2.md`](scs-hashfs-v2.md)：ETS2 1.50+ HashFS v2 与 additive 挂载
+* [`docs/driving-simulation.md`](driving-simulation.md)：项目车辆物理/驾驶层
+* `AGENTS.md` 开发场景表（新增本场景一行由 Lead 维护）
