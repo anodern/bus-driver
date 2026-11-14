@@ -39,6 +39,7 @@ internal static class ScoringTests {
         Checked("retail debrief panel sample", RetailPanelSample);
         Checked("traffic rule: junction approach detection", TrafficRuleGeometry);
         Checked("traffic rule: session wiring", TrafficRuleSession);
+        Checked("stop precision reward", StopPrecisionReward);
         Checked("final score and clamp", FinalScoreAndClamp);
         Checked("mileage tick", MileageTick);
         Checked("log timestamps and order", LogTimestampsAndOrder);
@@ -874,6 +875,73 @@ internal static class ScoringTests {
             controller.GetGroupState(0, 1, 23.5f) == TrafficLightState.Green);
         Check("traffic rule: unknown group is red",
             controller.GetGroupState(0, 9, 0f) == TrafficLightState.Red);
+    }
+
+    static void StopPrecisionReward() {
+        // Original 0x15 falloff (docs/scoring-parity-report.md §2, FUN_004e2150 / FUN_004e20f0):
+        // three terms of up to 20 points; lateral 0.25→0.5 m, longitudinal 1.0→2.5 m,
+        // heading 11→23°.
+        CheckNear("stop precision perfect", 60f,
+            RouteSession.ComputeStopPrecisionValue(0f, 0f, 0f), 1e-4f);
+        CheckNear("stop precision at every full threshold", 60f,
+            RouteSession.ComputeStopPrecisionValue(
+                RouteSession.StopPrecisionLateralFullMeters,
+                RouteSession.StopPrecisionLongitudinalFullMeters,
+                RouteSession.StopPrecisionHeadingFullDegrees), 1e-4f);
+        CheckNear("stop precision at every zero threshold", 0f,
+            RouteSession.ComputeStopPrecisionValue(
+                RouteSession.StopPrecisionLateralZeroMeters,
+                RouteSession.StopPrecisionLongitudinalZeroMeters,
+                RouteSession.StopPrecisionHeadingZeroDegrees), 1e-4f);
+        CheckNear("stop precision midpoint terms", 30f,
+            RouteSession.ComputeStopPrecisionValue(0.375f, 1.75f, 17f), 1e-3f);
+        CheckNear("stop precision lateral only", 40f,
+            RouteSession.ComputeStopPrecisionValue(0.5f, 0f, 0f), 1e-4f);
+        CheckNear("stop precision longitudinal only", 40f,
+            RouteSession.ComputeStopPrecisionValue(0f, 2.5f, 0f), 1e-4f);
+        CheckNear("stop precision heading only", 40f,
+            RouteSession.ComputeStopPrecisionValue(0f, 0f, 23f), 1e-4f);
+        CheckNear("stop precision term full", 20f,
+            RouteSession.ComputeStopPrecisionTerm(0.1f,
+                RouteSession.StopPrecisionLateralFullMeters, RouteSession.StopPrecisionLateralZeroMeters), 1e-4f);
+
+        // Bus-lane session wiring: a perfect stop adds +60 (0x15).
+        RouteDefinition route = SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10], dwell: [0, 0]);
+        var session = new RouteSession(route);
+        session.Start();
+        int points = session.ReportStopPrecision(0f, 0f, 0f);
+        Check("stop precision bus points", points == 60, $"{points}");
+        Check("stop precision bonus points", session.Score.BonusPoints == 60, $"{session.Score.BonusPoints}");
+        Check("stop precision uses 0x15",
+            session.Score.GetEventCount(ScoreEvent.VariableRewardUnexposed) == 1,
+            $"{session.Score.GetEventCount(ScoreEvent.VariableRewardUnexposed)}");
+        Check("stop precision raises session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.StopPrecision),
+            $"{session.Events.Count} events");
+
+        StopArrivalResult arrival = session.ArriveAtStop(1);
+        Check("stop precision arrival accepted", arrival.Accepted, arrival.RejectReason);
+        session.CompleteStop();
+        Check("stop precision finished", session.Phase == RouteSessionPhase.Finished, $"{session.Phase}");
+        Check("stop precision ignored when finished", session.ReportStopPrecision(0f, 0f, 0f) == 0);
+
+        // Outside the precision window nothing is scored.
+        var outside = new RouteSession(SyntheticRoute(MissionControllerKind.BusLane, drive: [10, 10], dwell: [0, 0]));
+        outside.Start();
+        Check("stop precision outside window", outside.ReportStopPrecision(1f, 5f, 40f) == 0);
+        Check("stop precision outside window no event",
+            outside.Score.GetEventCount(ScoreEvent.VariableRewardUnexposed) == 0);
+
+        // Prison policy drops 0x15 but the session event is still observable.
+        var prison = new RouteSession(SyntheticRoute(MissionControllerKind.Prison, drive: [10, 10], dwell: [0, 0]));
+        prison.Start();
+        Check("stop precision prison filtered", prison.ReportStopPrecision(0f, 0f, 0f) == 0);
+        Check("stop precision prison no 0x15",
+            prison.Score.GetEventCount(ScoreEvent.VariableRewardUnexposed) == 0,
+            $"{prison.Score.GetEventCount(ScoreEvent.VariableRewardUnexposed)}");
+        Check("stop precision prison still raises event",
+            prison.Events.Any(e => e.Type == RouteSessionEventType.StopPrecision),
+            $"{prison.Events.Count} events");
     }
 
     static void TrafficRuleSession() {

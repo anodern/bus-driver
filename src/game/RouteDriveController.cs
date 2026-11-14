@@ -422,6 +422,28 @@ public partial class RouteDriveController : Node {
             return;
         }
 
+        // Original 0x15: precision reward for stopping close to the marker and aligned with the
+        // approach direction (decompiled FUN_004e2150: lateral 0.25→0.5 m, longitudinal 1.0→2.5 m,
+        // heading 11→23°, each term up to 20 points). The retail controller emits it during the
+        // approach; this port scores it once at the accepted arrival (project-defined trigger).
+        if (Route.ControllerKind == MissionControllerKind.BusLane) {
+            Vector3 stopPosition = ToGodot(stop.Position);
+            Vector3 approachForward = ToGodot(stop.ApproachForward);
+            if (approachForward.LengthSquared() > 1e-6f) {
+                approachForward = approachForward.Normalized();
+                Vector3 approachRight = approachForward.Cross(Vector3.Up).Normalized();
+                Vector3 delta = position - stopPosition;
+                int precision = Session.ReportStopPrecision(
+                    delta.Dot(approachRight),
+                    delta.Dot(approachForward),
+                    StopAngleDegrees);
+                if (precision > 0) {
+                    LastMessage = $"Stop precision bonus: +{precision}";
+                    GD.Print($"RouteDriveController: stop precision at stop #{stop.Order} +{precision}");
+                }
+            }
+        }
+
         // The doors are already open (player action). Keep the parking brake applied for the whole
         // service (stop camera / boarding / door closing) and wait the planned dwell time, then close
         // the doors with their animation and advance the route.

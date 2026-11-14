@@ -223,7 +223,9 @@ public static class ScoreEventCatalog {
                 evidence: ScoreEventEvidence.Observed, semantics: "mile_no_any"),
             new ScoreEventRule(ScoreEvent.VariableRewardUnexposed, null,
                 evidence: ScoreEventEvidence.Observed,
-                semantics: "variable reward, emit site 0x4E231A, value is a float sum (observed 52.48-60.0)"),
+                semantics: "stop precision reward, emit site 0x4E231A (FUN_004e2150): sum of lateral/" +
+                           "longitudinal/heading falloff terms (0.25-0.5 m, 1.0-2.5 m, 11-23 deg, 20 pts each); " +
+                           "observed values 52.48-60.0"),
             new ScoreEventRule(ScoreEvent.OpenDoorHint, 0, noOp: true,
                 evidence: ScoreEventEvidence.Observed, semantics: "open-door hint, no score change"),
         };

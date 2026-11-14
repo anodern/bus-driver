@@ -26,6 +26,8 @@ public enum RouteSessionEventType {
     TrafficRuleObeyed,
     /// <summary>Signalised junction crossed while the group was red (original event 0x0E, -200).</summary>
     TrafficRuleViolated,
+    /// <summary>Stop-approach precision reward (original event 0x15).</summary>
+    StopPrecision,
 }
 
 public sealed class RouteSessionEvent {
@@ -86,6 +88,26 @@ public sealed class RouteSession {
     public const int PunctualityPointsPerPercent = 10;
 
     /// <summary>
+    /// Stop-precision reward (original event 0x15) tuning, recovered from the decompiled
+    /// <c>FUN_004e2150</c> and <c>FUN_004e20f0</c> (docs/scoring-parity-report.md §2/§10.6):
+    /// each of the three falloff terms contributes 20 points and falls linearly from
+    /// <c>…Full…</c> (full points) to <c>…Zero…</c> (zero points).
+    /// </summary>
+    public const float StopPrecisionMaxPerTerm = 20f;
+    /// <summary>Lateral offset (m) still earning the full lateral term.</summary>
+    public const float StopPrecisionLateralFullMeters = 0.25f;
+    /// <summary>Lateral offset (m) at which the lateral term reaches zero.</summary>
+    public const float StopPrecisionLateralZeroMeters = 0.5f;
+    /// <summary>Longitudinal offset (m) still earning the full longitudinal term.</summary>
+    public const float StopPrecisionLongitudinalFullMeters = 1f;
+    /// <summary>Longitudinal offset (m) at which the longitudinal term reaches zero.</summary>
+    public const float StopPrecisionLongitudinalZeroMeters = 2.5f;
+    /// <summary>Heading error (deg) still earning the full heading term.</summary>
+    public const float StopPrecisionHeadingFullDegrees = 11f;
+    /// <summary>Heading error (deg) at which the heading term reaches zero.</summary>
+    public const float StopPrecisionHeadingZeroDegrees = 23f;
+
+    /// <summary>
     /// Debriefing total shown by the original result panel (observed sample:
     /// 20 passengers ×50 + 97% ×10 + (409 bonus − 0 penalty) = 2379). Kept as a public helper so
     /// the retail sample is covered by a direct assertion in the smoke tests.
@@ -94,6 +116,35 @@ public sealed class RouteSession {
         return passengersTransported * PassengerPointsEach
                + punctualityScore * PunctualityPointsPerPercent
                + drivingScore;
+    }
+
+    /// <summary>
+    /// One falloff term of the original 0x15 stop-precision reward: full <see cref="StopPrecisionMaxPerTerm"/>
+    /// while <paramref name="value"/> stays inside <paramref name="full"/>, then linear down to 0 at
+    /// <paramref name="zero"/>. Mirrors the decompiled <c>FUN_004e20f0</c>
+    /// (<c>(1 - clamp((|x| - full) / (zero - full), 0, 1)) × max</c>).
+    /// </summary>
+    public static float ComputeStopPrecisionTerm(float value, float full, float zero) {
+        float magnitude = MathF.Abs(value);
+        float t = Math.Clamp((magnitude - full) / (zero - full), 0f, 1f);
+        return StopPrecisionMaxPerTerm * (1f - t);
+    }
+
+    /// <summary>
+    /// Value the original passes to <c>add_score(0x15, …)</c>: the sum of the lateral, longitudinal
+    /// and heading falloff terms (each 0–20, so 0–60 total). Observed original values 52.48/55.91/
+    /// 58.48/60.0 are consistent with this shape (docs/scoring-parity-report.md §2).
+    /// </summary>
+    public static float ComputeStopPrecisionValue(
+        float lateralOffsetMeters,
+        float longitudinalOffsetMeters,
+        float headingErrorDegrees) {
+        return ComputeStopPrecisionTerm(
+                   lateralOffsetMeters, StopPrecisionLateralFullMeters, StopPrecisionLateralZeroMeters)
+               + ComputeStopPrecisionTerm(
+                   longitudinalOffsetMeters, StopPrecisionLongitudinalFullMeters, StopPrecisionLongitudinalZeroMeters)
+               + ComputeStopPrecisionTerm(
+                   headingErrorDegrees, StopPrecisionHeadingFullDegrees, StopPrecisionHeadingZeroDegrees);
     }
 
     readonly List<RouteSessionEvent> _events = [];
@@ -307,6 +358,35 @@ public sealed class RouteSession {
         Raise(RouteSessionEventType.TrafficRuleViolated, NextStopIndex,
             scored ? "信号灯违规：交通违规 -200" : "信号灯违规：本线路不计分");
         return scored;
+    }
+
+    /// <summary>
+    /// Reports how precisely the bus stopped relative to the next stop and applies the original
+    /// event 0x15 (<c>value</c> = lateral/longitudinal/heading falloff sum, 0–60). The original emits
+    /// it from the per-frame approach guidance (<c>FUN_004e1de0</c> → <c>FUN_004e2150</c>) while the
+    /// bus is being aligned; this port triggers it once at the accepted arrival (project-defined
+    /// trigger, observed value shape).
+    /// </summary>
+    /// <returns>The points scored (0 when the precision is outside the window or the route's policy
+    /// filters 0x15, e.g. prison).</returns>
+    public int ReportStopPrecision(
+        float lateralOffsetMeters,
+        float longitudinalOffsetMeters,
+        float headingErrorDegrees) {
+        if (Phase == RouteSessionPhase.Finished) {
+            return 0;
+        }
+
+        float value = ComputeStopPrecisionValue(lateralOffsetMeters, longitudinalOffsetMeters, headingErrorDegrees);
+        int points = ScoreEventCatalog.Get(ScoreEvent.VariableRewardUnexposed).PointsFor(value);
+        if (points <= 0) {
+            return 0;
+        }
+
+        bool accepted = Score.AddEvent(ScoreEvent.VariableRewardUnexposed, value);
+        Raise(RouteSessionEventType.StopPrecision, NextStopIndex,
+            accepted ? $"停靠精度奖励 +{points}" : "停靠精度奖励：本线路不计分");
+        return accepted ? points : 0;
     }
 
     /// <summary>
