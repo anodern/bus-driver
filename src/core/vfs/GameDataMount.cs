@@ -5,6 +5,8 @@ namespace BusDriver.Core.Vfs;
 /// <list type="number">
 ///   <item>mods — every enabled entry of the <c>mods/</c> directory (loose folders and <c>.scs</c>/<c>.zip</c> archives)</item>
 ///   <item>base directory (<c>base/</c>) — extracted or patched files</item>
+///   <item>definition archive (<c>def.scs</c>) — sibling of <c>base.scs</c> in SCS titles that keep
+///   vehicle/mission definitions in a separate archive (Scania TDS, ETS2-style installs)</item>
 ///   <item>base archive (<c>base.scs</c>) — legacy ZIP (Bus Driver 2007) or HashFS v1 (later SCS titles)</item>
 ///   <item>the project <c>config/</c> overlay</item>
 /// </list>
@@ -328,6 +330,19 @@ public static class GameDataMount {
                 added = true;
             }
 
+            // SCS titles that split definitions out of base.scs keep them in a sibling def.scs
+            // (Scania TDS / ETS2-style installs). Mount it above base.scs so def/ SII resolves while
+            // extracted base/ files still win.
+            if (TryResolveDefArchive(directory, archive, out string? defArchive)) {
+                if (TryOpenArchive(defArchive!, out IVirtualFileSystem? defVfs, out string? defError)) {
+                    string defContainer = defVfs is ScsArchiveFs defScs ? defScs.Container : "archive";
+                    result.Add(new BaseLayer(defVfs!, defArchive!, $"def scs ({defContainer}): {defArchive}"));
+                    added = true;
+                } else {
+                    warnings.Add($"def archive ignored ({defError}): {defArchive}");
+                }
+            }
+
             if (archive != null && File.Exists(archive)) {
                 if (TryOpenArchive(archive, out IVirtualFileSystem? archiveVfs, out string? error)) {
                     string container = archiveVfs is ScsArchiveFs scs ? scs.Container : "archive";
@@ -344,6 +359,35 @@ public static class GameDataMount {
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Finds the <c>def.scs</c> that sits next to the mounted <c>base/</c>/<c>base.scs</c> (the same
+    /// directory), if any. The archive itself is never used as the definition archive.
+    /// </summary>
+    static bool TryResolveDefArchive(string? directory, string? archive, out string? defArchive) {
+        defArchive = null;
+
+        string? root = null;
+        if (archive != null) {
+            root = Path.GetDirectoryName(archive);
+        } else if (directory != null) {
+            root = Path.GetDirectoryName(directory);
+        }
+        if (string.IsNullOrEmpty(root)) {
+            return false;
+        }
+
+        string candidate = Path.Combine(root, "def.scs");
+        if (!File.Exists(candidate)) {
+            return false;
+        }
+        if (archive != null && string.Equals(candidate, archive, StringComparison.OrdinalIgnoreCase)) {
+            return false;
+        }
+
+        defArchive = candidate;
+        return true;
     }
 
     /// <summary>

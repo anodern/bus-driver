@@ -9,9 +9,10 @@
 1. **Mods** — every enabled entry of a `mods/` folder: loose directories plus `.scs`/`.zip` archives
    (ZIP and HashFS v1 containers). Deterministic order — sorted alphabetically by name, later names win
    over earlier ones. See [Mods](#mods).
-2. **Base** — resolved from the first *location* that contains data. A location contributes up to two
-   layers: its `base/` directory (higher priority) and its `base.scs` archive (lower priority), so an
-   extracted or patched tree wins while the archive fills in everything the tree is missing.
+2. **Base** — resolved from the first *location* that contains data. A location contributes up to three
+   layers: its `base/` directory (highest), the sibling `def.scs` definition archive when present
+   (Scania TDS and other SCS titles), and its `base.scs` archive (lowest), so an extracted or patched
+   tree wins while the archives fill in everything the tree is missing.
    The location comes from:
    - CLI / `GameBootstrap.BasePathOverride`, if set;
    - otherwise `BUS_DRIVER_BASE`, if set;

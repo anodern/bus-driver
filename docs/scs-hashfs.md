@@ -105,7 +105,9 @@ still reachable through `TryGetEntry(hash)` / `ReadEntry(hash)`.
 | `tools/BusDriver.Smoke/HashFsTests.cs` | vectors, synthetic archive round-trip, dispatch/corruption tests, optional real-archive pass |
 
 Mounting works through the normal VFS: `BUS_DRIVER_BASE=<path>\base.scs` or a `mods/*.scs` HashFS
-archive is picked up by `GameDataMount` without extraction.
+archive is picked up by `GameDataMount` without extraction. When the archive sits next to a `def.scs`
+(Scania TDS and other SCS titles), that definition archive is mounted too — see
+[`scs-scania-formats.md`](scs-scania-formats.md) for the truck asset chain built on top.
 
 ### CLI
 
