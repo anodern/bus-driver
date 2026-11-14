@@ -70,8 +70,14 @@ public sealed class Ets2PmgLocator {
     public Vec3 Position;
     /// <summary>Uniform scale, normally 1.0.</summary>
     public float Scale;
-    /// <summary>Rotation quaternion (<c>x, y, z, w</c>).</summary>
+    /// <summary>
+    /// Raw rotation as stored in the file: <b>(w, x, y, z)</b> in <see cref="Vec4"/>'s
+    /// <c>x/y/z/w</c> slots (i.e. <c>Rotation.x</c> is the scalar part). Use
+    /// <see cref="RotationXyzw"/> for the conventional <c>(x, y, z, w)</c> order.
+    /// </summary>
     public Vec4 Rotation;
+    /// <summary>Rotation in conventional <c>(x, y, z, w)</c> order.</summary>
+    public Vec4 RotationXyzw => new(Rotation.y, Rotation.z, Rotation.w, Rotation.x);
     /// <summary>Offset of the name in the PMG name block, or -1 when the locator has no name.</summary>
     public int NameOffset;
     /// <summary>Full locator name resolved from the name block ("" when absent).</summary>
