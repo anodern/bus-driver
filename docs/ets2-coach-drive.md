@@ -14,14 +14,16 @@ ETS2 数据始终以 **additive（追加）** 方式挂在 Bus Driver 数据**�
 所以 `base/`、`base.scs`、`def.scs`（`bus1` 地图与所有原版车辆定义）保持最高优先级，不被 ETS2 覆盖。
 默认出生点是 `schoolbus2` 线路第 2 个站点（MBD 节点 14347，Road 层的 BUS 站位），车头朝向线路方向。
 
-状态：**自检 14/14 PASS**，无头退出码 0；侧视 / 前视 / 3/4 截图已目检（车身直立、6 轮贴地、朝向正确）。
+状态：**自检 28/28 PASS**，无头退出码 0；侧视 / 前视 / 3/4 / 车轮特写截图已目检（车身直立、6 轮贴地、
+朝向正确、前轮随转向角偏转）。ETS2 的 30 个车轮网格由物理轮的转速与转向角驱动（见「车轮视觉」）。
 
 ## 文件
 
 | 文件 | 行数 | 作用 |
 |------|-----:|------|
-| `src/loaders/Ets2CoachDriveRig.cs` | 724 | 新增：ETS2 视觉 + 项目物理的装配器（`Ets2CoachDriveDef` / `Ets2CoachDriveRig`） |
-| `src/tests/Ets2CoachDriveTestScene.cs` | 582 | 新增：地图流式加载 + 相机/HUD/自检/截图 |
+| `src/loaders/Ets2CoachDriveRig.cs` | 740 | 新增：ETS2 视觉 + 项目物理的装配器（`Ets2CoachDriveDef` / `Ets2CoachDriveRig`） |
+| `src/loaders/Ets2CoachWheelVisuals.cs` | 310 | 新增：把 ETS2 车轮网格按 locator 分组绑定到物理轮，用轮角速度/转向角驱动（见「车轮视觉」） |
+| `src/tests/Ets2CoachDriveTestScene.cs` | 684 | 新增：地图流式加载 + 相机/HUD/自检/截图（含车轮绑定/滚动/转向断言） |
 | `src/tests/Ets2CoachDriveTestScene.cs.uid` | 1 | Godot 脚本 UID（必须提交） |
 | `scenes/dev/Ets2CoachDriveTest.tscn` | 6 | 新增：开发场景 |
 | `mods/ets2_coach_mod.disabled/**` | 121 | 新增：默认禁用的 mod 示例（改名即启用） |
@@ -119,6 +121,33 @@ visualTransform = new Transform3D(
 | —（ETS2 无整备质量总重） | — | `VehiclePreset.Mass` | 默认 **19000 kg**（kerb 15.5 t + ~3.5 t 油/载荷），mod `mass` 可改 |
 | —（ETS2 前进挡为 AMT） | — | 换挡策略 | `Automatic = true`、`TorqueConverterEnabled = false`（TipMatic 是 AMT，用项目自动离合起步） |
 | —（ETS2 无项目制动力矩） | — | `MaxBrakeTorque` / `HandbrakeTorque` / `DragArea` | 24000 / 30000 Nm、8.6 m²（mod 可覆盖） |
+
+## 车轮视觉（`Ets2CoachWheelVisuals`）
+
+ETS2 的 30 个车轮网格（每轮 5 个：轮胎、轮辋、轮毂螺母、气门嘴、刹车盘等）本来是客车模型的普通子节点，
+随车身一起刚性移动，不会自己转。`Ets2CoachWheelVisuals` 把它们重新接到物理轮上：
+
+* **分组**：按 PMG locator 名分组（`wheel_a_0`…`wheel_b_1`，与加载器写进节点名的 locator 一致），
+  一组 = 一个物理轮；用**车体坐标系 XZ 最近距离**（≤1.0 m）把组和 `VehicleController.GetWheels()`
+  的物理轮配对，因此 3 轴 6 轮的左右/轴序不依赖 locator 命名规则。
+* **滚动**：`SpinTotal += WheelController.AngularVelocity × dt`（不 wrap，便于自检比对距离/半径），
+  视觉角在 `[-π, π)` 内 wrap 后写回节点，`SpinAngle = wrap(SpinTotal)`。
+* **转向**：`SteerAngle` 单位为度，视觉按 **`Basis(Y, −SteerAngle)`** 施加（`SteerAngle > 0` = 右转，
+  而模型车头朝 −Z，所以右转对应 −Y 旋转）；随动轴（`a_2`，`SteerCoefficient = −0.4`）由同一个公式
+  自然得到反向偏转。
+* **轴序**：滚动绕模型 **+X**，且角度取 `−spin`（模型朝 −Z，正角速度 = 前进）；转向在滚动之外先施加。
+* **悬挂压缩不体现在 ETS2 车轮上**：物理轮的 `WheelController` 仍只有「同一旋转 + 沿 Y 移动」的
+  视觉语义，本 rig 没有把 `SuspensionLength` 写回 ETS2 车轮节点（限制见下）。
+* 绑定失败（locator 找不到或距离过远）会写进 `rig.Warnings`，自检会失败而不是静默。
+
+自检对车轮的断言（除通用 14 项外新增 14 项）：
+
+1. 绑定成功、`groups == wheels`（6）、0 个未匹配物理轮、0 个未知 locator；
+2. 至少有 6 个网格节点被驱动；
+3. `|SpinTotal|` 达到期望值（`travelled / radius`，31.7 m / 0.517 m ≈ 61.3 rad）的 60%–125%；
+4. 正滚动方向使**接地点向后移动**（车体坐标 `Δz < 0`，用解析式 `−(X × down)` 归一化后判定，防止轴/号写反）；
+5. 按住 `steer_left` 45 帧后，每个 `|SteerAngle| ≥ 5°` 的轮的**可见偏角**（由其 locator 静止姿态作参考）
+   与 `−SteerAngle` 误差 < 2°，且至少 2 个轮在转。
 
 ## 实测物理参数（自检输出，MAN Lion's Coach `man.lions_24`）
 
@@ -245,7 +274,7 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
   `Ets2CoachDriveTest SKIP (ETS2 coach data not mounted)`，退出码 0（CI 保持绿）。
 * 真正失败（视觉/物理/行驶断言不过）：打印 `Ets2CoachDriveTest FAIL …`，退出码 1。
 
-自检内容（14 项）：
+自检内容（28 项 = 通用 14 项 + 车轮 14 项）：
 
 1. 轴数 ≥ 2 且 `wheels = 2 × axles`（MAN 为 3 轴 6 轮）；
 2. 车身网格数 > 100（实测 206）且视觉根已挂进物理体；
@@ -254,14 +283,18 @@ $env:BUSDRIVER_ETS2_DRIVE_SELFTEST = '1'
 5. 车体直立（up·Y > 0.9）、车体原点离地 ≈ `body_origin_height`（±0.6 m）；
 6. 键盘式输入（`Input.ActionPress("throttle")` + `pedal_boost`，即真实 `GodotVehicleInputSource`）
    驾驶 **390 帧（6.5 s）**：水平位移 > 30 m、沿车体 +Z 前进 > 25 m、最高车速 > 15 km/h；
-7. 结束后最多 1 个车轮瞬间离地（路面拱起可接受）、车体没有下沉/弹起（±1.0 m）。
+7. 结束后最多 1 个车轮瞬间离地（路面拱起可接受）、车体没有下沉/弹起（±1.0 m）；
+8. 车轮视觉（见「车轮视觉」）：绑定、`groups=6`、滚动量 ≈ 距离/半径、接地点向后、可见转向角 ≈ `−SteerAngle`。
 
 ### 截图（去掉 --headless）
 
 ```powershell
 $env:BUSDRIVER_ETS2_DRIVE_CAPTURE = 'D:/tmp/ets2coach_drive_side.png'
-$env:BUSDRIVER_ETS2_DRIVE_VIEW    = 'side'          # side | front | rear | top | three_quarter
+$env:BUSDRIVER_ETS2_DRIVE_VIEW    = 'side'          # side | front | rear | top | three_quarter | front_wheel
 $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES = '120'    # 先让悬挂/区块稳定
+# 可选：截图时把方向盘打到底 / 踩油门，让车轮有明显转向/滚动
+$env:BUSDRIVER_ETS2_DRIVE_CAPTURE_STEER  = 'left'   # left | right | 不设
+$env:BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE  = '1'
 & '...\Godot_v4.8-beta1_mono_win64_console.exe' --path . scenes/dev/Ets2CoachDriveTest.tscn
 ```
 
@@ -274,7 +307,9 @@ $env:BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES = '120'    # 先让悬挂/区块稳定
 | `BUSDRIVER_ETS2_DRIVE_SELFTEST` | 0 | 1 = 无头自检后退出（0/1） |
 | `BUSDRIVER_ETS2_DRIVE_CAPTURE` | — | PNG 路径；设置后进入截图模式（自动退出 0） |
 | `BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES` | 90 | 截图前等待帧数 |
-| `BUSDRIVER_ETS2_DRIVE_VIEW` | three_quarter | `side` / `front` / `rear` / `top` / `three_quarter` |
+| `BUSDRIVER_ETS2_DRIVE_VIEW` | three_quarter | `side` / `front` / `rear` / `top` / `three_quarter` / `front_wheel`（前轮特写） |
+| `BUSDRIVER_ETS2_DRIVE_CAPTURE_STEER` | — | 截图时按住 `left` / `right`（转向到锁止，用于目检车轮偏转） |
+| `BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE` | 0 | 1 = 截图时踩油门（车轮明显滚动、车身前移） |
 | `BUSDRIVER_ETS2_DRIVE_FRAMES` | 390 | 自检驾驶帧数（60 fps → 6.5 s） |
 | `BUSDRIVER_ETS2_DRIVE_LOG` | 0 | >0 时每 N 帧打印 `t/speed/gear/rpm/pos` |
 | `BUSDRIVER_ETS2_DRIVE_SPAWN` | 站位 | `"x,y,z[,headingDeg]"` 覆盖出生点；未落在 Road 层时自动向左右/前后搜索最近道路并吸附 |
@@ -326,14 +361,38 @@ Ets2CoachDriveTest PASS
 * `front`：MAN 车标、挡风玻璃、雨刮、后视镜可见；车辆位于车道内、正对行驶方向。
 * `three_quarter`：整车比例（长约 14 m、宽约 3 m）与地图路灯/站牌尺度一致。
 
+### 车轮视觉修复（2026-11-14 晚）
+
+无头自检 28/28 PASS：
+
+```
+[ets2-coach] wheel visuals: groups=6 nodes=30 unmatchedWheels=0 unknownGroups=0 frames=439 stepped=7.32s maxOmega=21.7
+  [wheel_a_0 wheel=Axle0_R meshes=5 r=0.517 ...] [wheel_a_1→Axle0_L] [wheel_a_2→Axle2_R] [wheel_a_3→Axle2_L]
+  [wheel_b_0→Axle1_R] [wheel_b_1→Axle1_L]
+[ets2-coach] wheel debug: wheel_a_0: baseX=(-1,0,0) baseY=(0,-1,0) baseZ=(0,0,1) scale=(1,1,1)
+  spinTotal=61.066 bottom=(0,0,-1)
+[ets2-coach] selftest checks=28 failed=0
+Ets2CoachDriveTest PASS
+```
+
+`spinTotal = 61.066 rad` 与 `31.7 m / 0.517 m = 61.3 rad` 一致；`bottom = (0,0,-1)` 表示正滚动把接地点向
+车尾推（正确）；转向段 4 个前/随动轮的可见偏角与 `−SteerAngle` 误差 < 2°。
+
+截图（`_VIEW=front_wheel`，`D:/tmp/ets2coach_wheel_{none,left,right}.png`，非仓库内容）目检：
+`none` 时轮辋正面朝向镜头，`left` / `right` 时轮胎胎面朝镜头方向明显偏转，与 `steer0` 读数一致。
+
+回归（`BUS_DRIVER_ETS2*` 未设置）：`--ets2-extra-tests` 67、`--ets2-def-tests` 1523、`--ets2-model-tests` 170、
+`--ets2-anim-tests` 143、`--scs-v2-tests` 87、`--gdeflate-tests` 924、`--scs-tests` 62、`--mods-tests` 37
+全部 0 failed；`--vfs-mount-tests` 20/20，但**启用 `mods/ets2_coach_mod` 时会失败 2 项**（挂载层多出 mod 层，
+断言按「无 mod」口径写），改名回 `.disabled` 即恢复 20/20 —— 本地启用 mod 的预期副作用，不是回归。
+
 ## 已知限制与后续 hook
 
-1. **车轮视觉与物理轮分离**：ETS2 的 30 个车轮实例是**车身刚体的子节点**（随车身一起动），而
-   `VehicleController` 的物理轮是逻辑轮 + 圆柱视觉。本实现把物理轮的默认圆柱视觉替换为空节点，
-   避免出现两套轮子，因此**看不到车轮转向/滚动动画**，悬挂压缩也不体现在 ETS2 车轮上。
-   后续 hook：加载器给每个实例的命名是 `wheel_{letter}_{offset+side}_{slot}`，且
-   `Ets2BusVehicle.WheelInstances` 提供 locator/Transform；可把它们 reparent 到 `WheelController`
-   的 Visual 节点，用 `SteerAngle` 和轮角速度驱动（需要在本 rig 内新增，不必改加载器）。
+1. **车轮视觉已接物理轮（2026-11-14 修复）**：`Ets2CoachWheelVisuals` 用 locator 分组 + 最近距离配对，
+   用 `AngularVelocity` 驱动滚动、`SteerAngle` 驱动转向（详见「车轮视觉」）。仍有的近似：
+   悬挂压缩/单轮抱死/ABS 介入不体现在 ETS2 车轮网格上（视觉只有「绕轴滚动 + 绕 Y 转向」两级），
+   轮胎半径取 locator 推导值而不是逐帧 `WheelController` 半径。物理轮的默认圆柱视觉仍被替换为空节点，
+   避免两套轮子叠在一起。
 2. **PMA 动画未接线**：M5 已提供 `Ets2Pma` / `Ets2Animations` / `Ets2PmaPlayer`，加载器选项
    `Ets2BusLoadOptions.Animation` 支持 `wiper` / `doors` / `both`；本 rig 已把 `BUSDRIVER_ETS2_ANIM`
    透传给加载器，但场景没有创建播放器、没有按键绑定（雨刮/车门不会动）。这是明确的 hook 点。

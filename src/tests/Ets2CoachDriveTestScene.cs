@@ -255,6 +255,9 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         GD.Print($"[ets2-coach] mass={_rig.Def.Mass:F0}kg axles={_rig.Axles.Count} wheels={wheels} " +
                  $"grounded={grounded}/{wheels} meshes={_rig.MeshInstances} tris={_rig.Triangles} " +
                  $"anim={(string.IsNullOrEmpty(animation) ? "-" : animation)}");
+        if (_rig.WheelVisuals != null) {
+            GD.Print($"[ets2-coach] wheel visuals: {_rig.WheelVisuals.Describe()}");
+        }
         foreach (Ets2CoachAxleInfo axle in _rig.Axles) {
             GD.Print($"[ets2-coach]   axle{axle.Index} locator={axle.Locator} z={axle.PositionZ:F2} " +
                      $"mountY={axle.MountHeight:F2} track={axle.TrackWidth:F2} r={axle.Radius:F3} " +
@@ -358,6 +361,34 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         Check(forward > 25f, $"drove along the body forward axis (got {forward:F1} m)");
         Check(maxSpeed > 15f, $"reached driving speed > 15 km/h (got {maxSpeed:F1} km/h)");
 
+        // ---- ETS2 wheel visuals: the tyres must roll and steer with the physics, not stay rigid ----
+        CheckWheelVisuals(Check, travelled, wheels.Count);
+
+        // Steer while (nearly) stopped so the captured wheel angle is stable, then assert the ETS2 wheel
+        // meshes actually turned by the physical steering angle.
+        Input.ActionPress("steer_left", 1f);
+        await FramesAsync(45);
+        Input.ActionRelease("steer_left");
+        Ets2CoachWheelVisuals? visuals = _rig.WheelVisuals;
+        if (visuals != null) {
+            int steered = 0;
+            for (int i = 0; i < visuals.GroupCount; i++) {
+                float steer = visuals.SteerAngleOf(i);
+                if (Mathf.Abs(steer) < 5f) {
+                    continue;
+                }
+                steered++;
+                float visualDegrees = visuals.VisualSteerDegreesOf(i);
+                // +SteerAngle = right turn (vehicle −X); the model's visual yaw is measured about +X, so the
+                // two agree with a negative sign.
+                Check(Mathf.Abs(visualDegrees + steer) < 2f,
+                    $"wheel '{visuals.LocatorOf(i)}' visual steer {visualDegrees:F1}° matches physics " +
+                    $"{-steer:F1}° (left input)");
+            }
+            Check(steered >= 2, $"at least the two front wheels steer (got {steered})");
+        }
+        await FramesAsync(10);
+
         int stillGrounded = 0;
         foreach (WheelController wheel in _vehicle.GetWheels()) {
             if (wheel.IsGrounded) {
@@ -374,13 +405,84 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         Finish(pass ? 0 : 1);
     }
 
+    /// <summary>
+    /// Asserts the ETS2 wheel meshes are driven by the physical wheels: every locator group is paired, the
+    /// accumulated roll angle matches distance / radius, and positive roll pushes the contact patch backwards
+    /// (i.e. the tyres rotate the correct way for forward travel).
+    /// </summary>
+    void CheckWheelVisuals(Action<bool, string> check, float travelled, int wheelCount) {
+        Ets2CoachWheelVisuals? visuals = _rig?.WheelVisuals;
+        check(visuals != null, "ETS2 wheel meshes bound to the physics wheels (Ets2CoachWheelVisuals)");
+        if (visuals == null) {
+            return;
+        }
+
+        GD.Print($"[ets2-coach] wheel visuals: {visuals.Describe()}");
+        check(visuals.GroupCount == wheelCount,
+            $"one ETS2 wheel group per physical wheel ({visuals.GroupCount}/{wheelCount})");
+        check(visuals.UnmatchedWheelCount == 0,
+            $"no physical wheel without an ETS2 mesh (got {visuals.UnmatchedWheelCount})");
+        check(visuals.UnknownGroupCount == 0,
+            $"no unobtainable chassis wheel locator (got {visuals.UnknownGroupCount})");
+        check(visuals.NodeCount >= wheelCount,
+            $"ETS2 mesh nodes driven by the physics (got {visuals.NodeCount} nodes for {wheelCount} wheels)");
+
+        // Roll distance check: a wheel of radius r that rolled x metres without slip turns x/r radians. Slip
+        // and the short brake phase make the measured angle smaller, so only a generous window is asserted.
+        int sample = 0;
+        float expected = travelled / Mathf.Max(visuals.RadiusOf(sample), 0.05f);
+        float spin = Mathf.Abs(visuals.SpinTotalOf(sample));
+        float spinMore = 0f;
+        for (int i = 1; i < visuals.GroupCount; i++) {
+            spinMore = Mathf.Max(spinMore, Mathf.Abs(visuals.SpinTotalOf(i)));
+        }
+        check(spin > 5f || spinMore > 5f,
+            $"wheels rotated while driving (max |spin| {Mathf.Max(spin, spinMore):F1} rad, expected ~{expected:F1})");
+        check(spin > expected * 0.6f, $"wheel roll angle matches travelled distance ({spin:F1} vs ~{expected:F1} rad)");
+        check(Mathf.Abs(spin - expected) < expected * 0.25f + 2f,
+            $"wheel roll angle within 25% of distance/radius ({spin:F1} vs ~{expected:F1} rad)");
+
+        GD.Print($"[ets2-coach] wheel debug: {visuals.DebugOf(sample)} " +
+                 $"spinTotal={visuals.SpinTotalOf(sample):F3} bottom={visuals.BottomMotionPerRadianOf(sample)}");
+        Vector3 bottomMotion = visuals.BottomMotionPerRadianOf(sample);
+        check(bottomMotion.Z < -0.5f,
+            $"positive roll moves the contact patch backwards (Δz={bottomMotion.Z:F3} per rad)");
+    }
+
     // ------------------------------------------------------------------------------------------
     // Screenshot capture (non-headless)
     // ------------------------------------------------------------------------------------------
 
     async Task RunCaptureAsync() {
         int frames = EnvInt("BUSDRIVER_ETS2_DRIVE_CAPTURE_FRAMES", 90);
+        // Optional posing for the screenshot: hold a steering lock (wheels visibly turned) and/or drive a bit
+        // so the wheel spin is not the same as the rest pose.
+        string steer = Env("BUSDRIVER_ETS2_DRIVE_CAPTURE_STEER").Trim().ToLowerInvariant();
+        string steerAction = steer switch {
+            "left" => "steer_left",
+            "right" => "steer_right",
+            _ => "",
+        };
+        bool drive = EnvBool("BUSDRIVER_ETS2_DRIVE_CAPTURE_DRIVE");
+        if (steerAction.Length > 0) {
+            Input.ActionPress(steerAction, 1f);
+        }
+        if (drive) {
+            Input.ActionPress("throttle", 1f);
+            Input.ActionPress("pedal_boost", 1f);
+        }
         await FramesAsync(frames);
+        if (steerAction.Length > 0) {
+            Input.ActionRelease(steerAction);
+        }
+        if (drive) {
+            Input.ActionRelease("throttle");
+            Input.ActionRelease("pedal_boost");
+        }
+        if (_rig?.WheelVisuals is { } posed) {
+            GD.Print($"[ets2-coach] capture wheel visuals: {posed.Describe()} " +
+                     $"spin0={posed.SpinAngleOf(0):F2}rad steer0={posed.SteerAngleOf(0):F1}deg");
+        }
         string view = Env("BUSDRIVER_ETS2_DRIVE_VIEW");
         FrameCaptureCamera(string.IsNullOrWhiteSpace(view) ? "three_quarter" : view);
         await FramesAsync(3);
@@ -396,6 +498,19 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         Aabb bounds = CoachWorldBounds();
         Vector3 center = bounds.GetCenter();
         float radius = Mathf.Max(bounds.Size.Length() * 0.5f, 3f);
+        // Optional close-up of one steered wheel, so a screenshot can show the steering lock directly.
+        if (view.Trim().ToLowerInvariant() is "wheel" or "front_wheel" &&
+            _rig.WheelVisuals is { GroupCount: > 0 } wheels) {
+            int index = 0;
+            for (int i = 1; i < wheels.GroupCount; i++) {
+                if (Mathf.Abs(wheels.SteerAngleOf(i)) > Mathf.Abs(wheels.SteerAngleOf(index)) + 1f) {
+                    index = i;
+                }
+            }
+            center = wheels.NodeGlobalPositionOf(index) + new Vector3(0f, 0.25f, 0f);
+            radius = 1.4f;
+            view = "three_quarter";
+        }
         // Directions are body-relative: +Z = front, +X = left (project frame is -X = right).
         Vector3 localDirection = view.Trim().ToLowerInvariant() switch {
             "side" => new Vector3(1f, 0.18f, 0f),

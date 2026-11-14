@@ -192,6 +192,12 @@ public sealed class Ets2CoachDriveRig {
     /// <summary>Generated physics preset (kept for diagnostics/tests).</summary>
     public VehiclePreset? Preset;
 
+    /// <summary>
+    /// Drives the ETS2 wheel meshes from the physics wheels (spin + steer). Null when the loader produced
+    /// no wheel instances; the wheels then stay rigid children of the body.
+    /// </summary>
+    public Ets2CoachWheelVisuals? WheelVisuals;
+
     /// <summary>Axles in project order (front → tag), derived from the chassis wheel locators.</summary>
     public List<Ets2CoachAxleInfo> Axles = new();
 
@@ -446,6 +452,17 @@ public sealed class Ets2CoachDriveRig {
         // physical wheels must not show (they would double the wheels and drift with the suspension).
         foreach (WheelController wheel in vehicle.GetWheels()) {
             wheel.ReplaceVisualMesh(new Node3D { Name = "RigidEts2Wheel" });
+        }
+
+        // …and because they are rigid children they would never turn. Pair every chassis wheel locator with
+        // its physical wheel so the tyres roll and steer with the physics (Ets2CoachWheelVisuals).
+        Ets2CoachWheelVisuals? wheelVisuals =
+            Ets2CoachWheelVisuals.Attach(visual.WheelInstances, visualTransform, vehicle, rig.Warnings);
+        if (wheelVisuals != null) {
+            vehicle.AddChild(wheelVisuals);
+            rig.WheelVisuals = wheelVisuals;
+        } else if (visual.WheelInstances.Count > 0) {
+            rig.Warnings.Add("wheels: ETS2 wheel visuals could not be attached (no physical wheel matched)");
         }
 
         VehicleSpawnHelper.PlaceAtRest(vehicle, groundY);

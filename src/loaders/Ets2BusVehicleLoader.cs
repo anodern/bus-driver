@@ -44,6 +44,13 @@ public sealed class Ets2WheelInstance {
     public string Side = "";
     public int Offset;
     public Transform3D Transform;
+
+    /// <summary>
+    /// Instance node created under the visual root (null for template-only records). Callers that animate
+    /// the wheel assembly (e.g. <c>Ets2CoachWheelVisuals</c>) rotate this node around its locator origin;
+    /// <see cref="Transform"/> is the untouched locator placement to animate from.
+    /// </summary>
+    public Node3D? Node;
 }
 
 /// <summary>
@@ -860,6 +867,7 @@ public static class Ets2BusVehicleLoader {
                         Side = sideName,
                         Offset = offset,
                         Transform = placement,
+                        Node = instance,
                     });
                     result.MeshInstances += template.Build.MeshInstances;
                     result.Triangles += template.Build.Triangles;
