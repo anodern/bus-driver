@@ -29,6 +29,7 @@ internal static class ScoringTests {
         Checked("quality ratios", QualityRatios);
         Checked("traffic light dispatch", TrafficLightDispatch);
         Checked("retail hook event stream", RetailHookStream);
+        Checked("retail counter cross-check", RetailCounterCrossCheck);
         Checked("once-per-mission guards", OncePerMissionGuards);
         Checked("conditional events", ConditionalEvents);
         Checked("prison policy filter", PrisonPolicy);
@@ -298,6 +299,52 @@ internal static class ScoringTests {
             ledger.GetEventPoints(ScoreEvent.MissedCheckpoint) == -1736,
             $"{ledger.GetEventPoints(ScoreEvent.MissedCheckpoint)}");
         Check("retail hook: final score -2441", ledger.FinalScore == -2441, $"{ledger.FinalScore}");
+    }
+
+    // ---------------------------------------------------------------- 5c. retail counter cross-check
+
+    static void RetailCounterCrossCheck() {
+        // Same-run validation: recon/hook_events3.csv holds the 12 add_score calls of one
+        // schoolbus2 auto-demo (2026-11-14), and recon/hook_samples3.csv samples the retail
+        // controller accumulators of that same process. Final retail counters:
+        //   bonus 406.40228271484375 (count 8), penalty -50 (count 1), quality A/B 1.0.
+        // The ledger keeps penalty as a positive magnitude, so -50 on the retail side must
+        // replay as PenaltyPoints 50.
+        (float T, int Event, float Value)[] rows = [
+            (35.643f, 0x10, -50f), (48.150f, 0x09, 0f), (55.835f, 0x16, 0f),
+            (56.283f, 0x15, 60f), (65.932f, 0x05, 0f), (80.142f, 0x0F, 0f),
+            (88.723f, 0x16, 0f), (89.843f, 0x15, 60f), (100.409f, 0x05, 0f),
+            (101.038f, 0x09, 0f), (116.513f, 0x16, 0f),
+            (116.779f, 0x15, 36.40228271484375f),
+        ];
+
+        var ledger = new ScoreLedger();
+        // Fill both quality meters first so a ratio subtraction would be visible. The retail
+        // session's meters were still at 1.0 after the 0x10 -50 report.
+        ledger.Tick(600f, 0f);
+        CheckNear("retail counters: quality starts full", 1f, ledger.QualityA, 1e-5f);
+        float previous = 0f;
+        foreach ((float t, int eventId, float value) in rows) {
+            ledger.Tick(t - previous, 0f);
+            previous = t;
+            ledger.AddEvent((ScoreEvent)eventId, value, conditionMet: true);
+        }
+
+        // The ledger keeps integer points, so the retail float bonus 406.40228271484375
+        // replays as 406: every component is exact except the 0x15 value 36.402, which rounds
+        // to 36 (the two 60.0 stop-precision awards are exact).
+        Check("retail counters: bonus points 406", ledger.BonusPoints == 406, $"{ledger.BonusPoints}");
+        Check("retail counters: bonus count 8", ledger.BonusCount == 8, $"{ledger.BonusCount}");
+        Check("retail counters: penalty points 50", ledger.PenaltyPoints == 50, $"{ledger.PenaltyPoints}");
+        Check("retail counters: penalty count 1", ledger.PenaltyCount == 1, $"{ledger.PenaltyCount}");
+        Check("retail counters: final score 356", ledger.FinalScore == 356, $"{ledger.FinalScore}");
+        CheckNear("retail counters: quality A untouched", 1f, ledger.QualityA, 1e-5f);
+        CheckNear("retail counters: quality B untouched", 1f, ledger.QualityB, 1e-5f);
+        // The run's only penalty was a 0x10 -50 report and the retail quality meters stayed at
+        // 1.0 for the whole session, so the 0x10 rule must not subtract quality.
+        Check("retail counters: 0x10 has no quality ratio",
+            ScoreEventCatalog.Get(ScoreEvent.VariableRuleReward).QualityRatioA == 0f &&
+            ScoreEventCatalog.Get(ScoreEvent.VariableRuleReward).QualityRatioB == 0f);
     }
 
     // ---------------------------------------------------------------- 6. once per mission
