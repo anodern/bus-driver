@@ -181,9 +181,10 @@ public static class ScoreEventCatalog {
                 evidence: ScoreEventEvidence.Observed, semantics: "great next stop name"),
             new ScoreEventRule(ScoreEvent.StopArrivedAlt, 100,
                 evidence: ScoreEventEvidence.Observed, semantics: "checkpoint / stop change"),
-            new ScoreEventRule(ScoreEvent.TrafficLightPenalty, -10, cooldownSeconds: 5f,
+            new ScoreEventRule(ScoreEvent.TrafficLightPenalty, -10,
                 evidence: ScoreEventEvidence.Observed,
-                semantics: "traffic light penalty -10 with 5 s cooldown (runtime observed four times)"),
+                semantics: "traffic light penalty -10; runtime hook observed four emissions, " +
+                            "including a pair 0.9 s apart, so no 5 s cooldown is enforced here"),
             new ScoreEventRule(ScoreEvent.ActorReward, 20, oncePerMission: true,
                 evidence: ScoreEventEvidence.Observed, semantics: "one-shot actor reward"),
             new ScoreEventRule(ScoreEvent.TrafficReward, 10,

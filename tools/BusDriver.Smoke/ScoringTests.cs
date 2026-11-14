@@ -10,7 +10,7 @@ namespace BusDriver.Smoke;
 /// <summary>
 /// Headless tests for the S0 scoring engine: the recovered original add_score table (0x00–0x16,
 /// see <see cref="ScoreEventCatalog"/>), the <see cref="ScoreLedger"/> dispatch rules (fixed and
-/// variable points, quality-meter ratios, 0x07 cooldown, one-shot guards, conditions, unknown ids),
+/// variable points, quality-meter ratios, 0x07 dispatch, one-shot guards, conditions, unknown ids),
 /// the per-controller <see cref="MissionScoringPolicies"/> filter (bus-lane vs prison), the
 /// route-session wiring, final-score clamping, the mileage tick, the event log, and the
 /// time-limit score regression.
@@ -27,7 +27,8 @@ internal static class ScoringTests {
         Checked("fixed point values", FixedPointValues);
         Checked("variable point values", VariablePointValues);
         Checked("quality ratios", QualityRatios);
-        Checked("traffic light cooldown", TrafficLightCooldown);
+        Checked("traffic light dispatch", TrafficLightDispatch);
+        Checked("retail hook event stream", RetailHookStream);
         Checked("once-per-mission guards", OncePerMissionGuards);
         Checked("conditional events", ConditionalEvents);
         Checked("prison policy filter", PrisonPolicy);
@@ -222,30 +223,72 @@ internal static class ScoringTests {
 
     // ---------------------------------------------------------------- 5. cooldown
 
-    static void TrafficLightCooldown() {
+    static void TrafficLightDispatch() {
+        // Runtime hook (2026-11-14): 0x07 fired at t=41.356 s and t=42.254 s, i.e. 0.9 s apart,
+        // so the runtime does NOT gate it with a 5 s cooldown. The recon note about ctrl+0x6C
+        // being checked/set to 5.0 remains unexplained and is not modeled here.
         var ledger = new ScoreLedger();
         Check("0x07 first dispatch accepted", ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
         Check("0x07 first penalty 10", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
-        Check("0x07 immediate repeat rejected", !ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
-        Check("0x07 rejection reason cooldown", ledger.Log[^1].Reason == "cooldown", ledger.Log[^1].Reason);
-        Check("0x07 penalty unchanged while cooling", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
-
-        ledger.Tick(4.9f, 0f);
-        Check("0x07 still rejected after 4.9 s", !ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
-        Check("0x07 still cooldown reason", ledger.Log[^1].Reason == "cooldown", ledger.Log[^1].Reason);
-        Check("0x07 penalty still unchanged", ledger.PenaltyPoints == 10, $"{ledger.PenaltyPoints}");
-
-        ledger.Tick(0.2f, 0f);
-        Check("0x07 accepted after 5.1 s", ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
+        Check("0x07 immediate repeat accepted (observed 0.9 s apart)",
+            ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f));
         Check("0x07 penalty now 20", ledger.PenaltyPoints == 20, $"{ledger.PenaltyPoints}");
         Check("0x07 accepted count 2", ledger.GetEventCount(ScoreEvent.TrafficLightPenalty) == 2,
             $"{ledger.GetEventCount(ScoreEvent.TrafficLightPenalty)}");
 
         int cooldownRules = ScoreEventCatalog.Rules.Count(static rule => rule.CooldownSeconds > 0f);
-        Check("only one rule has a cooldown", cooldownRules == 1, $"{cooldownRules}");
-        Check("0x07 cooldown is 5 s",
-            ScoreEventCatalog.Get(ScoreEvent.TrafficLightPenalty).CooldownSeconds == 5f,
+        Check("no rule enforces a cooldown", cooldownRules == 0, $"{cooldownRules}");
+        Check("0x07 cooldown is zero",
+            ScoreEventCatalog.Get(ScoreEvent.TrafficLightPenalty).CooldownSeconds == 0f,
             $"{ScoreEventCatalog.Get(ScoreEvent.TrafficLightPenalty).CooldownSeconds}");
+    }
+
+    // ---------------------------------------------------------------- 5b. retail hook replay
+
+    static void RetailHookStream() {
+        // Event stream captured with the in-process add_score hook from a schoolbus2 auto-demo
+        // (2026-11-14, recon/hook_events2.csv, 32 rows). Replays the ids/values through the ledger
+        // and locks the scoring consequences; 0x21/0x22 are out-of-table ids the retail build
+        // passes into its default accumulation branch, so the ledger must reject them.
+        (float T, int Event, float Value)[] rows = [
+            (33.197f, 0x09, 0f), (35.453f, 0x03, 0f),
+            (35.658f, 0x16, -100f), (35.698f, 0x16, -100f), (35.718f, 0x16, -100f),
+            (35.759f, 0x16, -100f), (35.820f, 0x16, -100f), (35.861f, 0x16, -100f),
+            (35.881f, 0x16, -100f), (35.922f, 0x16, -100f), (35.963f, 0x16, -100f),
+            (39.973f, 0x03, 0f), (41.356f, 0x07, 0f), (42.254f, 0x07, 0f),
+            (48.273f, 0x22, 0f), (48.456f, 0x21, 58.475975036621094f),
+            (48.619f, 0x01, 8.668822288513184f), (48.619f, 0x02, 1f),
+            (48.783f, 0x11, 0f), (53.625f, 0x05, 0f), (62.977f, 0x14, 0f),
+            (68.847f, 0x11, 0f), (69.599f, 0x11, 0f), (72.097f, 0x22, 0f),
+            (72.261f, 0x21, 52.48130798339844f), (72.444f, 0x01, 10.627416610717773f),
+            (72.444f, 0x02, 1f), (77.445f, 0x05, 0f), (79.236f, 0x07, 0f),
+            (82.430f, 0x07, 0f), (88.761f, 0x12, 0f), (90.470f, 0x22, 0f),
+        ];
+
+        var ledger = new ScoreLedger();
+        float previous = 0f;
+        foreach ((float t, int eventId, float value) in rows) {
+            ledger.Tick(t - previous, 0f);
+            previous = t;
+            bool accepted = ledger.AddEvent((ScoreEvent)eventId, value, conditionMet: true);
+            if (eventId is 0x21 or 0x22)
+                Check($"retail hook: 0x{eventId:X2} stays out of the table", !accepted);
+        }
+
+        int rejected = ledger.Log.Count(static entry => !entry.Accepted);
+        Check("retail hook: five out-of-table ids rejected", rejected == 5, $"{rejected}");
+        Check("retail hook: 0x16 accepted as a no-op",
+            ledger.GetEventCount(ScoreEvent.OpenDoorHint) == 9 &&
+            ledger.GetEventPoints(ScoreEvent.OpenDoorHint) == 0,
+            $"{ledger.GetEventCount(ScoreEvent.OpenDoorHint)}/{ledger.GetEventPoints(ScoreEvent.OpenDoorHint)}");
+        Check("retail hook: bonus points 465", ledger.BonusPoints == 465, $"{ledger.BonusPoints}");
+        Check("retail hook: bonus count 8", ledger.BonusCount == 8, $"{ledger.BonusCount}");
+        Check("retail hook: penalty points 2016", ledger.PenaltyPoints == 2016, $"{ledger.PenaltyPoints}");
+        Check("retail hook: penalty count 10", ledger.PenaltyCount == 10, $"{ledger.PenaltyCount}");
+        Check("retail hook: 0x01 contributes -780 and -956",
+            ledger.GetEventPoints(ScoreEvent.MissedCheckpoint) == -1736,
+            $"{ledger.GetEventPoints(ScoreEvent.MissedCheckpoint)}");
+        Check("retail hook: final score -1551", ledger.FinalScore == -1551, $"{ledger.FinalScore}");
     }
 
     // ---------------------------------------------------------------- 6. once per mission
@@ -696,15 +739,20 @@ internal static class ScoringTests {
         ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f);
         Check("accepted 0x07 entry points -10", ledger.Log[^1].Accepted && ledger.Log[^1].Points == -10,
             $"accepted={ledger.Log[^1].Accepted}, points={ledger.Log[^1].Points}");
-        ledger.AddEvent(ScoreEvent.TrafficLightPenalty, 0f);
+        ledger.AddEvent(ScoreEvent.ActorReward, 0f);
+        Check("accepted 0x08 entry points +20", ledger.Log[^1].Accepted && ledger.Log[^1].Points == 20,
+            $"accepted={ledger.Log[^1].Accepted}, points={ledger.Log[^1].Points}");
+        ledger.AddEvent(ScoreEvent.ActorReward, 0f);
         Check("rejected entry logged", !ledger.Log[^1].Accepted);
         Check("rejected entry has 0 points", ledger.Log[^1].Points == 0, $"{ledger.Log[^1].Points}");
-        Check("log has three entries", ledger.Log.Count == 3, $"{ledger.Log.Count}");
+        Check("log has four entries", ledger.Log.Count == 4, $"{ledger.Log.Count}");
         Check("log order [0] = stop arrived", ledger.Log[0].Event == ScoreEvent.StopArrived);
         Check("log order [1] = accepted 0x07",
             ledger.Log[1].Event == ScoreEvent.TrafficLightPenalty && ledger.Log[1].Accepted);
-        Check("log order [2] = rejected 0x07",
-            ledger.Log[2].Event == ScoreEvent.TrafficLightPenalty && !ledger.Log[2].Accepted);
+        Check("log order [2] = accepted 0x08",
+            ledger.Log[2].Event == ScoreEvent.ActorReward && ledger.Log[2].Accepted);
+        Check("log order [3] = rejected 0x08",
+            ledger.Log[3].Event == ScoreEvent.ActorReward && !ledger.Log[3].Accepted);
     }
 
     // ---------------------------------------------------------------- 13. unknown ids
