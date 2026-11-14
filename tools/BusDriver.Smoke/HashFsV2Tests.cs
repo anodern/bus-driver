@@ -273,12 +273,19 @@ internal static class HashFsV2Tests {
     static void Ets2Mount() {
         string? savedInstall = Environment.GetEnvironmentVariable(GameDataMount.Ets2InstallVariable);
         string? savedDlc = Environment.GetEnvironmentVariable(GameDataMount.Ets2DlcVariable);
+        string? savedBase = Environment.GetEnvironmentVariable("BUS_DRIVER_BASE");
         try {
             Check(GameDataMount.ResolveEts2InstallRoot(_ets2Root) == _ets2Root, "ResolveEts2InstallRoot accepts the install root");
             Check(GameDataMount.ResolveEts2InstallRoot(Path.Combine(_ets2Root, "base.scs")) == _ets2Root,
                   "ResolveEts2InstallRoot maps an archive path to its install root");
+            // Clear the fallbacks first: with BUS_DRIVER_ETS2 exported the lookup would legitimately
+            // fall back to that install and mask the rejection we are asserting here.
+            Environment.SetEnvironmentVariable(GameDataMount.Ets2InstallVariable, null);
+            Environment.SetEnvironmentVariable("BUS_DRIVER_BASE", null);
             Check(GameDataMount.ResolveEts2InstallRoot(Path.GetTempPath()) == null,
                   "ResolveEts2InstallRoot rejects a directory that is not an ETS2 install");
+            Environment.SetEnvironmentVariable(GameDataMount.Ets2InstallVariable, savedInstall);
+            Environment.SetEnvironmentVariable("BUS_DRIVER_BASE", savedBase);
 
             Environment.SetEnvironmentVariable(GameDataMount.Ets2InstallVariable, _ets2Root);
             Environment.SetEnvironmentVariable(GameDataMount.Ets2DlcVariable, "bus");

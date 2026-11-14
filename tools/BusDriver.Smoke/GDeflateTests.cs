@@ -11,7 +11,9 @@ namespace BusDriver.Smoke;
 ///  - <see cref="GDeflate"/>: SCS tile-stream header, 32-lane DEFLATE64 decode (stored and
 ///    Huffman blocks), deferred-copy semantics, 24-bit size wrap recovery, negative cases;
 ///  - <see cref="TobjTexture"/>: D3D12 upload layout -&gt; tight mips, DDS_HEADER + DXT10
-///    reconstruction, cube faces, format detection for BC7 / BC5 / BC4 / BC1 / RGBA8 / R8;
+///    reconstruction, cube faces, format detection for BC3/DXT5 / BC5 / BC4 / BC1 / RGBA8 / R8
+///    (the 16-byte 4x4 selector families are DXT5/BC3 in the retail corpus, not BC7 - see
+///    <c>--format-probe</c>);
 ///  - real payloads from the local ETS2 install (base.scs + dlc_bus.scs), byte-exact texel
 ///    comparison against an independently compressed copy of the same texture where the install
 ///    contains one, plus golden SHA-256 regression pins.
@@ -31,7 +33,7 @@ internal static class GDeflateTests {
     const string PinCurtainTexels =
         "a847685e865f25986f7949430c7a6dc918301daf488ea20166ebde02e2e8ca91";
     const string PinCurtainDds =
-        "ffdb4cd8273f207da0b0606d77dcb432cc59ae2ba0f351dc8275dd23a552f58f";
+        "99a0bf89ef25727cc1f767ca47587d954283f5318816889c30b940c536ed73e6";
     const string PinCarpetNrmTexels =
         "44067ecbfb18a5a7f8583dbeff3ee58a2764742f6739a31a6e252e30f069c77a";
     const string PinEt2LogoTexels =
@@ -67,6 +69,12 @@ internal static class GDeflateTests {
         if (args.Any(a => a == "--probe-formats")) {
             return RunFormatProbe(dir);
         }
+        if (args.Any(a => a == "--format-probe")) {
+            return RunFormatDiscrimination(dir);
+        }
+        if (args.Any(a => a == "--dump-proof")) {
+            return RunDumpProof(dir);
+        }
 
         Console.WriteLine($"GDeflateTests: ETS2 install {dir}");
         Console.WriteLine();
@@ -75,6 +83,7 @@ internal static class GDeflateTests {
             SyntheticStoredBlocks();
             SyntheticTileStreamValidation();
             NegativeCases();
+            FormatMappingChecks();
             NamedDlcTextures(dir);
             CubemapsAndWrappedTextures(dir);
             SweepDlcTextures(dir);
@@ -349,6 +358,37 @@ internal static class GDeflateTests {
             "negative: size mismatch message mentions declared size");
     }
 
+    // ---- selector table --------------------------------------------------------------------
+
+    /// <summary>
+    /// Pins the empirically derived selector table. The community table (and the decompiled
+    /// scs_tools FORMAT.md/tobj.rs ported in M1) mapped the 16-byte 4x4 families 0xD/0xE to BC7;
+    /// the retail corpus proves they are DXT5/BC3 (see TobjTexture.FormatCode remarks and the
+    /// --format-probe evidence). These checks keep a future refactor from silently regressing.
+    /// </summary>
+    static void FormatMappingChecks() {
+        Console.WriteLine("[mapping] tobj selector table is BC3/DXT5 for 16-byte 4x4 codes");
+
+        Check(TobjTexture.FormatCode(0xE, 4) == TobjTexture.DxgiBc3Unorm, "mapping: (0xE,4) is BC3/DXT5");
+        Check(TobjTexture.FormatCode(0xD, 4) == TobjTexture.DxgiBc3Unorm, "mapping: (0xD,4) is BC3/DXT5");
+        Check(TobjTexture.FormatCode(0xB, 4) == TobjTexture.DxgiBc3Unorm, "mapping: (0xB,4) is BC3/DXT5");
+        Check(TobjTexture.FormatCode(0xE, 0x54) == TobjTexture.DxgiBc3Unorm, "mapping: (0xE,0x54) cube is BC3/DXT5");
+        Check(TobjTexture.FormatCode(0xD, 0x54) == TobjTexture.DxgiBc3Unorm, "mapping: (0xD,0x54) cube is BC3/DXT5");
+        Check(TobjTexture.FormatCode(0x8, 4) == TobjTexture.DxgiBc1Unorm, "mapping: (0x8,4) is BC1");
+        Check(TobjTexture.FormatCode(0x7, 4) == TobjTexture.DxgiBc1Unorm, "mapping: (0x7,4) is BC1");
+        Check(TobjTexture.FormatCode(0x3, 5) == TobjTexture.DxgiBc5Unorm, "mapping: (0x3,5) is BC5");
+        Check(TobjTexture.FormatCode(0x0, 5) == TobjTexture.DxgiBc4Unorm, "mapping: (0x0,5) is BC4");
+        Check(TobjTexture.FormatCode(0xD, 3) == TobjTexture.DxgiR8Unorm, "mapping: (0xD,3) is R8");
+        Check(TobjTexture.FormatCode(0xB, 5) == TobjTexture.DxgiR8G8B8A8Unorm, "mapping: (0xB,5) is RGBA8");
+        Check(TobjTexture.FormatCode(0x3, 2) == TobjTexture.DxgiR8G8B8A8Unorm, "mapping: (0x3,2) is RGBA8");
+        Check(TobjTexture.FormatCode(0x8, 0x55) == TobjTexture.DxgiR8G8B8A8Unorm, "mapping: (0x8,0x55) cube is RGBA8");
+        Check(TobjTexture.FormatCode(0xD, 0x55) == TobjTexture.DxgiR8G8B8A8Unorm, "mapping: (0xD,0x55) cube is RGBA8");
+        Check(TobjTexture.FormatCode(0xE, 0x54) != TobjTexture.DxgiBc7Unorm, "mapping: (0xE,0x54) is not BC7");
+        // 16-byte 4x4 footprint with no matching selector rule: left to footprint detection and
+        // reported as unsupported rather than silently labelled BC7 (the scs_tools behaviour).
+        Check(TobjTexture.FormatCode(0x3, 4) == null, "mapping: unverified (0x3,4) has no selector rule");
+    }
+
     // ---- real textures --------------------------------------------------------------------
 
     sealed class TextureExpectation {
@@ -380,8 +420,8 @@ internal static class GDeflateTests {
             new TextureExpectation {
                 Path = "vehicle/bus/scania_touring_23/interior/curtain_orange_difspec.tobj",
                 Width = 256, Height = 256, Mips = 9, Flags = 0xE, Selector = 4,
-                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc7Unorm,
-                DdsFormat = DdsPixelFormat.Bc7, UncompressedSize = 90640,
+                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc3Unorm,
+                DdsFormat = DdsPixelFormat.Dxt5, UncompressedSize = 90640,
                 PinTexels = PinCurtainTexels, PinDds = PinCurtainDds,
             },
             new TextureExpectation {
@@ -429,7 +469,7 @@ internal static class GDeflateTests {
             "vehicle/bus/scania_touring_23/interior/curtain_orange_difspec.tobj",
             out var loaded, out string loadError), $"TryLoadTexture(curtain) ({loadError})");
         if (loaded != null) {
-            CheckEqual(loaded.Info.DxgiFormat, TobjTexture.DxgiBc7Unorm, "TryLoadTexture: dxgi BC7");
+            CheckEqual(loaded.Info.DxgiFormat, TobjTexture.DxgiBc3Unorm, "TryLoadTexture: dxgi BC3/DXT5");
             CheckEqual(loaded.Faces.Length, 1, "TryLoadTexture: single face");
             CheckEqual(loaded.Dds.Length, 148 + loaded.TexelData.Length, "TryLoadTexture: DDS length");
         }
@@ -497,6 +537,12 @@ internal static class GDeflateTests {
         CheckDdsHeader(label, result, expectation.Dxgi);
         CheckUploadLayoutMatches(label, texels, result.TexelData, info);
         CheckEndToEndPayload(label, payload, textureInfo.Header, result);
+
+        if (expectation.Dxgi == TobjTexture.DxgiBc3Unorm) {
+            var (dxt5Blocks, dxt5Violations) = CountBc3ColorIndexViolations(texels);
+            Check(dxt5Blocks > 0 && dxt5Violations == 0,
+                $"{label}: DXT5 colour-index invariant holds ({dxt5Violations}/{dxt5Blocks} violations)");
+        }
 
         if (expectation.CheckCoherence) {
             CheckCoherence(label, result);
@@ -747,8 +793,8 @@ internal static class GDeflateTests {
             new TextureExpectation {
                 Path = "model/ui/bus_dome_cubemap.tobj", Archive = "base.scs",
                 Width = 256, Height = 256, Mips = 1, Cube = true, Flags = 0xE, Selector = 0x54,
-                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc7Unorm,
-                DdsFormat = DdsPixelFormat.Bc7, UncompressedSize = 393216,
+                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc3Unorm,
+                DdsFormat = DdsPixelFormat.Dxt5, UncompressedSize = 393216,
             },
             new TextureExpectation {
                 Path = "material/environment/hills_reflection/hills_reflection_nrm.tobj", Archive = "base.scs",
@@ -759,8 +805,8 @@ internal static class GDeflateTests {
             new TextureExpectation {
                 Path = "material/environment/hills_reflection/hills_reflection_lmp.tobj", Archive = "base.scs",
                 Width = 512, Height = 512, Mips = 10, Cube = true, Flags = 0xE, Selector = 0x54,
-                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc7Unorm,
-                DdsFormat = DdsPixelFormat.Bc7, UncompressedSize = 2119184,
+                Block = 4, Bpp = 16, Dxgi = TobjTexture.DxgiBc3Unorm,
+                DdsFormat = DdsPixelFormat.Dxt5, UncompressedSize = 2119184,
             },
         };
 
@@ -915,14 +961,14 @@ internal static class GDeflateTests {
         }
         CheckEqual(decoded, 929, "dlc_bus sweep: all 929 GDeflate tobj entries decoded");
         CheckEqual(failures, 0, "dlc_bus sweep: no failures");
-        // Known dlc_bus format histogram: 441 BC7, 227 BC5, 199 RGBA8, 37 BC1, 15 R8, 10 BC4.
-        int bc7 = expectCount(formatCounts, "(0xe,0x4,0)") + expectCount(formatCounts, "(0xd,0x4,0)");
+        // Known dlc_bus format histogram: 441 BC3/DXT5, 227 BC5, 199 RGBA8, 37 BC1, 15 R8, 10 BC4.
+        int bc3 = expectCount(formatCounts, "(0xe,0x4,0)") + expectCount(formatCounts, "(0xd,0x4,0)");
         int bc5 = expectCount(formatCounts, "(0x3,0x5,0)");
         int rgba8 = expectCount(formatCounts, "(0xb,0x5,0)") + expectCount(formatCounts, "(0xd,0x5,0)");
         int bc1 = expectCount(formatCounts, "(0x8,0x4,0)");
         int r8 = expectCount(formatCounts, "(0xd,0x3,0)");
         int bc4 = expectCount(formatCounts, "(0x0,0x5,0)");
-        CheckEqual(bc7, 441, "dlc_bus histogram: BC7 textures");
+        CheckEqual(bc3, 441, "dlc_bus histogram: BC3/DXT5 textures");
         CheckEqual(bc5, 227, "dlc_bus histogram: BC5 normal maps");
         CheckEqual(rgba8, 199, "dlc_bus histogram: RGBA8 textures");
         CheckEqual(bc1, 37, "dlc_bus histogram: BC1 textures");
@@ -1330,5 +1376,714 @@ internal static class GDeflateTests {
             }
         }
         return count == 0 ? 0 : sum / count / 255.0;
+    }
+
+    // ---- format discrimination probe (task-6: BC3/DXT5 vs BC7) -----------------------------
+    //
+    // Both BC3 and BC7 use 16-byte 4x4 blocks, so the D3D12 footprint cannot tell them apart and
+    // the community selector table (which says 0xE/0xD = BC7) was contradicted by the retail
+    // corpus. This probe measures two independent BC3 signatures on real payloads:
+    //   1. DXT5 colour coherence: a genuine BC3 image stays spatially correlated after a 4x4 box
+    //      downsample (neighbour |d| well below far-pair |d|); BC7 bytes decoded as BC3 are noise.
+    //   2. DXT5 alpha signature: opaque blocks have alpha0 == alpha1 == 255, which randomly
+    //      distributed BC7 payload bytes essentially never produce (p ~ 1/65536 per block).
+
+    readonly record struct ProbeEntry(
+        string Archive, string Path, ulong Hash, byte Flags, byte Selector, bool Cube,
+        int Width, int Height, int Dxgi);
+
+    sealed class CodeAggregate {
+        public int Total;
+        public int Sampled;
+        public int Bc3Like;
+        public int Bc7Like;
+        public int Blocks;
+        public int Violations;
+        public readonly List<double> Ratios = new();
+        public readonly List<double> Opaques = new();
+        public readonly List<double> Crosses = new();
+        public readonly List<string> Anomalies = new();
+        public double MeanRatio => Ratios.Count == 0 ? 0 : Ratios.Average();
+        public double MinRatio => Ratios.Count == 0 ? 0 : Ratios.Min();
+        public double MaxRatio => Ratios.Count == 0 ? 0 : Ratios.Max();
+        public double MeanOpaque => Opaques.Count == 0 ? 0 : Opaques.Average();
+        public double MeanCross => Crosses.Count == 0 ? 0 : Crosses.Average();
+        public double MinCross => Crosses.Count == 0 ? 0 : Crosses.Min();
+        public double MaxCross => Crosses.Count == 0 ? 0 : Crosses.Max();
+    }
+
+    const int MaxSamplesPerCode = 24;
+
+    static string CodeKey(byte flags, byte selector, bool cube) =>
+        $"flags=0x{flags:x} sel=0x{selector:x2} {(cube ? "cube" : "2d")}";
+
+    /// <summary>
+    /// Per-texture verdict from the DXT5 interpretation of the payload:
+    ///  - A genuine DXT5 image is continuous inside and across 4x4 block boundaries
+    ///    (<c>crossRatio</c> near 1), or at least spatially coherent after downsampling.
+    ///  - BC7 bytes decoded as DXT5 yield random palettes per block, so block boundaries become
+    ///    strong discontinuities (<c>crossRatio</c> well above 1) and the image is noise.
+    /// </summary>
+    static string ClassifyTexture(double ratio, double opaque, double crossRatio) {
+        if (crossRatio >= 1.50) {
+            return "BC7-like";
+        }
+        if (crossRatio <= 1.25 || ratio < 0.75 || opaque >= 0.5) {
+            return "BC3";
+        }
+        return "ambiguous";
+    }
+
+    /// <summary>
+    /// Decides a code from the DXT5 colour-index invariant (decisive) and only reports the
+    /// cross-boundary heuristic as supporting evidence. The heuristic alone over-triggers on tiny
+    /// textures (4x4 cubemap faces, 16x16 light probes), so it must not decide the verdict.
+    /// </summary>
+    static string FormatVerdict(CodeAggregate aggregate) {
+        if (aggregate.Sampled == 0) {
+            return "unsampled";
+        }
+        if (aggregate.Blocks > 0 && aggregate.Violations == 0) {
+            return $"BC3/DXT5 (0 invariant violations in {aggregate.Blocks} blocks)";
+        }
+        double violationFraction = aggregate.Blocks == 0 ? 0.0 : (double)aggregate.Violations / aggregate.Blocks;
+        if (violationFraction > 0.25) {
+            return $"NOT BC3 (violations {aggregate.Violations}/{aggregate.Blocks} = {violationFraction:P0})";
+        }
+        return $"ambiguous (violations {aggregate.Violations}/{aggregate.Blocks} = {violationFraction:P1}; " +
+            $"cross heuristic bc3={aggregate.Bc3Like}, bc7={aggregate.Bc7Like})";
+    }
+
+    /// <summary>
+    /// Counts DXT5 (BC3) colour-block invariant violations. A DXT5 colour block encodes two RGB565
+    /// endpoints c0/c1; 2-bit indices of value 3 (the fourth palette entry) are only legal when
+    /// c0 &gt; c1 (four-colour mode). A real BC3 encoder never emits index 3 into a c0 &lt;= c1
+    /// block, while BC7 bytes decoded as DXT5 violate this in roughly a third of blocks. This is a
+    /// much stronger per-payload discriminator than pixel statistics, especially for tiny images.
+    /// </summary>
+    static (int Blocks, int Violations) CountBc3ColorIndexViolations(byte[] texels) {
+        int blocks = texels.Length / 16;
+        int violations = 0;
+        for (int block = 0; block < blocks; block++) {
+            int offset = block * 16;
+            int c0 = texels[offset + 8] | (texels[offset + 9] << 8);
+            int c1 = texels[offset + 10] | (texels[offset + 11] << 8);
+            if (c0 > c1) {
+                continue;
+            }
+            bool illegal = false;
+            for (int b = 12; b < 16 && !illegal; b++) {
+                int value = texels[offset + b];
+                if (((value >> 0) & 3) == 3 || ((value >> 2) & 3) == 3 ||
+                    ((value >> 4) & 3) == 3 || ((value >> 6) & 3) == 3) {
+                    illegal = true;
+                }
+            }
+            if (illegal) {
+                violations++;
+            }
+        }
+        return (blocks, violations);
+    }
+
+    /// <summary>
+    /// Mean absolute luminance step across 4x4 block boundaries divided by the mean step inside
+    /// blocks. A real DXT5 image is continuous, so the ratio stays near 1; BC7 payload bytes
+    /// decoded as DXT5 produce four random palette colours per block, so every block boundary
+    /// becomes a strong discontinuity and the ratio grows well above 1.
+    /// </summary>
+    static double BlockBoundaryRatio(byte[] rgba, int width, int height) {
+        double cross = 0;
+        double within = 0;
+        int crossCount = 0;
+        int withinCount = 0;
+        for (int y = 0; y < height; y++) {
+            int row = y * width * 4;
+            for (int x = 0; x < width - 1; x++) {
+                int a = row + x * 4;
+                int b = a + 4;
+                int la = (rgba[a] * 2 + rgba[a + 1] * 3 + rgba[a + 2]) / 6;
+                int lb = (rgba[b] * 2 + rgba[b + 1] * 3 + rgba[b + 2]) / 6;
+                int d = Math.Abs(la - lb);
+                if (x % 4 == 3) {
+                    cross += d;
+                    crossCount++;
+                } else {
+                    within += d;
+                    withinCount++;
+                }
+            }
+        }
+        for (int y = 0; y < height - 1; y++) {
+            for (int x = 0; x < width; x++) {
+                int a = (y * width + x) * 4;
+                int b = ((y + 1) * width + x) * 4;
+                int la = (rgba[a] * 2 + rgba[a + 1] * 3 + rgba[a + 2]) / 6;
+                int lb = (rgba[b] * 2 + rgba[b + 1] * 3 + rgba[b + 2]) / 6;
+                int d = Math.Abs(la - lb);
+                if (y % 4 == 3) {
+                    cross += d;
+                    crossCount++;
+                } else {
+                    within += d;
+                    withinCount++;
+                }
+            }
+        }
+        double crossMean = crossCount == 0 ? 0 : cross / crossCount;
+        double withinMean = withinCount == 0 ? 0 : within / withinCount;
+        return (crossMean + 0.5) / (withinMean + 0.5);
+    }
+
+    /// <summary>Measures the two BC3 signatures plus the BC7 mode-byte fraction on mip 0.</summary>
+    static void MeasureBc3Signatures(byte[] texels, int width, int height,
+            out double ratio, out double opaqueFraction, out double alphaMean, out double crossRatio) {
+        ratio = 0;
+        opaqueFraction = 0;
+        alphaMean = 0;
+        crossRatio = 0;
+        int blocksW = (width + 3) / 4;
+        int blocksH = (height + 3) / 4;
+
+        int opaque = 0;
+        int blocks = blocksW * blocksH;
+        int scanned = 0;
+        for (int i = 0; i < blocks; i++) {
+            int offset = i * 16;
+            if (offset + 16 > texels.Length) {
+                break;
+            }
+            scanned++;
+            if (texels[offset] == 255 && texels[offset + 1] == 255) {
+                opaque++;
+            }
+        }
+        opaqueFraction = scanned == 0 ? 0 : (double)opaque / scanned;
+
+        byte[] rgba = DecodeBc3(texels, width, height);
+        long alphaSum = 0;
+        int pixels = width * height;
+        for (int i = 0; i < pixels; i++) {
+            alphaSum += rgba[i * 4 + 3];
+        }
+        alphaMean = pixels == 0 ? 0 : (double)alphaSum / pixels;
+        crossRatio = BlockBoundaryRatio(rgba, width, height);
+
+        int factor = width >= 16 && height >= 16 ? 4 : 1;
+        int dw = Math.Max(1, width / factor);
+        int dh = Math.Max(1, height / factor);
+        byte[] small = factor == 1 ? rgba : DownsampleRgba(rgba, width, height, dw, dh, factor);
+        double neighbour = NeighborMeanDiff(small, dw, dh);
+        double far = FarPairMeanDiff(small, dw, dh);
+        ratio = far > 1e-6 ? neighbour / far : 0;
+    }
+
+    static int RunFormatDiscrimination(string dir) {
+        Console.WriteLine("== format discrimination: BC3/DXT5 vs BC7 for 16-byte 4x4 block codes ==");
+        Console.WriteLine("BC3 signatures: downsample neighbour/far ratio (coherent BC3 < 0.75) and");
+        Console.WriteLine("opaque-block fraction (alpha0==alpha1==255; BC3 opaque textures > 50%).");
+        Console.WriteLine();
+
+        string[] archiveNames = { "dlc_bus.scs", "base_vehicle.scs", "base_share.scs", "base.scs" };
+        var archives = new Dictionary<string, HashFsV2Archive>(StringComparer.OrdinalIgnoreCase);
+        var ambiguous = new SortedDictionary<string, List<ProbeEntry>>(StringComparer.Ordinal);
+        var controls = new SortedDictionary<string, List<ProbeEntry>>(StringComparer.Ordinal);
+        var aggregates = new SortedDictionary<string, CodeAggregate>(StringComparer.Ordinal);
+        var unmapped = new SortedDictionary<string, List<(string Archive, string Path, int Width, int Height,
+            int Mips, bool Cube, int Length)>>(StringComparer.Ordinal);
+        try {
+            foreach (string archiveName in archiveNames) {
+                string archivePath = System.IO.Path.Combine(dir, archiveName);
+                if (!System.IO.File.Exists(archivePath)) {
+                    Console.WriteLine($"{archiveName}: not present");
+                    continue;
+                }
+                var archive = new HashFsV2Archive(archivePath);
+                archives[archiveName] = archive;
+                var histogram = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                int tobjCount = 0;
+                foreach (string name in archive.GetFileNames()) {
+                    if (!name.EndsWith(".tobj", StringComparison.OrdinalIgnoreCase)) {
+                        continue;
+                    }
+                    if (!archive.TryResolve(name, out var entry) || entry.IsDirectory) {
+                        continue;
+                    }
+                    tobjCount++;
+                    if (!archive.TryGetTextureInfo(entry.Hash, out var textureInfo)) {
+                        continue;
+                    }
+                    string code = CodeKey(textureInfo.FormatFlags, textureInfo.FormatSelector, textureInfo.IsCube);
+                    histogram[code] = histogram.TryGetValue(code, out int existing) ? existing + 1 : 1;
+
+                    int? dxgi = TobjTexture.FormatCode(textureInfo.FormatFlags, textureInfo.FormatSelector);
+                    int format;
+                    if (dxgi is int mappedFormat) {
+                        format = mappedFormat;
+                    } else {
+                        int indexLength = (int)(entry.Size & 0xFFFFFFu);
+                        if (!unmapped.TryGetValue(code, out var unmappedList)) {
+                            unmappedList = new List<(string, string, int, int, int, bool, int)>();
+                            unmapped[code] = unmappedList;
+                        }
+                        if (unmappedList.Count < 4) {
+                            unmappedList.Add((archiveName, name, textureInfo.Width, textureInfo.Height,
+                                textureInfo.MipMapCount, textureInfo.IsCube, indexLength));
+                        }
+                        // Unmapped selector: probe it as DXT5 when its payload length matches the
+                        // 16-byte-per-block footprint (the size test identifies the block class).
+                        int footprint = TobjTexture.ComputeFootprint(textureInfo.Width, textureInfo.Height,
+                            textureInfo.MipMapCount, textureInfo.IsCube ? 6 : 1, 4, 16);
+                        if (indexLength != footprint) {
+                            continue;
+                        }
+                        format = TobjTexture.DxgiBc3Unorm;
+                    }
+                    if (TobjTexture.DxgiBlock(format) != (4, 16)) {
+                        continue;
+                    }
+                    var probe = new ProbeEntry(archiveName, name, entry.Hash,
+                        textureInfo.FormatFlags, textureInfo.FormatSelector, textureInfo.IsCube,
+                        textureInfo.Width, textureInfo.Height, format);
+                    var bucket = format == TobjTexture.DxgiBc5Unorm ? controls : ambiguous;
+                    if (!bucket.TryGetValue(code, out var list)) {
+                        list = new List<ProbeEntry>();
+                        bucket[code] = list;
+                    }
+                    list.Add(probe);
+                    if (!aggregates.TryGetValue(code, out var aggregate)) {
+                        aggregate = new CodeAggregate();
+                        aggregates[code] = aggregate;
+                    }
+                    aggregate.Total++;
+                }
+                Console.WriteLine($"{archiveName}: {tobjCount} tobj entries");
+                Console.WriteLine("  codes: " + string.Join(", ",
+                    histogram.Select(pair => $"{pair.Key}={pair.Value}")));
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("unmapped selector codes (no FormatCode entry) — footprint candidates:");
+            foreach (var (key, list) in unmapped) {
+                var sample = list[0];
+                var matches = new List<string>();
+                foreach (var (block, bpp) in TobjTexture.Candidates) {
+                    int size = TobjTexture.ComputeFootprint(sample.Width, sample.Height, sample.Mips,
+                        sample.Cube ? 6 : 1, block, bpp);
+                    if (size == sample.Length) {
+                        matches.Add($"{block}x{bpp}={size}");
+                    }
+                }
+                Console.WriteLine($"  {key,-30} n={list.Count,5} e.g. {sample.Path} [{sample.Archive}] " +
+                    $"{sample.Width}x{sample.Height} mips={sample.Mips} cube={sample.Cube} " +
+                    $"len={sample.Length} matches={string.Join(",", matches)}");
+                foreach (var (archive, path, width, height, mips, cube, length) in list) {
+                    var deltas = new List<string>();
+                    foreach (var (block, bpp) in TobjTexture.Candidates) {
+                        int size = TobjTexture.ComputeFootprint(width, height, mips, cube ? 6 : 1, block, bpp);
+                        if (size != length) {
+                            deltas.Add($"{block}x{bpp}:{size - length:+#;-#;0}");
+                        }
+                    }
+                    Console.WriteLine($"      {System.IO.Path.GetFileName(path),-40} {width}x{height} " +
+                        $"mips={mips} cube={cube} len={length} nearest deltas={string.Join(" ", deltas)}");
+                }
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("ambiguous 16-byte codes (currently mapped to BC3 or BC7 by the selector table):");
+            foreach (var (key, list) in ambiguous) {
+                var aggregate = aggregates[key];
+                var measured = SampleEntries(archives, list, MaxSamplesPerCode);
+                foreach (var sample in measured) {
+                    aggregate.Sampled++;
+                    aggregate.Ratios.Add(sample.Ratio);
+                    aggregate.Opaques.Add(sample.Opaque);
+                    aggregate.Crosses.Add(sample.Cross);
+                    aggregate.Blocks += sample.Blocks;
+                    aggregate.Violations += sample.Violations;
+                    switch (ClassifyTexture(sample.Ratio, sample.Opaque, sample.Cross)) {
+                        case "BC3":
+                            aggregate.Bc3Like++;
+                            break;
+                        case "BC7-like":
+                            aggregate.Bc7Like++;
+                            break;
+                    }
+                }
+                Console.WriteLine(
+                    $"  {key,-30} total={aggregate.Total,5} sampled={aggregate.Sampled,3} " +
+                    $"ratio mean/min/max={aggregate.MeanRatio:F2}/{aggregate.MinRatio:F2}/{aggregate.MaxRatio:F2} " +
+                    $"cross mean/min/max={aggregate.MeanCross:F2}/{aggregate.MinCross:F2}/{aggregate.MaxCross:F2} " +
+                    $"opaque={aggregate.MeanOpaque:F2} " +
+                    $"viol={aggregate.Violations}/{aggregate.Blocks} => {FormatVerdict(aggregate)}");
+                int detailCount = key.Contains("cube", StringComparison.Ordinal) ? 20 : 3;
+                foreach (var (entry, ratio, opaque, cross, violations, blocks) in SampleEntriesDetailed(archives, list, detailCount)) {
+                    string label = detailCount > 3
+                        ? entry.Path
+                        : System.IO.Path.GetFileName(entry.Path);
+                    Console.WriteLine($"      e.g. {label,-52} " +
+                        $"[{entry.Archive}] w={entry.Width} h={entry.Height} " +
+                        $"ratio={ratio:F2} opaque={opaque:F2} cross={cross:F2} " +
+                        $"viol={violations}/{blocks} " +
+                        $"class={ClassifyTexture(ratio, opaque, cross)}");
+                }
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("controls: codes known NOT to be BC3, decoded as BC3 (must look like noise):");
+            foreach (var (key, list) in controls) {
+                var sampled = SampleEntries(archives, list, 6);
+                if (sampled.Count == 0) {
+                    continue;
+                }
+                int controlBlocks = sampled.Sum(s => s.Blocks);
+                int controlViolations = sampled.Sum(s => s.Violations);
+                Console.WriteLine($"  {key,-30} n={sampled.Count} " +
+                    "ratio mean/min/max=" +
+                    $"{sampled.Average(s => s.Ratio):F2}/{sampled.Min(s => s.Ratio):F2}/{sampled.Max(s => s.Ratio):F2} " +
+                    "cross mean/min/max=" +
+                    $"{sampled.Average(s => s.Cross):F2}/{sampled.Min(s => s.Cross):F2}/{sampled.Max(s => s.Cross):F2} " +
+                    $"opaque={sampled.Average(s => s.Opaque):F2} " +
+                    $"viol={controlViolations}/{controlBlocks} " +
+                    $"({(controlBlocks == 0 ? 0 : (double)controlViolations / controlBlocks):P1})");
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("named evidence / formerly-BC7 textures:");
+            var named = new (string Path, string Note)[] {
+                ("vehicle/truck/upgrade/wheel/tire/trail70_colspec.tobj",
+                    "godot: clean DXT5 tire"),
+                ("material/vehicle/metal/alu_base_01_tile_difspec.tobj",
+                    "godot: clean brushed metal"),
+                ("vehicle/bus/man_lions_24/stickersdecal_difopa.tobj",
+                    "godot: clean decal + alpha"),
+                ("vehicle/bus/scania_touring_23/interior/curtain_orange_difspec.tobj",
+                    "formerly mapped BC7"),
+                ("model/ui/bus_dome_cubemap.tobj", "formerly mapped BC7 cube"),
+                ("material/environment/hills_reflection/hills_reflection_lmp.tobj",
+                    "formerly mapped BC7 cube"),
+                ("vehicle/bus/volvo_9700_23/interior/carpet_nrm.tobj", "control: BC5"),
+                ("material/ui/dashboard/bus_panel.tobj", "control: BC1"),
+                ("material/ui/accessory/man_lions_24.tobj", "control: RGBA8"),
+            };
+            foreach (var (path, note) in named) {
+                bool found = false;
+                foreach (var (archiveName, archive) in archives) {
+                    if (!archive.TryResolve(path, out var entry) || !archive.TryGetTextureInfo(entry.Hash, out var textureInfo)) {
+                        continue;
+                    }
+                    found = true;
+                    try {
+                        byte[] texels = GDeflate.Decompress(archive.ReadPayload(entry.Hash).Raw);
+                        MeasureBc3Signatures(texels, textureInfo.Width, textureInfo.Height,
+                            out double ratio, out double opaque, out double alpha, out double cross);
+                        var bc3Check = CountBc3ColorIndexViolations(texels);
+                        Console.WriteLine(
+                            $"  {System.IO.Path.GetFileName(path),-42} {note,-26} {archiveName,-16} " +
+                            $"w={textureInfo.Width} h={textureInfo.Height} mips={textureInfo.MipMapCount} " +
+                            $"flags=0x{textureInfo.FormatFlags:x} sel=0x{textureInfo.FormatSelector:x2} " +
+                            $"ratio={ratio:F2} opaque={opaque:F2} alpha={alpha:F2} cross={cross:F2} " +
+                            $"viol={bc3Check.Violations}/{bc3Check.Blocks} " +
+                            $"class={ClassifyTexture(ratio, opaque, cross)} " +
+                            $"head={Convert.ToHexString(texels.AsSpan(0, Math.Min(16, texels.Length)))}");
+                    } catch (Exception ex) {
+                        Console.WriteLine($"  {path}: {ex.GetType().Name}: {ex.Message}");
+                    }
+                    break;
+                }
+                if (!found) {
+                    Console.WriteLine($"  {path}: missing in every mounted archive");
+                }
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("verdicts:");
+            foreach (var (key, aggregate) in aggregates) {
+                string verdict = FormatVerdict(aggregate);
+                Console.WriteLine($"  {key,-30} => {verdict}");
+                if (aggregate.Anomalies.Count > 0) {
+                    foreach (string anomaly in aggregate.Anomalies.Take(8)) {
+                        Console.WriteLine($"      anomaly: {anomaly}");
+                    }
+                }
+            }
+        } finally {
+            foreach (var archive in archives.Values) {
+                archive.Dispose();
+            }
+        }
+        return 0;
+    }
+
+    /// <summary>Decodes evenly spread samples; records per-sample ratio/opaque/alpha/block-boundary ratio/violations.</summary>
+    static List<(double Ratio, double Opaque, double Alpha, double Cross, int Violations, int Blocks)> SampleEntries(
+            Dictionary<string, HashFsV2Archive> archives, List<ProbeEntry> entries, int maxSamples) {
+        var samples = new List<(double, double, double, double, int, int)>();
+        if (entries.Count == 0) {
+            return samples;
+        }
+        int step = Math.Max(1, entries.Count / maxSamples);
+        for (int i = 0; i < entries.Count && samples.Count < maxSamples; i += step) {
+            var entry = entries[i];
+            if (!archives.TryGetValue(entry.Archive, out var archive)) {
+                continue;
+            }
+            try {
+                byte[] texels = GDeflate.Decompress(archive.ReadPayload(entry.Hash).Raw);
+                MeasureBc3Signatures(texels, entry.Width, entry.Height,
+                    out double ratio, out double opaque, out double alpha, out double cross);
+                var bc3Check = CountBc3ColorIndexViolations(texels);
+                samples.Add((ratio, opaque, alpha, cross, bc3Check.Violations, bc3Check.Blocks));
+            } catch (Exception) {
+                // A decode failure here is not a verdict input; the main test suite covers it.
+            }
+        }
+        return samples;
+    }
+
+    /// <summary>Returns a few detailed samples (for the console report).</summary>
+    static List<(ProbeEntry Entry, double Ratio, double Opaque, double Cross, int Violations, int Blocks)> SampleEntriesDetailed(
+            Dictionary<string, HashFsV2Archive> archives, List<ProbeEntry> entries, int count) {
+        var samples = new List<(ProbeEntry, double, double, double, int, int)>();
+        int step = Math.Max(1, entries.Count / Math.Max(1, count));
+        for (int i = 0; i < entries.Count && samples.Count < count; i += step) {
+            var entry = entries[i];
+            if (!archives.TryGetValue(entry.Archive, out var archive)) {
+                continue;
+            }
+            try {
+                byte[] texels = GDeflate.Decompress(archive.ReadPayload(entry.Hash).Raw);
+                MeasureBc3Signatures(texels, entry.Width, entry.Height,
+                    out double ratio, out double opaque, out _, out double cross);
+                var bc3Check = CountBc3ColorIndexViolations(texels);
+                samples.Add((entry, ratio, opaque, cross, bc3Check.Violations, bc3Check.Blocks));
+            } catch (Exception) {
+                // ignore
+            }
+        }
+        return samples;
+    }
+
+    // ---- visual proof dumps ---------------------------------------------------------------
+
+    /// <summary>
+    /// Writes mip-0 of selected textures as binary PPM (P6) under
+    /// <c>GDEFLATE_DUMP_DIR</c> (default <c>artifacts/ets2-texture-proof</c>) so they can be
+    /// converted to PNG and inspected by eye. Alpha is composited over a checkerboard.
+    /// </summary>
+    static int RunDumpProof(string dir) {
+        string outDir = Environment.GetEnvironmentVariable("GDEFLATE_DUMP_DIR")
+            ?? System.IO.Path.Combine("artifacts", "ets2-texture-proof");
+        Directory.CreateDirectory(outDir);
+        Console.WriteLine($"Writing proof images to {System.IO.Path.GetFullPath(outDir)}");
+
+        var archives = new List<HashFsV2Archive>();
+        try {
+            foreach (string archiveName in new[] { "dlc_bus.scs", "base_vehicle.scs", "base_share.scs", "base.scs" }) {
+                string archivePath = System.IO.Path.Combine(dir, archiveName);
+                if (System.IO.File.Exists(archivePath)) {
+                    archives.Add(new HashFsV2Archive(archivePath));
+                }
+            }
+
+            var targets = new[] {
+                "vehicle/truck/upgrade/wheel/tire/trail70_colspec.tobj",
+                "material/vehicle/metal/alu_base_01_tile_difspec.tobj",
+                "vehicle/bus/man_lions_24/stickersdecal_difopa.tobj",
+                "vehicle/bus/scania_touring_23/interior/curtain_orange_difspec.tobj",
+                "vehicle/truck/upgrade/wheel/tire/trail70_base.tobj",
+                "model/ui/bus_dome_cubemap.tobj",
+                "material/environment/hills_reflection/hills_reflection_lmp.tobj",
+                "material/environment/generic_reflection.tobj",
+            };
+            int written = 0;
+            foreach (string path in targets) {
+                HashFsV2Archive? archive = null;
+                foreach (var candidate in archives) {
+                    if (candidate.TryResolve(path, out _)) {
+                        archive = candidate;
+                        break;
+                    }
+                }
+                if (archive == null) {
+                    Console.WriteLine($"  {path}: not found in any archive");
+                    continue;
+                }
+                if (!TobjTexture.TryLoadTexture(archive, path, out var result, out string error) || result == null) {
+                    Console.WriteLine($"  {path}: {error}");
+                    continue;
+                }
+                string stem = path.Replace('/', '_').Replace(".tobj", string.Empty);
+                byte[] rgba = DecodeMip0(result);
+                if (rgba.Length > 0) {
+                    CompositeAlpha(rgba);
+                    string name = stem + ".ppm";
+                    WritePpm(System.IO.Path.Combine(outDir, name), rgba, result.Info.Width, result.Info.Height);
+                    Console.WriteLine($"  {name}: {result.Info.Width}x{result.Info.Height} " +
+                        $"{result.Info.DdsFormat} dxgi={result.Info.DxgiFormat}");
+                    written++;
+                } else {
+                    Console.WriteLine($"  {path}: current mapping {result.Info.DdsFormat}/dxgi=" +
+                        $"{result.Info.DxgiFormat} has no local decoder; writing DXT5 interpretation only");
+                }
+
+                // Always write the DXT5 (BC3) interpretation so the BC3-vs-BC7 decision can be
+                // made by eye even while the production mapping is still the old BC7 one.
+                byte[] bc3 = DecodeBc3(result.TexelData, result.Info.Width, result.Info.Height);
+                if (bc3.Length > 0) {
+                    CompositeAlpha(bc3);
+                    string bc3Name = stem + ".as-dxt5.ppm";
+                    WritePpm(System.IO.Path.Combine(outDir, bc3Name), bc3, result.Info.Width, result.Info.Height);
+                    Console.WriteLine($"  {bc3Name}: DXT5 interpretation");
+                    written++;
+                }
+            }
+            Console.WriteLine($"{written} proof image(s) written");
+            return written > 0 ? 0 : 1;
+        } finally {
+            foreach (var archive in archives) {
+                archive.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Decodes mip 0 of face 0 into RGBA using the metadata's detected format.</summary>
+    static byte[] DecodeMip0(TobjTextureResult result) {
+        var info = result.Info;
+        return info.DxgiFormat switch {
+            TobjTexture.DxgiBc1Unorm => DecodeBc1(result.TexelData, info.Width, info.Height),
+            TobjTexture.DxgiBc3Unorm => DecodeBc3(result.TexelData, info.Width, info.Height),
+            TobjTexture.DxgiBc4Unorm => DecodeBc4(result.TexelData, info.Width, info.Height),
+            TobjTexture.DxgiBc5Unorm => DecodeBc5(result.TexelData, info.Width, info.Height),
+            TobjTexture.DxgiR8G8B8A8Unorm => result.TexelData.AsSpan(0, info.Width * info.Height * 4).ToArray(),
+            TobjTexture.DxgiR8Unorm => ExpandR8(result.TexelData, info.Width, info.Height),
+            _ => Array.Empty<byte>(),
+        };
+    }
+
+    static byte[] ExpandR8(byte[] data, int width, int height) {
+        var rgba = new byte[width * height * 4];
+        int pixels = Math.Min(width * height, data.Length);
+        for (int i = 0; i < pixels; i++) {
+            rgba[i * 4] = data[i];
+            rgba[i * 4 + 1] = data[i];
+            rgba[i * 4 + 2] = data[i];
+            rgba[i * 4 + 3] = 255;
+        }
+        return rgba;
+    }
+
+    /// <summary>
+    /// Composites an RGBA image over a flat mid-grey so semi-transparent specular masks become
+    /// visible in RGB. (A checkerboard was used before, but ETS2 difspec alphas are spec-mask
+    /// channels, so the pattern dominated the proof images.)
+    /// </summary>
+    static void CompositeAlpha(byte[] rgba) {
+        int pixels = rgba.Length / 4;
+        for (int i = 0; i < pixels; i++) {
+            int a = rgba[i * 4 + 3];
+            if (a == 255) {
+                continue;
+            }
+            const int backdrop = 128;
+            for (int c = 0; c < 3; c++) {
+                rgba[i * 4 + c] = (byte)((rgba[i * 4 + c] * a + backdrop * (255 - a)) / 255);
+            }
+            rgba[i * 4 + 3] = 255;
+        }
+    }
+
+    static void WritePpm(string path, byte[] rgba, int width, int height) {
+        using var stream = System.IO.File.Create(path);
+        using var writer = new System.IO.BinaryWriter(stream);
+        writer.Write(System.Text.Encoding.ASCII.GetBytes($"P6\n{width} {height}\n255\n"));
+        for (int i = 0; i < width * height; i++) {
+            writer.Write(rgba[i * 4]);
+            writer.Write(rgba[i * 4 + 1]);
+            writer.Write(rgba[i * 4 + 2]);
+        }
+    }
+
+    // ---- BC3/DXT5 decoder (alpha block + BC1-style colour block) ---------------------------
+
+    static void DecodeBc3AlphaBlock(byte[] data, int offset, Span<byte> values) {
+        byte a0 = data[offset];
+        byte a1 = data[offset + 1];
+        Span<int> palette = stackalloc int[8];
+        palette[0] = a0;
+        palette[1] = a1;
+        if (a0 > a1) {
+            for (int i = 2; i < 8; i++) {
+                palette[i] = ((8 - i) * a0 + (i - 1) * a1) / 7;
+            }
+        } else {
+            for (int i = 2; i < 6; i++) {
+                palette[i] = ((6 - i) * a0 + (i - 1) * a1) / 5;
+            }
+            palette[6] = 0;
+            palette[7] = 255;
+        }
+        ulong indices = 0;
+        for (int i = 0; i < 6; i++) {
+            indices |= (ulong)data[offset + 2 + i] << (8 * i);
+        }
+        for (int i = 0; i < 16; i++) {
+            values[i] = (byte)palette[(int)((indices >> (3 * i)) & 0x7)];
+        }
+    }
+
+    static byte[] DecodeBc3(byte[] data, int width, int height) {
+        var rgba = new byte[width * height * 4];
+        int blocksW = (width + 3) / 4;
+        int blocksH = (height + 3) / 4;
+        Span<byte> alpha = stackalloc byte[16];
+        Span<byte> palette = stackalloc byte[16];
+        for (int by = 0; by < blocksH; by++) {
+            for (int bx = 0; bx < blocksW; bx++) {
+                int block = (by * blocksW + bx) * 16;
+                if (block + 16 > data.Length) {
+                    return rgba;
+                }
+                DecodeBc3AlphaBlock(data, block, alpha);
+                ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(block + 8, 2));
+                ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(block + 10, 2));
+                var (r0, g0, b0) = Expand565(c0);
+                var (r1, g1, b1) = Expand565(c1);
+                palette[0] = r0; palette[1] = g0; palette[2] = b0; palette[3] = 255;
+                palette[4] = r1; palette[5] = g1; palette[6] = b1; palette[7] = 255;
+                if (c0 > c1) {
+                    palette[8] = (byte)((2 * r0 + r1) / 3);
+                    palette[9] = (byte)((2 * g0 + g1) / 3);
+                    palette[10] = (byte)((2 * b0 + b1) / 3);
+                    palette[11] = 255;
+                    palette[12] = (byte)((r0 + 2 * r1) / 3);
+                    palette[13] = (byte)((g0 + 2 * g1) / 3);
+                    palette[14] = (byte)((b0 + 2 * b1) / 3);
+                    palette[15] = 255;
+                } else {
+                    palette[8] = (byte)((r0 + r1) / 2);
+                    palette[9] = (byte)((g0 + g1) / 2);
+                    palette[10] = (byte)((b0 + b1) / 2);
+                    palette[11] = 255;
+                    palette[12] = 0; palette[13] = 0; palette[14] = 0; palette[15] = 255;
+                }
+                uint indices = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(block + 12, 4));
+                for (int i = 0; i < 16; i++) {
+                    int px = bx * 4 + (i % 4);
+                    int py = by * 4 + (i / 4);
+                    if (px >= width || py >= height) {
+                        continue;
+                    }
+                    int index = (int)((indices >> (2 * i)) & 0x3);
+                    int dst = (py * width + px) * 4;
+                    rgba[dst] = palette[index * 4];
+                    rgba[dst + 1] = palette[index * 4 + 1];
+                    rgba[dst + 2] = palette[index * 4 + 2];
+                    rgba[dst + 3] = alpha[i];
+                }
+            }
+        }
+        return rgba;
     }
 }

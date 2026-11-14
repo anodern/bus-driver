@@ -157,12 +157,37 @@ subresource 512-byte aligned except the last; cubemaps are six faces, each a ful
 
 | (`byte4` high nibble, `byte5`) | DDS format |
 |---|---|
-| (E,4), (D,4) | BC7 |
+| (E,4), (D,4), (B,4) | BC3 / DXT5 |
+| (E,0x54), (D,0x54) | BC3 / DXT5 (cubemap) |
 | (3,5) | BC5 |
 | (8,4), (7,4) | BC1 |
+| (8,0x54), (7,0x54) | BC1 (cubemap) |
 | (0,5) | BC4 |
-| (B/D/8,5) | RGBA8 |
+| (B/D/8/7,5) | RGBA8 |
+| (3,2) | RGBA8 (footprint-verified) |
+| (8,0x55), (D,0x55) | RGBA8 (cubemap) |
 | (D,3) | R8 |
+| (3,4) | unverified — no matching D3D12 footprint (197 skybox entries); not decoded |
+
+The community tables (scs_tools `FORMAT.md`, the decompiled `tobj.rs`) label the 16-byte 4×4
+selector families `(E,4)`/`(D,4)`/`(E,0x54)`/`(D,0x54)` as **BC7**. That is wrong for the retail
+1.50+ corpus: they are **BC3/DXT5**. BC3 and BC7 both use 16-byte 4×4 blocks, so the D3D12
+footprint cannot distinguish them — the mapping must be decided from the payload itself. Evidence
+(reproducible with `dotnet run --project tools/BusDriver.Smoke -- --gdeflate-tests --format-probe`):
+
+- Decoded as DXT5 the images are continuous and readable (`trail70_colspec` shows the "TR70 R22.5"
+  tire lettering and tread, `curtain_orange_difspec` the woven curtain, `bus_dome_cubemap` the
+  coach ceiling); the same bytes decoded as BC7 are noise.
+- DXT5 colour blocks satisfy a hard invariant: 2-bit palette index 3 is only legal when
+  `colour0 > colour1`. Across every sampled `0xD`/`0xE` payload (46k+ blocks, all archives)
+  there are **zero** violations, while BC5/RGBA8/BC1 payloads misread as DXT5 violate it in
+  ~40–60 % of blocks.
+- `DdsPixelFormat.Dxt5` is the engine-side mapping for DXGI 77 (BC3); DXGI 74/75 is BC2/DXT3.
+  The old M1 code mapped the DXGI constant to `Dxt3`, which was wrong even for the community table.
+
+Proof PNGs of the formerly-mis-mapped textures are regenerated with
+`--gdeflate-tests --dump-proof` into `artifacts/ets2-texture-proof/` (gitignored); `DdsTextureFactory`
+already uploads `Bc5`/`Bc4`/`R8` and `Dxt5`.
 
 ## Implementation
 
@@ -174,6 +199,7 @@ subresource 512-byte aligned except the last; cubemaps are six faces, each a ful
 | `src/core/fs/GDeflate.cs` | GDeflate tile decoder (see its own header for attribution) |
 | `src/core/fs/TobjTexture.cs` | texture-object → DDS reconstruction |
 | `tools/BusDriver.Smoke/HashFsV2Tests.cs` | `--scs-v2-tests` |
+| `tools/BusDriver.Smoke/GDeflateTests.cs` | `--gdeflate-tests` (GDeflate + tobj→DDS against the local install), `--format-probe`, `--dump-proof` |
 | `tools/BusDriver.Smoke/ScsArchiveCommands.cs` | `--scs-info/list/cat/extract/verify` for v2 |
 
 Public reader surface: `TryResolve(path, out Entry)`, `TryGetEntry(hash, out Entry)`,

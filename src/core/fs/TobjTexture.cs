@@ -109,7 +109,7 @@ public static class TobjTexture {
     public const byte CompressionGDeflate = 0x30;
 
     // (block, bytes-per-block) candidates probed during format detection, in reference order.
-    static readonly (int Block, int Bpp)[] Candidates = {
+    public static readonly (int Block, int Bpp)[] Candidates = {
         (1, 1), (1, 2), (1, 4), (1, 8), (1, 16), (4, 8), (4, 16),
     };
 
@@ -141,16 +141,31 @@ public static class TobjTexture {
     /// SCS pixel-format selector to DXGI format, when the combination has been identified.
     /// Cubemap image parts use selector 0x54 (high nibble 0x50 = cube marker, low nibble 4 = the
     /// 4x4 block family), so for those the family has to come from the flags nibble; that was
-    /// confirmed against base.scs cubemaps: flags 0xE is BC7, flags 0x7/0x8 is BC1.
+    /// confirmed against base.scs cubemaps: flags 0x7/0x8 is BC1, flags 0xD/0xE is BC3 (DXT5).
     /// </summary>
+    /// <remarks>
+    /// The SCS community tables (scs_tools FORMAT.md, tobj.rs) list the 16-byte 4x4 block families
+    /// (flags 0xD/0xE with selector 4, and their 0x54 cubemap variants) as BC7. That mapping is a
+    /// misreading of the retail corpus: BC3 and BC7 both use 16 bytes per 4x4 block, so size alone
+    /// cannot distinguish them, and the corpus itself proves these payloads are DXT5/BC3:
+    ///   * decoded as DXT5 the images are continuous and readable (e.g. the "TR70 R22.5" tire
+    ///     lettering, curtain fabric, coach interior cubemap) while BC7/BC1 bytes decode to noise;
+    ///   * DXT5 colour blocks satisfy an invariant (2-bit index 3 is only legal when colour0 &gt;
+    ///     colour1) in 100% of blocks, whereas BC5/RGBA8 payloads decoded as DXT5 violate it in
+    ///     ~40-60% of blocks. Across every sampled 0xD/0xE payload (46k+ blocks) there are zero
+    ///     violations.
+    /// Verified 2026-11-14 with <c>--gdeflate-tests --format-probe</c> (see GDeflateTests).
+    /// </remarks>
     public static int? FormatCode(byte formatFlags, byte formatSelector) {
         return (formatFlags, formatSelector) switch {
             (0x0, 5) => DxgiBc4Unorm,
             (0x7, 4) => DxgiBc1Unorm,
             (0x8, 4) => DxgiBc1Unorm,
             (0x3, 5) => DxgiBc5Unorm,
-            (0xD, 4) => DxgiBc7Unorm,
-            (0xE, 4) => DxgiBc7Unorm,
+            (0xD, 4) => DxgiBc3Unorm,
+            (0xE, 4) => DxgiBc3Unorm,
+            (0xB, 4) => DxgiBc3Unorm,
+            (0x3, 2) => DxgiR8G8B8A8Unorm,
             (0xB, 5) => DxgiR8G8B8A8Unorm,
             (0xD, 5) => DxgiR8G8B8A8Unorm,
             (0x8, 5) => DxgiR8G8B8A8Unorm,
@@ -159,8 +174,10 @@ public static class TobjTexture {
             // Cubemap image parts.
             (0x7, 0x54) => DxgiBc1Unorm,
             (0x8, 0x54) => DxgiBc1Unorm,
-            (0xD, 0x54) => DxgiBc7Unorm,
-            (0xE, 0x54) => DxgiBc7Unorm,
+            (0xD, 0x54) => DxgiBc3Unorm,
+            (0xE, 0x54) => DxgiBc3Unorm,
+            (0x8, 0x55) => DxgiR8G8B8A8Unorm,
+            (0xD, 0x55) => DxgiR8G8B8A8Unorm,
             _ => null,
         };
     }
@@ -187,7 +204,7 @@ public static class TobjTexture {
             (1, 8) => DxgiR16G16B16A16Unorm,
             (1, 16) => DxgiR32G32B32A32Float,
             (4, 8) => DxgiBc1Unorm,
-            (4, 16) => DxgiBc7Unorm,
+            (4, 16) => DxgiBc3Unorm,
             _ => DxgiR8G8B8A8Unorm,
         };
     }
@@ -195,7 +212,8 @@ public static class TobjTexture {
     static DdsPixelFormat? DdsFormatFor(int dxgi) {
         return dxgi switch {
             DxgiBc1Unorm => DdsPixelFormat.Dxt1,
-            DxgiBc3Unorm => DdsPixelFormat.Dxt3,
+            // DXGI BC3 is DXT5 (BC2/DXT3 is DXGI 74/75).
+            DxgiBc3Unorm => DdsPixelFormat.Dxt5,
             DxgiBc4Unorm => DdsPixelFormat.Bc4,
             DxgiBc5Unorm => DdsPixelFormat.Bc5,
             DxgiBc7Unorm => DdsPixelFormat.Bc7,
