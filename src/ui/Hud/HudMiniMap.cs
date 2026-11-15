@@ -140,6 +140,7 @@ public partial class HudMiniMap : Control {
             routeStops[i] = new Vector2(route.Stops[i].Position.x, route.Stops[i].Position.z);
         }
 
+        bool anyOnRoute = false;
         foreach (RoadPolyline road in roads.Roads) {
             if (road.Points.Length < 2) {
                 continue;
@@ -151,6 +152,7 @@ public partial class HudMiniMap : Control {
             bool onRoute = DistanceToRoute(road.Points, routeStops) < 22f;
             float width = Mathf.Max(1.5f, road.WidthMeters * projection.Scale * 0.55f);
             if (onRoute) {
+                anyOnRoute = true;
                 DrawPolyline(pts, new Color("12161a"), width + 2.5f * s, true);
                 DrawPolyline(pts, new Color("e7c15c"), width, true);
             } else {
@@ -158,7 +160,7 @@ public partial class HudMiniMap : Control {
                 DrawPolyline(pts, new Color("4e5863"), width, true);
             }
         }
-        return true;
+        return anyOnRoute;
     }
 
     static float DistanceToRoute(Vector2[] road, Vector2[] stops) {
