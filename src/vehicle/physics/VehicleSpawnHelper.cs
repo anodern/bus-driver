@@ -1,4 +1,5 @@
 using Godot;
+using BusDriver.World;
 
 namespace BusDriver.Vehicle;
 
@@ -70,5 +71,72 @@ public static class VehicleSpawnHelper {
         vehicle.Position = pos;
         vehicle.LinearVelocity = Vector3.Zero;
         vehicle.AngularVelocity = Vector3.Zero;
+    }
+
+    /// <summary>
+    /// Places a replacement vehicle where the replaced one stands, but at the <b>replacement's own</b> rest
+    /// height above the ground, with its yaw preserved and the body levelled.
+    /// <para>
+    /// Copying the old body-origin height is wrong whenever the two bodies use different origin heights:
+    /// the XMQ6127 origin sits 0.245 m above the road while the ETS2 coach rig places its origin at 1.0 m.
+    /// The old console switch assigned the coach's origin the XMQ's Y, burying its tyres ~0.75 m underground;
+    /// the bottomed-out springs then launched the whole body several metres and the coach landed again.
+    /// </para>
+    /// <para>
+    /// Ground height comes from a raycast under <paramref name="oldPosition"/> (road|terrain). When the ray
+    /// misses, the vertical offset between the two rest heights is applied instead, which keeps the old
+    /// clearance without needing world geometry.
+    /// </para>
+    /// </summary>
+    public static void PlaceReplacementAt(VehicleController replaced, VehicleController replacement,
+        Vector3 oldPosition) {
+        if (replacement == null) {
+            return;
+        }
+
+        float? ground = ResolveGroundY(replacement, oldPosition);
+        float y;
+        if (ground.HasValue) {
+            y = ComputeRestBodyY(replacement, ground.Value);
+        } else {
+            float oldRest = replaced != null ? ComputeRestBodyY(replaced, 0f) : 0f;
+            float newRest = ComputeRestBodyY(replacement, 0f);
+            y = oldPosition.Y - oldRest + newRest;
+        }
+
+        // Level the body (keep yaw only): the old body may have braking pitch/roll, and its full rotation is
+        // not meaningful for a different wheelbase/axle layout.
+        Vector3 rotation = Vector3.Zero;
+        if (replaced != null) {
+            rotation.Y = replaced.Rotation.Y;
+        }
+        replacement.GlobalPosition = new Vector3(oldPosition.X, y, oldPosition.Z);
+        replacement.Rotation = rotation;
+        replacement.LinearVelocity = Vector3.Zero;
+        replacement.AngularVelocity = Vector3.Zero;
+    }
+
+    /// <summary>
+    /// Ground height (road|terrain) under a world position, or null when the downward ray misses. Used by
+    /// vehicle (re)placement so a body is put down at its own rest height instead of another body's origin.
+    /// </summary>
+    public static float? ResolveGroundY(Node3D context, Vector3 position, float probeHeight = 500f) {
+        if (context == null || !context.IsInsideTree()) {
+            return null;
+        }
+        PhysicsDirectSpaceState3D space = context.GetWorld3D()?.DirectSpaceState;
+        if (space == null) {
+            return null;
+        }
+        var query = PhysicsRayQueryParameters3D.Create(
+            position + new Vector3(0f, probeHeight, 0f),
+            position - new Vector3(0f, probeHeight, 0f),
+            WorldPhysicsLayers.VehicleGroundMask);
+        query.CollideWithAreas = false;
+        Godot.Collections.Dictionary hit = space.IntersectRay(query);
+        if (hit.Count == 0 || !hit.TryGetValue("position", out Variant hitPosition)) {
+            return null;
+        }
+        return hitPosition.AsVector3().Y;
     }
 }

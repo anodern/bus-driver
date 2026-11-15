@@ -395,20 +395,30 @@ vehicle XMQ61271                # 换回任务车辆
   敲了只会得到 `vehicle: unknown vehicle …`。
 * `mods/ets2_coach_mod` 只是可选覆盖：没有它也能用（内置默认值）。
 
+**换车落点（2026-11-15 修复）**：新车身按**自己的静止高度**放到旧车所在位置的地面上，而不是照抄旧车体
+原点 Y。XMQ6127 的模型原点离地只有 0.245 m，客车 rig 的原点在 1.0 m；直接抄 Y 会把客车的轮胎埋进路面
+约 0.75 m，悬挂压到底后被弹力整台弹起（实测弹到 5.2 m 高再落下）。现在
+`VehicleSpawnHelper.PlaceReplacementAt` 用 road|terrain 射线取地面高度 + `ComputeRestBodyY`（射线失败时
+用两车静止高度差换算），只保留 yaw、摆正车身、清零速度。`BUSDRIVER_ROUTE_SELFTEST_ETS2=1` 会对目录里
+**每一台**客车做一次 `XMQ → 客车 → XMQ` 往返，断言落点 = 自身静止高度（±5 cm）、没有弹跳
+（超过初始/落定高度 15 cm 即失败）、所有车轮接地。
+
 无头验证（`BUSDRIVER_ROUTE_SELFTEST=1` + `BUSDRIVER_ROUTE_SELFTEST_ETS2=1`，ETS2 additive + `dlc_bus`）：
 
 ```
-Ets2Coach: built 'def/vehicle/bus_desktop/man_lions_24.sii' from 'ets2:def/vehicle/bus_desktop/man_lions_24.sii'
-  (def=/def/ets2_coach/man_lions_24.sii, meshes=206, tris=239631, axles=3, wheels=6, mass=19000 kg, anim=off)
-RouteDriveTest self-test ETS2: `vehicle ets2:def/vehicle/bus_desktop/man_lions_24.sii` -> code=-2
-RouteDriveTest self-test ETS2: coach 'man_lions_24' (Ets2Coach) wheels=6 grounded=6 meshes=188
-RouteDriveTest self-test ETS2: `vehicle XMQ61271` -> code=-2
-RouteDriveTest self-test ETS2: back on 'vehicle/driveable/XMQ61271.sii' wheels=4 grounded=4
+RouteDriveTest self-test ETS2: man_lions_24 placement oldRel=0.245 newRel=1.000 expectedRel=1.000
+  maxRel=1.136 settledRel=1.070 wheels=6 grounded=6 meshes=188
+RouteDriveTest self-test ETS2: back on 'vehicle/driveable/XMQ61271.sii' wheels=4 grounded=4 rel=0.230 expectedRel=0.230
+RouteDriveTest self-test ETS2: scania_touring_23 placement oldRel=0.230 newRel=1.000 expectedRel=1.000
+  maxRel=1.136 settledRel=1.069 wheels=6 grounded=6 meshes=166
+RouteDriveTest self-test ETS2: volvo_9700_23 placement oldRel=0.230 newRel=1.000 expectedRel=1.000
+  maxRel=1.140 settledRel=1.069 wheels=6 grounded=6 meshes=197
 RouteDriveTest PASS
 ```
 
 该自检段在任务结算/存档/评分断言之后执行，所以换车不会影响既有的线任务自检；ETS2 未挂载时打印
-`console coach switch skipped` 且不计失败。`vehicle list` 的 `*` 标记、6 轮接地与切回任务车辆都在段内断言。
+`console coach switch skipped` 且不计失败。`vehicle list` 的 `*` 标记、每台客车的落点/弹跳/接地，以及
+切回任务车辆都在段内断言。
 
 ## 验证记录（2026-11-14）
 

@@ -608,7 +608,6 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
 
         Vector3 oldPosition = _vehicle.GlobalPosition;
-        Vector3 oldRotation = _vehicle.Rotation;
         VehicleController oldVehicle = _vehicle;
         // Respawn policy: the electrified energy/distance/totals survive a vehicle switch (the new unit
         // continues the same mission session; a teleport-like position change adds no distance). An ETS2
@@ -638,10 +637,10 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             return false;
         }
 
-        newVehicle.GlobalPosition = oldPosition;
-        newVehicle.Rotation = oldRotation;
-        newVehicle.LinearVelocity = Vector3.Zero;
-        newVehicle.AngularVelocity = Vector3.Zero;
+        // Put the replacement on the ground at its own rest height: copying the old body-origin Y is wrong
+        // when the wheelbase/origin heights differ (XMQ6127 origin 0.245 m vs ETS2 coach 1.0 m), which
+        // buried the coach's tyres and let the bottomed springs launch the body.
+        VehicleSpawnHelper.PlaceReplacementAt(oldVehicle, newVehicle, oldPosition);
         if (carriedSession != null) {
             newVehicle.RestoreElectrifiedSession(carriedSession);
         }
@@ -2291,7 +2290,6 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     /// ETS2 or the Coaches DLC are not mounted, so the default headless baseline stays unchanged.
     /// </summary>
     async Task<int> CheckEts2CoachConsoleSwitchAsync() {
-        int failures = 0;
         IReadOnlyList<string> coaches = Ets2CoachCatalog.List(GamePaths.Vfs);
         if (coaches.Count == 0) {
             GD.Print("RouteDriveTest self-test ETS2: no def/vehicle/bus_desktop/*.sii mounted, " +
@@ -2305,11 +2303,27 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             return 1;
         }
 
-        string coachEntry = coaches[0];
-        string coachStem = Ets2CoachCatalog.EntryStem(coachEntry);
         string missionVehicle = _vehicleSiiPath;
-        VehicleController before = _vehicle;
         RouteSession? routeSession = _controller.Session;
+        int failures = 0;
+        // Every mounted coach: mission unit -> coach (placement/bounce/ground/list) -> mission unit.
+        foreach (string coachEntry in coaches) {
+            failures += await SwitchToCoachAndBackAsync(coachEntry, session, missionVehicle, routeSession);
+        }
+        return failures;
+    }
+
+    /// <summary>
+    /// One mission-unit -> coach -> mission-unit round trip. Asserts the console command works, the route
+    /// session survives, the replacement is placed on the ground at its own rest height (no buried wheels
+    /// and no suspension launch), all wheels ground, and `vehicle list` marks the coach as active.
+    /// </summary>
+    async Task<int> SwitchToCoachAndBackAsync(string coachEntry, ConsoleSession session,
+        string missionVehicle, RouteSession? routeSession) {
+        int failures = 0;
+        string coachStem = Ets2CoachCatalog.EntryStem(coachEntry);
+        VehicleController before = _vehicle;
+        Vector3 beforePosition = _vehicle.GlobalPosition;
 
         int code = DebugConsole.Instance!.Execute($"vehicle {coachEntry}");
         string? line = session.Log.Newest?.Text;
@@ -2333,18 +2347,41 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         int wheels = _vehicle.GetWheels().Count;
         int meshes = CountMeshInstances(_vehicle);
-        for (int i = 0; i < 180 && _vehicle.GroundedWheelCount < wheels; i++) {
+        // Placement regression: the replacement must sit at its own rest height and must not be launched by
+        // bottomed suspension. The old console switch copied the XMQ6127 origin Y (0.245 m above the road)
+        // onto the coach (rest origin 1.0 m), burying the tyres and bouncing the body ~5 m.
+        float groundHere = ResolveGroundY(beforePosition);
+        float expectedRel = VehicleSpawnHelper.ComputeRestBodyY(_vehicle, groundHere) - groundHere;
+        float initialRel = _vehicle.GlobalPosition.Y - groundHere;
+        float maxRel = initialRel;
+        for (int i = 0; i < 120; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            maxRel = Mathf.Max(maxRel, _vehicle.GlobalPosition.Y - groundHere);
+        }
+        float settledRel = _vehicle.GlobalPosition.Y - groundHere;
+        for (int i = 0; i < 120 && _vehicle.GroundedWheelCount < wheels; i++) {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
-        GD.Print($"RouteDriveTest self-test ETS2: coach '{coachStem}' ({_vehicle.Name}) " +
-                 $"wheels={wheels} grounded={_vehicle.GroundedWheelCount} meshes={meshes} " +
-                 $"pos={_vehicle.GlobalPosition}");
-        if (wheels < 6) {
-            GD.PushError($"RouteDriveTest self-test ETS2: coach has {wheels} wheels (expected 6)");
+        GD.Print($"RouteDriveTest self-test ETS2: {coachStem} placement oldRel={beforePosition.Y - groundHere:F3} " +
+                 $"newRel={initialRel:F3} expectedRel={expectedRel:F3} maxRel={maxRel:F3} " +
+                 $"settledRel={settledRel:F3} wheels={wheels} grounded={_vehicle.GroundedWheelCount} " +
+                 $"meshes={meshes}");
+        if (wheels < 4) {
+            GD.PushError($"RouteDriveTest self-test ETS2: coach '{coachStem}' has {wheels} wheels");
             failures++;
         }
         if (meshes < 100) {
             GD.PushError($"RouteDriveTest self-test ETS2: coach body has {meshes} mesh instances");
+            failures++;
+        }
+        if (Mathf.Abs(initialRel - expectedRel) > 0.05f) {
+            GD.PushError($"RouteDriveTest self-test ETS2: replacement placed {initialRel:F3} m above ground, " +
+                         $"expected its own rest height {expectedRel:F3} m");
+            failures++;
+        }
+        if (maxRel - Mathf.Max(initialRel, settledRel) > 0.15f) {
+            GD.PushError($"RouteDriveTest self-test ETS2: replacement bounced to {maxRel:F3} m " +
+                         $"(settled {settledRel:F3} m, rest {expectedRel:F3} m)");
             failures++;
         }
         if (_vehicle.GroundedWheelCount < wheels) {
@@ -2377,17 +2414,32 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             GD.PushError($"RouteDriveTest self-test ETS2: switch back to '{backArgument}' failed " +
                          $"(code={backCode}, path='{_vehicleSiiPath}')");
             failures++;
-        } else {
-            for (int i = 0; i < 120 && _vehicle.GroundedWheelCount == 0; i++) {
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            }
-            GD.Print($"RouteDriveTest self-test ETS2: back on '{_vehicleSiiPath}' " +
-                     $"wheels={_vehicle.GetWheels().Count} grounded={_vehicle.GroundedWheelCount}");
-            if (_vehicle.GetWheels().Count < 4) {
-                GD.PushError($"RouteDriveTest self-test ETS2: mission unit has " +
-                             $"{_vehicle.GetWheels().Count} wheels after switching back");
-                failures++;
-            }
+            return failures;
+        }
+
+        int backWheels = _vehicle.GetWheels().Count;
+        float backGround = ResolveGroundY(_vehicle.GlobalPosition);
+        float backExpected = VehicleSpawnHelper.ComputeRestBodyY(_vehicle, backGround) - backGround;
+        float backRel = _vehicle.GlobalPosition.Y - backGround;
+        for (int i = 0; i < 120 && _vehicle.GroundedWheelCount < backWheels; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        GD.Print($"RouteDriveTest self-test ETS2: back on '{_vehicleSiiPath}' " +
+                 $"wheels={backWheels} grounded={_vehicle.GroundedWheelCount} " +
+                 $"rel={backRel:F3} expectedRel={backExpected:F3}");
+        if (backWheels < 4) {
+            GD.PushError($"RouteDriveTest self-test ETS2: mission unit has {backWheels} wheels after switching back");
+            failures++;
+        }
+        if (Mathf.Abs(backRel - backExpected) > 0.05f) {
+            GD.PushError($"RouteDriveTest self-test ETS2: mission unit placed {backRel:F3} m above ground, " +
+                         $"expected its own rest height {backExpected:F3} m");
+            failures++;
+        }
+        if (_vehicle.GroundedWheelCount < backWheels) {
+            GD.PushError($"RouteDriveTest self-test ETS2: mission unit only " +
+                         $"{_vehicle.GroundedWheelCount}/{backWheels} wheels grounded after switching back");
+            failures++;
         }
 
         return failures;

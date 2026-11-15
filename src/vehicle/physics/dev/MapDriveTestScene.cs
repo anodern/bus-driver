@@ -261,7 +261,6 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         }
 
         Vector3 oldPosition = _vehicle.GlobalPosition;
-        Vector3 oldRotation = _vehicle.Rotation;
         VehicleController oldVehicle = _vehicle;
 
         VehicleController newVehicle;
@@ -287,10 +286,9 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             return false;
         }
 
-        newVehicle.GlobalPosition = oldPosition;
-        newVehicle.Rotation = oldRotation;
-        newVehicle.LinearVelocity = Vector3.Zero;
-        newVehicle.AngularVelocity = Vector3.Zero;
+        // Place the replacement at its own rest height instead of copying the old body-origin Y (different
+        // wheelbase/origin heights would bury the wheels and let the suspension launch the body).
+        VehicleSpawnHelper.PlaceReplacementAt(oldVehicle, newVehicle, oldPosition);
         _vehicle = newVehicle;
         _vehicleSiiPath = path;
 
