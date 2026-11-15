@@ -58,6 +58,21 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     int _streamLogFrame;
     /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
     ElectrifiedPowertrainPreset? _electrifiedProfile;
+    ScriptedInputSource? _autoDrive;
+
+    static void DisableGiOnMeshes(Node root) {
+        var stack = new System.Collections.Generic.Stack<Node>();
+        stack.Push(root);
+        while (stack.Count > 0) {
+            Node node = stack.Pop();
+            if (node is MeshInstance3D mesh) {
+                mesh.GIMode = GeometryInstance3D.GIModeEnum.Disabled;
+            }
+            foreach (Node child in node.GetChildren()) {
+                stack.Push(child);
+            }
+        }
+    }
 
     public override async void _Ready() {
         try {
@@ -140,6 +155,18 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         _vehicle.Position = new Vector3(SpawnPosition.X, _vehicle.Position.Y, SpawnPosition.Z);
         _vehicle.Rotation = new Vector3(0f, Mathf.DegToRad(yawOverride), 0f);
         _vehicleSiiPath = VehicleSiiLibrary.NormalizePath(SiiPath);
+
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_AUTODRIVE") == "1") {
+            _autoDrive = new ScriptedInputSource { AnalogSteering = true };
+            _vehicle.InputSource = _autoDrive;
+            _vehicle.ReadPlayerInput = true;
+            _autoDrive.QueueShift(1);
+            GD.Print("MapDriveTest: autodrive (D, throttle 0.45) for shading A/B");
+        }
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_VEHICLE_GI_DISABLED") == "1") {
+            DisableGiOnMeshes(_vehicle);
+            GD.Print("MapDriveTest: vehicle mesh GI mode = Disabled");
+        }
 
         _camera = new VehicleMultiViewCamera {
             Name = "MultiViewCamera",
@@ -411,6 +438,11 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     }
 
     public override void _Process(double delta) {
+        if (_autoDrive != null) {
+            _autoDrive.Throttle = 0.45f;
+            _autoDrive.Brake = 0f;
+            _autoDrive.Steer = 0f;
+        }
         UpdateBenchmark(delta);
         UpdateStreamLog();
     }
