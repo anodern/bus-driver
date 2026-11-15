@@ -15,10 +15,15 @@ public struct GameHudSnapshot {
 
     public string MissionId;
     public RouteSessionPhase Phase;
+    public int StopCount;
+    public float ElapsedSeconds;
+    public int TimeLimit;
     public int NextStopIndex;
     public string NextStopLabel;
     public float DistanceToNextStop;
     public float ArrivalRadius;
+    public float LegProgress;
+    public float RemainingRouteDistance;
     public float StopAngleSignedDegrees;
     public bool StopAligned;
     public float HeadingToleranceDegrees;

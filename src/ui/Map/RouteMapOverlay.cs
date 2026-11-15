@@ -29,6 +29,13 @@ namespace BusDriver.UI.Map;
 /// controller assigned (menu, loading) nothing is drawn.</para>
 /// </summary>
 public partial class RouteMapOverlay : CanvasLayer {
+    static readonly Color DarkPanel = new(0.051f, 0.063f, 0.075f, 0.95f);
+    static readonly Color DarkBorder = new("2c3239");
+    static readonly Color DarkInset = new("07090c");
+    static readonly Color DarkText = new("d8dde2");
+    static readonly Color DarkMuted = new("8f979f");
+    static readonly Color DarkGold = new("e7c15c");
+
     /// <summary>Canvas layer used by the overlay (the mission HUD is 10; the loading overlay is 120).</summary>
     public const int OverlayLayer = 20;
 
@@ -52,7 +59,7 @@ public partial class RouteMapOverlay : CanvasLayer {
     public const string LegendBusKey = "ui_map_legend_bus";
     public const string LegendBusFallback = "bus";
 
-    const bool DefaultVisible = true;
+    const bool DefaultVisible = false;
 
     readonly UiMetrics _metrics = new();
     readonly List<Vector2> _stopMarkers = new();
@@ -62,6 +69,7 @@ public partial class RouteMapOverlay : CanvasLayer {
     bool _cvarSubscribed;
 
     RouteDriveController? _controller;
+    RoadMapData? _roads;
     RouteDefinition? _projectionRoute;
     RouteDriveController? _projectionController;
     Rect2 _projectionMapRect;
@@ -246,6 +254,12 @@ public partial class RouteMapOverlay : CanvasLayer {
         _controller = controller;
         InvalidateGeometry();
         ApplyVisibility();
+        _canvas?.QueueRedraw();
+    }
+
+    /// <summary>Assigns the road extract drawn under the route/stops (null keeps the plain stop line).</summary>
+    public void SetRoadMap(RoadMapData? roads) {
+        _roads = roads;
         _canvas?.QueueRedraw();
     }
 
@@ -444,27 +458,31 @@ public partial class RouteMapOverlay : CanvasLayer {
         Font font = _canvas.GetThemeDefaultFont() ?? ThemeDB.FallbackFont;
         float s = Mathf.Max(_metrics.Scale, 0.0001f);
 
-        // Panel: drop shadow, cream background, dark border, brown header band (original HUD palette).
+        // Dark route-advisor skin: near-black panel, thin border, flat header with a hairline.
         canvas.DrawRect(new Rect2(_panelRect.Position + new Vector2(5f * s, 7f * s), _panelRect.Size),
-            new Color(0f, 0f, 0f, 0.35f));
-        canvas.DrawRect(_panelRect, UiPalette.PanelBackground);
-        canvas.DrawRect(_panelRect, UiPalette.PanelBorder, false, Mathf.Max(1f, 2f * s));
-        canvas.DrawRect(_headerRect, UiPalette.HudFront);
+            new Color(0f, 0f, 0f, 0.45f));
+        canvas.DrawRect(_panelRect, DarkPanel);
+        canvas.DrawRect(_panelRect, DarkBorder, false, Mathf.Max(1f, 1.2f * s));
+        canvas.DrawRect(_headerRect, DarkPanel);
+        canvas.DrawLine(new Vector2(_headerRect.Position.X, _headerRect.End.Y),
+            new Vector2(_headerRect.End.X, _headerRect.End.Y), DarkBorder, Mathf.Max(1f, s), true);
 
-        int titleSize = Mathf.Max(10, _metrics.TitleFontSize);
-        DrawCenteredText(canvas, font, _headerRect, TitleText, titleSize, UiPalette.TextOnDark);
+        int titleSize = Mathf.Max(10, _metrics.Px(18f));
+        DrawCenteredText(canvas, font, _headerRect, TitleText, titleSize, DarkText);
         string mission = route.MissionId;
         if (!string.IsNullOrEmpty(mission)) {
             int smallSize = Mathf.Max(9, _metrics.SmallFontSize - 6);
             float width = Measure(font, mission, smallSize).X;
             Vector2 topLeft = new(_headerRect.End.X - width - 10f * s,
                 _headerRect.Position.Y + _headerRect.Size.Y - Measure(font, mission, smallSize).Y - 4f * s);
-            DrawText(canvas, font, topLeft, mission, smallSize, UiPalette.WithAlpha(UiPalette.TextOnDark, 0.85f));
+            DrawText(canvas, font, topLeft, mission, smallSize, new Color(DarkMuted.R, DarkMuted.G, DarkMuted.B, 0.9f));
         }
 
-        // Map area: faint field + border.
-        canvas.DrawRect(_mapRect, UiPalette.WithAlpha(UiPalette.HudFront, 0.10f));
-        canvas.DrawRect(_mapRect, UiPalette.WithAlpha(UiPalette.PanelBorder, 0.35f), false, Mathf.Max(1f, s));
+        // Map area: dark inset + hairline border.
+        canvas.DrawRect(_mapRect, DarkInset);
+        canvas.DrawRect(_mapRect, new Color(0.12f, 0.14f, 0.16f), false, Mathf.Max(1f, s));
+
+        DrawRoads(canvas, s);
 
         // Route polyline: dark underlay + gold line (straight segments; M3 approximation).
         for (int i = 0; i < _stopMarkers.Count - 1; i++) {
@@ -472,7 +490,7 @@ public partial class RouteMapOverlay : CanvasLayer {
                 Mathf.Max(2f, 7f * s), true);
         }
         for (int i = 0; i < _stopMarkers.Count - 1; i++) {
-            canvas.DrawLine(_stopMarkers[i], _stopMarkers[i + 1], UiPalette.WithAlpha(UiPalette.Accent, 0.9f),
+            canvas.DrawLine(_stopMarkers[i], _stopMarkers[i + 1], DarkGold,
                 Mathf.Max(1.5f, 4f * s), true);
         }
 
@@ -488,17 +506,17 @@ public partial class RouteMapOverlay : CanvasLayer {
             Vector2 marker = _stopMarkers[i];
             bool isNext = i == _nextStopIndex;
             if (isNext) {
-                canvas.DrawCircle(marker, 9f * s, UiPalette.WithAlpha(UiPalette.AccentStrong, 0.35f), true, -1f, true);
-                canvas.DrawCircle(marker, 7f * s, UiPalette.AccentStrong, true, -1f, true);
-                canvas.DrawCircle(marker, 2.5f * s, UiPalette.PanelBorder, true, -1f, true);
+                canvas.DrawCircle(marker, 9f * s, new Color(DarkGold.R, DarkGold.G, DarkGold.B, 0.25f), true, -1f, true);
+                canvas.DrawCircle(marker, 7f * s, DarkGold, true, -1f, true);
+                canvas.DrawCircle(marker, 2.5f * s, DarkInset, true, -1f, true);
             } else {
-                canvas.DrawCircle(marker, 5f * s, UiPalette.TextPrimary, true, -1f, true);
-                canvas.DrawCircle(marker, 1.8f * s, UiPalette.PanelBackground, true, -1f, true);
+                canvas.DrawCircle(marker, 5f * s, new Color("eef3f8"), true, -1f, true);
+                canvas.DrawCircle(marker, 1.8f * s, DarkInset, true, -1f, true);
             }
             string number = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             Vector2 numberTopLeft = marker + new Vector2(8f * s, -12f * s);
             DrawText(canvas, font, numberTopLeft, number, numberSize,
-                isNext ? UiPalette.AccentStrong : UiPalette.TextMuted);
+                isNext ? DarkGold : DarkMuted);
         }
     }
 
@@ -511,8 +529,8 @@ public partial class RouteMapOverlay : CanvasLayer {
         Vector2 back = position - direction * 9f * s;
         Vector2 side = new Vector2(-direction.Y, direction.X) * 6.5f * s;
         Vector2[] arrow = [tip, back + side, back - side];
-        canvas.DrawColoredPolygon(arrow, UiPalette.AccentStrong);
-        canvas.DrawPolyline([tip, back + side, back - side, tip], UiPalette.PanelBorder,
+        canvas.DrawColoredPolygon(arrow, new Color("f0f4f8"));
+        canvas.DrawPolyline([tip, back + side, back - side, tip], new Color("080a0d"),
             Mathf.Max(1f, 1.5f * s), true);
     }
 
@@ -522,13 +540,13 @@ public partial class RouteMapOverlay : CanvasLayer {
         float x = _legendRect.Position.X + 14f * s;
 
         // Next stop sample.
-        canvas.DrawCircle(new Vector2(x + 7f * s, centerY), 7f * s, UiPalette.AccentStrong, true, -1f, true);
+        canvas.DrawCircle(new Vector2(x + 7f * s, centerY), 7f * s, DarkGold, true, -1f, true);
         x += 7f * s * 2f + 8f * s;
         x = DrawLegendEntry(canvas, font, x, centerY, LegendNextText, textSize);
 
         // Normal stop sample.
-        canvas.DrawCircle(new Vector2(x + 5f * s, centerY), 5f * s, UiPalette.TextPrimary, true, -1f, true);
-        canvas.DrawCircle(new Vector2(x + 5f * s, centerY), 1.8f * s, UiPalette.PanelBackground, true, -1f, true);
+        canvas.DrawCircle(new Vector2(x + 5f * s, centerY), 5f * s, new Color("eef3f8"), true, -1f, true);
+        canvas.DrawCircle(new Vector2(x + 5f * s, centerY), 1.8f * s, DarkInset, true, -1f, true);
         x += 5f * s * 2f + 8f * s;
         x = DrawLegendEntry(canvas, font, x, centerY, LegendStopText, textSize);
 
@@ -539,7 +557,7 @@ public partial class RouteMapOverlay : CanvasLayer {
             busCenter + new Vector2(-6f * s, 5f * s),
             busCenter + new Vector2(6f * s, 5f * s),
         ];
-        canvas.DrawColoredPolygon(arrow, UiPalette.AccentStrong);
+        canvas.DrawColoredPolygon(arrow, new Color("f0f4f8"));
         x += 8f * s * 2f + 8f * s;
         DrawLegendEntry(canvas, font, x, centerY, LegendBusText, textSize);
     }
@@ -547,7 +565,7 @@ public partial class RouteMapOverlay : CanvasLayer {
     float DrawLegendEntry(CanvasItem canvas, Font font, float x, float centerY, string text, int size) {
         Vector2 measured = Measure(font, text, size);
         Vector2 topLeft = new(x, centerY - measured.Y * 0.5f);
-        DrawText(canvas, font, topLeft, text, size, UiPalette.TextPrimary);
+        DrawText(canvas, font, topLeft, text, size, DarkText);
         return x + measured.X + 20f * _metrics.Scale;
     }
 
@@ -555,15 +573,39 @@ public partial class RouteMapOverlay : CanvasLayer {
         float x = _mapRect.End.X - 18f * s;
         Vector2 top = new(x, _mapRect.Position.Y + 12f * s);
         Vector2 bottom = new(x, top.Y + 26f * s);
-        canvas.DrawLine(bottom, top, UiPalette.WithAlpha(UiPalette.TextPrimary, 0.8f), Mathf.Max(1f, 2f * s), true);
-        canvas.DrawLine(top, top + new Vector2(-4f * s, 7f * s),
-            UiPalette.WithAlpha(UiPalette.TextPrimary, 0.8f), Mathf.Max(1f, 2f * s), true);
-        canvas.DrawLine(top, top + new Vector2(4f * s, 7f * s),
-            UiPalette.WithAlpha(UiPalette.TextPrimary, 0.8f), Mathf.Max(1f, 2f * s), true);
+        canvas.DrawLine(bottom, top, DarkMuted, Mathf.Max(1f, 2f * s), true);
+        canvas.DrawLine(top, top + new Vector2(-4f * s, 7f * s), DarkMuted, Mathf.Max(1f, 2f * s), true);
+        canvas.DrawLine(top, top + new Vector2(4f * s, 7f * s), DarkMuted, Mathf.Max(1f, 2f * s), true);
         int size = Mathf.Max(9, _metrics.SmallFontSize - 8);
         Vector2 label = Measure(font, "N", size);
-        DrawText(canvas, font, new Vector2(x - label.X * 0.5f, bottom.Y + 2f * s), "N", size,
-            UiPalette.WithAlpha(UiPalette.TextPrimary, 0.8f));
+        DrawText(canvas, font, new Vector2(x - label.X * 0.5f, bottom.Y + 2f * s), "N", size, DarkMuted);
+    }
+
+    void DrawRoads(CanvasItem canvas, float s) {
+        RoadMapData? roads = _roads;
+        if (roads == null || _projection == null) {
+            return;
+        }
+        Rect2 clip = _mapRect.Grow(-2f * s);
+        foreach (RoadPolyline road in roads.Roads) {
+            if (road.Points.Length < 2) {
+                continue;
+            }
+            Vector2? previous = null;
+            for (int i = 0; i < road.Points.Length; i++) {
+                Vector2 point = _projection.Project(new Vector3(road.Points[i].X, 0, road.Points[i].Y));
+                if (!clip.HasPoint(point)) {
+                    previous = null;
+                    continue;
+                }
+                if (previous is Vector2 from) {
+                    float width = Mathf.Max(1.2f, road.WidthMeters * _projection.Scale * 0.55f);
+                    canvas.DrawLine(from, point, new Color("111519"), width + 2f * s, true);
+                    canvas.DrawLine(from, point, new Color("414b56"), width, true);
+                }
+                previous = point;
+            }
+        }
     }
 
     // ---------------------------------------------------------------- draw helpers

@@ -16,6 +16,7 @@ using BusDriver.Core.Vehicle.Powertrain;
 using BusDriver.Traffic;
 using BusDriver.Traffic.Dev.Map;
 using BusDriver.UI.Map;
+using BusDriver.UI.Vehicle;
 using BusDriver.UI.Pause;
 using BusDriver.UI.Results;
 using BusDriver.Vehicle;
@@ -102,7 +103,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     VehicleController _vehicle = null!;
     WorldChunkManager _manager = null!;
     RouteDriveController _controller = null!;
-    VehicleDashboardHud? _dashboard;
+    VehicleInfoCard? _vehicleInfo;
     VehicleDebugHud? _debugHud;
     string _vehicleSiiPath = "";
     /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
@@ -323,8 +324,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         await SettleStreamedSpawnAsync(spawnPosition);
         LoadingProgressHub.Report(LoadingProgressHub.Stage.Settling, 0.92f);
 
-        _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
-        AddChild(_dashboard);
+        _vehicleInfo = new VehicleInfoCard { Name = "VehicleInfo", Target = _vehicle };
+        AddChild(_vehicleInfo);
         SyncDebugHud(_vehicle);
 
         _controller = new RouteDriveController { Name = "RouteDrive" };
@@ -338,8 +339,10 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         DebugConsole.Instance?.RegisterWorldHost(this);
         DebugConsole.Instance?.RegisterRouteHost(this);
 
+        RoadMapData? roads = RoadMapData.BuildForRoute(_manager.Map, _route);
         var hud = new RouteHud { Name = "RouteHud", Controller = _controller };
         AddChild(hud);
+        hud.SetRoadMap(roads);
         _routeHud = hud;
 
         // M3 UI: the route-map overlay reads the same controller (g_show_map / M toggle it) and the
@@ -347,6 +350,11 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         var mapOverlay = new RouteMapOverlay { Name = "RouteMapOverlay" };
         AddChild(mapOverlay);
         mapOverlay.SetController(_controller);
+        mapOverlay.SetRoadMap(roads);
+        bool showMapForCapture = System.Environment.GetEnvironmentVariable("BUSDRIVER_ROUTE_SHOW_MAP") == "1";
+        if (mapOverlay.WantsVisible != showMapForCapture) {
+            mapOverlay.ToggleVisible();
+        }
         PauseMenuOverlay.Ensure();
 
         // M4: the result overlay owns the mission-finish screen (MISSION FINISHED / score / rank /
@@ -662,8 +670,8 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             _vehicleCamera.Target = newVehicle;
             _vehicleCamera.Profile = newVehicle.CameraProfile;
         }
-        if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
-            _dashboard.Target = newVehicle;
+        if (_vehicleInfo != null && GodotObject.IsInstanceValid(_vehicleInfo)) {
+            _vehicleInfo.Target = newVehicle;
         }
         SyncDebugHud(newVehicle);
 

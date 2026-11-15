@@ -136,6 +136,13 @@ public partial class UiGameHudTestScene : Control {
         Check("hud root created", hud.HudRoot is not null);
         Check("hud theme assigned", hud.HudTheme is not null && hud.HudRoot?.Theme == hud.HudTheme);
         Check("hud theme has default font", hud.HudTheme?.DefaultFont is not null);
+        Check("route advisor created", hud.Advisor is not null);
+        Check("advisor minimap created", hud.Advisor?.MiniMap is not null);
+        Check("advisor card uses compact size",
+            hud.Advisor is not null &&
+            Mathf.IsEqualApprox(hud.Advisor.Size.X, hud.Metrics.Px(GameHudView.AdvisorDesignWidth)) &&
+            Mathf.IsEqualApprox(hud.Advisor.Size.Y, hud.Metrics.Px(GameHudView.AdvisorDesignHeight)),
+            $"size={hud.Advisor?.Size}");
 
         float expectedScale = Mathf.Clamp(GetViewport().GetVisibleRect().Size.Y / UiMetrics.DesignHeight,
             UiMetrics.MinScale, UiMetrics.MaxScale);
@@ -147,6 +154,8 @@ public partial class UiGameHudTestScene : Control {
             $"metrics={hud.Metrics.ViewportSize} viewport={GetViewport().GetVisibleRect().Size}");
 
         Check("eight hud lines", hud.LineCount == 8, $"count={hud.LineCount}");
+        Check("legacy line column hidden",
+            hud.HudRoot?.GetNodeOrNull<Control>("LineColumn")?.Visible == false);
 
         string[] names = {
             "Route", "NextStop", "Parking", "ParkingDetail", "Schedule", "Passengers", "Doors", "Score",

@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using BusDriver.Core.fs;
+using BusDriver.Core.Game;
+using Godot;
+
+namespace BusDriver.UI.Map;
+
+/// <summary>One sampled road centreline in world XZ, with its paved width.</summary>
+public sealed class RoadPolyline {
+    public Vector2[] Points = Array.Empty<Vector2>();
+    public float WidthMeters = 9f;
+}
+
+/// <summary>
+/// Route-local road extract: samples <see cref="MbdFile.Road"/> centre lines (the same cubic Bezier
+/// used by <c>RoadMeshGenerator</c>) and prefab connector polygons around the route. Built once per
+/// mission and shared by the corner minimap and the full map overlay.
+/// </summary>
+public sealed class RoadMapData {
+    public const float DefaultMarginMeters = 450f;
+
+    public IReadOnlyList<RoadPolyline> Roads { get; private init; } = Array.Empty<RoadPolyline>();
+    public IReadOnlyList<Vector2[]> Prefabs { get; private init; } = Array.Empty<Vector2[]>();
+    public Rect2 WorldBounds { get; private init; }
+    public int RoadCount => Roads.Count;
+    public int PrefabCount => Prefabs.Count;
+
+    /// <summary>Extracts roads/prefabs inside the route stops' bounding box + margin.</summary>
+    public static RoadMapData? BuildForRoute(MbdFile? map, RouteDefinition? route,
+        float margin = DefaultMarginMeters) {
+        if (map == null || route == null || route.Stops.Length == 0) {
+            return null;
+        }
+        try {
+            RoadDefLoader.EnsureLoaded();
+        } catch (Exception) {
+            // road.def is optional for the minimap; widths fall back to 9 m.
+        }
+
+        float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
+        float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
+        foreach (RouteStopDefinition stop in route.Stops) {
+            minX = Mathf.Min(minX, stop.Position.x);
+            maxX = Mathf.Max(maxX, stop.Position.x);
+            minZ = Mathf.Min(minZ, stop.Position.z);
+            maxZ = Mathf.Max(maxZ, stop.Position.z);
+        }
+        minX -= margin;
+        maxX += margin;
+        minZ -= margin;
+        maxZ += margin;
+
+        var roads = new List<RoadPolyline>();
+        var prefabs = new List<Vector2[]>();
+        for (uint i = 0; i < map.originCount; i++) {
+            switch (map.origins[i]) {
+                case MbdFile.Road road: {
+                    if (road.startIndex >= map.nodes.Length || road.endIndex >= map.nodes.Length) {
+                        break;
+                    }
+                    MbdNode start = map.nodes[road.startIndex];
+                    MbdNode end = map.nodes[road.endIndex];
+                    float tangent = road.tangent / 3f;
+                    var points = new List<Vector2>(18);
+                    bool inside = false;
+                    const int Samples = 18;
+                    for (int s = 0; s <= Samples; s++) {
+                        float t = s / (float)Samples;
+                        float mt = 1f - t;
+                        float x = mt * mt * mt * start.position.x
+                                  + 3f * mt * mt * t * (start.position.x + start.direction.x * tangent)
+                                  + 3f * mt * t * t * (end.position.x - end.direction.x * tangent)
+                                  + t * t * t * end.position.x;
+                        float z = mt * mt * mt * start.position.z
+                                  + 3f * mt * mt * t * (start.position.z + start.direction.z * tangent)
+                                  + 3f * mt * t * t * (end.position.z - end.direction.z * tangent)
+                                  + t * t * t * end.position.z;
+                        if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+                            inside = true;
+                        }
+                        points.Add(new Vector2(x, z));
+                    }
+                    if (!inside) {
+                        break;
+                    }
+                    float width = 9f;
+                    try {
+                        float lookWidth = RoadDefLoader.GetLook(road.roadNum).roadSize;
+                        if (lookWidth > 1f && float.IsFinite(lookWidth)) {
+                            width = lookWidth;
+                        }
+                    } catch (Exception) {
+                        // keep the default width
+                    }
+                    roads.Add(new RoadPolyline { Points = points.ToArray(), WidthMeters = width });
+                    break;
+                }
+                case MbdFile.Prefab prefab: {
+                    var points = new List<Vector2>(prefab.indexs.Length);
+                    bool inside = false;
+                    foreach (uint nodeIndex in prefab.indexs) {
+                        if (nodeIndex >= map.nodes.Length) {
+                            continue;
+                        }
+                        MbdNode node = map.nodes[nodeIndex];
+                        points.Add(new Vector2(node.position.x, node.position.z));
+                        if (node.position.x >= minX && node.position.x <= maxX
+                            && node.position.z >= minZ && node.position.z <= maxZ) {
+                            inside = true;
+                        }
+                    }
+                    if (inside && points.Count >= 3) {
+                        prefabs.Add(points.ToArray());
+                    }
+                    break;
+                }
+            }
+        }
+
+        return new RoadMapData {
+            Roads = roads,
+            Prefabs = prefabs,
+            WorldBounds = new Rect2(minX, minZ, maxX - minX, maxZ - minZ),
+        };
+    }
+}

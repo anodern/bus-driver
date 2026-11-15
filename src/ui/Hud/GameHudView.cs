@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using BusDriver.Core.Game;
 using BusDriver.Game;
+using BusDriver.UI.Map;
 using BusDriver.Vehicle;
 using Godot;
 
@@ -26,6 +27,8 @@ namespace BusDriver.UI.Hud;
 /// </summary>
 public partial class GameHudView : CanvasLayer {
     public const int HudLayer = 10;
+    public const int AdvisorDesignWidth = 300;
+    public const int AdvisorDesignHeight = 336;
 
     // ---- i18n keys (English fallbacks are provided inline, see Check/Apply) --------------------
     public const string KeyRoute = "ui_hud_route";
@@ -111,6 +114,14 @@ public partial class GameHudView : CanvasLayer {
 
     public bool HasAppliedSnapshot => SnapshotApplyCount > 0;
 
+    /// <summary>Visible compact route card (bottom-right); hidden line labels remain the test seam.</summary>
+    public RouteAdvisorView? Advisor => _advisor;
+
+    /// <summary>Assigns the road extract drawn behind the minimap stops (null falls back to the stop line).</summary>
+    public void SetRoadMap(RoadMapData? roads) {
+        _advisor?.SetRoadMap(roads);
+    }
+
     // ---- read-back accessors (self-test seam) ------------------------------------------------
 
     public string MessageText => _messageLabel?.Text ?? string.Empty;
@@ -130,6 +141,8 @@ public partial class GameHudView : CanvasLayer {
     private readonly Dictionary<Label, string> _textCache = new();
 
     private VBoxContainer? _lineColumn;
+    private RouteAdvisorView? _advisor;
+    private Panel? _messageBackdrop;
     private Label? _messageLabel;
     private PanelContainer? _finishPanel;
     private Label? _finishTitle;
@@ -216,11 +229,15 @@ public partial class GameHudView : CanvasLayer {
         snapshot.HasSession = true;
         snapshot.MissionId = controller.Route?.MissionId ?? string.Empty;
         snapshot.Phase = session.Phase;
+        snapshot.StopCount = controller.Route?.Stops.Length ?? 0;
+        snapshot.ElapsedSeconds = session.ElapsedSeconds;
+        snapshot.TimeLimit = controller.Route?.TimeLimit ?? 0;
         snapshot.Finished = controller.Finished;
         snapshot.NextStopIndex = session.NextStopIndex;
         snapshot.NextStopLabel = controller.StopLabel(session.NextStopIndex) ?? "-";
         snapshot.DistanceToNextStop = controller.DistanceToNextStop;
         snapshot.ArrivalRadius = controller.ArrivalRadius;
+        CaptureLegProgress(controller, session, ref snapshot);
         snapshot.StopAngleSignedDegrees = controller.StopAngleSignedDegrees;
         snapshot.StopAligned = controller.StopAligned;
         snapshot.HeadingToleranceDegrees = controller.HeadingToleranceDegrees;
@@ -276,6 +293,30 @@ public partial class GameHudView : CanvasLayer {
         return snapshot;
     }
 
+    private static void CaptureLegProgress(RouteDriveController controller, RouteSession session,
+        ref GameHudSnapshot snapshot) {
+        RouteDefinition? route = controller.Route;
+        VehicleController? vehicle = controller.Vehicle;
+        if (route == null || vehicle == null || route.Stops.Length == 0) {
+            return;
+        }
+        int next = session.NextStopIndex;
+        if (next < 0 || next >= route.Stops.Length) {
+            return;
+        }
+        Vector3 vehiclePos = vehicle.GlobalPosition;
+        Vector3 nextPos = RouteDriveController.ToGodot(route.Stops[next].Position);
+        float remaining = vehiclePos.DistanceTo(nextPos);
+        int previous = Mathf.Max(0, next - 1);
+        float leg = RouteDriveController.ToGodot(route.Stops[previous].Position).DistanceTo(nextPos);
+        snapshot.LegProgress = leg > 0.1f ? Mathf.Clamp(1f - remaining / leg, 0f, 1f) : 0f;
+        for (int i = next; i < route.Stops.Length - 1; i++) {
+            remaining += RouteDriveController.ToGodot(route.Stops[i].Position)
+                .DistanceTo(RouteDriveController.ToGodot(route.Stops[i + 1].Position));
+        }
+        snapshot.RemainingRouteDistance = remaining;
+    }
+
     private string[] GetHighScoreRows(RouteDriveController controller) {
         string key = $"{controller.SavePath}|{controller.SaveRank}";
         if (_resultBoard is not null && _resultBoardKey == key) {
@@ -322,6 +363,7 @@ public partial class GameHudView : CanvasLayer {
         ApplyMessage(snapshot);
         ApplyFinish(snapshot);
         ApplyNamePrompt(snapshot);
+        _advisor?.Apply(snapshot, Controller);
     }
 
     private void SetLine(string name, string text) {
@@ -501,6 +543,9 @@ public partial class GameHudView : CanvasLayer {
             return;
         }
         SetText(_messageLabel, snapshot.Message ?? string.Empty);
+        if (_messageBackdrop is not null) {
+            _messageBackdrop.Visible = !string.IsNullOrEmpty(snapshot.Message);
+        }
     }
 
     private void ApplyFinish(in GameHudSnapshot snapshot) {
@@ -586,7 +631,9 @@ public partial class GameHudView : CanvasLayer {
     private void Relayout() {
         if (_lineColumn is not null) {
             _lineColumn.Position = new Vector2(Metrics.Px(16f), Metrics.Px(16f));
+            _lineColumn.Visible = false;
         }
+        _advisor?.Layout(Metrics.ViewportSize);
         if (_finishPanel is not null) {
             float width = Mathf.Min(Metrics.Px(680f), Mathf.Max(Metrics.Px(320f), Metrics.ViewportSize.X - Metrics.Px(64f)));
             _finishPanel.CustomMinimumSize = new Vector2(width, 0f);
@@ -604,9 +651,15 @@ public partial class GameHudView : CanvasLayer {
         }
         AddChild(HudRoot);
 
+        _advisor = new RouteAdvisorView(Metrics) {
+            Name = "RouteAdvisor",
+        };
+        HudRoot.AddChild(_advisor);
+
         _lineColumn = new VBoxContainer {
             Name = "LineColumn",
             MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
             Position = new Vector2(Metrics.Px(16f), Metrics.Px(16f)),
         };
         _lineColumn.AddThemeConstantOverride("separation", Metrics.Px(4f));
@@ -631,22 +684,47 @@ public partial class GameHudView : CanvasLayer {
             _lineLabels[name] = label;
         }
 
+        var toastStyle = new StyleBoxFlat {
+            BgColor = new Color(0.051f, 0.063f, 0.075f, 0.82f),
+            BorderColor = new Color("2c3239"),
+        };
+        toastStyle.SetCornerRadiusAll(Metrics.Px(4f));
+        toastStyle.SetBorderWidthAll(Mathf.Max(1, Metrics.Px(1f)));
+        _messageBackdrop = new Panel {
+            Name = "MessageBackdrop",
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _messageBackdrop.AddThemeStyleboxOverride("panel", toastStyle);
+        _messageBackdrop.AnchorLeft = 0.5f;
+        _messageBackdrop.AnchorTop = 0f;
+        _messageBackdrop.AnchorRight = 0.5f;
+        _messageBackdrop.AnchorBottom = 0f;
+        _messageBackdrop.OffsetLeft = -Metrics.Px(360f);
+        _messageBackdrop.OffsetTop = Metrics.Px(50f);
+        _messageBackdrop.OffsetRight = Metrics.Px(360f);
+        _messageBackdrop.OffsetBottom = Metrics.Px(92f);
+        HudRoot.AddChild(_messageBackdrop);
+
         _messageLabel = new Label {
             Name = "Message",
             ThemeTypeVariation = "HudLabel",
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             AutowrapMode = TextServer.AutowrapMode.Off,
         };
         ApplyHudTextStyle(_messageLabel, UiPalette.AccentStrong);
+        _messageLabel.AddThemeFontSizeOverride("font_size", Metrics.Px(18f));
+        _messageLabel.AddThemeConstantOverride("outline_size", Metrics.Px(4f));
         _messageLabel.AnchorLeft = 0f;
-        _messageLabel.AnchorTop = 1f;
+        _messageLabel.AnchorTop = 0f;
         _messageLabel.AnchorRight = 1f;
-        _messageLabel.AnchorBottom = 1f;
-        _messageLabel.OffsetLeft = Metrics.Px(80f);
-        _messageLabel.OffsetTop = -Metrics.Px(58f);
-        _messageLabel.OffsetRight = -Metrics.Px(80f);
-        _messageLabel.OffsetBottom = -Metrics.Px(18f);
+        _messageLabel.AnchorBottom = 0f;
+        _messageLabel.OffsetLeft = Metrics.Px(260f);
+        _messageLabel.OffsetTop = Metrics.Px(52f);
+        _messageLabel.OffsetRight = -Metrics.Px(260f);
+        _messageLabel.OffsetBottom = Metrics.Px(86f);
         HudRoot.AddChild(_messageLabel);
 
         BuildFinishPanel();

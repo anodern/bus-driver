@@ -71,6 +71,9 @@ public partial class WorldChunkManager : Node {
     public int LoadedChunkCount { get; private set; }
     public int LoadedOriginCount { get; private set; }
     public int TotalOriginCount => _mbd != null ? (int)_mbd.originCount : 0;
+
+    /// <summary>Loaded map document (null before metadata load); read-only for map/minimap layers.</summary>
+    public MbdFile? Map => _mbd;
     /// <summary>Number of chunks described by the map metadata (loaded or not).</summary>
     public int TotalChunkCount => _chunks.Count;
 

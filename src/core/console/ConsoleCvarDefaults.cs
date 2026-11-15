@@ -48,7 +48,7 @@ public static class ConsoleCvarDefaults {
         new("g_quality", ConsoleCvarType.Int, "2", S),
         new("g_reflection", ConsoleCvarType.Int, "0", S),
         new("g_mph", ConsoleCvarType.Int, "1", S),
-        new("g_show_map", ConsoleCvarType.Int, "1", S),
+        new("g_show_map", ConsoleCvarType.Int, "0", S),
         new("g_points", ConsoleCvarType.Float, "0.0", S),
         new("g_flyspeed", ConsoleCvarType.Float, "0.0", S),
         new("g_lang", ConsoleCvarType.String, "en_us", S),

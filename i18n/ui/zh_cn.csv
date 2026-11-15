@@ -333,10 +333,14 @@ ui_hint9,"长车右转弯可能会出事,所以太长并不好"
 ui_hint_mission_select_m2,任务选择将在 M2 加入。
 ui_hint_options_unavailable,设置界面暂不可用。
 ui_hud_align_stop,保持位置，对准并停车
+ui_hud_air,气量
+ui_hud_align_short,对准
 ui_hud_angle,角度
 ui_hud_approach,接近
 ui_hud_bonus,奖励
+ui_hud_battery,电量
 ui_hud_brakes,刹车
+ui_hud_can_open_short,可开门
 ui_hud_closing_doors,车门关闭中
 ui_hud_distance,距离下一站
 ui_hud_doors,车门
@@ -344,6 +348,7 @@ ui_hud_doors_closed,关闭
 ui_hud_doors_closing,关闭中
 ui_hud_doors_open,开启
 ui_hud_doors_opening,开启中
+ui_hud_fuel,燃油
 ui_hud_dwell,停留
 ui_hud_handbrake,手刹
 ui_hud_held,已拉紧
@@ -351,14 +356,18 @@ ui_hud_high_scores,高分榜
 ui_hud_hold,保持
 ui_hud_in_bus,乘客
 ui_hud_late,晚点（路段计时已超）
+ui_hud_late_short,晚点
+ui_hud_map_short,全图
 ui_hud_leaving,下车
 ui_hud_meters,米
 ui_hud_mission_finished,任务完成
+ui_hud_mission_short,任务
 ui_hud_name_hint,输入你的名字以加入高分榜
 ui_hud_name_placeholder,玩家名字（默认 NoName）
 ui_hud_next_stop,下一站
 ui_hud_no_timetable,无时刻表（无倒计时）
 ui_hud_not_recorded,未记录分数（仅保存正分）
+ui_hud_on_time,准点
 ui_hud_open_board,开门上客 / 关门发车
 ui_hud_parking,停靠
 ui_hud_passengers,乘客
@@ -369,6 +378,7 @@ ui_hud_phase_enroute,行驶中
 ui_hud_phase_finished,已结束
 ui_hud_phase_idle,空闲
 ui_hud_ready,就绪 - 开门（车门键）
+ui_hud_remaining_short,剩余
 ui_hud_route,线路
 ui_hud_save_score,保存分数
 ui_hud_saved,已保存：高分排名第 {0} 名（得分 {1}）
@@ -376,6 +386,7 @@ ui_hud_schedule,时刻表
 ui_hud_score,分数
 ui_hud_score_label,得分
 ui_hud_seconds,秒
+ui_hud_sent_short,已送
 ui_hud_serving,正在停靠
 ui_hud_sitting,坐
 ui_hud_speed,速度
