@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using BusDriver.Core.Vehicle.Input;
+using BusDriver.UI.Vehicle;
 using BusDriver.World;
 using Godot;
 
@@ -318,6 +319,23 @@ public partial class VehicleSystemsTestScene : Node3D {
         VehicleDashboardData data = _hud.Data;
         Check("S5", "HUD built its control tree", _hud.GetNodeOrNull("DashboardRoot") is Control,
             $"children={_hud.GetChildCount()}");
+
+        // Corner gauge: same data feed, transparent cluster (no 880x270 panel).
+        var corner = new VehicleInfoCard { Name = "CornerGauge", Target = _vehicle };
+        AddChild(corner);
+        await ProcessFrames(3);
+        Check("S5", "corner gauge built its cluster",
+            corner.GetNodeOrNull<Control>("VehicleInfoRoot/GaugeCluster") is Control,
+            $"children={corner.GetChildCount()}");
+        Check("S5", "corner gauge shares the dashboard snapshot",
+            Mathf.Abs(corner.Data.SpeedKmh - _vehicle.SpeedKmh) <= 2f
+            && corner.Data.GearLabel.Length > 0
+            && Mathf.Abs(corner.Data.ReservoirPressureBar - data.ReservoirPressureBar) <= 0.05f,
+            $"speed={corner.Data.SpeedKmh:F2} gear={corner.Data.GearLabel} "
+            + $"air={corner.Data.ReservoirPressureBar:F2}");
+        Check("S5", "corner gauge follows target swaps",
+            corner.Target == _vehicle && corner.Data.VehicleName.Length > 0,
+            $"target={corner.Target?.Name} name=\"{corner.Data.VehicleName}\"");
 
         Check("S5", "HUD speed matches vehicle", Mathf.Abs(data.SpeedKmh - _vehicle.SpeedKmh) <= 2f,
             $"hud={data.SpeedKmh:F2} vehicle={_vehicle.SpeedKmh:F2}km/h");

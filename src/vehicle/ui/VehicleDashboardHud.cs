@@ -35,6 +35,13 @@ public partial class VehicleDashboardHud : CanvasLayer {
     /// <summary>When false the clutch/brake/throttle input module docked left of the panel is hidden.</summary>
     public bool ShowPedals = true;
 
+    /// <summary>
+    /// When true this instance is only a data feed: it skips the 880x270 panel and publishes
+    /// <see cref="Data"/> from <see cref="Refresh"/>. Used by the corner gauge cluster so both HUDs
+    /// share the exact same vehicle snapshot code.
+    /// </summary>
+    public bool DataOnly;
+
     private const int WarningCount = 12;
     private const float TargetRetrySeconds = 1f;
 
@@ -83,6 +90,15 @@ public partial class VehicleDashboardHud : CanvasLayer {
     private float _panelScale = 1f;
 
     public override void _Ready() {
+        if (DataOnly) {
+            Layer = -100;
+            if (!TargetAlive()) {
+                TryAcquireTarget();
+            }
+            Refresh();
+            return;
+        }
+
         // Draw above the 3D world and above the default debug HUD (layer 1).
         Layer = 10;
         BuildUi();
@@ -97,6 +113,19 @@ public partial class VehicleDashboardHud : CanvasLayer {
     }
 
     public override void _Process(double delta) {
+        if (DataOnly) {
+            if (!TargetAlive()) {
+                Target = null;
+                _targetRetryTimer -= (float)delta;
+                if (_targetRetryTimer <= 0f) {
+                    _targetRetryTimer = TargetRetrySeconds;
+                    TryAcquireTarget();
+                }
+            }
+            Refresh();
+            return;
+        }
+
         if (!_built) {
             return;
         }

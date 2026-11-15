@@ -5,6 +5,7 @@ using BusDriver.ConsoleHosts;
 using BusDriver.Core;
 using BusDriver.Core.fs;
 using Godot;
+using BusDriver.UI.Vehicle;
 using BusDriver.Vehicle;
 using BusDriver.World;
 
@@ -51,7 +52,7 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     WorldChunkManager? _manager;
     VehicleController? _vehicle;
     VehicleMultiViewCamera? _camera;
-    VehicleDashboardHud? _dashboard;
+    VehicleInfoCard? _vehicleInfo;
     VehicleDebugHud? _debugHud;
     string _vehicleSiiPath = "";
     bool _streaming;
@@ -197,11 +198,11 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             _manager.StreamingEnabled = true;
         }
 
-        _dashboard = new VehicleDashboardHud {
-            Name = "Dashboard",
+        _vehicleInfo = new VehicleInfoCard {
+            Name = "VehicleInfo",
             Target = _vehicle,
         };
-        AddChild(_dashboard);
+        AddChild(_vehicleInfo);
 
         // VVVF vehicles default to the text telemetry HUD (program/stage/carrier diagnostics);
         // diesel/generic vehicles keep the old opt-in behaviour. BUSDRIVER_DEBUG_HUD=0/1 overrides.
@@ -333,8 +334,8 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             _camera.Target = newVehicle;
             _camera.Profile = newVehicle.CameraProfile;
         }
-        if (_dashboard != null && GodotObject.IsInstanceValid(_dashboard)) {
-            _dashboard.Target = newVehicle;
+        if (_vehicleInfo != null && GodotObject.IsInstanceValid(_vehicleInfo)) {
+            _vehicleInfo.Target = newVehicle;
         }
         SyncDebugHud(newVehicle, _camera);
 
