@@ -169,11 +169,13 @@
 |------|------|
 | `help [command]` | 列出全部命令；带参数显示帮助/用法/privileged 标记（原版无此命令） |
 | `clear` | 清空日志环（原版无此命令） |
-| `vehicle [list\|<name>]` | 无参数/`list`：列出 `vehicle/driveable/*.sii`（以及已挂载 ETS2 数据的客车 `ets2:def/vehicle/bus_desktop/*.sii`）并标记当前车辆；`<name>`：按 SII 主干名/路径换取当前车辆（保留位姿）。ETS2 客车条目可写 `ets2:<stem>`、`ets2:/def/vehicle/bus_desktop/x.sii` 或裸 `<stem>`（同名时 Bus Driver 的 `vehicle/driveable` 优先），由 `Ets2CoachDriveRig` 组装而非 `VehicleLoader`。由 `IVehicleConsoleHost` 提供；**无宿主时打印 `vehicle: no active vehicle host`** |
+| `vehicle` / `vehicle list` / `vehicle <name>` | 无参数：打开车辆选择窗口（搜索/筛选/静态预览/三页详情/换车）；`list`：保留文本列表并标记当前车辆；`<name>`：按 SII 主干名/路径换取当前车辆（保留位姿）。ETS2 客车条目可写 `ets2:<stem>`、`ets2:/def/vehicle/bus_desktop/x.sii` 或裸 `<stem>`（同名时 Bus Driver 的 `vehicle/driveable` 优先），由 `Ets2CoachDriveRig` 组装而非 `VehicleLoader`。由 `IVehicleConsoleHost` 提供；**无宿主时打印 `vehicle: no active vehicle host`；有宿主但窗口服务不可用时打印原因并提示 `vehicle list`，不会静默退回文本列表** |
 | `unstuck` | 把当前车辆抬高 2.5 m、清零速度并只保留 yaw（摆正），输出新位置。由 `IVehicleConsoleHost` 提供；**没有宿主时退回场景树中第一个 `VehicleController`**（`Ets2CoachDriveTest`、`VehicleLoadTest`、`WheelPhysicsTest` 等只驾驶、未注册宿主的开发场景），树里也没有车辆时才打印 `unstuck: no active vehicle host` |
 | `route [list\|<mission>]` | 无参数/`list`：列出 `def/route/*.sii` 的全部任务 id 并标记当前线路；`<mission>`：**运行中加载另一条线路**（`RouteDriveTest` 重新装配 `RouteDefinition` 并重载场景：新线路、地图流加载、任务车辆、任务会话/评分全部重建，出生点与分数重置）。由 `IRouteConsoleHost` 提供；**无宿主时打印 `route: no active route host`** |
 
 > `vehicle`/`unstuck`/`route` 由 `src/console/hosts/**` 注册；无 provider 时不会崩溃，只输出提示。
+>
+> 无参数 `vehicle` 的窗口打开服务位于 `src/ui/VehicleSelect/VehicleSelectionService.cs`，命令层只依赖 `src/console/hosts/VehicleSelectionLauncher.cs` 的 `IVehicleSelectionLauncher`（可注入假服务，无窗口环境下可测）。窗口打开期间 `ConsoleModalLock` 让反引号/暂停菜单让出输入，窗口自己保存并恢复暂停、鼠标与焦点；关闭后控制台保持收起。
 
 ### 5.4 cvar、分词与派发语义
 
@@ -231,7 +233,7 @@ DebugConsole.Instance.RegisterModule(new MyDebugCommands());
 ### 6.3 车辆/世界/路由 provider（`IVehicleConsoleHost` / `IWorldConsoleHost` / `IRouteConsoleHost`）
 
 - `src/console/hosts/VehicleConsoleHost.cs` 定义两个接口（命名空间 `BusDriver.ConsoleHosts`）：
-  - `IVehicleConsoleHost`：`CurrentVehicle`（显示名）、`CurrentVehiclePath`（SII 路径或 `ets2:` 条目，可选默认空）、`ListVehicles()`（`vehicle/driveable/*.sii`，挂载 ETS2 时还有 `ets2:def/vehicle/bus_desktop/*.sii`）、`SwitchVehicle(string, out string)`、`Unstuck(out string)` —— 供 `vehicle`/`unstuck` 使用；
+  - `IVehicleConsoleHost`：`CurrentVehicle`（显示名）、`CurrentVehiclePath`（SII 路径或 `ets2:` 条目，可选默认空）、`ListVehicles()`（`vehicle/driveable/*.sii`，挂载 ETS2 时还有 `ets2:def/vehicle/bus_desktop/*.sii`）、`SwitchVehicle(string, out string)`、`Unstuck(out string)` 与可选的 `SelectionContext`（场景显式动力覆盖/路线或地图提示）—— 供 `vehicle`/`unstuck` 与选择窗口使用；
   - `IWorldConsoleHost`：`GetWorldStats()`、`ApplySun(int, out string)`、`ApplySky(int, out string)`、`DumpBusStops()`、`FindStop(string)` —— 供 `g_info`/`g_set_sun`/`g_set_sky`/`g_bus_stop_dump`/`g_find_stop` 使用。
 - `src/console/hosts/RouteConsoleHost.cs` 定义 `IRouteConsoleHost`：`CurrentRoute`（当前线路 id）、`ListRoutes()`（`def/route/*.sii` 的任务 id）、`LoadRoute(string, out string)` —— 供 `route` 使用。换线要重建线路数据/地图流加载/任务车辆/会话，因此**由场景决定换线策略**：`RouteDriveTest` 用新任务 id 重载自身场景（新出生点与新分数），失败时保持当前线路。
 - 场景在 `_Ready` 中用 `DebugConsole.Instance.RegisterVehicleHost(...)` / `RegisterWorldHost(...)` / `RegisterRouteHost(...)` 注册，在 `_ExitTree` 中对应 `Unregister*`（注册同时写入 `ConsoleHostRegistry`，命令层与宿主适配器共用）。

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using BusDriver.ConsoleHosts;
 using BusDriver.Core.Terminal;
 using Godot;
 
@@ -221,6 +222,35 @@ public partial class DebugConsoleTestScene : Control {
             "vehicle command reports a clear message without a provider" +
             (vehicleLines.Count > 0 ? $": '{vehicleLines[^1].Text}'" : ""));
 
+        // 14a — no-argument `vehicle` uses the injectable selection launcher; the text list and the
+        // parameterized switch keep their existing behavior.
+        IVehicleSelectionLauncher? previousVehicleLauncher = VehicleSelectionLauncher.Instance;
+        var selectionLauncher = new FakeVehicleSelectionLauncher();
+        VehicleSelectionLauncher.Instance = selectionLauncher;
+        var vehicleConsoleHost = new FakeVehicleConsoleHost("vehicle/driveable/remark1.sii");
+        console.RegisterVehicleHost(vehicleConsoleHost);
+
+        int openBefore = session.Log.Count;
+        int openCode = console.Execute("vehicle");
+        Check(openCode == -2 && selectionLauncher.OpenCount == 1 && !console.IsOpen &&
+              NewLines(session, openBefore).Any(l => l.Text.Contains("fake selection", StringComparison.OrdinalIgnoreCase)),
+            "vehicle without arguments opens the selection window through the launcher");
+
+        int listBefore = session.Log.Count;
+        int listCode = console.Execute("vehicle list");
+        Check(listCode == -2 &&
+              NewLines(session, listBefore).Any(l => l.Text.Contains("remark1", StringComparison.OrdinalIgnoreCase)),
+            "vehicle list keeps the text listing with the current-vehicle marker");
+
+        int switchBefore = session.Log.Count;
+        int switchCode = console.Execute("vehicle schoolbus1");
+        Check(switchCode == -2 && vehicleConsoleHost.LastArgument == "schoolbus1" &&
+              NewLines(session, switchBefore).Any(l => l.Text.Contains("schoolbus1", StringComparison.OrdinalIgnoreCase)),
+            "vehicle <name> keeps the direct switch path");
+
+        console.UnregisterVehicleHost(vehicleConsoleHost);
+        VehicleSelectionLauncher.Instance = previousVehicleLauncher;
+
         // 14b — route command without a host (this scene registers none).
         int routeBefore = session.Log.Count;
         console.Execute("route");
@@ -392,6 +422,46 @@ public partial class DebugConsoleTestScene : Control {
     sealed class FakeHost : IConsoleHost {
         public string VersionString => "0.1 (selftest)";
         public string DataDirectory { get; set; } = "";
+    }
+
+    /// <summary>Records no-argument `vehicle` requests without creating a Control/window.</summary>
+    sealed class FakeVehicleSelectionLauncher : IVehicleSelectionLauncher {
+        public int OpenCount { get; private set; }
+        public bool IsOpen { get; private set; }
+
+        public bool TryOpen(IVehicleConsoleHost host, out string message) {
+            OpenCount++;
+            IsOpen = true;
+            message = "fake selection: opened";
+            return true;
+        }
+    }
+
+    /// <summary>Minimal vehicle host: one listing row and a recording switch.</summary>
+    sealed class FakeVehicleConsoleHost : IVehicleConsoleHost {
+        public FakeVehicleConsoleHost(string path) {
+            CurrentVehiclePath = path;
+        }
+
+        public string CurrentVehicle => VehicleSiiLibrary.Stem(CurrentVehiclePath);
+
+        public string CurrentVehiclePath { get; private set; }
+
+        public string LastArgument { get; private set; } = "";
+
+        public IReadOnlyList<string> ListVehicles() => new[] { CurrentVehiclePath };
+
+        public bool SwitchVehicle(string argument, out string message) {
+            LastArgument = argument;
+            CurrentVehiclePath = argument;
+            message = $"fake vehicle switch: {argument}";
+            return true;
+        }
+
+        public bool Unstuck(out string message) {
+            message = "fake vehicle unstuck";
+            return true;
+        }
     }
 
     /// <summary>Stands in for the Godot scene-switch launcher in the headless console self-test.</summary>

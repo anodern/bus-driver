@@ -548,6 +548,16 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
     public string CurrentVehiclePath => _vehicleSiiPath;
 
+    public VehicleSelectionContext SelectionContext => new() {
+        ExplicitProfile = _electrifiedProfile,
+        DebugOverrideApplied = _electrifiedProfile != null,
+        DebugOverrideNote = _electrifiedProfile != null
+            ? "BUSDRIVER_POWERTRAIN explicit powertrain override is active for this scene."
+            : "",
+        IsRouteScene = true,
+        FooterHintKey = "ui_vehicle_hint_route",
+    };
+
     public string CurrentVehiclePose {
         get {
             if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {

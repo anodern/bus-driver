@@ -335,10 +335,16 @@ public static class GameDataMount {
         }
 
         var composite = layers.Count == 1 ? layers[0] : new CompositeFs(layers);
+        var layerRecords = new List<MountLayer>(layers.Count);
+        for (int i = 0; i < layers.Count; i++) {
+            layerRecords.Add(new MountLayer(layers[i],
+                i < layerDescriptions.Count ? layerDescriptions[i] : layers[i].GetType().Name));
+        }
         return new MountResult {
             Vfs = composite,
             PhysicalBasePath = physicalBasePath,
             LayerDescriptions = layerDescriptions,
+            Layers = layerRecords,
             ConfigDirectory = configDirectory,
             Warnings = warnings,
             Mods = modScan.Mods,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BusDriver.Core;
+using BusDriver.Core.Vfs;
 
 namespace BusDriver.ConsoleHosts;
 
@@ -26,9 +27,24 @@ public static class VehicleSiiLibrary {
         try {
             foreach (string path in GamePaths.Vfs.EnumerateFiles(DriveablePrefix, "*" + SiiExtension)) {
                 string normalized = NormalizePath(path);
-                if (normalized.EndsWith(SiiExtension, StringComparison.OrdinalIgnoreCase)) {
-                    paths.Add(normalized);
+                if (!normalized.EndsWith(SiiExtension, StringComparison.OrdinalIgnoreCase)) {
+                    continue;
                 }
+                // Model folders ship localization placeholder files such as
+                // "vehicle/driveable/<body>/!desc.sii". They are not vehicles; listing them produced
+                // one bogus, unparsable row per body in both the window and `vehicle list`.
+                string fileName = Path.GetFileName(normalized);
+                if (fileName.StartsWith("!", StringComparison.Ordinal)) {
+                    continue;
+                }
+                // ETS2 mounts its own legacy vehicle/driveable folder (truck placeholders). Those are
+                // not drivable Bus Driver units; the ETS2 coaches this port can drive are listed by
+                // Ets2CoachCatalog under the ets2: namespace instead.
+                if (VfsSourceResolver.TryResolve(GamePaths.Vfs, normalized, out VfsSourceInfo source) &&
+                    string.Equals(source.Category, "ets2", StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                paths.Add(normalized);
             }
         } catch (Exception) {
             // A broken/absent VFS is reported by the command layer as "no vehicle", not as a crash.

@@ -14,7 +14,7 @@ namespace BusDriver.Core.Vfs;
 /// texture pipeline (<c>TobjTexture</c>) rather than by a plain file read.</description></item>
 /// </list>
 /// </summary>
-public sealed class ScsArchiveFs : IVirtualFileSystem, IDisposable {
+public sealed class ScsArchiveFs : IVirtualFileSystem, IVfsSourceQuery, IDisposable {
     const string UnsupportedMessage =
         "Unsupported .scs container. Expected ZIP (\"PK\") or HashFS (\"SCS#\" with CITY hash, " +
         "version 1 or 2).";
@@ -93,6 +93,22 @@ public sealed class ScsArchiveFs : IVirtualFileSystem, IDisposable {
 
     public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") =>
         _inner.EnumerateFiles(prefix, searchPattern);
+
+    public bool TryGetSource(string gameRelativePath, out VfsSourceInfo source) {
+        string normalized = VfsPath.Normalize(gameRelativePath);
+        if (!_inner.Exists(normalized)) {
+            source = null!;
+            return false;
+        }
+        source = new VfsSourceInfo {
+            GamePath = normalized,
+            LayerLabel = $"{Container}: {ArchivePath}",
+            Container = Container,
+            PhysicalPath = ArchivePath,
+            Tracked = true,
+        };
+        return true;
+    }
 
     public void Dispose() => (_inner as IDisposable)?.Dispose();
 }

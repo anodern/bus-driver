@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BusDriver.Vehicle;
 
 namespace BusDriver.ConsoleHosts;
 
@@ -11,6 +12,29 @@ namespace BusDriver.ConsoleHosts;
 /// <c>DebugConsole.RegisterVehicleHost</c>. Only one host is active at a time; the last registration
 /// wins and matches the unregistration by reference.</para>
 /// </summary>
+/// <summary>
+/// Optional host-side context for the vehicle-selection window: the exact scene/environment
+/// powertrain override the loader would receive, and the footer wording for the host's switch
+/// semantics. A host that does not implement it gets <see cref="Empty"/> (catalog binding only).
+/// </summary>
+public sealed class VehicleSelectionContext {
+    public static readonly VehicleSelectionContext Empty = new();
+
+    /// <summary>Explicit profile the host passes to <c>VehicleLoader</c> (null = catalog/diesel).</summary>
+    public ElectrifiedPowertrainPreset? ExplicitProfile { get; init; }
+
+    /// <summary>True when <see cref="ExplicitProfile"/> comes from a debug/environment override.</summary>
+    public bool DebugOverrideApplied { get; init; }
+
+    public string DebugOverrideNote { get; init; } = "";
+
+    /// <summary>True for the route-driving scene (mission session is kept across a switch).</summary>
+    public bool IsRouteScene { get; init; }
+
+    /// <summary>Localization key for the footer hint.</summary>
+    public string FooterHintKey { get; init; } = "ui_vehicle_hint_generic";
+}
+
 public interface IVehicleConsoleHost {
     /// <summary>Display name of the vehicle currently being driven (may be empty before spawn).</summary>
     string CurrentVehicle { get; }
@@ -21,6 +45,12 @@ public interface IVehicleConsoleHost {
     /// name keep the empty default and the command falls back to name matching.
     /// </summary>
     string CurrentVehiclePath => "";
+
+    /// <summary>
+    /// Context for the vehicle-selection window (explicit powertrain override, route/map semantics).
+    /// Optional: the default has no override and uses the generic footer hint.
+    /// </summary>
+    VehicleSelectionContext SelectionContext => VehicleSelectionContext.Empty;
 
     /// <summary>
     /// Free-form world pose of the active vehicle (<c>pos=x,y,z yaw=…</c>) used by <c>phys_info</c>.

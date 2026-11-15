@@ -6,6 +6,12 @@ namespace BusDriver.Core;
 public static class GamePaths {
     public static IVirtualFileSystem Vfs { get; private set; } = NullVfs.Instance;
 
+    /// <summary>
+    /// Mount table of the active <see cref="Vfs"/> (null before <see cref="MountGameData"/> runs).
+    /// Used for diagnostics/source tracking only; reads always go through <see cref="Vfs"/>.
+    /// </summary>
+    public static MountResult? MountInfo { get; private set; }
+
     public static string BasePath {
         get => _basePath ?? ResolveBasePath();
         set => _basePath = Normalize(value);
@@ -39,6 +45,7 @@ public static class GamePaths {
     public static void MountGameData(string? overridePath = null, string? modsOverride = null) {
         var mount = GameDataMount.Resolve(overridePath, modsOverride);
         Vfs = mount.Vfs;
+        MountInfo = mount;
         BasePath = mount.PhysicalBasePath;
     }
 

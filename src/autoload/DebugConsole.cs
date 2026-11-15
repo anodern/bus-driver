@@ -382,6 +382,11 @@ public partial class DebugConsole : CanvasLayer {
         if (Session == null) {
             return;
         }
+        // A full-screen modal (vehicle selection) owns the keyboard: do not let backtick open a second
+        // input surface behind it. The modal closes itself with Esc/its own buttons.
+        if (ConsoleModalLock.Held) {
+            return;
+        }
 
         if (@event.IsActionPressed("console_toggle")) {
             Toggle();

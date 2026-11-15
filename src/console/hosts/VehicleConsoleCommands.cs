@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BusDriver.Core.Terminal;
+using BusDriver.UI.VehicleSelect;
 using BusDriver.Vehicle;
 using Godot;
 
@@ -30,7 +31,7 @@ public sealed class VehicleConsoleCommands : IConsoleCommandModule {
         }
 
         session.Commands.Register(new ConsoleCommandDefinition("vehicle", Vehicle) {
-            Help = "List drivable vehicles or switch the driven one (port)",
+            Help = "Open the vehicle selection window, list drivable vehicles, or switch the driven one (port)",
             Usage = "vehicle [list|<name>]",
             PortExtension = true,
         });
@@ -49,7 +50,10 @@ public sealed class VehicleConsoleCommands : IConsoleCommandModule {
         }
 
         string argument = context.RestFrom(1).Trim();
-        if (argument.Length == 0 || argument.Equals("list", StringComparison.OrdinalIgnoreCase)) {
+        if (argument.Length == 0) {
+            return OpenSelection(context, host);
+        }
+        if (argument.Equals("list", StringComparison.OrdinalIgnoreCase)) {
             return List(context, host);
         }
 
@@ -62,6 +66,37 @@ public sealed class VehicleConsoleCommands : IConsoleCommandModule {
             return -3;
         } catch (Exception e) {
             context.Session.Log.Add($"vehicle: switch to '{argument}' failed: {e.Message}", ConsoleLineType.Error);
+            return -3;
+        }
+    }
+
+    /// <summary>
+    /// No-argument <c>vehicle</c>: opens the selection window through the injectable launcher. Without
+    /// an available launcher the command reports the reason and points at <c>vehicle list</c>; it never
+    /// silently falls back to the old text listing.
+    /// </summary>
+    static int OpenSelection(ConsoleCommandContext context, IVehicleConsoleHost host) {
+        IVehicleSelectionLauncher? launcher = VehicleSelectionLauncher.Instance ??
+                                               VehicleSelectionService.Instance;
+        if (launcher == null) {
+            context.Session.Log.Add(
+                "vehicle: the vehicle selection window is unavailable; use 'vehicle list'", ConsoleLineType.Error);
+            return -3;
+        }
+        try {
+            if (!launcher.TryOpen(host, out string message)) {
+                context.Session.Log.Add(message.Length > 0
+                    ? message
+                    : "vehicle: could not open the vehicle selection window", ConsoleLineType.Error);
+                return -3;
+            }
+            context.Session.Log.Add(message);
+            // The modal owns the keyboard now; collapse the console so only one input surface is visible.
+            DebugConsole.Instance?.Close();
+            return -2;
+        } catch (Exception e) {
+            context.Session.Log.Add($"vehicle: opening the selection window failed: {e.Message}",
+                ConsoleLineType.Error);
             return -3;
         }
     }

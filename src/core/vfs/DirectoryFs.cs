@@ -1,6 +1,6 @@
 namespace BusDriver.Core.Vfs;
 
-public sealed class DirectoryFs : IVirtualFileSystem {
+public sealed class DirectoryFs : IVirtualFileSystem, IVfsSourceQuery {
     public string RootDirectory { get; }
 
     public DirectoryFs(string rootDirectory) {
@@ -22,6 +22,23 @@ public sealed class DirectoryFs : IVirtualFileSystem {
             throw new FileNotFoundException($"File not found in directory VFS: {normalized}", physical);
         }
         return new FileStream(physical, FileMode.Open, FileAccess.Read, FileShare.Read);
+    }
+
+    /// <inheritdoc />
+    public bool TryGetSource(string gameRelativePath, out VfsSourceInfo source) {
+        var normalized = VfsPath.Normalize(gameRelativePath);
+        if (!Exists(normalized)) {
+            source = null!;
+            return false;
+        }
+        source = new VfsSourceInfo {
+            GamePath = normalized,
+            LayerLabel = "dir: " + RootDirectory,
+            Container = "dir",
+            PhysicalPath = RootDirectory,
+            Tracked = true,
+        };
+        return true;
     }
 
     public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") {

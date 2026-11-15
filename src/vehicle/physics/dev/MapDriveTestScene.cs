@@ -239,6 +239,16 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
 
     public string CurrentVehiclePath => _vehicleSiiPath;
 
+    public VehicleSelectionContext SelectionContext => new() {
+        ExplicitProfile = _electrifiedProfile,
+        DebugOverrideApplied = _electrifiedProfile != null,
+        DebugOverrideNote = _electrifiedProfile != null
+            ? "BUSDRIVER_POWERTRAIN explicit powertrain override is active for this scene."
+            : "",
+        IsRouteScene = false,
+        FooterHintKey = "ui_vehicle_hint_map",
+    };
+
     public string CurrentVehiclePose {
         get {
             if (_vehicle == null || !GodotObject.IsInstanceValid(_vehicle)) {

@@ -87,6 +87,10 @@ internal static class Program {
             return SaveDataTests.RunStandalone() == 0 ? 0 : 10;
         }
 
+        if (args.Length > 0 && args[0] == "--vehicle-catalog-tests") {
+            return VehicleCatalogTests.Run() == 0 ? 0 : 24;
+        }
+
         if (args.Length > 0 && args[0] == "--console-tests") {
             return ConsoleTests.RunStandalone() == 0 ? 0 : 11;
         }

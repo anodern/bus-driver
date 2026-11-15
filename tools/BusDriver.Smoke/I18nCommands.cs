@@ -44,18 +44,18 @@ internal static class I18nCommands {
 
     /// <summary>Unique UI keys per locale expected from the shipped Bus Driver data (docs/ui-development-plan.md §4.1).</summary>
     static readonly Dictionary<string, int> s_expectedUiKeys = new(StringComparer.Ordinal) {
-        ["en_us"] = 285,
-        ["cs_cz"] = 221,
-        ["de_de"] = 285,
-        ["en_gb"] = 266,
-        ["es_es"] = 285,
-        ["fr_fr"] = 285,
-        ["hu_hu"] = 221,
-        ["it_it"] = 285,
-        ["nl_nl"] = 285,
-        ["pl_pl"] = 221,
-        ["ru_ru"] = 221,
-        ["zh_cn"] = 288,
+        ["en_us"] = 408,
+        ["cs_cz"] = 344,
+        ["de_de"] = 408,
+        ["en_gb"] = 389,
+        ["es_es"] = 408,
+        ["fr_fr"] = 408,
+        ["hu_hu"] = 344,
+        ["it_it"] = 408,
+        ["nl_nl"] = 408,
+        ["pl_pl"] = 344,
+        ["ru_ru"] = 344,
+        ["zh_cn"] = 411,
     };
 
     /// <summary>Unique bus stop keys per locale (9 locales inherit the en_us extdefs file).</summary>

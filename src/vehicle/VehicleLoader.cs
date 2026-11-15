@@ -23,10 +23,19 @@ public static class VehicleLoader {
         ElectrifiedPowertrainPreset? electrified = null) {
         VehicleLoadLog.Section($"LoadFromSii {siiPath}");
 
-        DriveableVehicleData data = ParseDriveableVehicle(siiPath);
-        if (data == null) {
-            throw new InvalidOperationException($"No driveable_vehicle_data in SII: {siiPath}");
+        // The same configuration stage that the vehicle-selection details use: SII merge -> powertrain
+        // binding (explicit override, catalog, legacy diesel) -> profile validation/mass -> transmission
+        // catalog. Keeping one resolver is what makes the window's parameters match the spawned vehicle.
+        if (!VehicleConfigResolver.TryResolve(siiPath, electrified, loadGeometry: true,
+                out ResolvedVehicleConfig config, out string configError)) {
+            string message = configError;
+            GD.PushError($"VehicleLoader: {message}");
+            throw new InvalidOperationException(message);
         }
+
+        DriveableVehicleData data = config.Data!;
+        VehicleModelGeometry.LoadResult geometry = config.Geometry;
+        VehiclePreset preset = config.Preset;
 
         VehicleLoadLog.Section("SII paths");
         VehicleLoadLog.Path("model", data.model);
@@ -38,40 +47,14 @@ public static class VehicleLoader {
             $"physics: wheel_mass={data.wheelMass} wheel_radius={data.wheelRadius} " +
             $"engine={data.engineData?.torque} brakes={data.brakesData?.torque}");
 
-        VehicleModelGeometry.LoadResult geometry = LoadBodyGeometry(data);
-
         VehicleLoadLog.Section("VehiclePreset");
-        VehiclePreset preset = VehiclePresetBuilder.BuildFromSii(data, geometry.Axles);
-        preset.SourceSiiPath = siiPath;
-        preset.SourceUnitName = data.UnitName;
-
-        // Powertrain binding after the legacy diesel merge, in precedence order:
-        //   1) explicit profile passed by the caller (dev scene / BUSDRIVER_POWERTRAIN env override),
-        //   2) data-driven catalog binding from config/powertrain/profiles.json (VFS),
-        //   3) no binding -> the original diesel chain, byte-for-byte unchanged.
-        // An invalid bound profile aborts the load; a BEV never keeps the diesel engine/transmission.
-        if (!TryResolveElectrifiedProfile(
-                siiPath, data.UnitName, electrified,
-                out ElectrifiedPowertrainPreset? resolvedProfile,
-                out string? displayNameOverride,
-                out string profileSource,
-                out string profileError)) {
-            string message = $"Cannot resolve electrified powertrain for '{siiPath}': {profileError}";
-            GD.PushError($"VehicleLoader: {message}");
-            throw new InvalidOperationException(message);
-        }
-
-        if (resolvedProfile != null) {
-            ApplyElectrifiedProfile(preset, resolvedProfile, displayNameOverride, profileSource);
-        } else {
+        if (config.Electrified == null) {
             VehicleLoadLog.Info("powertrain profile: none bound -> legacy diesel chain (original logic).");
         }
 
         VehicleLoadLog.Info(
             $"preset '{preset.DisplayName}': mass={preset.Mass} axles={preset.Axles.Count} " +
             $"bodyCollider={preset.BodyColliderExtents}");
-
-        ApplyWheelRadii(preset, data);
 
         var vehicle = new VehicleController {
             Name = preset.DisplayName,
@@ -206,7 +189,7 @@ public static class VehicleLoader {
     /// the engine and the AMT. The profile masses are added to the chassis mass exactly once by
     /// <see cref="VehiclePresetBuilder.ApplyElectrifiedProfile"/>.
     /// </summary>
-    static void ApplyElectrifiedProfile(
+    public static void ApplyElectrifiedProfile(
         VehiclePreset preset,
         ElectrifiedPowertrainPreset profile,
         string? displayNameOverride = null,
@@ -314,7 +297,7 @@ public static class VehicleLoader {
         }
     }
 
-    static void ApplyWheelRadii(VehiclePreset preset, DriveableVehicleData data) {
+    public static void ApplyWheelRadii(VehiclePreset preset, DriveableVehicleData data) {
         const float fallback = 0.48f;
         float siiRadius = data.wheelRadius;
         float frontRadius = VehicleModelGeometry.ResolveWheelRadius(siiRadius, data.fwheelModel, fallback, "front");

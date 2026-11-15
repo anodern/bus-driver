@@ -1,4 +1,127 @@
 key,text
+ui_vehicle_select_title,Select vehicle
+ui_vehicle_current,Current vehicle
+ui_vehicle_search,Search name or ID
+ui_vehicle_filter_all,All
+ui_vehicle_source_busdriver,Bus Driver
+ui_vehicle_source_config,Project extension
+ui_vehicle_source_ets2,ETS2
+ui_vehicle_source_mod,Mod
+ui_vehicle_source_unknown,Source not identified
+ui_vehicle_count,All vehicles
+ui_vehicle_current_tag,Current
+ui_vehicle_error_tag,Unavailable
+ui_vehicle_power_diesel,Diesel
+ui_vehicle_power_bev,Battery electric
+ui_vehicle_power_hybrid,Hybrid
+ui_vehicle_power_unknown,Unknown
+ui_vehicle_preview,Static preview
+ui_vehicle_preview_waiting,Select a vehicle to preview it.
+ui_vehicle_preview_loading,Loading preview...
+ui_vehicle_preview_failed,Preview unavailable
+ui_vehicle_tab_overview,Overview
+ui_vehicle_tab_powertrain,Powertrain
+ui_vehicle_tab_source,Source and notes
+ui_vehicle_hint_generic,The vehicle is replaced at the current position; the session state is kept.
+ui_vehicle_hint_route,"Replace the vehicle at the current position; route, score and passenger state are kept."
+ui_vehicle_hint_map,"Replace the vehicle at the current position; the map session and streaming camera are kept."
+ui_vehicle_close,Close
+ui_vehicle_use,Use vehicle
+ui_vehicle_current_use,Currently in use
+ui_vehicle_switching,Switching vehicle...
+ui_vehicle_switch_failed,Vehicle switch failed.
+ui_vehicle_no_vehicles,No drivable vehicles are available in the mounted data.
+ui_vehicle_select_prompt,Select a vehicle to see its details.
+ui_vehicle_loading_details,Loading configuration...
+ui_vehicle_details_failed,The vehicle configuration could not be resolved.
+ui_vehicle_debug_override,Debug powertrain override is active
+ui_vehicle_configuration,Configuration
+ui_vehicle_group_overview,Vehicle
+ui_vehicle_group_engine,Engine
+ui_vehicle_group_transmission,Transmission
+ui_vehicle_group_motor,Electric motor
+ui_vehicle_group_battery,Battery
+ui_vehicle_group_drive,Drive
+ui_vehicle_group_brakes,Brakes and retarder
+ui_vehicle_group_topology,Power path
+ui_vehicle_group_sources,Sources
+ui_vehicle_group_limitations,Known limitations
+ui_vehicle_group_notes,Notes
+ui_vehicle_status_missing,Missing
+ui_vehicle_status_computed,Computed
+ui_vehicle_status_calibrated,Project calibration
+ui_vehicle_status_game,Game data
+ui_vehicle_status_error,Error
+ui_vehicle_value_missing,Not provided
+ui_vehicle_enabled,Enabled
+ui_vehicle_disabled,Disabled
+ui_vehicle_shift_automatic,Automatic
+ui_vehicle_shift_manual,Manual
+ui_vehicle_config_planetary_at,AT
+ui_vehicle_config_amt,AMT
+ui_vehicle_config_dct,DCT
+ui_vehicle_config_cvt,CVT
+ui_vehicle_config_single_speed,Single-speed
+ui_vehicle_config_manual,MT
+vehicle_param_variant,Configuration
+vehicle_param_powertrain,Powertrain
+vehicle_param_source,Definition source
+vehicle_param_mass,Configured mass
+vehicle_param_axles,Axles
+vehicle_param_driven_axles,Driven axles
+vehicle_param_capacity,Passenger capacity
+vehicle_param_dimensions,Dimensions
+vehicle_param_length,Model length
+vehicle_param_width,Model width
+vehicle_param_height,Model height
+vehicle_param_engine,Engine
+vehicle_param_engine_id,Engine
+vehicle_param_peak_torque,Peak torque
+vehicle_param_peak_torque_rpm,Peak torque speed
+vehicle_param_idle_rpm,Idle speed
+vehicle_param_max_rpm,Maximum speed
+vehicle_param_exhaust_brake,Exhaust brake
+vehicle_param_motor_peak_torque,Peak torque
+vehicle_param_motor_continuous_torque,Continuous torque
+vehicle_param_motor_peak_power,Peak power
+vehicle_param_motor_max_rpm,Maximum speed
+vehicle_param_motor_regen_torque,Maximum regen torque
+vehicle_param_battery_usable,Usable capacity
+vehicle_param_battery_discharge,Discharge power limit
+vehicle_param_battery_charge,Charge power limit
+vehicle_param_battery_mass,Battery mass
+vehicle_param_reduction,Fixed reduction
+vehicle_param_drive_efficiency,Drive efficiency
+vehicle_param_regen_efficiency,Regen efficiency
+vehicle_param_c0_capacity,C0 clutch capacity
+vehicle_param_soc_start,Engine start SOC
+vehicle_param_soc_stop,Engine stop SOC
+vehicle_param_assist_floor,Motor assist SOC floor
+vehicle_param_transmission_definition,Definition
+vehicle_param_transmission_mechanism,Mechanism
+vehicle_param_forward_gears,Forward gears
+vehicle_param_reverse_gears,Reverse gears
+vehicle_param_final_drive,Final drive
+vehicle_param_shift_mode,Shift control
+vehicle_param_service_brake,Service brake torque per wheel
+vehicle_param_abs,ABS
+vehicle_param_retarder,Retarder
+vehicle_param_transmission_error,Transmission
+vehicle_topology_engine,Engine
+vehicle_topology_converter,Torque converter
+vehicle_topology_at,Automatic transmission
+vehicle_topology_clutch,Clutch
+vehicle_topology_amt,Automated manual transmission
+vehicle_topology_mt,Manual gearbox
+vehicle_topology_dct,Dual-clutch transmission
+vehicle_topology_cvt,CVT
+vehicle_topology_transmission,Transmission
+vehicle_topology_final_drive,Final drive
+vehicle_topology_wheels,Driven wheels
+vehicle_topology_battery,Battery
+vehicle_topology_motor,Electric motor
+vehicle_topology_reduction,Fixed reduction
+vehicle_topology_c0,C0 clutch
 game_name,Bus Driver
 i_backspace,Retour arrière
 i_bslash,\

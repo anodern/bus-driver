@@ -5,7 +5,7 @@ namespace BusDriver.Core.Vfs;
 /// that were packed inside a wrapper folder (<c>mymod/def/...</c> → <c>def/...</c>), which is common
 /// for ZIP mods distributed for the era SCS titles.
 /// </summary>
-internal sealed class PrefixedFs : IVirtualFileSystem {
+internal sealed class PrefixedFs : IVirtualFileSystem, IVfsSourceQuery {
     readonly IVirtualFileSystem _inner;
     readonly string _prefix; // normalized, ends with '/'
 
@@ -25,6 +25,35 @@ internal sealed class PrefixedFs : IVirtualFileSystem {
 
     public Stream OpenRead(string gameRelativePath) =>
         _inner.OpenRead(_prefix + VfsPath.Normalize(gameRelativePath));
+
+    public bool TryGetSource(string gameRelativePath, out VfsSourceInfo source) {
+        string normalized = VfsPath.Normalize(gameRelativePath);
+        string innerPath = _prefix + normalized;
+        if (!_inner.Exists(innerPath)) {
+            source = null!;
+            return false;
+        }
+        if (_inner is IVfsSourceQuery query && query.TryGetSource(innerPath, out VfsSourceInfo inner) &&
+            inner != null) {
+            source = new VfsSourceInfo {
+                GamePath = normalized,
+                LayerLabel = inner.LayerLabel,
+                Container = inner.Container,
+                Category = inner.Category,
+                PhysicalPath = inner.PhysicalPath,
+                ModName = inner.ModName,
+                Tracked = true,
+            };
+            return true;
+        }
+        source = new VfsSourceInfo {
+            GamePath = normalized,
+            LayerLabel = "prefixed: " + _prefix,
+            Container = "unknown",
+            Tracked = true,
+        };
+        return true;
+    }
 
     public IEnumerable<string> EnumerateFiles(string prefix, string searchPattern = "*") {
         string normalized = VfsPath.Normalize(prefix);

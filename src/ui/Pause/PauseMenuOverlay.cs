@@ -265,8 +265,8 @@ public partial class PauseMenuOverlay : CanvasLayer {
             return;
         }
         // The debug console owns the keyboard while it is open (its InputLine also uses Esc/Backspace);
-        // the pause menu must never steal the key from it.
-        if (ConsoleOwnsInput()) {
+        // the pause menu must never steal the key from it. A vehicle-selection modal also owns Esc.
+        if (ConsoleOwnsInput() || ConsoleModalLock.Held) {
             return;
         }
         if (!IsOpen) {

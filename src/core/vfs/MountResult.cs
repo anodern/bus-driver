@@ -1,9 +1,18 @@
 namespace BusDriver.Core.Vfs;
 
+/// <summary>One mounted VFS layer and the mount description recorded for it.</summary>
+public sealed record MountLayer(IVirtualFileSystem Vfs, string Description);
+
 public sealed class MountResult {
     public required IVirtualFileSystem Vfs { get; init; }
     public required string PhysicalBasePath { get; init; }
     public required IReadOnlyList<string> LayerDescriptions { get; init; }
+
+    /// <summary>
+    /// Mounted layers in the exact read order (highest priority first), each paired with the real
+    /// layer object. Source tracking uses this table instead of guessing from the requested path.
+    /// </summary>
+    public IReadOnlyList<MountLayer> Layers { get; init; } = Array.Empty<MountLayer>();
 
     /// <summary>
     /// Physical project/tool configuration directory mounted as the lowest-priority layer, or null
