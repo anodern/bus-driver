@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using BusDriver.Core.Terminal;
+using BusDriver.Vehicle;
+using Godot;
 
 namespace BusDriver.ConsoleHosts;
 
@@ -15,8 +17,11 @@ namespace BusDriver.ConsoleHosts;
 /// </list>
 ///
 /// <para>The actual work is delegated to the scene registered as the active
-/// <see cref="IVehicleConsoleHost"/>; without a host (menu, headless tests) the commands report a
-/// clear error instead of doing nothing silently.</para>
+/// <see cref="IVehicleConsoleHost"/>; without a host the commands report a clear error instead of
+/// doing nothing silently. <c>unstuck</c> additionally falls back to the first
+/// <see cref="VehicleController"/> in the running scene tree, so the recovery command also works in
+/// the drivable dev scenes that never register a host (<c>Ets2CoachDriveTest</c>,
+/// <c>VehicleLoadTest</c>, <c>WheelPhysicsTest</c>, …).</para>
 /// </summary>
 public sealed class VehicleConsoleCommands : IConsoleCommandModule {
     public void Register(ConsoleSession session) {
@@ -100,22 +105,53 @@ public sealed class VehicleConsoleCommands : IConsoleCommandModule {
 
     static int Unstuck(ConsoleCommandContext context) {
         IVehicleConsoleHost? host = ActiveHost();
-        if (host == null) {
+        if (host != null) {
+            try {
+                if (host.Unstuck(out string message)) {
+                    context.Session.Log.Add(message);
+                    return -2;
+                }
+                context.Session.Log.Add(message, ConsoleLineType.Error);
+                return -3;
+            } catch (Exception e) {
+                context.Session.Log.Add($"unstuck: {e.Message}", ConsoleLineType.Error);
+                return -3;
+            }
+        }
+
+        // No host registered (the drivable dev scenes other than MapDrive/RouteDrive): the recovery
+        // command is still useful, so operate on the first VehicleController found in the scene tree.
+        VehicleController? vehicle = FindVehicle(DebugConsole.Instance?.GetTree()?.Root);
+        if (vehicle == null) {
             context.Session.Log.Add("unstuck: no active vehicle host", ConsoleLineType.Error);
             return -3;
         }
 
         try {
-            if (host.Unstuck(out string message)) {
-                context.Session.Log.Add(message);
-                return -2;
-            }
-            context.Session.Log.Add(message, ConsoleLineType.Error);
-            return -3;
+            vehicle.Unstuck();
+            context.Session.Log.Add($"unstuck: {vehicle.Name} lifted to {vehicle.GlobalPosition}");
+            return -2;
         } catch (Exception e) {
             context.Session.Log.Add($"unstuck: {e.Message}", ConsoleLineType.Error);
             return -3;
         }
+    }
+
+    /// <summary>Depth-first search for the driven <see cref="VehicleController"/> (host-less scenes).</summary>
+    static VehicleController? FindVehicle(Node? node) {
+        if (node == null) {
+            return null;
+        }
+        if (node is VehicleController vehicle) {
+            return vehicle;
+        }
+        foreach (Node child in node.GetChildren()) {
+            VehicleController? found = FindVehicle(child);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
     }
 
     static IVehicleConsoleHost? ActiveHost() =>

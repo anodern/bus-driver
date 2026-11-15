@@ -170,7 +170,7 @@
 | `help [command]` | 列出全部命令；带参数显示帮助/用法/privileged 标记（原版无此命令） |
 | `clear` | 清空日志环（原版无此命令） |
 | `vehicle [list\|<name>]` | 无参数/`list`：列出 `vehicle/driveable/*.sii`（以及已挂载 ETS2 数据的客车 `ets2:def/vehicle/bus_desktop/*.sii`）并标记当前车辆；`<name>`：按 SII 主干名/路径换取当前车辆（保留位姿）。ETS2 客车条目可写 `ets2:<stem>`、`ets2:/def/vehicle/bus_desktop/x.sii` 或裸 `<stem>`（同名时 Bus Driver 的 `vehicle/driveable` 优先），由 `Ets2CoachDriveRig` 组装而非 `VehicleLoader`。由 `IVehicleConsoleHost` 提供；**无宿主时打印 `vehicle: no active vehicle host`** |
-| `unstuck` | 把当前车辆抬高 2.5 m、清零速度并只保留 yaw（摆正），输出新位置。无宿主时打印 `unstuck: no active vehicle host` |
+| `unstuck` | 把当前车辆抬高 2.5 m、清零速度并只保留 yaw（摆正），输出新位置。由 `IVehicleConsoleHost` 提供；**没有宿主时退回场景树中第一个 `VehicleController`**（`Ets2CoachDriveTest`、`VehicleLoadTest`、`WheelPhysicsTest` 等只驾驶、未注册宿主的开发场景），树里也没有车辆时才打印 `unstuck: no active vehicle host` |
 | `route [list\|<mission>]` | 无参数/`list`：列出 `def/route/*.sii` 的全部任务 id 并标记当前线路；`<mission>`：**运行中加载另一条线路**（`RouteDriveTest` 重新装配 `RouteDefinition` 并重载场景：新线路、地图流加载、任务车辆、任务会话/评分全部重建，出生点与分数重置）。由 `IRouteConsoleHost` 提供；**无宿主时打印 `route: no active route host`** |
 
 > `vehicle`/`unstuck`/`route` 由 `src/console/hosts/**` 注册；无 provider 时不会崩溃，只输出提示。
