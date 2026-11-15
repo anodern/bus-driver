@@ -168,6 +168,8 @@ public sealed partial class MoverOriginHandler : IOriginHandler {
         }
 
         // The mover node drives the transform; the model is its child at the origin.
+        // Movers travel along their routes: keep them out of the SDFGI SDF (no ghost occluders).
+        DynamicGi.MarkDisabled(model);
         model.Position = Vector3.Zero;
         model.RotationDegrees = Vector3.Zero;
         return true;

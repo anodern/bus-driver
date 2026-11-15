@@ -63,7 +63,11 @@ public static class OutdoorSceneLighting {
             GlowEnabled = true,
             SdfgiEnabled = true,
             SdfgiReadSkyLight = true,
-            SdfgiUseOcclusion = true,
+            // Godot: "Occlusion may however introduce dark blotches in certain spots, which may be
+            // undesired in mostly outdoor scenes." These maps are outdoor; SSAO already provides
+            // contact AO, so keep the SDFGI occlusion pass off. Re-enable with
+            // BUSDRIVER_SDFGI_OCCLUSION=1 for A/B.
+            SdfgiUseOcclusion = false,
             SdfgiCascades = 5,
             SdfgiMinCellSize = 0.25f,
             SdfgiMaxDistance = 224f,
@@ -81,6 +85,11 @@ public static class OutdoorSceneLighting {
         }
         if (System.Environment.GetEnvironmentVariable("BUSDRIVER_NO_SDFGI") == "1") {
             environment.SdfgiEnabled = false;
+        }
+        // SDFGI's occlusion pass is known to introduce "dark blotches" (Godot docs); outdoor scenes
+        // already get contact AO from SSAO. Off by default; this switch restores it for A/B.
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_SDFGI_OCCLUSION") == "1") {
+            environment.SdfgiUseOcclusion = true;
         }
 
         return new WorldEnvironment {

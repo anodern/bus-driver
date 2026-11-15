@@ -140,6 +140,10 @@ public static class VehicleLoader {
         }
         VehicleLoadLog.Info(
             $"Spawned at Y={vehicle.Position.Y:F3} (groundY={groundY}), wheels={vehicle.GetWheels().Count}");
+        // SDFGI has no dynamic occluders: a vehicle left on GI mode Static leaves a ghost silhouette in
+        // the cascade SDF after it moves (dark patches around the bus). Mark the whole vehicle dynamic
+        // now that body, lights, doors and wheels are all attached.
+        DynamicGi.MarkDisabled(vehicle);
         VehicleLoadLog.Section("Done");
         return vehicle;
     }

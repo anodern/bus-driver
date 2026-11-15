@@ -182,6 +182,26 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 - **Modern** (default): effect-family shaders in `shaders/materials/` (16 families); `world_pbr.gdshader` has no active references
 - **Classic**: heuristic `StandardMaterial3D` branch, selected with `BUSDRIVER_GRAPHICS_PROFILE=classic`; no Options UI yet
 
+## SDFGI and moving objects (2026-11-15)
+
+The maps use Godot's SDFGI. SDFGI supports dynamic lights but **not dynamic occluders**: a moving
+object left on the default `GIMode.Static` is rasterised into the cascade SDF, and after it moves the
+old silhouette stays behind as a ghost occluder. The ambient light around the vehicle then gets
+blotchy/dark — the reported symptom was "fine right after loading, dark patches appear after driving a
+short distance".
+
+- `DynamicGi.MarkDisabled(root)` (`src/loaders/DynamicGi.cs`) sets every `MeshInstance3D` below a root
+  to `GIMode.Disabled` — it still receives indirect light/reflections but no longer enters the SDF.
+  Applied to the player/bus loader (`VehicleLoader`), ETS2 coaches (`Ets2BusVehicleLoader`), AI traffic
+  (`TrafficRenderPool.SetTier`) and movers (`MoverOriginHandler`). World geometry/prefabs/buildings stay
+  `Static`.
+- SDFGI's occlusion pass is off by default (`SdfgiUseOcclusion = false`) in
+  `OutdoorSceneLighting.CreateWorldEnvironment`: the Godot docs warn it "may introduce dark blotches …
+  undesired in mostly outdoor scenes"; SSAO still provides contact AO. `BUSDRIVER_SDFGI_OCCLUSION=1`
+  restores it for A/B, `BUSDRIVER_NO_SDFGI=1` disables SDFGI entirely.
+- Repro/triage knobs for the depot spot are listed in [material-shader-contract.md §4.8](material-shader-contract.md#48-环境立方图3-段式柱面环境的识别与重建2026-11-14)
+  plus `BUSDRIVER_MAP_AUTODRIVE=1` / `BUSDRIVER_MAP_VEHICLE_GI_DISABLED=1` in `MapDriveTest`.
+
 ## Dev scenes
 
 | Scene | Purpose |

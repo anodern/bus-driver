@@ -258,6 +258,9 @@ public static class Ets2BusVehicleLoader {
         ApplyAnimationOptions(result, options);
 
         result.SkippedCubeTextures = context.SkippedCubeTextures;
+
+        // The coach is a moving object: keep it out of the SDFGI SDF (ghost occluders after driving).
+        DynamicGi.MarkDisabled(root);
     }
 
     static Ets2ModelBuild? AttachAccessory(Ets2BusMeshBuilder.Ets2BusBuildContext context,

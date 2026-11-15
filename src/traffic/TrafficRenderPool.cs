@@ -446,6 +446,10 @@ public partial class TrafficRenderPool : Node3D {
         if (visual.WheelsRoot is not null) {
             visual.WheelsRoot.Visible = showWheels;
         }
+
+        // Traffic cars are dynamic: keep body + wheels out of the SDFGI SDF so they do not leave a
+        // ghost occluder behind after moving (see DynamicGi).
+        DynamicGi.MarkDisabled(visual.Root);
     }
 
     private TrafficModelInfo? ResolveModel(string modelName) =>
