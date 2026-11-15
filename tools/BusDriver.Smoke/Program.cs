@@ -209,6 +209,10 @@ internal static class Program {
             return SiiAudioTests.Run();
         }
 
+        if (args.Length > 0 && args[0] == "--sii-parser-tests") {
+            return SiiParserTests.Run();
+        }
+
         if (args.Length > 0 && args[0] == "--vvvf-drive-tests") {
             return VvvfDriveTests.Run();
         }

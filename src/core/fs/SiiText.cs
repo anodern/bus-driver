@@ -492,6 +492,10 @@ public static class SiiText {
         var quoteChar = '\0';
         var parenDepth = 0;
 
+        // SII defines three comment forms (modding.scssoft.com/wiki/Documentation/Engine/Units),
+        // all legal anywhere outside a quoted string: '#' and '//' up to the end of the line, and
+        // '/* ... */' blocks that may span lines.
+
         void Flush() {
             var value = builder.ToString().Trim();
             if (value.Length > 0) {
@@ -505,6 +509,16 @@ public static class SiiText {
             var c = text[i];
             if (inQuote) {
                 builder.Append(c);
+                if (c == '\\' && i + 1 < text.Length) {
+                    // Backslash-escaped quote (used by some mods) keeps the string open.
+                    builder.Append(text[i + 1]);
+                    if (text[i + 1] == '\n') {
+                        line++;
+                        wordLine = line;
+                    }
+                    i++;
+                    continue;
+                }
                 if (c == quoteChar) {
                     inQuote = false;
                 } else if (c == '\n') {
@@ -536,11 +550,36 @@ public static class SiiText {
                     continue;
 
                 case '/':
-                    if (IsLineLeading(builder) && i + 1 < text.Length && text[i + 1] == '/') {
-                        builder.Clear();
+                    if (i + 1 < text.Length && text[i + 1] == '/') {
+                        // One-line comment, either at the start of a line or after a value.
+                        Flush();
                         while (i + 1 < text.Length && text[i + 1] != '\n') {
                             i++;
                         }
+                        continue;
+                    }
+                    if (i + 1 < text.Length && text[i + 1] == '*') {
+                        // Block comment: behaves like whitespace between tokens. A newline inside
+                        // it still ends the current attribute chunk (outside tuple values).
+                        builder.Append(' ');
+                        i += 2;
+                        while (i < text.Length) {
+                            if (text[i] == '*' && i + 1 < text.Length && text[i + 1] == '/') {
+                                i++;
+                                break;
+                            }
+                            if (text[i] == '\n') {
+                                if (parenDepth == 0) {
+                                    Flush();
+                                } else {
+                                    builder.Append(' ');
+                                }
+                                line++;
+                                wordLine = line;
+                            }
+                            i++;
+                        }
+                        builder.Append(' ');
                         continue;
                     }
                     if (builder.Length == 0) {
@@ -602,17 +641,5 @@ public static class SiiText {
 
         Flush();
         return chunks;
-    }
-
-    static bool IsLineLeading(StringBuilder builder) {
-        if (builder.Length == 0) {
-            return true;
-        }
-        for (var i = 0; i < builder.Length; i++) {
-            if (!char.IsWhiteSpace(builder[i])) {
-                return false;
-            }
-        }
-        return true;
     }
 }

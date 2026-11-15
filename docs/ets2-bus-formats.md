@@ -138,7 +138,7 @@ interior `std_121h4`, tank `400l` (400 L), paint `color0_a`.
 
 | File | Role |
 |------|------|
-| `src/core/fs/SiiText.cs` | quote/comment-aware SII tokenizer + `SiiDocument`/`SiiUnit`/`SiiField` model with typed accessors |
+| `src/core/fs/SiiText.cs` | quote/comment-aware SII tokenizer (`#`, `//`, multi-line `/* ... */` per the SCS spec) + `SiiDocument`/`SiiUnit`/`SiiField` model with typed accessors |
 | `src/core/fs/SiiIncludeResolver.cs` | textual `@include` expansion (relative + root-absolute, cache, cycle-safe, missing-include diagnostics) |
 | `src/core/fs/Ets2VehicleChain.cs` | `Ets2DefLibrary` (cached expansion), `Ets2VehicleChainResolver`, `Ets2VehicleChain`, `Ets2AccessorySlot` |
 | `tools/BusDriver.Smoke/Ets2DefProbe.cs` | `--ets2-def-tests` regression probe |

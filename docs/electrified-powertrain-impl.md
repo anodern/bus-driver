@@ -638,7 +638,7 @@ public void SetPowertrainPowerRequested(bool on);        // forwards (HV power o
   ```
   省略的字段保留核心定义的标定默认值；每个 profile 必须有非空 `id`、`kind`（`battery_electric`/`parallel_hybrid`）和至少一个绑定键；同一绑定键/同一 id 重复是配置错误（不做 first-wins）。`display_name` 覆盖装配层自动追加的 `[BEV]`/`[HYBRID]` 名称。
 - **车辆 SII 覆盖**：`config/vehicle/driveable/bydbus2.sii` 是标准 `SiiNunit` 文档（`driveable_vehicle_data` + `engine_data` + `transmission_data`，共 3 个单元），复用 bydbus 的 PMD/PMC/wheel/camera 资源，只提供混动专用的发动机与 6 挡 AMT 传动。base 文件不变；原版游戏不读取本项目 `config/`，所以原版逻辑不受影响；模组/工具可按原版 SII 语法读取该文件。
-  - **SII 解析兼容注意**：旧版 SII 扫描器用「body 花括号前最后一个 `:`」推导 unit 类名。因此**单元之间的注释会被拼进类名**（导致 unknown class）。增量 SII 的文档注释必须写在第一个 unit body 内部（行首 `#`，body 内会被正确剥离），或写在独立 README；不要在 `SiiNunit {` 与第一个 unit 之间、或两个 unit 之间放注释。
+  - **SII 解析兼容注意**：旧版扫描器用「body 花括号前最后一个 `:`」推导 unit 类名，注释会被拼进类名（有注释的 unit 头直接变成 unknown class，`vehicle/driveable/velven1.sii` 即因此加载失败）。2026-11-15 起 `SiiNunit` 按 SCS 标准（`#`、`//`、`/* ... */`，字符串外任意位置；`@include` 预处理器）先做词法剥离/展开再解析，`SiiNunit {` 与 unit 之间、两个 unit 之间以及行尾的注释都不再影响类名/字段。回归：`--sii-parser-tests`（含注释、include、velven1 实文件）与 `--mission-tests`/`--save-tests`/`--route-session-tests`。
 - **绑定/验证失败行为**：目录缺失/无法读取 → 仅打印一行日志，车辆继续走柴油；目录 JSON 非法/某个 profile 非法 → 打印 id 限定的配置错误（`catalog '<source>': profile '<id>': ...`），**不绑定**（车辆回退柴油，但错误是显式可见的）；如果目录有效但某车辆的 runtime preset 校验失败，则该车辆加载直接失败（绝不静默柴油）。
 - **选择方式**：调试控制台 `vehicle list` 会列出 config 覆盖层里的 `bydbus2`，`vehicle bydbus1` / `vehicle bydbus2` 切换即可；MapDrive/RouteDrive 通过任务/控制台选择车辆时自动按目录绑定；`BUSDRIVER_POWERTRAIN=diesel|bev|hybrid` 仍可强制覆盖目录（调试用）。
 - **与原版逻辑的兼容边界**：基础 SII 文件的读取/合并路径未改（`SiiNunit`、`VehiclePresetBuilder` 的 legacy 标定、柴油 `Powertrain`）；`config/` 是纯增量层且优先级最低；未绑定车辆行为不变（回归 `VehicleDynamicsTest` 8/8、`VehicleSystemsTest` 40 checks 保持）。
