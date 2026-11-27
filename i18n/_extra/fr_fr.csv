@@ -173,3 +173,14 @@ ui_debrief_breakdown_late,Segments en retard : {0} ({1})
 ui_debrief_breakdown_wrong_stop,Arrêts incorrects : {0} ({1})
 ui_debrief_breakdown_mileage,Bonus kilométrique : {0} primes ({1})
 ui_debrief_breakdown_time,Limite de temps : {0}
+ui_hud_air,Air
+ui_hud_align_short,align
+ui_hud_battery,Battery
+ui_hud_can_open_short,"can open"
+ui_hud_fuel,Fuel
+ui_hud_late_short,late
+ui_hud_map_short,map
+ui_hud_mission_short,mission
+ui_hud_on_time,"on time"
+ui_hud_remaining_short,left
+ui_hud_sent_short,sent

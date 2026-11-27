@@ -173,3 +173,14 @@ ui_debrief_breakdown_late,Late trajecten: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Verkeerde haltes: {0} ({1})
 ui_debrief_breakdown_mileage,Kilometerbonus: {0} beloningen ({1})
 ui_debrief_breakdown_time,Tijdslimiet: {0}
+ui_hud_air,Air
+ui_hud_align_short,align
+ui_hud_battery,Battery
+ui_hud_can_open_short,"can open"
+ui_hud_fuel,Fuel
+ui_hud_late_short,late
+ui_hud_map_short,map
+ui_hud_mission_short,mission
+ui_hud_on_time,"on time"
+ui_hud_remaining_short,left
+ui_hud_sent_short,sent

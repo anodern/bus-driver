@@ -180,3 +180,14 @@ ui_debrief_breakdown_late,晚点路段: {0} ({1})
 ui_debrief_breakdown_wrong_stop,误停站点: {0} ({1})
 ui_debrief_breakdown_mileage,里程奖励: {0} 次 ({1})
 ui_debrief_breakdown_time,时限: {0}
+ui_hud_air,气量
+ui_hud_align_short,对准
+ui_hud_battery,电量
+ui_hud_can_open_short,可开门
+ui_hud_fuel,燃油
+ui_hud_late_short,晚点
+ui_hud_map_short,全图
+ui_hud_mission_short,任务
+ui_hud_on_time,准点
+ui_hud_remaining_short,剩余
+ui_hud_sent_short,已送

@@ -451,11 +451,15 @@ ui_hint8,No estás solo en la carretera: cuidado con los demás vehículos.
 ui_hint9,Tomar las curvas correctamente con un autobús requiere práctica.
 ui_hint_mission_select_m2,Mission select arrives in M2.
 ui_hint_options_unavailable,Options screen is not available yet.
+ui_hud_air,Air
+ui_hud_align_short,align
 ui_hud_align_stop,"hold position, align and stop"
 ui_hud_angle,angle
 ui_hud_approach,approach
+ui_hud_battery,Battery
 ui_hud_bonus,bonus
 ui_hud_brakes,frenos
+ui_hud_can_open_short,"can open"
 ui_hud_closing_doors,closing doors
 ui_hud_distance,distancia
 ui_hud_doors,Doors
@@ -464,20 +468,25 @@ ui_hud_doors_closing,Closing
 ui_hud_doors_open,Open
 ui_hud_doors_opening,Opening
 ui_hud_dwell,dwell
+ui_hud_fuel,Fuel
 ui_hud_handbrake,handbrake
 ui_hud_held,held
 ui_hud_high_scores,HIGH SCORES
 ui_hud_hold,hold
 ui_hud_in_bus,dentro
 ui_hud_late,LATE (segment timer expired)
+ui_hud_late_short,late
 ui_hud_leaving,bajando
+ui_hud_map_short,map
 ui_hud_meters,m
 ui_hud_mission_finished,MISSION FINISHED
+ui_hud_mission_short,mission
 ui_hud_name_hint,Enter your name for the high-score list
 ui_hud_name_placeholder,player name (default NoName)
 ui_hud_next_stop,Next stop
 ui_hud_no_timetable,no timetable (no countdown)
 ui_hud_not_recorded,Score not recorded (only positive scores are saved)
+ui_hud_on_time,"on time"
 ui_hud_open_board,open to board / close to depart
 ui_hud_parking,Parking
 ui_hud_passengers,Passengers
@@ -488,6 +497,7 @@ ui_hud_phase_enroute,en route
 ui_hud_phase_finished,finished
 ui_hud_phase_idle,idle
 ui_hud_ready,READY - open doors (door key)
+ui_hud_remaining_short,left
 ui_hud_route,Route
 ui_hud_save_score,Save score
 ui_hud_saved,Saved: high-score rank #{0} (score {1})
@@ -495,6 +505,7 @@ ui_hud_schedule,Schedule
 ui_hud_score,puntos
 ui_hud_score_label,Score
 ui_hud_seconds,s
+ui_hud_sent_short,sent
 ui_hud_serving,serving stop
 ui_hud_sitting,sentados
 ui_hud_speed,speed
