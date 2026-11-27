@@ -111,6 +111,7 @@ sync.ffs_db
 
 base/*
 mod/
+mods/
 out/
 addons/godot-git-plugin
 
@@ -123,3 +124,4 @@ __pycache__/
 
 # 本机 ETS2 挂载设置（编辑器 F6 用；不含分发包数据，仅本机路径）
 ets2.local.cfg
+/docs/ui-hud-advisor-pilot/
