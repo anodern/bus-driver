@@ -52,7 +52,7 @@ v = clamp(horizon_v + vertical_slope * dir.y / max(length(dir.xz), 1e-4), 0.0, 1
 - 太阳：`to_sun = normalize(-sun.Direction)`（数据是光线传播方向），圆盘半径 1.1° + 光晕；`AT_CUBEMAP_PASS` 时跳过，避免烙进反射。
 - 色调：`sky_tint = sun.SkyboxColor / 255`（线性乘子，**不加** `source_color`）；`sky_energy = clamp(Peak(sun.Ambient)/255, 0.15, 1.5)`（原版 2×顶点色×ambient 折算）；side/top 均 `source_color`。
 - 阴雨/浓雾：original 档交给 Environment 的 `fog_sky_affect`；hybrid 穹顶关闭逐距离雾，用 `overcast_tint`（fog color）近似压暗。
-- 标定开关：`BUSDRIVER_SKY_UTILE`（1 = 整张 360° 全景）、`BUSDRIVER_SKY_UOFFSET`、`BUSDRIVER_SKY_HORIZON_V`、`BUSDRIVER_SKY_VSLOPE`、`BUSDRIVER_SKY_ENERGY`、`BUSDRIVER_SKY_SUN=0/1`、`BUSDRIVER_SKY_SUN_RADIUS`、`BUSDRIVER_SKY_SUN_GLOW`、`BUSDRIVER_SKY_TOP_START/FULL/RADIUS/ROT`。
+- 标定开关：`BUSDRIVER_SKY_UTILE`（1 = 整张 360° 全景）、`BUSDRIVER_SKY_UOFFSET`、`BUSDRIVER_SKY_HORIZON_V`、`BUSDRIVER_SKY_VSLOPE`、`BUSDRIVER_SKY_ENERGY`、`BUSDRIVER_SKY_SUN=0/1`、`BUSDRIVER_SKY_SUN_RADIUS`、`BUSDRIVER_SKY_SUN_GLOW`、`BUSDRIVER_SKY_TOP_ANGLE/TOP_FEATHER/TOP_RADIUS/TOP_ROT`（对应 `SkyboxController.cs:303-306` 的 `top_angle_deg/top_feather_deg/top_radius_deg/top_rotation_rad`；旧文档写的 `TOP_START/TOP_FULL` 不存在）。
 
 ### 2.3 缺失贴图 fallback
 

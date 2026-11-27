@@ -1,6 +1,6 @@
 # World Pipeline (Phase 1)
 
-Phase 1 delivers `bus1.mbd` visualization with road collision, line markings, and spatial chunk loading. **Status (2026-10-21):** world loading, animated models, movers, signs and vegetation are implemented; `MapDriveTest` supports range-streamed driving. Junction traversal, visual parity, streaming frame times and resource cleanup still need validation. See `roadmap.md` §2 for the current verification record and next route gameplay milestone.
+Phase 1 delivers `bus1.mbd` visualization with road collision, line markings, and spatial chunk loading. **Status (2026-10-21):** world loading, animated models, movers, signs and vegetation are implemented; `MapDriveTest` supports range-streamed driving. Junction traversal, visual parity, streaming frame times and resource cleanup still need validation. See `roadmap.md` §2 for the current verification record and next route gameplay milestone. **Reconciled against code on 2026-11-26** (see `Known limits`): material family count, vegetation prefab-slot count, mission sun/sky wiring, deprecated `JunctionTerrainAligner`, and the unbuilt `ParityCaseTest` scene were corrected.
 
 ## Architecture
 
@@ -87,7 +87,9 @@ picks a random model from the scheme with a deterministic per-road RNG. Position
 and deterministic; the only random quantity is the model index. When `shadows` is set, a fake ground-shadow
 overlay is added for the band (the original darkens the band's terrain vertex colours by 0.86).
 `bus1` generates 14,575 billboard instances (2,166 per-model batches, 8,478 shadow bands) from 545 built road
-side strips + 17 prefab slots.
+side strips + 14 prefab slots. The map data has 17 prefab `tree` slots; 3 are skipped by the planner
+(invalid scheme / no terrain rows), so the build-side counter `VegetationBuildStats.PrefabSlots` reports 14 —
+confirmed by `VegetationAudit` (`prefabSlots=14`).
 
 Billboard orientation follows the original: quads face the **camera position** (yaw from tree→camera
 horizontal vector), not the camera orientation — rotating the view leaves trees unchanged, translating the
@@ -136,6 +138,12 @@ then follows the player camera; `BUSDRIVER_MAP_LOAD_ALL=1` restores the whole-ma
 origins (movers crossing chunk borders) are registered in every chunk along their route and
 reference-counted.
 
+After a chunk finishes spawning, `WorldChunkManager` calls `TerrainNormalStitcher.Stitch`
+(`src/world/TerrainNormalStitcher.cs`, call site `WorldChunkManager.cs:325`): it averages the
+normals of terrain vertices that share the same world position across meshes (road shoulders and
+prefab terrain), so specular/reflection is continuous across strip and junction seams instead of
+jumping per mesh.
+
 ## Origin handlers
 
 | Type | Handler | Output |
@@ -179,7 +187,7 @@ When `WorldChunkManager.ShowDebugMarkers` is enabled, `PrefabLaneDebugBuilder` d
 
 `MatMaterialFactory` uses `GraphicsSettings.Profile`:
 
-- **Modern** (default): effect-family shaders in `shaders/materials/` (16 families); `world_pbr.gdshader` has no active references
+- **Modern** (default): effect-family shaders in `shaders/materials/` (15 `MaterialFamily` values = 14 effective families + `Unknown`, `src/core/fs/MaterialSpec.cs`; 20 `.gdshader` files); `world_pbr.gdshader` has no active references
 - **Classic**: heuristic `StandardMaterial3D` branch, selected with `BUSDRIVER_GRAPHICS_PROFILE=classic`; no Options UI yet
 
 ## SDFGI and moving objects (2026-11-15)
@@ -233,7 +241,8 @@ now a separate workstream, documented in
    are reproducible).
 2. Capture original reference views: editor top camera and Run Map start
    perspective, plus optional Ninja Ripper OBJ for vertex-level checks.
-3. Load the same map in Godot (`ParityCaseTest.tscn`), with the case directory
+3. Load the same map in Godot (`ParityCaseTest.tscn` — **not built yet**, Phase 1.5 item 1.5.3; the repo
+   currently has no parity scene, manifest loader, geometry dump or comparator), with the case directory
    mounted as a highest-priority read-only VFS overlay and full-map (non-streamed)
    load; capture the same views and dump geometry metrics as JSON.
 4. Classify differences (topology/count → position/shape → orientation/selection
@@ -249,12 +258,13 @@ all required metrics is a prerequisite for checking the corresponding
 ## Known limits (Phase 1)
 
 - **Buildings off by default in smoke**: no geometry when `building.def` is missing (avoids bad `model.def` indices)
-- Building: single Bezier segment `index0→index1`, max 16 instances per segment; see `building-generation.md`
+- Building: one Bezier segment `index0→index1` per chain; `BuildingSpawner` has no per-segment instance cap (the old "max 16 instances" note is obsolete); see `building-generation.md`
 - AnimatedModel / Mover animation playback is implemented; mover audio is not connected
 - Prefab road surface/collision uses the authored PMD; an optional 7 m PDD debug strip exists (`BUSDRIVER_PDD_ROADS=1`, off by default), while full lane/profile geometry and AI/navigation topology remain incomplete
 - Prefab–road junctions may have small visual gaps; shared terrain profile checks do not replace vehicle collision traversal tests
 - Signs: `fall` objects are dynamic rigid bodies that spawn asleep (collision wakes them); `short` culling and the `random_signs` street-furniture pool are implemented; lamp ground decals are approximate. See `sign-generation.md` §9
 - No mesh LOD or static merging
-- Lighting: sky modes and day/night presets exist, but `Mission.sun_idx` / `sky_idx` are not consumed by a gameplay controller
+- Lighting: sky modes and day/night presets exist; `RouteDriveTestScene` applies the mission's `sun_idx`/`sky_idx` (first entry) at load time (`RouteDriveTestScene.cs:517`), but per-stop sun/sky switching and runtime re-lighting of already-spawned lamps/decals are not implemented
+- `JunctionTerrainAligner` / `RoadTerrainBoundaryCache` are **deprecated with no callers** (verified 2026-11-26): prefab endpoint profile blending was removed from `PrefabTerrainMeshBuilder` as a self-invented rule (see `terrain-exe-recon.md`), so the two classes are kept only for reference and must not be cited as M1-21 evidence
 - The 2026-10-21 headless MapStreamTest passed load/unload assertions (9→12 chunks, original spawn chunk unloaded, exit 0), but reported PagedAllocator / RID / ObjectDB resource use at exit; lifecycle validation remains open
 - Original-generation parity is unproven: road/railing/terrain/building rules are inferred from data and disassembly, and no exported original case has been compared yet (Phase 1.5 started 2026-11-11, see plan)

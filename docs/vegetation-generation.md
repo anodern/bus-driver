@@ -259,7 +259,7 @@ for side in [right, left]:          # terrain-only：左侧行数恒 0 ⇒ 自�
 ## 10. 复现与数据
 
 - `base/def/world/vegetation.def`：47 模型 / 31 方案；`base/model/vegetation/**`：资产。
-- `base/map/bus1.mbd`：846 个 tree 道路侧 + 17 个 prefab 槽；19 方案被使用。
+- `base/map/bus1.mbd`：846 个 tree 道路侧 + 17 个 prefab 槽；其中 14 个 prefab 槽实际生成植被（其余被 planner 跳过：无有效 scheme 或地形行数为 0，见 `VegetationBuildStats.PrefabSlots`）；19 方案被使用。
 - 每方案/每道路的几何输入（N、terrQuad、row 距离、band 行、面积、期望实例数）已由独立探针逐条算出，
   可作为单测数据；原始统计与模型清单保存在本地分析资料中，不入库。
 - 测速/回归入口：`tools/BusDriver.Smoke -- --vegetation-tests`、

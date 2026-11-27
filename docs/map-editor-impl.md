@@ -55,7 +55,7 @@
 
 - 尺寸/朝向：**固定 12×12 屏幕像素**、轴对齐屏幕 billboard、无旋转/无距离缩放（原版 `push 0xC,0xC`、半宽 6.0 @`0x6AB250`）。实现用 MultiMesh 按纹理分批（支持 2 万+ pin），12px 用 `worldSize=12×2·h·tan(fov/2)/vh` 解析换算；距离裁剪 `BUSDRIVER_EDITOR_PIN_RADIUS`。
 - 拾取：屏幕空间最近 pin（tie 时 origin 优先）；E3 的 collider/AABB 后备保留。
-- 官方绘制顺序：geometry → item → sign → cut plane → 标签；当前物件类型为 BusStop 时只画车站 pin。完整证据见 `recon/map-editor-notes/pin-icons-2026-10-29.md`（不入库）。
+- 官方绘制顺序：geometry → item → sign → cut plane → 标签。当前实现**未做** item 层紫色 `ico_node_item`、`ico_height_sel` 与世界 `startpos` 信号模型，也**没有**“当前物件类型为 BusStop 时只画车站 pin”的过滤（HUD 的 `Current Item Type` 只是选中 origin 的类型名）；完整证据见 `recon/map-editor-notes/pin-icons-2026-10-29.md`（不入库）。
 
 **底部 HUD（`editorhud.esc` 布局，1024×768 基准，84 px 深蓝半透明）**
 
@@ -271,6 +271,8 @@ $env:BUSDRIVER_EDITOR_OPEN_PROPERTIES='1'
 | `BUSDRIVER_EDITOR_HOME` | 保存目录根（默认 `Documents/Bus Driver`，写入其下 `map/`）；自检务必指向临时目录 |
 | `BUSDRIVER_EDITOR_SELFTEST` | `1` 跑无头自检，输出 `MapEditorTest PASS/FAIL` + exit 0/1 |
 | `BUSDRIVER_EDITOR_CAPTURE` | 截图输出路径（需去掉 `--headless`） |
+| `BUSDRIVER_EDITOR_CAPTURE_FRAMES` | 截图前等待帧数（默认场景值；`MapEditorTestScene.cs:36`） |
+| `BUSDRIVER_EDITOR_CAMERA_POS` / `BUSDRIVER_EDITOR_CAMERA_TARGET` | 固定相机位姿（`x,y,z`，只取 XZ；截屏复现用，`MapEditorTestScene.cs:37`） |
 
 ## 5. 验证结果（2026-11-04 实测）
 

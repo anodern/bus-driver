@@ -1,8 +1,9 @@
 # In-game HUD V5 — implementation notes
 
-Status: implemented on `main` (commits `3754e60`, `eb53878`, `3bd8050`).
-Design reference: local `docs/ui-hud-advisor-pilot.md` + `docs/ui-hud-advisor-pilot/` (design drafts,
-not committed).
+Status: implemented on `main` (commits `3754e60`, `eb53878`, `3bd8050`). This document supersedes the
+design draft `docs/ui-hud-advisor-pilot.md` (untracked local draft; its file-name table and the
+`BUSDRIVER_HUD_STYLE` A/B switch were never implemented — the shipped classes are
+`VehicleInfoCard`, `RouteAdvisorView`, `HudMiniMap`, `RoadMapData`, and there is no classic fallback).
 
 ## What shipped
 
@@ -46,17 +47,18 @@ not committed).
 - The HUD message moved from bottom-centre to a top-centre pill (dark panel + border), still using
   the existing gold text and `MessageText`/`MessageColor` test seam.
 
-## Verification (run 2026-11-15)
+## Verification (run 2026-11-15; re-run 2026-11-26)
 
 | Check | Result |
 |---|---|
 | `dotnet build "Bus Driver.csproj"` | 0 errors |
-| `UiGameHudTest` | PASS (45 checks; +4 advisor checks) |
+| `UiGameHudTest` | PASS (45 checks; +4 advisor checks; locale now pinned to `en_us` for the self-test) |
+| `UiResultPreview` | PASS (84 checks; unchanged by V5, re-run 2026-11-26) |
 | `RouteDriveTest` | PASS |
 | `UiMapPreview` | PASS (46 checks) |
 | `UiSmokeTest` | PASS (112 checks) |
 | `VehicleSystemsTest` | PASS (65 checks; +3 corner-gauge checks) |
-| `--i18n-tests i18n` | errors=0 (new keys missing in the 10 en_us-placeholder locales, expected) |
+| `--i18n-tests i18n` | PASS (215 checks, errors=0, warnings=23). 2026-11-26: the 11 new `ui_hud_*` keys were added to all 12 locales (10 English placeholders) and to `i18n/_extra/`, so 0 missing keys for every locale |
 
 Visual verification (local, gitignored): `recon/v5/zh.png` (1920x1080), `recon/v5/zh-1280.png`
 (1280x720), `recon/v5/map.png` (full map), `recon/v5/gauge-crop2.png`, `recon/v5/card-crop2.png`.
@@ -73,3 +75,12 @@ Visual verification (local, gitignored): `recon/v5/zh.png` (1920x1080), `recon/v
 - The gauge face is redrawn on size/theme changes; needle/lamps/bars redraw only on value changes.
   The full-map road layer is drawn live (not baked to an `ImageTexture`); it is only visible with `M`
   and was acceptable in the capture, but baking is the next performance step if the full map grows.
+- The design draft's `BUSDRIVER_HUD_STYLE=classic|advisor` fallback was **not** implemented: the old
+  880x270 HUD is only reachable from the vehicle dev scenes, not selectable in-game. Add a cvar gate
+  only if a classic player-facing HUD is still wanted.
+- The draft's acceptance targets (UiGameHudTest ≥70, a dedicated ~14-check `VehicleGaugeCluster` test,
+  ~20 `RoadMapTests`) are not met: coverage is UiGameHudTest 45 + VehicleSystemsTest 3 corner-gauge
+  checks. A dedicated gauge/map test scene remains a follow-up.
+- UiGameHudTest / UiResultPreview previously depended on the user's persisted `g_lang` (both fail on a
+  zh_cn config). The self-test paths now pin `en_us` and restore the original locale; capture mode
+  still honours the user locale.

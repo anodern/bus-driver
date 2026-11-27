@@ -6,6 +6,7 @@
 > 状态：**P0 首批已落地并在真实 Godot 4.6.3（Vulkan / Forward+）工程中完成渲染验证**。
 > 版本说明（2026-10-24）：上述为升级前的历史验收环境；当前工程使用 Godot 4.8 beta1 / .NET 10。下文复跑命令已更新为 4.8，原截图与测量不视作 4.8 复测结果。
 > 截图证据：`artifacts/material-p0/`（已 gitignore，含原版贴图，不提交）。
+> **2026-11-26 更新**：本文是 P0 历史快照。§5 的 1（色彩/雾标定）、2（路灯/光池）、3（混合变体）、4（weight tg1）、6（原版天空）、8（帧时间基准）均已在 P1/P1e/P1f 完成，见 [material-p1-status.md](material-p1-status.md)；当前 `shaders/materials/` 共 20 个 `.gdshader`，`MaterialFamily` 15 个值（14 个有效族 + `Unknown`，见 `src/core/fs/MaterialSpec.cs`）。
 
 ---
 
@@ -95,7 +96,7 @@ $env:BUSDRIVER_GRAPHICS_PROFILE="classic"
 
 # 标定辅助
 $env:BUSDRIVER_NO_FOG="1"        # 关闭环境雾
-$env:BUSDRIVER_FOG_SCALE="1.0"   # 覆盖雾密度换算比例（默认 1.45）
+$env:BUSDRIVER_FOG_SCALE="1.0"   # 覆盖雾密度换算比例（P1 起默认 0.83，见 material-p1-status.md §2.3；P0 时为 1.45）
 ```
 
 ---

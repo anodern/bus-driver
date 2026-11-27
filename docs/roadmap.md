@@ -3,7 +3,7 @@
 > 个人学习项目 · 计划 GPL 开源  
 > 技术栈：Godot 4.8 beta1 + C#（`Godot.NET.Sdk/4.8.0-beta.1`）+ Jolt Physics；主工程与独立无头工具统一为 .NET 10（net10.0），不再维护 .NET 8 兼容。
 >
-> 更新日期：2026-10-24（同步已完成的引擎升级；下文 2026-10-21 / `ca0337a` 等历史核对记录保留原测试环境）
+> 更新日期：2026-11-26（按代码与无头/Godot 回归重新核对 §2；2026-10-21 / `ca0337a` 等历史核对记录保留原测试环境）
 
 ---
 
@@ -29,12 +29,12 @@
 | 里程碑 | 名称 | 验收标准 | 当前状态（2026-10-21） |
 |--------|------|----------|------------------------|
 | **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 | **代码完成、清单 0/7**：VFS 与核心 smoke 可用，2026-10-21 复跑 exit 0；清单七项仍待逐项记录证据 |
-| **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 | **进行中、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 16 族、天空三档、夜灯均已实现；剩余缺口见 §2.2 / §2.3；道路/护栏/地形/Building 的生成逻辑对照于 2026-11-11 立项（Phase 1.5），见 §2.8 与 [original-map-parity-plan.md](original-map-parity-plan.md) |
-| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **功能层大部分完成、清单 13/26**：输入抽象 + Simulation-first 驾驶系统（载荷敏感轮胎/松弛、液力变矩器+自动换挡、气压制动+ABS/ASR/缓速器、转向手感）、车门/雨刷/灯光状态机、仪表 HUD；2026-10-21 复跑 `VehicleDynamicsTest` 8/8 + `VehicleSystemsTest` 40/40 PASS（设 `BUSDRIVER_DOOR_ANIM_SII` 含 S6 门动画时 53/53）；A/D 转向方向、车门 PMA 动画、调试无联锁均在当晚修复。按既定要求不以原版驾驶手感为对等目标；剩余：后视镜、手柄实物验收、相机叠比、上下坡断言；Classic 手感为已记录偏差，不阻塞首条线路 |
-| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **首个公交线垂直切片运行时已实现，验收仍未完成（0/21）**：`src/core/game/` 数据层 + 引擎无关 `RouteSession` / `ScoreLedger` / `RouteDebriefing`；`src/game/` 新增 `RouteDriveTestScene` / `RouteDriveController` / `RouteHud`，`scenes/dev/RouteDriveTest.tscn` 可按任务数据发车、停靠、上下客、评分并结算，`BUSDRIVER_ROUTE_SELFTEST=1` 的 `airport1` 无头自检 PASS；仍缺选关菜单、正式 UI、音频与监狱线（AI 交通已于 2026-11-10 接入任务场景：`RouteDriveTest.tscn` 默认带车流，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3），评分只落地 recon 已取证部分（见 §5 Phase 3） |
-| **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | 未开始（验收 0/24，依赖 M3） |
-| **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | 未开始（验收 0/16）；其中材质/天空/夜灯增强已提前落地 |
-| **M6** | 原版工具与持久化 | 反引号调试控制台可用；地图可加载/编辑/保存/导入（MBD 往返保真、原版可再打开）；任务结果/高分/进度存档跨重启保留；设置与按键绑定持久化 | **未开始（验收 0/16，见 Phase 7）**；原版资产与关键行为已取证：`base/ui/editor/*`、`base/system/console/console.sii`、exe `.rdata` 编辑器/控制台字符串与默认绑定、`/home/config.cfg`、`/home/save/` |
+| **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 | **进行中、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 14 有效族（`MaterialFamily` 15 值含 Unknown，`shaders/materials/` 20 个 `.gdshader`）、天空三档、夜灯均已实现；剩余缺口见 §2.2 / §2.3；道路/护栏/地形/Building 的生成逻辑对照于 2026-11-11 立项（Phase 1.5），见 §2.8 与 [original-map-parity-plan.md](original-map-parity-plan.md) |
+| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **功能层大部分完成、清单 13/26**：输入抽象 + Simulation-first 驾驶系统（载荷敏感轮胎/松弛、液力变矩器+自动换挡、气压制动+ABS/ASR/缓速器、转向手感）、车门/雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）；2026-11-26 复跑 `VehicleDynamicsTest` 14/14（T1–T14）+ `VehicleSystemsTest` 65/65 PASS（S6 门动画 14 项合计 79 本轮未合跑）；按既定要求不以原版驾驶手感为对等目标；剩余：后视镜、手柄实物验收、相机叠比、上下坡断言；Classic 手感为已记录偏差，不阻塞首条线路 |
+| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **首个公交线垂直切片运行时已实现、验收仍未完成（0/21）**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 226）；引擎无关 `RouteSession` / `ScoreLedger` / `RouteDebriefing`；`src/ui/` 主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜 + `src/game/` `RouteDriveTestScene`/`RouteDriveController` 已接入 `RouteDriveTest.tscn`，`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。仍缺：评级阈值、原版金标、部分评分事件触发源与逐项验收 |
+| **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | **主流程闭环已实现、验收 9/24（依赖 M3 逐项收口）**：M4-10…18 已勾（启动→主菜单→任务选择→HUD→地图→暂停/选项→结算→高分榜→返回主菜单）；全部任务启动/监狱线全量/3 任务稳定性/30 min 内存未验收 |
+| **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | **进行中（验收 0/16）**：PBR/天空/夜灯/12 语言/伪本地化已落地；Classic 仅环境变量、无 Options 入口；发布与多平台未开始 |
+| **M6** | 原版工具与持久化 | 反引号调试控制台可用；地图可加载/编辑/保存/导入（MBD 往返保真、原版可再打开）；任务结果/高分/进度存档跨重启保留；设置与按键绑定持久化 | **首批已落地、验收 3/16**：控制台 M6-01…03 ✅（37 命令/cvar/历史/补全，`--console-tests` 20 + `DebugConsoleTest` 28）；高分存档写读榜（`--save-tests` 94）；地图编辑器 E1–E7（843 + 81 + 749 checks）；`save_meta_data`/`finished_missions`/剪贴板/Import/31 键/Options 全量绑定未做 |
 
 ### 1.3 非目标（现阶段）
 
@@ -53,15 +53,18 @@
 
 ## 2. 现状评估
 
-> **状态快照（2026-10-21，核对已提交代码 `ca0337a`；本轮仅更新文档）**
+> **状态快照（2026-11-26，按代码与无头/Godot 回归重新核对；历史 2026-10-21 记录保留在 §2.5）**
 >
-> - **总体阶段：地图自由驾驶已可用，正在从 M1/M2 基础能力转向 M3 首条线路玩法。** 尚不能从选任务一路玩到上下客、评分和结算；不按代码量估算整体完成百分比。
-> - **M0 代码完成、清单 0/7**：VFS + headless smoke；本次 `dotnet build "Bus Driver.csproj"` exit 0、0 error；核心 smoke exit 0（含地形、MissionPoint、sign、植被回归；现有 nullable/obsolete 警告仍在）。
-> - **M1 世界管线可用、清单 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 运动与 `.pma` 真动画、sign、植被、材质 16 族、天空三档、夜灯已实现。默认范围流加载 512/768 m，出生点预加载后生成车辆；本次 MapStreamTest PASS（9→12 chunks，旧区块卸载）。缺口：路口实车接缝/坡道验收、行驶帧时、任务光照接线、原版画面对照；PDD 逐车道网格与拓扑未完成。流加载测试退出仍报资源未释放，不能据 exit 0 判定资源生命周期已验收。
-> - **M2 功能层大部分完成、清单 13/26**：Simulation-first 驾驶系统、输入抽象、车门联锁/PMA、雨刷/灯光状态机、仪表 HUD 已实现；本次复跑动力学 8/8、车辆功能 40/40（S6 时 53/53）PASS；A/D 转向、车门动画、调试无联锁已修。后视镜、手柄实物验收、相机叠比、上下坡断言仍缺；方向盘仅接口预留。
-> - **M3 首个垂直切片运行时已实现、验收 0/21**：`src/core/game/` 已实现任务目录扫描与路线装配（真实数据 42 条路线，`airport1` 5 站 / 时刻表 / 车辆 / 环境装配通过，135 项无头测试），并新增引擎无关 `RouteSession` / `ScoreLedger` / `RouteDebriefing`（23 类事件中的已取证子集、准点分公式、里程奖励、结算行）；`src/game/` 新增 `RouteDriveTestScene` / `RouteDriveController` / `RouteHud`，`scenes/dev/RouteDriveTest.tscn` 完成发车→停靠→上下客→评分→结算的首条线闭环（`BUSDRIVER_ROUTE_SELFTEST=1` airport1 PASS，`RouteSessionTests` 89 项 PASS）；仍缺选关菜单、正式 UI、音频、监狱线与逐项验收（AI 交通已于 2026-11-10 接入任务场景，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3），评分只实现 recon 已确认部分，故不标记 M3 完成。
-> - **最近提交**：`891452f` 驾驶系统、`b90dce5` 车辆回归、`fb152b7` 地图范围流加载，`ca0337a` 为流加载文档。M4 全内容、M6 控制台/编辑器/持久化仍未开始；M5 的部分画面增强提前落地。
-> - **验收口径**：逐行统计清单共 135 项、14 项 ☑（M1 1 项、M2 13 项），此前 M2「11/26」为计数错误。☑ 包含实现自检和自动回归，是否做过原版对照以证据列为准；本次未新增勾选，比例不能作为游戏整体完成度。
+> - **总体阶段：从 M1/M2 基础能力转入 M3 玩法闭环。** M3 主循环（选关→发车→停靠→上下客→评分→结算→高分榜）已可玩；M4 的 UI/音频基础层与 M6 的调试控制台/存档/编辑器首批能力已提前落地，验收项按 `parity-checklist.md` 逐条补证据。
+> - **M0 代码完成、清单 0/7**：`dotnet build` 0 error；默认 smoke 全 PASS（MissionData 226 / RouteSession 91 / Scoring 463 / Save 94 / HashFs 62 等）。
+> - **M1 世界管线可用、清单 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 14 有效族（`MaterialFamily` 15 值含 Unknown，20 个 `.gdshader`）、天空三档、夜灯已实现。缺口：路口实车接缝/坡道验收、行驶帧时、任务光照接线、原版画面对照；PDD 逐车道网格与拓扑未完成；流加载测试退出仍报资源未释放。
+> - **M2 功能层大部分完成、清单 13/26**：Simulation-first 驾驶系统、输入抽象、车门联锁/PMA、雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）已实现；2026-11-26 复跑动力学 14/14、车辆功能 65/65 PASS。后视镜、手柄实物验收、相机叠比、上下坡断言仍缺；方向盘仅接口预留。
+> - **M3 首个垂直切片运行时已实现、验收 0/21**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 226）+ 引擎无关 `RouteSession`/`ScoreLedger`/`RouteDebriefing`；`src/ui/`（主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜/车辆选择）与 `src/game/` 接入 `RouteDriveTest.tscn`；`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。仍缺评级阈值、原版金标与逐项验收。
+> - **M4 主流程闭环已落地、验收 9/24**：M4-10…18 已勾；音频总线与 3D 车辆声已接（`src/audio/`），完整音乐/环境层与 3 任务/30 min 稳定性未验收。
+> - **M5 部分增强提前落地、验收 0/16**：PBR/天空/夜灯/12 语言 i18n 已实现；Classic 仅环境变量切换；发布与多平台未开始。
+> - **M6 首批工具已落地、验收 3/16**：调试控制台（M6-01…03 ✅；`--console-tests` 20 + `DebugConsoleTest` 28）、高分存档写读榜（`--save-tests` 94）、地图编辑器 E1–E7（`MapEditorTest` 843、`--mbd-editor-tests` 81+749）、`config.cfg`/`controls.def` 持久化；`save_meta_data`/`finished_missions`/剪贴板/Import/31 键/Options 全量绑定仍缺。
+> - **验收口径**：清单逐行 135 项，当前 **23 项 ☑ + 3 项 ✅**（M1 1、M2 13、M4 9、M6 3）；☑ 只表示有实现自检/自动回归，原版对照以证据列为准，不是游戏整体完成度。
+> - **数字口径**：本节与 §2.5 的构建/回归数字来自 2026-11-26 `验证` 基线（构建 0 error；MissionData 226 / RouteSession 91 / Save 94 / Scoring 463；VehicleDynamics 14/14；VehicleSystems 65；RouteDriveTest 66 条 self-test 行；MapEditor 843）。历史 2026-10-21 数字保留在 §2.5 下文并注明版本。
 >
 > 详见各专题文档与 §2.5「最近工作与验证入口」；驾驶系统细节见 [driving-simulation.md](driving-simulation.md)。
 
@@ -69,11 +72,11 @@
 
 | 模块 | 路径 | 状态 |
 |------|------|------|
-| VFS 挂载（目录 / ZIP `.scs` / mod 覆盖） | `src/core/vfs/`、`GamePaths` | 完整（见 `vfs.md`） |
+| VFS 挂载（目录 / ZIP `.scs` / HashFS v1 / HashFS v2 / mod 覆盖 / ETS2 分层） | `src/core/vfs/`、`GamePaths` | 完整（见 `vfs.md`） |
 | Headless / Godot 烟雾测试 | `FsSmokeRunner`、`FsSmokeTest` | 完整 |
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 解析框架与数据类可用；已拆 `IUnitFactory`（core/Godot 双工厂）支持无头，`Mission.LoadAll()`、`BusLineData/BusLineDataTable.Init()` 已实现并有 `MissionDataTests` 覆盖，见 §2.7 |
-| 任务目录与线路数据装配 | `src/core/game/` | 完整（2026-10-21）：`MissionCatalogLoader` / `RouteAssembler` / `RouteDefinition`；42 条路线目录 0 错误、`airport1` 5 站装配与 135 项无头测试 PASS；运行时首版已实现（`RouteSession` + `src/game/`，见 `vehicle-route-driving-design.md`） |
+| 任务目录与线路数据装配 | `src/core/game/` | 完整（2026-11-26 复跑）：`MissionCatalogLoader` / `RouteAssembler` / `RouteDefinition`；42 条路线目录 0 错误、`airport1` 5 站装配与 `MissionDataTests` 226 项 PASS；运行时首版已实现（`RouteSession` + `src/game/`，见 `vehicle-route-driving-design.md`） |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
 | 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 可用（13 个 Handler，含 `0x05 mission_point`；`MapDriveTest` 默认按范围流式加载 512/768 m，全图模式 `BUSDRIVER_MAP_LOAD_ALL=1`；退出资源释放待查，见 §2.5） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
@@ -84,7 +87,7 @@
 | 地图 Model / Prefab 实例化 | `MbdModelSpawner`、`PrefabSpawner` | 完整 |
 | Building 沿边生成 | `BuildingSpawner`、`building.def` | 可用（见 `building-generation.md`） |
 | BusStop 触发区 | `BusStopZone`、`BusStopOriginHandler` | 可用 |
-| 材质 Modern PBR | `MatMaterialFactory`、`MaterialConverter`、`shaders/materials/*.gdshader` | 可用（16 族；`world_pbr.gdshader` 已无引用） |
+| 材质 Modern PBR | `MatMaterialFactory`、`MaterialConverter`、`shaders/materials/*.gdshader` | 可用（`MaterialFamily` 15 值 = 14 有效族 + `Unknown`；`shaders/materials/` 20 个 `.gdshader`；`world_pbr.gdshader` 已无引用） |
 | 天空三档 `original` / `godot` / `hybrid` | `SkyboxController`、`shaders/sky/` | 可用（默认 hybrid，见 `skybox-status.md`） |
 | 夜间路灯、灯晕与灯贴花、车辆大灯 | `NightLighting`、`SignSpawner`、`VehicleLights` | 可用（近似参数，见 `night-lighting-status.md`） |
 | 自定义车辆物理 + SII 桥接 | `src/vehicle/` | 成熟（见 `vehicle-physics.md`） |
@@ -94,8 +97,17 @@
 | 真实驾驶系统（Simulation-first） | `physics/{wheel,powertrain,brakes,aids}` + `config/{TireModel,BrakeSystem,DrivingAids}Preset` | 可用（载荷敏感轮胎+松弛+滚动阻力、液力变矩器+油门相关自动换挡、气压制动+逐轮 ABS/ASR/多挡缓速器；见 `driving-simulation.md`） |
 | 车辆功能状态机 | `src/vehicle/systems/` | 完整（车门联锁+PMA、雨刮、大灯/转向灯/双闪/刹车灯/倒车灯） |
 | 仪表 HUD | `src/vehicle/ui/` | 可用（速度/转速/挡位/气压/缓速器/ABS/ASR/车门/灯光；MapDriveTest 等已挂载） |
-| 无头车辆回归 | `VehicleDynamicsTest` / `VehicleSystemsTest` | **8/8 + 40/40 PASS**（`--headless --fixed-fps 60`；S6 时 53/53） |
+| 无头车辆回归 | `VehicleDynamicsTest` / `VehicleSystemsTest` | **14/14 + 65/65 PASS**（2026-11-26；`--headless --fixed-fps 60`；S6 门动画 14 项合计 79 本轮未合跑） |
 | PDD 数据解析；简化程序化路面 | `src/core/fs/PddFile.cs`、`src/world/PrefabMeshBuilder.cs` | PDD 全量解析；几何仅有默认关闭的 7 m 条带 debug 实现 |
+| Godot UI 层 | `src/ui/`、`scenes/ui/UiRoot.tscn` | 完整：主菜单/Intro/选关/Loading/HUD/暂停/选项/线路地图/结算/高分榜/车辆选择 + 12 语言与伪本地化；见 `ui-development-plan.md` |
+| 音频 | `src/audio/`、`src/core/audio/`、`default_bus_layout.tres` | 可用：`Master`/`Music`/`SFX` 总线、菜单音乐占位、车辆 3D 引擎声（`AudioBusTest` 43 checks）；Mover 声音与完整音乐/环境层未接 |
+| 调试控制台 | `src/core/console/`、`src/console/`、`DebugConsole` autoload | 完整：37 条命令 + cvar + 历史/补全/扩展命令；`--console-tests` 20、`DebugConsoleTest` 28 |
+| 任务结果存档 / 高分榜 | `src/core/game/MissionSaveStore.cs`、`HighScoreBoard.cs`、`src/game/MissionResultStore.cs` | 可用：6 槽高分表写读、榜单、结算落盘（`--save-tests` 94）；`save_meta_data`/`~index~`/`finished_missions` 未实现 |
+| 地图编辑器 | `src/core/editor/`、`src/editor/` | E1–E7 首批：MBD 尾块保真、文档/索引/Undo/原子保存、九类属性页（`MapEditorTest` 843、`--mbd-editor-tests` 81+749）；Import/剪贴板/新建删除/31 键未做 |
+| i18n | `src/core/i18n/`、`i18n/` | 完整：CSV 抽取/校验/伪本地化，12 语言；`--i18n-tests` PASS（215 checks），12 语言 0 缺键（2026-11-26 补齐 11 个 V5 HUD 键，合并 `_extra` 后各语言 `ui` 593 键、`zh_cn` 596）；`i18n/_reports/coverage.txt` 仍是旧口径（en_us ui=459），见 §2.3 |
+| ETS2 / Scania 车辆链 | `src/loaders/Ets2*`、`ScaniaMaterialFactory` 等 | 可用：ETS2 客车 206 网格 / 239,631 三角形；Scania 51→27 网格 + eut2 分族；见 `ets2-bus-scene.md`、`scs-scania-formats.md` |
+| 电动化动力（BEV/混动/VVVF） | `src/vehicle/physics/powertrain/`、`src/core/vehicle/` | 可用：`--powertrain` profile 绑定、BEV/混动 20 项 + VVVF 牵引程序 313 checks；见 `electrified-powertrain-impl.md` |
+| 车辆选择窗口 | `src/ui/VehicleSelect/` | 完整：94 checks，38 条目录/筛选/静态预览/运行中换车；见 `vehicle-selection-design-and-development.md` |
 
 ### 2.2 部分实现
 
@@ -103,7 +115,7 @@
 |----|------|------|
 | Prefab / PDD | `PrefabSpawner` 已实例化 `prefab.def` 中的 PMD（路口路面/标线来自模板 PMD，含碰撞） | PDD 仅 7 m 平条带 debug 实现（`BUSDRIVER_PDD_ROADS=1` 默认关）；逐车道/profile 网格与车道拓扑未移植，车道拓扑未接 AI/导航 |
 | 道路附属 sign 高级行为 | 模型/文本板/灯贴花/`.pmc` 碰撞/`fall` 刚体/出生睡眠/`short` 剔除/随机街具已实现（`SignPhysicsTest` + `SignIdleAudit` 无头回归，全图 2,898 个 fall 刚体零漂移） | 物理质量与低重心为近似值；随机街具 PRNG 序列与原版不同（同分布）；灯贴花投影盒精确系数未确认；见 `sign-generation.md` §9 |
-| Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`distance`/`adds[]` 未用 |
+| Building | 三种生成模式已实现 | 需 `building.def`；`seed`/`adds[]` 未用；`distance` 已用于非相邻链合并（`BuildingSpawner.cs:558`） |
 | 原版生成对照（道路/护栏/地形/Building） | 已有生成前数据一致性检查（856 组相邻剖面、117 个 prefab 剖面统计）与目视截图；**缺原版用例、同机位基准与量化指标** | 2026-11-11 立项 Phase 1.5：原版编辑器导出最小用例 → Godot 同图生成对照 → 复原生成逻辑；见 §2.8 / [original-map-parity-plan.md](original-map-parity-plan.md) |
 | AnimatedModel | **已实现**：PMG bind 表 + CPU 线性混合蒙皮（每 mesh 一个实例、跨组三角形只画一次）+ `.pma` 逐骨轨道 | frame-0 装配误差 ≤ 3.8e-6 模型单位；修复 mesh AABB 后目视验证（旋翼/吊车/招牌/旗子可见）；详见 `world-pipeline.md` |
 | Mover | **已实现**：`MoverDefLoader` + `MoverPath` + 模型/动画装配，沿 MBD 节点路径运动 | Hermite 切线、`BounceAtEnd` 往返、`delay`、`FollowDir` 使模型 -Z 对准行进方向；静止 mover 停首节点；多区块归属+引用计数；bus1 26 个（7 往返 / 14 静止）；剩余：声音未接 |
@@ -111,27 +123,26 @@
 | CutPlane | 调试可视化 | **语义已确认：不是渲染剔除平面**，而是「由节点对定义、注册进场景空间索引的区域 cutter」；原版裁剪按区域侧判定；运行时消费者未实现 |
 | 材质 Classic 模式 | `StandardMaterial3D` 启发式分支已有 | 仅环境变量 `BUSDRIVER_GRAPHICS_PROFILE=classic` 切换；无 Options UI；ORM/透明多 pass 为近似 |
 | 昼夜 / 天空 | 天空三档、夜灯、日/夜预设均已实现 | 任务 `sun_idx`/`sky_idx` 已由 `RouteDriveTestScene` 在加载时应用（airport1 sun13/sky0）；**按站切换日照尚未实现**（原版到站会切 sun/sky，见 `busdriver-exe-recon.md` §3.14），运行中切昼夜不刷新已生成灯/decal |
-| UI | SII Unit 已解析 | Godot 渲染器未建（`src/ui/` 不存在）；现有 `RouteHud` 仅为开发场景用代码 HUD |
-| 任务 | `Mission` 数据容器 + `src/core/game/` 目录扫描/路线装配（`airport1` 已验证）+ 引擎无关运行时（`RouteSession`/`ScoreLedger`/`RouteDebriefing`）+ Godot 首版 `src/game/`（`RouteDriveTestScene`/`RouteDriveController`/`RouteHud`） | 选关菜单/正式 UI 未完成；监狱线已于 2026-11-12 支持装配与评分策略、2026-11-13 支持专属结算行（S4 部分），玩法差异未做 |
-| 地图性能 | 分块异步加载可用；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点） | 无 mesh LOD / 静态合并；行驶中 chunk 流 hitch 未测（见 `performance-benchmark.md`） |
+| UI | `src/ui/`（20+ 屏类） | 已实现：主菜单/Intro/选关/Loading/HUD/暂停/选项/线路地图/结算/高分榜/车辆选择，12 语言；`RouteHud` 已是 `GameHudView` 薄包装。偏差：原版 3D portal/UiMap 贴图与 LED 位图字体未移植；选项页画质 profile 未接 UI |
+| 任务 | `Mission` 数据容器 + `src/core/game/` 目录扫描/路线装配（42 条路线）+ 引擎无关运行时（`RouteSession`/`ScoreLedger`/`RouteDebriefing`）+ `src/game/`（`RouteDriveTestScene`/`RouteDriveController`） | 已实现首版闭环：选关→发车→停靠→上下客→评分→结算→高分榜；监狱线 `prison1/3/4` 可装配并端到端 PASS。剩余：评级阈值、原版金标、冲站与部分评分事件触发源 |
+| 地图性能 | 分块异步加载可用；全图静止基线白天 92.3 fps / 夜间 66.0 fps（出生点，**4.6.3 历史基线，4.8 未复测**） | 无 mesh LOD / 静态合并；行驶中 chunk 流 hitch 未测（见 `performance-benchmark.md`） |
 
-### 2.3 未实现
+### 2.3 未实现 / 未完成
 
 - PDD 逐车道/profile 网格与车道拓扑（现有 `PrefabMeshBuilder` 仅为 7 m 平条带 debug 实现，默认关闭；路口路面短期依赖 Prefab PMD）
 - 道路/护栏/地形/Building 生成逻辑与原版的**逐项对照**：目前只有生成前数据一致性自检与目视截图，没有原版用例、同机位基准或量化判据；2026-11-11 立项 Phase 1.5（见 §2.8 与 [original-map-parity-plan.md](original-map-parity-plan.md)）
-- 任务状态机：`bus_lane_mission_ctrl` 首版已实现（`RouteSession` + `RouteDriveController`，airport1 自检通过）；`prison_mission_ctrl` 自 2026-11-12 起可装配（`prison1/3/4` 真实数据）并验证评分策略，专属玩法/结算未实现；冲站、评级阈值映射、最终总分聚合未实现
-- 站点/乘客/评分运行时：首版已实现（`RouteSession` 先下后上/容量、`ScoreLedger` 已取证事件子集、准点分公式、里程奖励、`RouteDebriefing` 6 行结算）；未实现者：冲站、交通事件触发源、评级/结算 UI、上下客动画、6 秒到站演出与日照切换
-- AI 交通：任务场景已接入（2026-11-10，`RouteDriveTest.tscn` 默认带车流，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；仍缺：交通事件对任务评分的影响、自由驾驶以外的车流密度/长时演示验收
-- 音频系统（含 Mover 声音）
+- 玩法收口：冲站、评级阈值映射、`0x01/0x07/0x09/0x0B` 等推理事件触发源、上下客动画、6 秒到站演出与按站切换日照；原版金标录像/操作序列仍缺
+- 监狱线玩法差异：`prison1/3/4` 已可装配、checkpoint 计分与专属结算行已落地；直升机拾取玩法未实现
+- AI 交通：任务场景已接入且碰撞 `0x0C`、信号 `0x0E/0x0F` 已接评分（见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；仍缺车流密度/长时演示验收与 `NoTraffic` 区域证据
+- 音频完整层：总线/菜单音乐/车辆 3D 引擎声已实现；Mover 声音、完整音乐/环境层与 3 任务稳定性未验收
 - 后视镜（M2-23）
 - 方向盘设备后端（`WheelInputSource` 接口/FFB 已预留，未接 HID/DirectInput）
-- Classic/原版手感开关（当前 Simulation-first 为默认，见 `driving-simulation.md` §11）
-- `src/ui/` 界面层（不存在；`OptionsMenu` 等仅有 SII 数据类）
+- Classic/原版手感开关（当前 Simulation-first 为默认，Classic 仅环境变量 `BUSDRIVER_GRAPHICS_PROFILE`，见 `driving-simulation.md` §11）
+- 设置持久化尾项：`config.cfg` 读写与 `controls.def` 绑定已落地；Options 画质/按键重绑定与版本迁移未做
+- 存档尾项：`high_score_data_table` 已写读；`save_meta_data`、`~index~`、`finished_missions`、tier/rank 解锁未做
+- i18n 覆盖率报告重生成：门禁 `--i18n-tests` 已 PASS（215 checks，12 语言 0 缺键），但 `i18n/_reports/coverage.txt` 仍是旧口径（en_us ui=459，实为 593）；本机 `base/` 不完整且缺 `base.scs`，跑 `--ui-i18n-extract` 会丢 123 个键，需在挂载完整 `base.scs` 的环境重生成
+- 地图编辑器尾项：Import、`~clpbrd.mbd` 复制粘贴、新建/删除、31 键完整流程、HUD 皮肤
 - GPL LICENSE、发布打包（`THIRD_PARTY.md` 已有）
-- **原版地图编辑器**（2026-10-20 追加，Phase 7.3；原版 UI/资源/快捷键/文件格式已取证，见 §2.6）
-- **反引号调试控制台**（Phase 7.0；原版 `grave` → `ui t console:system_02`，见 §2.6）
-- **任务结果/高分/进度存档**（Phase 7.1；`save_meta_data` / `high_score_data` / `finished_missions`，见 §2.6）
-- **设置与按键绑定持久化**（Phase 7.2；`/home/config.cfg` 与 `bind_*`，见 §2.6）
 
 ### 2.4 可移植资产（Unity 旧工程）
 
@@ -142,7 +153,29 @@
 | Unity UI 逻辑 | SII UI → 控件映射参考 | **P1** |
 | Unity 任务逻辑 | 无 | 需从零设计 |
 
-### 2.5 最近工作与验证入口（2026-10-21）
+### 2.5 最近工作与验证入口（2026-11-26）
+
+**2026-11-26 基线（`验证` 实跑，构建 0 error；工作区有未提交改动，与被测项无关）：**
+
+| 检查 | 命令 / 入口 | 结果 |
+|------|-------------|------|
+| C# 构建 | `dotnet build "Bus Driver.csproj" --nologo` | PASS，0 warning / 0 error（2.65 s）；smoke 自身 231 条既有警告，0 error |
+| 核心 smoke | `dotnet run --project tools/BusDriver.Smoke` | PASS；0 failed（MissionData 226 / RouteSession 91 / Scoring 463 / Save 94 / HashFs 62） |
+| 任务数据管线 | `--mission-tests` | PASS，checks=226；`--dump-missions` parsed=42 failed=0 |
+| 线路运行时（core） | `--route-session-tests` | PASS，checks=91 |
+| 存档 | `--save-tests` | PASS，checks=94 |
+| 评分 | `--scoring-tests` | PASS，checks=463 |
+| 控制台（core） | `--console-tests` | PASS（20 checks） |
+| 动力学 | `VehicleDynamicsTest.tscn`，`--headless --fixed-fps 60` | PASS 14/14：T2 11.67 s / T3 16.59 m / T13 19.7 mm |
+| 车辆功能 | `VehicleSystemsTest.tscn` | PASS（65 checks；S6 门动画 14 项未合跑） |
+| 线路驾驶 | `BUSDRIVER_ROUTE_SELFTEST=1` 跑 `RouteDriveTest.tscn` | PASS，66 条 self-test 行；schoolbus2 总分 2140，energy 存档 round-trip OK |
+| 地图编辑器 | `BUSDRIVER_EDITOR_SELFTEST=1` 跑 `MapEditorTest.tscn` | PASS（843 checks） |
+| 地图编辑器 core | `--mbd-editor-tests` | PASS（81 + 749 checks） |
+| i18n 门禁 | `--i18n-tests i18n`（2026-11-26 晚补齐 11 个 HUD 键后复验） | PASS（215 checks），12 语言 `missing ui=0 bus_stops=0`；`coverage.txt` 未同步重生成 |
+| 游戏内 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` 跑 `UiGameHudTest.tscn` | PASS（45 checks；已固定 `en_us`、收尾还原） |
+| 结算覆盖层 | `BUSDRIVER_UI_RESULT_SELFTEST=1` 跑 `UiResultPreview.tscn` | PASS（84 checks；已固定 `en_us`、收尾还原） |
+
+**已知问题（2026-11-26）**：`RouteDriveTest`/`MapEditorTest` 退出期仍报 RID/Jolt 泄漏 ERROR 行，exit 0 且 PASS，未与干净基线对照，标「未取证」。原两条（i18n 12/215 FAIL、两个 UI 自检随用户 `g_lang=zh_cn` 失败）已于 2026-11-26 晚修复并复验：`--i18n-tests` PASS（215 checks，11 键 ×12 语言补齐，22 文件 +242 行）、`UiGameHudTest` 45、`UiResultPreview` 84 全 PASS（自检内固定 `en_us` 并在收尾还原）。遗留：`i18n/_reports/coverage.txt` 仍是 HEAD 旧口径（en_us ui=459），需完整 `base.scs` 环境重生成，见 §2.3。
 
 以下保留 **2026-10-21 的历史核对记录**：当时基线为 `ca0337a`（2026-10-20 最新提交），主项目 `Godot.NET.Sdk/4.6.3`、.NET 8、Jolt Physics，核对前工作区无改动。当前工程已升级为 Godot 4.8 beta1 / .NET 10；这些历史复跑结果不等于升级后重新验收，也不替代人工试驾或原版画面对照：
 
@@ -196,10 +229,10 @@ Godot 命令前缀：`& 'D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-b
 
 | # | 需求 | 原版证据（本轮取证） | 现状 | 计划 |
 |---|------|----------------------|------|------|
-| 1 | **地图编辑器**：地图加载 / 编辑 / 保存 / 导入 | 游戏数据自带编辑器 UI 与图标：`base/ui/editor/editorhud.sii`、`editorhelp.sii`、`base/material/editor/*`（指针/节点图标/bcgmap/startpos）；exe `.rdata` 内嵌默认绑定（编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_31`）与菜单命令（`New Item`/`Move Item`/`Delete`/`Item Properties`/`Node Properties`/`Import`）；`Map Binary Data Files (*.mbd)` 文件对话框；剪贴板 `/home/~clpbrd.mbd`；10/10 地图尾部 40 B 编辑器标记（3×f32 + leet 口令 `3d1t0rh34d3r` + 4×f32） | 未实现 | **Phase 7.3**（6–10 周；方案见 [map-editor-development-plan.md](map-editor-development-plan.md)） |
-| 2 | **调试控制台**（反引号） | 默认绑定 `def grave { command:"ui t console:system_02" privileged:1 }`；UI `base/system/console/console.sii`（logview/historyline/version）；历史 `/home/.history.sii`；命令系统含 `map`/`exec`/`bind_cmd`/`bind_imp`/`ui`/`mm_dump` 与 cvar 族（`g_*`/`r_*`/`s_*`/`i_*`/`m_*`） | 未实现 | **Phase 7.0**（3–5 天，建议随 Phase 2 收尾） |
-| 3 | **任务结果存档** | `/home/save/` + `/home/save/~index~`；SII unit `save_meta_data(_table)`（`file_name`/`save_name`）、`high_score_data(_table)`、`finished_missions`；`%s/!desc.sii`；repo 已解析 `HighScoreData(Table)`，缺 `SaveMetaData` | **部分实现（首版 2026-10-24）**：每任务 `<mission>.sii` 的 `high_score_data_table`（6 槽、原版插入规则）已可写读并接运行时结算；菜单/结算可读榜单（`HighScoreBoard`）；`save_meta_data`/`~index~`/`finished_missions` 未实现 | **Phase 7.1**（1–2 周，随 Phase 3/4） |
-| 4 | **设置等持久化** | `/home/config.cfg`、`/autoexec.cfg`、`/home/.history.sii`；cvar 清单（图形 `r_mode/r_fullscreen/r_msaa/r_vsync/r_texture_detail/r_anisotropy_factor/r_gamma`、音频 `s_*_volume/s_*_enabled`、输入 `i_joystick*/i_deadzone/i_force_gain/g_joy_*`、玩法 `g_lang/g_quality/g_reflection/g_clock_24/g_show_map/g_flyspeed`）；`[inp] Cannot save/read game bindings` | 未实现 | **Phase 7.2**（3–5 天，随 Phase 4 Options UI） |
+| 1 | **地图编辑器**：地图加载 / 编辑 / 保存 / 导入 | 游戏数据自带编辑器 UI 与图标：`base/ui/editor/editorhud.sii`、`editorhelp.sii`、`base/material/editor/*`（指针/节点图标/bcgmap/startpos）；exe `.rdata` 内嵌默认绑定（编辑器 `e/m/d/p/n/c/f/esc/space/s/f1/h/num±/r/i/b/keys/a/f7/g → edit_1..edit_31`）与菜单命令（`New Item`/`Move Item`/`Delete`/`Item Properties`/`Node Properties`/`Import`）；`Map Binary Data Files (*.mbd)` 文件对话框；剪贴板 `/home/~clpbrd.mbd`；10/10 地图尾部 40 B 编辑器标记（3×f32 + leet 口令 `3d1t0rh34d3r` + 4×f32） | 已实现 E1–E7 首批：打开/选择/移动/属性（九类）/Undo/原子保存/尾块保真；Import、剪贴板、新建删除、31 键未做（见 [map-editor-impl.md](map-editor-impl.md)） | **Phase 7.3**（6–10 周；方案见 [map-editor-development-plan.md](map-editor-development-plan.md)） |
+| 2 | **调试控制台**（反引号） | 默认绑定 `def grave { command:"ui t console:system_02" privileged:1 }`；UI `base/system/console/console.sii`（logview/historyline/version）；历史 `/home/.history.sii`；命令系统含 `map`/`exec`/`bind_cmd`/`bind_imp`/`ui`/`mm_dump` 与 cvar 族（`g_*`/`r_*`/`s_*`/`i_*`/`m_*`） | **已完成（Phase 7.0.1–7.0.5，2026-10-25）**：UI/开关、37 命令、cvar、历史、补全、扩展命令；`--console-tests` 20 + `DebugConsoleTest` 28 | **Phase 7.0**（3–5 天，建议随 Phase 2 收尾） |
+| 3 | **任务结果存档** | `/home/save/` + `/home/save/~index~`；SII unit `save_meta_data(_table)`（`file_name`/`save_name`）、`high_score_data(_table)`、`finished_missions`；`%s/!desc.sii`；repo 已解析 `HighScoreData(Table)`，缺 `SaveMetaData` | **部分实现（首版 2026-10-24，2026-11-26 复跑 `--save-tests` 94）**：每任务 `<mission>.sii` 的 `high_score_data_table`（6 槽、原版插入规则）已可写读并接运行时结算；菜单/结算可读榜单（`HighScoreBoard`）；`save_meta_data`/`~index~`/`finished_missions` 未实现 | **Phase 7.1**（1–2 周，随 Phase 3/4） |
+| 4 | **设置等持久化** | `/home/config.cfg`、`/autoexec.cfg`、`/home/.history.sii`；cvar 清单（图形 `r_mode/r_fullscreen/r_msaa/r_vsync/r_texture_detail/r_anisotropy_factor/r_gamma`、音频 `s_*_volume/s_*_enabled`、输入 `i_joystick*/i_deadzone/i_force_gain/g_joy_*`、玩法 `g_lang/g_quality/g_reflection/g_clock_24/g_show_map/g_flyspeed`）；`[inp] Cannot save/read game bindings` | **部分实现**：`config.cfg` 读写（cvar → `uset`）与 `controls.def` 绑定读写已落地（`ConsoleSession.SaveConfig`、`ConsoleBindings.Save`）；Options 画质/按键重绑定与损坏迁移未做 | **Phase 7.2**（3–5 天，随 Phase 4 Options UI） |
 
 ---
 
@@ -216,7 +249,7 @@ Godot 命令前缀：`& 'D:/Application/Godot_v4.8-beta1_mono_win64/Godot_v4.8-b
 | 新增（2026-11-11） | 原版地图用例对照与生成逻辑复原（道路/护栏/地形/Building，Phase 1.5） | 按 [original-map-parity-plan.md](original-map-parity-plan.md) 的 R/T/B 用例矩阵：从原版编辑器导出最小地图 + 原版同机位截图，Godot 同图生成并 dump 几何指标，逐项 PASS 或记录已解释偏差；M1-10/11/13/20/21/30 证据列填写用例 ID 与日期 |
 | 第一条线之后 | 监狱线/评分对等、结果持久化、完整 UI/音频；补 M1/M2 剩余验收 | 逐步满足完整 M3/M4；Phase 7.0 控制台可作为调试工具提前插入，地图编辑器按原计划放在 M3 之后 |
 
-**运行时切片已实现（2026-10-21）：** `src/core/game/` 除任务数据层外新增 `RouteSession`（状态机/时刻表/上下客/错误站拒绝）、`ScoreLedger`（原版事件分值、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）；Godot 侧 `src/game/` 新增 `RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/环境/站点并跑自检）、`RouteDriveController`（逐帧推进、停靠检测、自动开关门与停站计时）、`RouteHud`（线路/下一站/时刻表/乘客/车门/评分与结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。缺时间线路按原版行为不进行分段倒计时（`TimetableAvailable=false`，但 `time_limit/bonus_time_limit` 仍参与准点分）；缺 `icons` 的线路在数据层 `MissionCatalog.MenuEntries` 中被过滤（用户指定的线路列表行为；recon Q6 只证实原版行内跳过图标段，全局菜单过滤仍未知，故文档标为项目规则）。**仍未实现：** 选关/线路列表菜单 UI、正式结算 UI、音频、监狱线数据管线与玩法、评级阈值映射（AI 交通已于 2026-11-10 接入任务场景，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；`RouteAssembler` 对 prison 显式报“控制器类型未实现”而不是回退。复用已完成的输入源、车门/PMA 和仪表，避免重复实现车辆基础功能。细节见 [vehicle-route-driving-design.md](vehicle-route-driving-design.md)。
+**运行时切片已实现（2026-10-21）：** `src/core/game/` 除任务数据层外新增 `RouteSession`（状态机/时刻表/上下客/错误站拒绝）、`ScoreLedger`（原版事件分值、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）；Godot 侧 `src/game/` 新增 `RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/环境/站点并跑自检）、`RouteDriveController`（逐帧推进、停靠检测、自动开关门与停站计时）、`RouteHud`（线路/下一站/时刻表/乘客/车门/评分与结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。缺时间线路按原版行为不进行分段倒计时（`TimetableAvailable=false`，但 `time_limit/bonus_time_limit` 仍参与准点分）；缺 `icons` 的线路在数据层 `MissionCatalog.MenuEntries` 中被过滤（用户指定的线路列表行为；recon Q6 只证实原版行内跳过图标段，全局菜单过滤仍未知，故文档标为项目规则）。**2026-11-26 更新：** 选关菜单/正式 UI/音频/监狱线均已落地（`src/ui/`、`src/audio/`、`prison1/3/4` 可装配并端到端 PASS）；AI 交通已于 2026-11-10 接入任务场景（见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3），碰撞 `0x0C` 与信号 `0x0E/0x0F` 已接评分。`RouteAssembler` 已支持 prison（`RouteAssembler.cs:55`），不再报「控制器类型未实现」。**仍未实现：** 评级阈值映射、原版金标、冲站与部分推理事件触发源、监狱线直升机拾取、完整音乐/环境音频层。复用已完成的输入源、车门/PMA 和仪表，避免重复实现车辆基础功能。细节见 [vehicle-route-driving-design.md](vehicle-route-driving-design.md)。
 
 **2026-10-22 反馈修复（出生朝向 / 重复站点 / 目标站 active plate）：** ① 出生朝向改为**首段行车方向**：`airport1` 首站 `node.direction` 归一化朝向 −102°，而站 0→站 1 行车方向 167.001°；对 35 条可解析公交线统计首站 direction 与首段方向夹角中位数 92.4°、34/35 > 45°，说明该字段指向站台/路侧而非行车方向，直接当车辆朝向会让车横在车道上。`RouteAssembler.BuildSpawn` 用 `NormalizeDirection(stops[1].Position - stops[0].Position)`，退化时才回退 node.direction；evidence 文本保留两者角度与依据。② 重复站点：地图区块流（`WorldChunkManager`→`BusStopOriginHandler`→`BusStopSpawner`）已经为每个 BusStop origin 生成 plate/shelter/zone，`RouteDriveTestScene` 曾再次 `AttachTo` 生成第二套；已删除该调用，场景只保留悬空 beacon，并新增自检断言“出生 yaw == 首段方向、RouteStops 无 plate/shelter 网格”。③ 未改地图站点视觉朝向：`bus_stop.def` 的 model offset 与 plate yaw 合成仍缺原版消费点证据（`FUN_0052eee0` 只解析字段，transform 合成位置未定位），故不臆造修改。④ 目标站橙色停车区域（active plate）：`BusStopSpawner.AttachTo` 原先永远使用 inactive 站牌，原版的橙色停车区从未生成；新增 `SetPlateActive/IsPlateActive`，按 `bus_stop.def` 的 active/inactive plate 切换站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮当前目标站、任务完成后清除；站点节点 Y 低于路面（`airport1` 站 0/1 节点 y=-0.5、实测路面约 −0.21），对地面射线后抬高 `plate_pivot`，否则橙色平面被路面深度遮挡。验证：`MissionDataTests` 128 项、`RouteSessionTests` 89 项 PASS，默认 smoke 与 `RouteDriveTest` 自检均 exit 0（自检输出 spawn yaw=167.001°、5 个路线标记/5 个 beacon/0 重复网格，以及目标站 active/起点站 inactive/逐站切换/完成清除）；截图 `recon/route-active-plate-ortho2.png` 与 `recon/route-active-plate-close.png` 可见橙色停车区域与两侧箭头面。
 
@@ -294,18 +327,21 @@ src/
 ├── core/
 │   ├── fs/              # 现有
 │   ├── vfs/             # ScsArchive, CompositeFs, ModLoader
-│   └── game/            # MissionState, Scoring, Timetable（纯逻辑）
+│   ├── game/            # MissionState, Scoring, Timetable（纯逻辑）
+│   ├── console/         # 调试控制台核心（Phase 7.0）
+│   ├── editor/          # 地图编辑器核心（Phase 7.3）
+│   └── i18n/            # 翻译 CSV / 校验 / 伪本地化
 ├── loaders/
 ├── roads/
-├── vehicle/
+├── vehicle/             # 物理/输入/相机/系统/仪表
 ├── world/               # BuildingSpawner, PrefabBuilder, BusStopZone
-├── editor/              # 地图编辑器（Phase 7.3：MBD 读写/选择/属性/导入导出）
-├── tools/               # 调试控制台（Phase 7.0：命令注册、cvar、历史）
-├── ui/                  # MainMenu, GameHud, MissionSelect
-│   ├── audio/           # SoundGroupPlayer, EngineAudio
-│   ├── input/           # InputDeviceProfile, WheelInput
-│   └── game/            # MissionController 节点侧、存档/设置（Phase 7.1/7.2）
-├── tests/
+├── console/             # 控制台 Godot 层（UI/hosts/dev）
+├── editor/              # 地图编辑器 Godot 层（场景/控制器/属性页）
+├── ui/                  # MainMenu, GameHud, MissionSelect, Results, VehicleSelect
+├── audio/               # 音频总线/菜单音乐/车辆 3D 声
+├── game/                # MissionController 节点侧、存档/加载
+├── traffic/             # AI 交通（图/模拟/物理/渲染）
+└── tests/
 docs/
 ├── roadmap.md           # 本文档
 ├── parity-checklist.md  # 对等验收清单
@@ -327,14 +363,16 @@ docs/
 ### 3.4 输入设备抽象
 
 ```csharp
-// 目标接口（Phase 2 引入）
+// 实际接口（2026-11-26，src/vehicle/input/IVehicleInputSource.cs）
 public interface IVehicleInputSource {
-    VehicleInputState Poll(float delta);
+    string Name { get; }
+    bool ProvidesAnalogSteering { get; }
+    void Poll(VehicleInputState input, VehicleCommandState commands, float delta);
 }
-// 实现：KeyboardInput, GamepadInput, WheelInput（预留）
+// 实现：GodotVehicleInputSource（键盘+手柄）、ScriptedInputSource（无头/回放）、WheelInputSource（预留）
 ```
 
-`VehicleController.ReadPlayerInput` 改为从 `IVehicleInputSource` 读取，支持运行时切换。
+`VehicleController` 通过 `IVehicleInputSource` 轮询，不再直接读 Godot `Input` 单例，支持运行时切换。
 
 ### 3.5 测试规范
 
@@ -429,7 +467,7 @@ public interface IVehicleInputSource {
 | # | 任务 | 状态 |
 |---|------|------|
 | 1.4.1 | `MatMaterialFactory`：albedo + normal + alpha cutout | ✅ 部分（ORM 近似） |
-| 1.4.2 | Modern shader（`shaders/materials/*.gdshader`，16 族） | ✅（`world_pbr.gdshader` 已无引用） |
+| 1.4.2 | Modern shader（`shaders/materials/*.gdshader`，14 有效族 / 20 个 shader） | ✅（`world_pbr.gdshader` 已无引用） |
 | 1.4.3 | Classic 分支（`StandardMaterial3D`） | ✅ 启发式；无 UI 切换（仅 `BUSDRIVER_GRAPHICS_PROFILE`） |
 | 1.4.4 | `Mission.sun_idx` / `sky_idx` → 昼夜天空 | ⏳ 未接线；天空三档 `SkyboxController` 与夜灯已实现 |
 | 1.4.5 | 色彩 / 雾标定 | ✅ AgX + 半雾 555 m 匹配；未做像素级差分 |
@@ -482,7 +520,7 @@ public interface IVehicleInputSource {
 
 **目标**：M3——垂直切片：一条公交线 + 一条监狱线完整可玩。
 
-> **就绪度（2026-10-21）**：`src/core/game/` 任务数据层已落地（真实数据 42 条路线、`airport1` 5 站装配、135 项无头测试、`--dump-missions` / `--dump-route` CLI，数据管线已打通 `bus_line_data.node_index ↔ BusStop.stopID ↔ BusStop.nodeIndex ↔ MBD node`）。本批继续落地运行时：`RouteSession` / `ScoreLedger` / `RouteDebriefing`（引擎无关）、`RouteDriveTest.tscn` + `RouteDriveController` + `RouteHud`（Godot 侧），`BUSDRIVER_ROUTE_SELFTEST=1` 的 airport1 自检完成 5 站服务/上下客/评分/结算并 PASS；`RouteSessionTests` 89 项、`MissionDataTests` 135 项回归通过。准点分公式（`trunc(floor(100·pow(1−q,1.5)+0.5))`）、事件分值、缺时间线路不进行倒计时、缺图标不进线路菜单已按 recon/用户规则实现。仍缺：选关/线路列表 UI、正式结算 UI、音频、监狱线、评级阈值映射与逐项验收（AI 交通已于 2026-11-10 接入任务场景，见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；评分只覆盖已取证部分。设计见 [vehicle-route-driving-design.md](./vehicle-route-driving-design.md)。
+> **就绪度（2026-11-26 复跑）**：`src/core/game/` 任务数据层（真实数据 42 条路线、`airport1` 5 站装配、`MissionDataTests` 226、`--dump-missions` / `--dump-route` CLI，数据管线已打通 `bus_line_data.node_index ↔ BusStop.stopID ↔ BusStop.nodeIndex ↔ MBD node`）。运行时：`RouteSession` / `ScoreLedger` / `RouteDebriefing`（引擎无关）、`RouteDriveTest.tscn` + `RouteDriveController`（Godot 侧），`BUSDRIVER_ROUTE_SELFTEST=1` 的 schoolbus2 自检完成停靠/上下客/评分/结算并 PASS（总分 2140）；`RouteSessionTests` 91 项、`MissionDataTests` 226 项回归通过。准点分公式（`trunc(floor(100·pow(1−q,1.5)+0.5)`）、事件分值、缺时间线路不进行倒计时、缺图标不进线路菜单已按 recon/用户规则实现。选关/结算 UI 与音频已落地；仍缺：评级阈值映射、原版金标与逐项验收、监狱线玩法差异（直升机拾取）。设计见 [vehicle-route-driving-design.md](./vehicle-route-driving-design.md)。
 
 #### 3.1 任务框架
 
@@ -499,6 +537,8 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
   → ApproachStop → Stopped → Boarding → Depart
   → ... → MissionEnd → Score → ReturnMenu
 ```
+
+> **2026-11-26 核对**：上述 `MissionController` / `BusLaneMissionController` / `PrisonMissionController` 抽象类**尚未落地**（代码中不存在）；实际由 `MissionControllerKind` 枚举 + `RouteSession`（`Idle/EnRoute/AtStop/Finished`）+ `RouteDriveController` 实现，公交线与监狱线共用该时钟。
 
 #### 3.2 子系统
 
@@ -517,7 +557,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 **验收**：各选 1 条公交线 + 1 条监狱线，从头到尾完成，评分与原版规则一致（用原版存档/录像对照）。
 
-> **评分进度（2026-11-14，S0 完成 / S1 基本完成 / S2 部分完成 / S3 完成 / S4 部分完成 / S5 部分完成并阻塞）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。S1 接入错误停站 `0x00`（每站计数 ×`−100`，同站升级）、碰撞 `0x0C`（仅 AI 交通层刚体、`0.1 m/s` 门槛、5 s 锁定、质量 `0.2/0.4`）与信号事件 `0x0E/0x0F`（`TrafficRuleTracker` 从车道图预计算路口 approach 表做停止线越线检测，相位复用 AI 信号灯控制器，bus1 实测 `approaches=379 plans=70`；自检打印 `approaches=379 crossings=0`），HUD 给出提示。S2 落地结算分类明细：`RouteDebriefing` 新增误停/碰撞/违规/晚点/里程分项，`ResultView` 展示 6 行本地化明细（12 语言 `ui_debrief_breakdown_*`）。S2 更新（2026-11-13）：按用户提供的原版实机结算截图（m02237/m02238）把结算面板重排为四行双列 + 独立总分框，落地 `TotalScore = 乘客数×50 + 准点百分比×10 + FinalScore`（实测 1960 = 1000 + 740 + 220），结算/榜单/存档改用总分、HUD 运行中仍显示驾驶分（对应原版顶栏「总分」），评级仍 unknown（截图无评级 UI）；`DebriefingText` 柴油 5 行 / 电动 7 行，12 语言键调整（新增 `ui_debrief_punctuality` / `ui_debrief_total`）。S4 放开监狱线装配：`prison1/3/4` 真实线路（13/11/8 站、`vehicle.jail1`、无时刻表）通过，稀疏 `entering_passengers` 补 0（inference），监狱策略在真实线路上端到端验证并用全事件扫描锁定接受集合；`prison1` 已在 `RouteDriveTest` 端到端自检 PASS（13 站服务、`approaches=379 crossings=4`，信号事件触发但被监狱白名单拒绝），能量/depot 断言按控制器跳过（原版监狱控制器无充电循环），出生位姿顶地图网格的已知问题记录在计划文档；2026-11-13 按 `0x4E2EB0` 反编译观察补上监狱专属结算行——Prison 结算面板省略乘客行（柴油 4 行 / 电动 6 行），`prison1` 端到端总分 2200（乘客 0 + 准点 1000 + 驾驶 1200）；2026-11-13 再按 `FUN_004e27f0` 证据把监狱到站改为 checkpoint drive-through（进入半径即清点、无停靠/车门/等待，12 个 checkpoint 依次 `+100`）。2026-11-14 再落地监狱偏航 `0x0A` 罚分（距 waypoint >200 m 计时 10 s）；同日反编译 `FUN_004e3730` 把 waypoint 改为沿 quest 折线推进的 chase 标记（速度 ±5 m/s、上限 25，`prison1` 自检总分 2200、标记 segment=3/62），`--scoring-tests` 449。2026-11-14 进一步把 MBD `quest_point_item`（origin 0x0D）按 mission name 装配进 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`（prison1/3/4 = 63/40/133 节点，直升机拾取玩法未实现）。S3 存档/榜单完善：原版实机存档 `time` 为空串故写入保持空 `time`、存档三字段格式不扩展、LF/BOM/未知 unit 等旧档变体兼容、在真实原版形状文件上插入新分不清除旧行。S5 产出事件级对等报告（`docs/scoring-parity-report.md`）：23 事件逐条证据等级与实现状态（已实现 11 条运行时事件、11 条部分实现、0 条冒充）、质量/准点/里程/白名单/存档对照、金标缺口与采集计划。验证：`--mission-tests` 226 checks、`--scoring-tests` 463 checks、`--save-tests` 94 checks、`--route-session-tests` 91 checks、`--i18n-tests` PASS (215)、默认 Smoke、`RouteDriveTest` 自检（schoolbus2 总分 2140 / prison1 总分 2200）、`UiResultPreview` PASS (84) 与 `UiGameHudTest` PASS (41)。仍缺：`0x01/0x07/0x09/0x0B` 等 inference 事件触发源（S1 余项，证据不足保持中立）、评级映射（S2，阈值 `{2,20,200,2000}` 未取证）、监狱线玩法差异（S4 余项，专属结算行已落地）、原版金标录像/操作序列对照（S5 余项）。2026-11-14 把 quest 点数据接入 `RouteDriveTest` 自检（prison1=63 / 公交线=0），并反汇编 `FUN_004e3730`/`FUN_004e3e00` 确认 quest 路径是脚本化 chase 标记（不产生评分事件）；同日为 Prison 线路新增 `PrisonQuestMarker` 可视化信标（跟随 chase 标记位置，替代原版 `0x56F980` HUD 指向，不参与计分，`RouteDriveTest` 断言 beacon 位置与标记一致）。剩余 4 项均依赖原版运行时证据（完整任务录像/操作序列、监狱结算截图、可选评级画面），所需产物与拿到后的对照步骤见 [scoring-parity-report.md](./scoring-parity-report.md) §10；2026-11-14 已用外部内存探针直接采样原版计分计数器（实测 `0x02 −80`、`0x0E −200`、`0x0C −100`、`0x09 +10`，奖励侧含非整数 variable 事件），并用 `add_score` 钩子取得 id 级事件序列（`0x03/0x07/0x16/0x01/0x02/0x05/0x0C/0x0D/0x10/0x11/0x12/0x14/0x09` 实测；`0x01` 确认为「值×−90」变量分并修正目录；32 条真实事件序列已回放进 `ScoringTests`，并据「两次 `0x07` 相隔 0.9 s」移除账本 5 s 冷却假设；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点（`0x49A0DD`/`0x4E231A`/`0x4E241E`），并更正 CSV 十进制误读（`21/22` → `0x15/0x16`、`16`×9 → `0x10`×9，回放断言更新为 363），2026-11-14 又按 `FUN_004e2150`/`FUN_004e20f0` 反编译把 `0x15` 停靠精度奖励落地（到站触发，项目定义；`--scoring-tests` 449）），方法与限制见 §10.5/§10.6。2026-11-14 进一步把 `add_score` 钩子与计分计数器放在同一次原版运行中采样，账本回放与零售累加器逐项一致（12 条事件：bonus 406.402/8、penalty −50/1），并据此删除 `0x10` 的质量比例推断（`--scoring-tests` 449）。2026-11-14 按 `FUN_004f7290`/`FUN_004801e0` 反编译把 `0x03` 落成撞击累积器（平方接触量度累加、超 0.5 发 −40 并重置 −10，`RouteSession.ReportImpact` + 场景碰撞接线，能量尺度项目定义，`--scoring-tests` 463）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
+> **评分进度（2026-11-14，S0 完成 / S1 基本完成 / S2 部分完成 / S3 完成 / S4 部分完成 / S5 部分完成并阻塞）**：`ScoreEvent` 已扩展为原版完整 `0x00`–`0x16` 23 事件，新增 `ScoreEventCatalog`（分值/变量分/质量比例/冷却/一次性/条件/证据等级）、`MissionScoringPolicy`（公交线全放行 / 监狱线白名单）与账本事件日志；`RouteDebriefing.FinalScore` 贯通结算、HUD、高分榜与存档，修复结算面板显示 `0/1` 而非最终分的 bug。S1 接入错误停站 `0x00`（每站计数 ×`−100`，同站升级）、碰撞 `0x0C`（仅 AI 交通层刚体、`0.1 m/s` 门槛、5 s 锁定、质量 `0.2/0.4`）与信号事件 `0x0E/0x0F`（`TrafficRuleTracker` 从车道图预计算路口 approach 表做停止线越线检测，相位复用 AI 信号灯控制器，bus1 实测 `approaches=379 plans=70`；自检打印 `approaches=379 crossings=0`），HUD 给出提示。S2 落地结算分类明细：`RouteDebriefing` 新增误停/碰撞/违规/晚点/里程分项，`ResultView` 展示 6 行本地化明细（12 语言 `ui_debrief_breakdown_*`）。S2 更新（2026-11-13）：按用户提供的原版实机结算截图（m02237/m02238）把结算面板重排为四行双列 + 独立总分框，落地 `TotalScore = 乘客数×50 + 准点百分比×10 + FinalScore`（实测 1960 = 1000 + 740 + 220），结算/榜单/存档改用总分、HUD 运行中仍显示驾驶分（对应原版顶栏「总分」），评级仍 unknown（截图无评级 UI）；`DebriefingText` 柴油 5 行 / 电动 7 行，12 语言键调整（新增 `ui_debrief_punctuality` / `ui_debrief_total`）。S4 放开监狱线装配：`prison1/3/4` 真实线路（13/11/8 站、`vehicle.jail1`、无时刻表）通过，稀疏 `entering_passengers` 补 0（inference），监狱策略在真实线路上端到端验证并用全事件扫描锁定接受集合；`prison1` 已在 `RouteDriveTest` 端到端自检 PASS（13 站服务、`approaches=379 crossings=4`，信号事件触发但被监狱白名单拒绝），能量/depot 断言按控制器跳过（原版监狱控制器无充电循环），出生位姿顶地图网格的已知问题记录在计划文档；2026-11-13 按 `0x4E2EB0` 反编译观察补上监狱专属结算行——Prison 结算面板省略乘客行（柴油 4 行 / 电动 6 行），`prison1` 端到端总分 2200（乘客 0 + 准点 1000 + 驾驶 1200）；2026-11-13 再按 `FUN_004e27f0` 证据把监狱到站改为 checkpoint drive-through（进入半径即清点、无停靠/车门/等待，12 个 checkpoint 依次 `+100`）。2026-11-14 再落地监狱偏航 `0x0A` 罚分（距 waypoint >200 m 计时 10 s）；同日反编译 `FUN_004e3730` 把 waypoint 改为沿 quest 折线推进的 chase 标记（速度 ±5 m/s、上限 25，`prison1` 自检总分 2200、标记 segment=3/62），`--scoring-tests` 463。2026-11-14 进一步把 MBD `quest_point_item`（origin 0x0D）按 mission name 装配进 `RouteDefinition.QuestNodeIndexes`/`QuestPointPositions`（prison1/3/4 = 63/40/133 节点，直升机拾取玩法未实现）。S3 存档/榜单完善：原版实机存档 `time` 为空串故写入保持空 `time`、存档三字段格式不扩展、LF/BOM/未知 unit 等旧档变体兼容、在真实原版形状文件上插入新分不清除旧行。S5 产出事件级对等报告（`docs/scoring-parity-report.md`）：23 事件逐条证据等级与实现状态（已实现 11 条运行时事件、11 条部分实现、0 条冒充）、质量/准点/里程/白名单/存档对照、金标缺口与采集计划。验证：`--mission-tests` 226 checks、`--scoring-tests` 463 checks、`--save-tests` 94 checks、`--route-session-tests` 91 checks、`--i18n-tests` PASS (215)、默认 Smoke、`RouteDriveTest` 自检（schoolbus2 总分 2140 / prison1 总分 2200）、`UiResultPreview` PASS (84) 与 `UiGameHudTest` PASS (45)。仍缺：`0x01/0x07/0x09/0x0B` 等 inference 事件触发源（S1 余项，证据不足保持中立）、评级映射（S2，阈值 `{2,20,200,2000}` 未取证）、监狱线玩法差异（S4 余项，专属结算行已落地）、原版金标录像/操作序列对照（S5 余项）。2026-11-14 把 quest 点数据接入 `RouteDriveTest` 自检（prison1=63 / 公交线=0），并反汇编 `FUN_004e3730`/`FUN_004e3e00` 确认 quest 路径是脚本化 chase 标记（不产生评分事件）；同日为 Prison 线路新增 `PrisonQuestMarker` 可视化信标（跟随 chase 标记位置，替代原版 `0x56F980` HUD 指向，不参与计分，`RouteDriveTest` 断言 beacon 位置与标记一致）。剩余 4 项均依赖原版运行时证据（完整任务录像/操作序列、监狱结算截图、可选评级画面），所需产物与拿到后的对照步骤见 [scoring-parity-report.md](./scoring-parity-report.md) §10；2026-11-14 已用外部内存探针直接采样原版计分计数器（实测 `0x02 −80`、`0x0E −200`、`0x0C −100`、`0x09 +10`，奖励侧含非整数 variable 事件），并用 `add_score` 钩子取得 id 级事件序列（`0x03/0x07/0x16/0x01/0x02/0x05/0x0C/0x0D/0x10/0x11/0x12/0x14/0x09` 实测；`0x01` 确认为「值×−90」变量分并修正目录；32 条真实事件序列已回放进 `ScoringTests`，并据「两次 `0x07` 相隔 0.9 s」移除账本 5 s 冷却假设；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点（`0x49A0DD`/`0x4E231A`/`0x4E241E`），并更正 CSV 十进制误读（`21/22` → `0x15/0x16`、`16`×9 → `0x10`×9，回放断言更新为 363），2026-11-14 又按 `FUN_004e2150`/`FUN_004e20f0` 反编译把 `0x15` 停靠精度奖励落地（到站触发，项目定义；`--scoring-tests` 463）），方法与限制见 §10.5/§10.6。2026-11-14 进一步把 `add_score` 钩子与计分计数器放在同一次原版运行中采样，账本回放与零售累加器逐项一致（12 条事件：bonus 406.402/8、penalty −50/1），并据此删除 `0x10` 的质量比例推断（`--scoring-tests` 463）。2026-11-14 按 `FUN_004f7290`/`FUN_004801e0` 反编译把 `0x03` 落成撞击累积器（平方接触量度累加、超 0.5 发 −40 并重置 −10，`RouteSession.ReportImpact` + 场景碰撞接线，能量尺度项目定义，`--scoring-tests` 463）。计划见 [scoring-development-plan.md](./scoring-development-plan.md)。
 
 ---
 
@@ -558,7 +598,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 | # | 任务 |
 |---|------|
-| 5.1 | `ScsArchiveFs` HashFS v2（GDeflate）支持；v1 已完成 |
+| 5.1 | `ScsArchiveFs` HashFS v2（GDeflate）支持 | ✅ 已完成（v1 亦完成，见 `vfs.md` / `scs-hashfs-v2.md`） |
 | 5.2 | `mods/` 目录扫描，挂载顺序与覆盖规则 |
 | 5.3 | 模组清单 UI（可选） |
 | 5.4 | Windows / Linux 导出验证 |
@@ -583,7 +623,7 @@ Idle → LoadMap → SpawnVehicle → Briefing → EnRoute
 
 ---
 
-### Phase 7：原版工具与持久化（约 10–14 周）— **未开始（2026-10-20 追加）**
+### Phase 7：原版工具与持久化（约 10–14 周）— **进行中（2026-11-26：7.0 完成；7.1/7.2 部分；7.3 E1–E7）**
 
 **目标**：M6——补齐原版工具链与数据持久化：反引号调试控制台、地图编辑器、任务结果存档、设置持久化。
 
@@ -731,6 +771,8 @@ P3（发布形态）
 
 | 日期 | 变更 |
 |------|------|
+| 2026-11-27 | **i18n 与 UI 自检语言依赖修复后回写**：§2.1 i18n 行由「12/215 FAIL」改为「PASS（215 checks），12 语言 0 缺键，`ui`/`_extra` 各 593 键」；§2.3 的 i18n 回归条目改为「覆盖率报告重生成」尾项（`i18n/_reports/coverage.txt` 仍是旧口径 en_us ui=459，需挂载完整 `base.scs` 的环境重生成，本机抽取会丢 123 键）；§2.5 实跑表补 i18n 门禁 215、`UiGameHudTest` 45、`UiResultPreview` 84 三行，已知问题删掉 i18n/语言依赖两条、保留退出期 RID/Jolt 未取证。依据 `验证` 复跑（11 键 ×12 语言补齐，22 文件 +242 行；两个自检内固定 `en_us` 并在收尾还原）。 |
+| 2026-11-26 | **按代码与回归重新核对（用户要求「现有代码实际状态」核对）**：§1.2 M3/M4/M5/M6 状态重写（M4 9/24、M6 3/16 等）；§2 状态快照改为 2026-11-26 基线并给出实际 checks；§2.1 补 UI/音频/控制台/存档/地图编辑器/i18n/ETS2/Scania/电动化/车辆选择，材质口径统一为 `MaterialFamily` 15 值=14 有效族+Unknown、20 个 `.gdshader`，车辆回归改 14/14 + 65/65；§2.2 UI/任务/地图性能重写；§2.3 未实现清单按实际收窄；§2.5 新增 2026-11-26 实跑表与已知问题（i18n 12/215 FAIL、UI 自检依赖 g_lang、退出期 RID/Jolt 告警），旧 2026-10-21 表标注历史；§2.6 控制台/存档/设置/编辑器现状改写；§2.7 监狱线/RouteAssembler 描述纠正；§3.1 标注抽象控制器类未落地、§3.2 目录结构与 §3.4 接口签名改为实际；Phase 5.1 HashFS v2 标完成、Phase 7 标进行中。数字来自 验证 2026-11-26 基线（226/91/94/463、14/14、65、2140、843）。 |
 | 2026-11-11 | **新增 Phase 1.5：原版地图用例对照与道路/护栏/地形/Building 生成逻辑复原（用户反馈：生成结果仍与原版有差异，要求从原版导出测试地图用例、在 Godot 加载对照并复原生成逻辑）**：新增 [original-map-parity-plan.md](original-map-parity-plan.md)——四步闭环（原版编辑器最小用例导出 → 俯视/透视/Ninja Ripper 原版基准 → Godot 同图生成 + 几何 JSON dump → 差异分级 + REA 复原逻辑）、用例矩阵 R1–R9、T1–T5、B1–B7、C1（首批 R1/R8/T2/B3）、manifest 与目录约定（原版 `.mbd`/截图/OBJ 不入库，放 `recon/parity/`；仓库只存 manifest/代码/合成 fixture）、几何容差与 G1–G6 门禁、P0 3–5 天 + P1 1.5–2 周 + P2 3–5 天（约 2–3 个专注周）。路线图同步：§1.2 M1 行与 §2.2/§2.3 标注对照缺口；新增 §2.8 与 §1.5 任务表（1.5.1–1.5.6）；§2.7 增加该交付行；Phase 1 工期 10–14 → 12–17 周，总工期 59–80 → 61–83 周；§7 P1、§8 风险、§9 文档同步。仅规划与文档，未改生成代码。 |
 | 2026-11-04 | **控制台 `edit` 改为全局入口（用户反馈：当前场景 `edit bus1` 无法进入地图编辑器）**：控制台 `DebugConsole` 是自动加载（所有场景都在），但 `edit` 此前只委托编辑器场景注册的 `IMapEditorConsoleHost`；`src/` 里根本没有运行时切场景的代码，所以在驾驶/菜单等场景输入 `edit bus1` 只能落回原版 `edit: not implemented in this port`，`editor …` 子命令同样不可用——这是"按场景注册 provider"的既有设计，不是控制台本身不全局。修复：core 新增 `IMapEditorLauncher` + `MapEditorLauncherBridge`（保持 `src/core` 不依赖 Godot）；`DebugConsole.Initialize` 注册全局 `MapEditorSceneLauncher`——无编辑器宿主时 `SceneTree.ChangeSceneToFile("res://scenes/dev/MapEditorTest.tscn")` 切到编辑器，地图参数经 `MapEditorController.PendingMapArgument` 跨场景传递（`OpenDefaultMap` 优先消费，其次 `BUSDRIVER_EDITOR_MAP`，最后 `bus1`），切场景前用 `MapEditorController.TryResolveMap` 校验（名字错误返回 -3 且不切场景）；已在编辑器场景时启动器拒绝，保留原 no-host 文本（编辑器自检不受影响）；重复触发同一帧报 "already opening"，5 s 后允许重试。验证：`dotnet build` 0 error；`DebugConsoleTest` 25→**28 checks PASS**（假启动器接受/失败/拒绝三态）；临时探针场景真实切场景：`edit bus1` → -2、编辑器场景 current、`pendingConsumed=True`、`map=/map/bus1.mbd`；`edit nosuchmap` → -3 且场景未切换；`MapEditorTest` 自检中 `edit` 无宿主仍输出原文本、`edit test-default`/裸 `edit` 经宿主正常（292/295，3 个 E5 属性页失败为当时未提交的 Road/Prefab/Sign 属性页 WIP 引起，与本次无关）；`BusDriver.Smoke` 82 checks PASS。 |
 | 2026-10-31 | **修复公交线加载后车辆坠落穿地（用户反馈 schoolbus2）**：现象为线路加载完成、公交已在出生点后持续自由下落，慢帧时穿过地形一直掉。根因：`RouteDriveTestScene` 先按出生点预加载区块并生成车辆，随后创建 `VehicleMultiViewCamera` 作流加载相机并立即启用流加载；相机变换只在第一个 `_Process` 写入，而 `WorldChunkManager._Process` 在同一帧先执行 → 首个流加载 pass 以相机默认原点 (0,0,0) 为中心（schoolbus2 出生点距原点 3.9 km、airport1 1.2 km，均超过 768 m 卸载半径），刚预加载的出生区块被整块卸载（12→5 区块），车辆在缺少路面/地形碰撞的约 10 帧内自由落体；帧率越低掉得越深，落到地形表面以下后碰撞不再接住（`--fixed-fps 5` 复现：10 帧内 Y 76.5→57.2，地面碰撞恢复时已在地表下 19 m）。修复：① `VehicleMultiViewCamera` 新增 `SnapToTarget()` 并在 `_Ready` 调用（复用 `_Process` 的 `UpdateCamera` 逻辑），保证首个流加载 pass 以车辆为中心；对所有使用该相机的流加载场景（含 `MapDriveTest`）生效；② `RouteDriveTestScene` 新增 `SettleStreamedSpawnAsync()`（观察出生区块 12 帧，被卸载则强制重流 + 警告；等待出生点下方 road/terrain 碰撞与四轮接地，超时报错）；③ 自检新增 `CheckSpawnStabilityAsync()`：120 帧断言出生区块零卸载、四轮持续接地、车身下沉 <0.5 m。验证：`--fixed-fps 5` → `spawn chunk kept loaded through 12 streaming pass(es), ground present, wheels grounded after 0 frame(s)`；`BUSDRIVER_ROUTE_SELFTEST=1` → `RouteDriveTest PASS` exit 0（`unloadedFrames=0, airborneFrames=0, bodyY=76.465..76.480, grounded=4/4`）；`BUSDRIVER_ROUTE_MISSION=airport1` 自检 PASS；`BUSDRIVER_ROUTE_SELFTEST_SWITCH=schoolbus3` PASS。 |

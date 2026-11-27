@@ -344,7 +344,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | 默认 Smoke | 无参数 | MissionData 201 / RouteSession 91 / Scoring 350 / SaveData 94 全 PASS，`FsSmokeRunner OK` |
 | 国际化校验 | `--i18n-tests i18n` | `I18nTest PASS (215 checks)` |
 | 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (84 checks)`（含准点率行、总分行、公式断言） |
-| 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (41 checks)` |
+| 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (45 checks)`（自检固定 `en_us`，不依赖用户 `g_lang`） |
 | 端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`；`final score 1960 (passengers 1000 + punctuality 740 + driving 220)` |
 
 ### 6.4 S3：存档 / 榜单完善（已完成，2026-11-12）
@@ -472,3 +472,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-14 | S4（0x0A 偏航） | 按 `FUN_004e35d0` 静态证据实现监狱偏航罚分：距 waypoint >200 m 计时 10 s 发 `0x0A`（−10）、近距重置并累加；`RouteSession.TickPrisonOffRoute` + `RouteDriveController.UpdatePrisonCheckpoint` 接入，`prison1` 自检 1 次 −10、总分 2190，`--scoring-tests` 392→434；同日按 `FUN_004e3730` 反编译把 0x0A waypoint 改为 chase 标记（`RouteSession.TickPrisonQuestPath`，速度 ±5 m/s、上限 25），自检总分 2200、`--scoring-tests` 449 |
 | 2026-11-14 | S1（0x07/0x09 现场证据） | 反编译复核 `FUN_00476d10`/`FUN_004770c0`：`0x07` 用 `ctrl+0x904C/0x9054` 去重、`actor+0x28` 的 `+0xB0/+0xAC` per-approach float 必须为 0、`|FUN_00593d80|` 距离门限；`0x09` 用 `ctrl+0x905C` 倒计时（重置 `+0x9058`）、float > 0 发 +10。原版 schoolbus2 自动演示 5 张 0x07 现场截图（事件时刻 34.82/44.36/45.15/56.29/67.03 s）：红灯路口画面 HUD 显示「扣分 -10」，0.9 s 后触发 0x0E（−200）；触发条件仍未取证，保持不接线 |
 | 2026-11-14 | S1（撞击累积 0x03） | 反编译 `FUN_004f7290`/`FUN_004801e0` 确认 `0x03` 为撞击累积器（平方接触量度累加、超 0.5 发 −40 并重置 −10，非周期计时器）；`RouteSession.ReportImpact` + 场景碰撞接线，能量尺度 `speed² × 0.01` 为项目定义标定；`--scoring-tests` 449→463 |
+| 2026-11-26 | S1（复核） | 复核 AI 交通 → 任务评分链路：`RouteDriveController.OnVehicleBodyEntered` 的 `0x0C`、`RouteDriveTestScene` 的 `0x0E/0x0F`（`approaches=379 plans=70`）均在位；V5 新增 11 个 `ui_hud_*` 键补进 12 语言与 `i18n/_extra`，`--i18n-tests` PASS (215)、0 缺键；HUD/Result 自检固定 `en_us`，在用户 `g_lang=zh_cn` 下 `UiGameHudTest PASS (45)`、`UiResultPreview PASS (84)`；`Roadmap/AGENTS/parity` 文档已同步 |

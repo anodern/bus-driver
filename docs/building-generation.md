@@ -24,7 +24,7 @@ on `src/world/BuildingSpawner.cs`, `src/core/fs/MbdFile.cs`,
 | Field | Current interpretation | Current use |
 |---|---|---|
 | `flag bit0` | `No Acc`, not mirroring | Disables `accN` group extraction for composite buildings |
-| `distance` | Editor "Distance type" | Parsed but not used for geometry yet |
+| `distance` | Editor "Distance type" | Used only for non-adjacent chain merging (see Chain Resolution); no effect on piece spacing/geometry |
 | `buildingNum` | Building scheme/category id | Used for chain grouping |
 | `index0`, `index1` | Front edge spline segment | Main curve path; `length` usually matches this edge |
 | `index2`, `index3` | Back/side edge points | Used to derive lateral side and mirroring |
@@ -176,8 +176,8 @@ center tiling has its own stretch/tail logic.
   variation.
 - `float1` likely contributes scale or height variation, but this is not yet
   verified.
-- `distance` is parsed as editor "Distance type" but has no generation effect
-  yet.
+- `distance` only gates non-adjacent chain merging (see Chain Resolution); it has no effect on
+  geometry or piece spacing. `seed`, `float1` and `adds[]` remain unused.
 - `building.def` width/depth are loaded but not used. They may be useful for
   vegetation-like building entries or future culling/placement heuristics.
 
@@ -217,7 +217,7 @@ original parity for buildings is verified with exported test cases, following
 
 Each case: build a minimal map in the original editor, save the `.mbd`, capture
 top/perspective reference screenshots (and optionally a Ninja Ripper OBJ), load
-the same map in Godot (`ParityCaseTest.tscn`), dump per-chain/piece AABB,
+the same map in Godot (`ParityCaseTest.tscn` — **not built yet**, Phase 1.5 item 1.5.3), dump per-chain/piece AABB,
 transform, mode, group selection, mirroring and unused-field values, then judge
 against the plan's tolerances (chain endpoints/footprint corners ≤ 0.05 m;
 mode/group/orientation/mirroring must be exact).

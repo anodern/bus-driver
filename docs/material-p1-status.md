@@ -16,7 +16,7 @@
 | 无头回归 | `FsSmokeRunner OK`，exit 0 |
 | 材质分类 | 3550/3550 解析；3548 已知族（99.94%，Unknown 仍是 2 个 `bus.none` 0-pass） |
 | 新分类统计 | Two-texture **146**（全部 VertexAlpha）· AlphaSmooth **14** · UnlitLight **1** |
-| MaterialProbe | **30 个材质 / 0 fallback**，16 个族 shader 全部编译，无 `SHADER ERROR` |
+| MaterialProbe | **30 个材质 / 0 fallback**，当时 16 个族 shader 全部编译（现 `shaders/materials/` 共 20 个 `.gdshader`；`MaterialFamily` 15 个值 = 14 族 + `Unknown`），无 `SHADER ERROR` |
 | WorldLoadTest 城市（P1） | **599 个 shader 材质 / 0 fallback**，无 DDS/shader 错误 |
 | WorldLoadTest 城市（夜间 sun8/sky08） | 599 / 0 fallback；夜景仍偏暗（路灯/光池属后续，见 §5） |
 | 色彩管线 | 运行期 `ImageTexture` + `source_color` **实测正确 sRGB→linear**（见 §2） |
@@ -175,7 +175,7 @@ shaders/materials/pbr_surface_env_alphablend.gdshader  # P1f：透明受光 env�
 
 | 文件 | 内容 |
 |---|---|
-| `material-probe-p1.png` | 30 个代表材质（16 族 + P1 新族），0 fallback；Weight2 双纹理、AlphaSmooth 两 pass、UnlitLight 均走新 shader |
+| `material-probe-p1.png` | 30 个代表材质（当时 16 个 shader + P1 新族；现 `shaders/materials/` 共 20 个 `.gdshader`），0 fallback；Weight2 双纹理、AlphaSmooth 两 pass、UnlitLight 均走新 shader |
 | `world-city-day-calibrated.png` | 城市白昼 + sun0/sky00 + 校准后雾（0.83）：599 shader 材质 / 0 fallback，道路标线/建筑窗/植被清晰，不再整体发灰 |
 | `world-city-night.png` | 夜间 sun8/sky08 同机位：自发光招牌可见，整体仍偏暗（路灯/地面光池未实现） |
 | `calib-lit-sun0-agx.png`、`calib-fog-800m.png` | 标定场景截图（受光灰卡 / 800 m 雾因子） |
@@ -194,7 +194,7 @@ $env:BUSDRIVER_PROBE_CAPTURE="$env:TEMP\probe.png"
 # 城市（数据驱动光照 + 校准雾）
 $env:BUSDRIVER_LIGHTING="1"; $env:BUS_DRIVER_DEBUG_CAPTURE="$env:TEMP\map.png"
 $env:BUS_DRIVER_DEBUG_CAMERA_POS="1700,45,-700"; $env:BUS_DRIVER_DEBUG_CAMERA_TARGET="1500,5,-850"
-& '...Godot..._console.exe' --path . scenes/WorldLoadTest.tscn
+& '...Godot..._console.exe' --path . scenes/dev/WorldLoadTest.tscn
 ```
 
 ---

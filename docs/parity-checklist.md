@@ -6,9 +6,11 @@
 
 **实现 vs 验收：** 下列 ☐ 表示尚未完成该项验收，不等于未实现。☑ 的证据可能是实现自检、自动回归或原版对照，具体以「证据」和「备注」列为准；实现自检通过不代表已经完成原版对照。M0 项（VFS、smoke）与 M1 部分项（分块加载、道路碰撞、Building）代码已就绪，见 `roadmap.md` §2。
 
-**状态快照（2026-10-21）：** 逐行统计共 **135 项，14 项 ☑**：M0 0/7、M1 1/25、**M2 13/26**、M3 0/21、M4 0/24、M5 0/16、M6 0/16。M2 已勾选项为 01/02/05/11/12/14/20/21/22/24/40/42/43；此前「0/26」「11/26」均为汇总滞后，本次修正计数，未新增勾选。实现状态：M0 基础设施完成；M1 地图可视且支持范围流加载，仍需接缝/画面对照；M2 模拟驾驶、车辆功能与仪表已实现；M3 任务数据层已就绪（`src/core/game/` 的 `MissionCatalog`/`RouteAssembler`，airport1 可无头装配，103 项测试），运行时玩法层未开始（`src/game/`、`src/ui/` 不存在）。本次复跑动力学 8/8、车辆功能 40/40（S6 门动画有 base 时 53/53）、核心 smoke 与 MapStreamTest 均 exit 0；流加载退出时的资源未释放诊断仍待查，详见 [roadmap.md §2.5](roadmap.md#25-最近工作与验证入口2026-10-21)。
+**状态快照（2026-11-26，按代码与回归重新核对）：** 逐行统计共 **135 项，26 项 ☑**：M0 0/7、M1 1/25、**M2 13/26**、M3 0/21、**M4 9/24**、M5 0/16、**M6 3/16**。M2 已勾项为 01/02/05/11/12/14/20/21/22/24/40/42/43；M4-10…18 已勾；M6-01…03 已勾。实现状态：M0 基础设施完成；M1 地图可视且支持范围流加载，仍需接缝/画面对照；M2 模拟驾驶、车辆功能与仪表已实现（2026-11-26 复跑动力学 14/14、车辆功能 65/65）；M3 任务数据层与运行时垂直切片可用（`MissionDataTests` 226、`RouteSessionTests` 91、`RouteDriveTest` PASS），验收项全未勾；M4 主流程 UI 闭环已落地；M6 控制台/高分存档/编辑器首批已落地。☑ 只表示有实现自检/自动回归，原版对照仍以证据列为准。
 
-**状态补充（2026-11-11）：** UI M0–M5 已实施并提交（`src/ui/`、`src/audio/`、`src/core/i18n/`，主场景改为 `scenes/ui/UiRoot.tscn`），`RouteDriveTest.tscn` 的运行时垂直切片可用、AI 交通与正式 HUD/结算已接入；上方 2026-10-21 快照的计数**未按新实现重审**（M3/M4 多数验收项仍未勾选）。道路/护栏/地形/Building 的生成逻辑另立 **Phase 1.5 原版用例对照**（2026-11-11，[original-map-parity-plan.md](original-map-parity-plan.md)）：M1-10/11/13/20/21/30 的原版对等证据必须来自该流程的用例 ID/日期，不能以实现自检代替。
+**历史快照（2026-10-21）**：当时 135 项、14 项 ☑（M1 1、M2 13）；M3 任务数据层 103 项测试、`src/game/`/`src/ui/` 尚未开始。该计数已被上方 2026-11-26 核对取代。
+
+**状态补充（2026-11-11）**：UI M0–M5 已实施并提交（`src/ui/`、`src/audio/`、`src/core/i18n/`，主场景改为 `scenes/ui/UiRoot.tscn`），`RouteDriveTest.tscn` 的运行时垂直切片可用、AI 交通与正式 HUD/结算已接入；道路/护栏/地形/Building 的生成逻辑另立 **Phase 1.5 原版用例对照**（2026-11-11，[original-map-parity-plan.md](original-map-parity-plan.md)）：M1-10/11/13/20/21/30 的原版对等证据必须来自该流程的用例 ID/日期，不能以实现自检代替。
 
 **图例：** ☐ 未测 · ☑ 通过 · ☐✗ 失败 · ➖ 不适用
 
@@ -67,7 +69,7 @@
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
 | M1-20 | Prefab 路口几何生成（非空节点） | ☐ | | PrefabMeshBuilder PDD 程序化路面；原版对等待 Phase 1.5（T4/T5） |
-| M1-21 | 路口与道路段衔接无高度跳变 | ☐ | | JunctionTerrainAligner + 端点 profile 混合；原版对等待 Phase 1.5（T3/T4/T5） |
+| M1-21 | 路口与道路段衔接无高度跳变 | ☐ | | 端点 profile 混合已移除（`JunctionTerrainAligner` 为死代码，勿引用）；原版对等待 Phase 1.5（T3/T4/T5） |
 | M1-22 | 复杂路口抽测（至少 3 处） | ☐ | | |
 
 ### 1.4 模型与场景物体
@@ -88,8 +90,8 @@
 | M1-40 | Modern：PBR 材质正确显示 | ☐ | | |
 | M1-41 | Classic：贴近原版简单光照 | ☐ | | |
 | M1-42 | 透明/镂空材质（栏杆等）正确 | ☐ | | |
-| M1-43 | 昼夜：`sun_idx` 驱动光照变化 | ☐ | | |
-| M1-44 | 天空：`sky_idx` 正确 | ☐ | | |
+| M1-43 | 昼夜：`sun_idx` 驱动光照变化 | ☐ | | 已实现加载时按任务应用（`RouteDriveTestScene.cs:517`，airport1 sun13/sky0）；**按站切换日照未实现**，故未勾 |
+| M1-44 | 天空：`sky_idx` 正确 | ☐ | | 同上：加载时应用 sky0；按站切换与视觉对照未做 |
 
 ---
 
@@ -97,7 +99,7 @@
 
 > **2026-10-20 说明**：按用户明确要求，驾驶层改为 **Simulation-first（更真实/更模拟化）**，不再以原版糟糕的
 > 驾驶手感为对等目标；M2-10 / M2-44 与原版对等目标冲突，保持 ☐ 并在备注记录偏差。新增的驾驶系统与无头
-> 验收（`VehicleDynamicsTest` T1–T8、`VehicleSystemsTest` 40 项；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 13 项共 53 项）见 [driving-simulation.md](driving-simulation.md)。
+> 验收（`VehicleDynamicsTest` T1–T14、`VehicleSystemsTest` 65 项；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 14 项共 79 项，S6 合跑本轮未取证）见 [driving-simulation.md](driving-simulation.md)。
 
 ### 2.1 车辆加载
 
@@ -113,8 +115,8 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M2-10 | 加速/换挡与原版主观一致 | ☐ | | **用户要求模拟优先，不追求与原版一致**；模拟数据 T2 0–50 km/h **12.55 s/2 次换挡**（2026-10-28 液力变矩器滑差模型改进后；旧值 10.83 s） |
-| M2-11 | 制动距离合理 | ☑ | T3：50→0 km/h 16.53 m（≈0.59 g），ABS 触发 | 干沥青、13.5 t 代码预设 |
+| M2-10 | 加速/换挡与原版主观一致 | ☐ | | **用户要求模拟优先，不追求与原版一致**；模拟数据 T2 0–50 km/h **11.67 s/1 次升挡**（2026-11-26 验证基线） |
+| M2-11 | 制动距离合理 | ☑ | T3：50→0 km/h 16.59 m（2026-11-26 基线；≈0.59 g），ABS 触发 | 干沥青、13.5 t 代码预设 |
 | M2-12 | 转向半径合理 | ☑ | T4：30 km/h steer 0.4 → 半径≈23.5 m、四轮接地、roll 2.62° | Ackermann 内外轮已启用 |
 | M2-13 | 上坡/下坡不异常弹飞 | ☐ | | 仅平地验证（VehicleTestWorld 有坡道但未做断言） |
 | M2-14 | 发动机转速与档位显示正确 | ☑ | VehicleSystemsTest S5（gear/rpm/maxRpm 合理）+ MapDriveTest 仪表截图 | |
@@ -178,7 +180,7 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M3-20 | `prison_mission_ctrl` 加载 | ☐ | | S4（2026-11-12）：`prison1/3/4` 三条真实线路装配通过（13/11/8 站、`vehicle.jail1`、无时刻表），`IsSupported` 已放开监狱线；真实驾驶场景仍未跑 |
+| M3-20 | `prison_mission_ctrl` 加载 | ☐ | | S4（2026-11-12）：`prison1/3/4` 三条真实线路装配通过（13/11/8 站、`vehicle.jail1`、无时刻表），`IsSupported` 已放开监狱线；`prison1` 已在 `RouteDriveTest` 端到端自检 PASS（见 M3-23），真实人工试驾仍未做 |
 | M3-21 | 监狱线特有规则生效 | ☐ | | |
 | M3-22 | 监狱线站点/上下客逻辑 | ☐ | | |
 | M3-23 | 监狱线评分规则 | ☐ | | S0：白名单策略已实现并测试（仅放行 `0x06/0x0A/0x0D/0x10` 与 `>0x15`）；S4（2026-11-12）：监狱线已装配，真实线路上端到端验证策略（错误站/碰撞不扣分、到站 `0x06` `+100`），`ScoringTests` 全事件扫描锁定接受集合 `{0x06,0x0A,0x0D,0x10,0x16}`；`BUSDRIVER_ROUTE_MISSION=prison1` 的 `RouteDriveTest` 端到端自检 PASS（13 站、最终分 1200、信号事件触发但被监狱白名单拒绝）；专属结算行已按反编译证据裁剪（省略乘客行）；2026-11-13 按 `FUN_004e27f0` 证据把到站改为 checkpoint drive-through（进入半径即清点 `0x06`，无停靠/车门/等待），`prison1` 自检 12 个 checkpoint 依次 `+100`、总分 2200；2026-11-14 把 MBD `quest_point_item` 数据装配进 `RouteDefinition`（prison1/3/4 = 63/40/133 节点），`RouteDriveTest` 自检断言 prison1=63/公交线=0；2026-11-14 `0x0A` 监狱偏航罚分已按 `FUN_004e35d0` 静态证据落地（距 waypoint >200 m 计时 10 s 发 −10）；同日按 `FUN_004e3730` 反编译把 waypoint 改为沿 quest 折线推进的 chase 标记（`RouteSession.TickPrisonQuestPath`，速度 ±5 m/s、上限 25），`prison1` 自检总分 2200（传送场景下标记速度衰减、不触发罚分）；同日新增 `PrisonQuestMarker` 可视化信标（跟随 chase 标记，`RouteDriveTest` 断言位置一致，项目定义，不参与计分）；直升机拾取玩法仍未实现，阻塞于原版监狱录像/结算截图（`scoring-parity-report.md` §10.3） |
@@ -210,14 +212,14 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M4-10 | 启动 → 主菜单 | ☑ | 主场景 `scenes/ui/UiRoot.tscn` → `MainMenuScreen`；`UiSmokeTest PASS (85 checks)` | M1 完成（2026-11-10） |
-| M4-11 | 主菜单 → 任务选择 | ☑ | 主菜单「开始」→ `MissionSelectScreen`（`ui mission_select`）；`UiSmokeTest PASS (97 checks)`、`UiMissionSelectPreview PASS (41 checks)` | M2 完成（2026-11-10） |
+| M4-10 | 启动 → 主菜单 | ☑ | 主场景 `scenes/ui/UiRoot.tscn` → `MainMenuScreen`；`UiSmokeTest PASS (112 checks)` | M1 完成（2026-11-10） |
+| M4-11 | 主菜单 → 任务选择 | ☑ | 主菜单「开始」→ `MissionSelectScreen`（`ui mission_select`）；`UiSmokeTest PASS (112 checks)`、`UiMissionSelectPreview PASS (41 checks)` | M2 完成（2026-11-10） |
 | M4-12 | 任务选择信息（描述、tier、车辆）正确 | ☑ | 卡片绑定 `MissionCatalog.MenuEntries`（tier/rank/描述/时限/车辆/地图/图标，`ui_mission_unsupported` 置灰）；中文截图可读 | M2 完成（2026-11-10） |
-| M4-13 | 游戏内 HUD（速度、时间、乘客、下一站） | ☑ | `GameHudView`（ViewModel 驱动）+ `RouteHud` 薄包装；`UiGameHudTest PASS (41 checks)`、`RouteDriveTest PASS` | M3 完成（2026-11-11） |
+| M4-13 | 游戏内 HUD（速度、时间、乘客、下一站） | ☑ | `GameHudView`（ViewModel 驱动）+ `RouteHud` 薄包装；`UiGameHudTest PASS (45 checks)`、`RouteDriveTest PASS` | M3 完成（2026-11-11） |
 | M4-14 | 地图叠加 `UiMap` | ☑ | `RouteMapProjection`/`RouteMapOverlay`（`g_show_map`/M 键）；`UiMapPreview PASS (46 checks)` | M3 完成（2026-11-11） |
 | M4-15 | 暂停/选项菜单 | ☑ | `PauseMenuOverlay`（Esc/继续/选项/退出）+ M1 `OptionsScreen`；`UiPausePreview PASS (53 checks)`、`UiOptionsPreview PASS (26 checks)` | M3 完成（2026-11-11） |
-| M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (65 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
-| M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (65 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
+| M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (84 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
+| M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (84 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
 | M4-18 | UI 布局保留原版信息架构 | ☑ | 原版屏幕→移植实现映射：`main_menu.sii`→`MainMenuScreen`（开始/设置/退出/关于+制作人员）、`intro.sii`→`IntroScreen`（背景/brand/fader 跳过）、`mission_selection.sii`→`MissionSelectScreen`（任务卡/等级/排名/时限/车辆/地图，12/页分页）、`ghud.sii`→`GameHudView`（Route/NextStop/Parking/Schedule/Passengers/Doors/Score/Message 八行信息架构）、`options*.sii`→`OptionsScreen`（显示/音频/语言/操控四页）、`loading`→`LoadingScreen`、`pointer/scroll/tooltip` 由 Godot 焦点/滚动替代、`ui_map`→`RouteMapOverlay`、结算/高分榜→`ResultOverlay`/`HighScoreOverlay`；原版 3D portal/UiMap 贴图与 LED 位图字体未移植（记为偏差）。证据：M1–M4 各预览自检 + 截图矩阵（`recon/ui-notes/out/`） | M5 完成（2026-11-11） |
 
 ### 4.3 音频
@@ -290,9 +292,9 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M6-01 | 反引号（`grave`）开关控制台，行为与原版 `ui t console:system_02` 一致 | ✅ | [debug-console.md](debug-console.md) §3/§4；`scenes/dev/DebugConsoleTest.tscn` 自检项 3/4/5/15 | 默认 `g_console=0` 时 toggle 不打开并打印原版 `[ui] (t) console:system_02 could not be created/found`；`g_console=1` 时预创建隐藏、反引号切换、打开锁输入/关闭解锁。偏差：默认绑定由项目输入映射提供，非 `controls.def` 内嵌 |
-| M6-02 | 命令系统：`map` / `exec` / `ui t` / `bind_cmd` / `bind_imp` / cvar 读写；未知命令提示与原版一致 | ✅（有偏差） | [debug-console.md](debug-console.md) §5/§7；核心测试 `--console-tests` | 原版 37 条命令全部注册；`exec`/`ui`/`bind_*`/cvar 读写/未知命令文案一致。偏差：`map`/`preview`/`edit`/`g_path` 打印未实现提示（编辑器属 7.3）；`bind_imp`/`imp_alias` 适配命名 impulse；`set`/`s_info` 保持空 stub；`gps`/`sleep`/`wakeup` 不注册 |
-| M6-03 | 控制台历史（`/home/.history.sii`）与 `g_minicon`/`g_console` 语义 | ✅ | [debug-console.md](debug-console.md) §3/§4/§7；自检项 10/11/16 | 25 条、丢最旧、不去重、SII `ui::history_storage` 格式往返；`g_minicon` 依赖 `g_console=1`（`g_console=0` 时 minibar 无效，与原版一致）。偏差：写盘时点为退出/`SaveAll()`（原版触发点未取证） |
+| M6-01 | 反引号（`grave`）开关控制台，行为与原版 `ui t console:system_02` 一致 | ☑ | [debug-console.md](debug-console.md) §3/§4；`scenes/dev/DebugConsoleTest.tscn` 自检项 3/4/5/15 | 默认 `g_console=0` 时 toggle 不打开并打印原版 `[ui] (t) console:system_02 could not be created/found`；`g_console=1` 时预创建隐藏、反引号切换、打开锁输入/关闭解锁。偏差：默认绑定由项目输入映射提供，非 `controls.def` 内嵌 |
+| M6-02 | 命令系统：`map` / `exec` / `ui t` / `bind_cmd` / `bind_imp` / cvar 读写；未知命令提示与原版一致 | ☑（有偏差） | [debug-console.md](debug-console.md) §5/§7；核心测试 `--console-tests` | 原版 37 条命令全部注册；`exec`/`ui`/`bind_*`/cvar 读写/未知命令文案一致。偏差：`map`/`preview`/`edit`/`g_path` 打印未实现提示（编辑器属 7.3）；`bind_imp`/`imp_alias` 适配命名 impulse；`set`/`s_info` 保持空 stub；`gps`/`sleep`/`wakeup` 不注册 |
+| M6-03 | 控制台历史（`/home/.history.sii`）与 `g_minicon`/`g_console` 语义 | ☑ | [debug-console.md](debug-console.md) §3/§4/§7；自检项 10/11/16 | 25 条、丢最旧、不去重、SII `ui::history_storage` 格式往返；`g_minicon` 依赖 `g_console=1`（`g_console=0` 时 minibar 无效，与原版一致）。偏差：写盘时点为退出/`SaveAll()`（原版触发点未取证） |
 
 ### 6.2 地图编辑器
 
@@ -301,7 +303,7 @@
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
 | M6-10 | 打开 `*.mbd`（文件对话框/命令行）并渲染全部 origin 类型 | ☐ | | E3/E4a 可通过 `edit [map]`/场景打开（`ui.mbd` 全图 1547 pins 已跑通）；E4b 默认 `bus1`、默认视距流式（初始 4/485 chunks、335/24162 pins、远移不累计，mover 4700 整条加载 1→1→0→1）。文件对话框与 13 类型全覆盖尚未做 |
-| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | E3/E4a 已支持 pin/线框拾取、网格吸附拖动、改起点/改相机、Undo/Redo；**E5 初版 Model 属性窗口**（浮动窗口 + 通用 schema：Position/Rotation/Scale/Model/Type/Depth，OK/Use as Default/Cancel；**OK 即时生效：Model/Type 原地重建节点，无重载**）；新建/删除、其它类型 schema、Gizmo 未做（E4b/E5 后续） |
+| M6-11 | 选择 / 移动 / 新建 / 删除 item 与节点；Item/Node Properties 面板 | ☐ | | E3/E4a 已支持 pin/线框拾取、网格吸附拖动、改起点/改相机、Undo/Redo；**属性窗口已覆盖 Model/Road/Prefab/Signs + E7 五页（BusStop/Mover/MissionModel/City/Building）**（`src/editor/dev/*Checks.cs` 8 个检查器；`MapEditorTest` 843 checks），OK 即时生效无重载；**新建/删除、剪贴板、Import、Gizmo、31 键完整流程未做** |
 | M6-12 | 保存 `.mbd` 往返保真（含 40 B 编辑器尾块；原版可再打开） | ☐ | | 2026-10-29：V7 语义反查完成（`cameraY=V7×10250−250`，反汇编 0x501FD0）；E1 尾块读写已落地，`--mbd-editor-tests` 对 13 张可解析图 + `new1.mbd` 逐字节 PASS、A/B 尾块字段断言 PASS、`nj.mbd` 明确拒绝（G-C 原版手工门禁仍待做，样本 `bus1` + `test-default`） |
 | M6-13 | 复制/粘贴（`/home/~clpbrd.mbd`）与 Undo/Redo（原版有无待取证） | ☐ | | E2/E3 已实现二进制快照 Undo/Redo（默认 32 步，自检覆盖三级撤销+重做）；剪贴板 `/home/~clpbrd.mbd` 未做 |
 | M6-14 | 编辑器私有类型（`Services point`）与 Prefab 兼容检查 | ☐ | | 真实负例：`base/map/nj.mbd`（第三方 mod 地图）引用当前 `prefab.def` 不存在的 prefab #59 → 必须明确拒绝；`Services point` 只显示不新建 |
@@ -320,8 +322,8 @@
 
 | # | 检查项 | 状态 | 证据 | 备注 |
 |---|--------|------|------|------|
-| M6-30 | `/home/config.cfg` 读写（图形/音频/输入/玩法 cvar）并在重启后生效 | ☐ | | |
-| M6-31 | 按键绑定保存/恢复（game/user bindings） | ☐ | | |
+| M6-30 | `/home/config.cfg` 读写（图形/音频/输入/玩法 cvar）并在重启后生效 | ☐ | | 实现已落地：`ConsoleSession.SaveConfig`/cvar 读写与 `UiSettings` 转发（`DebugConsoleTest` 16 段往返）；验收（重启后全量生效、图形/输入 cvar 绑定）未做 |
+| M6-31 | 按键绑定保存/恢复（game/user bindings） | ☐ | | 实现已落地：`ConsoleBindings.Save/Load`（`/home/controls.def`，`bind_cmd`/`bind_imp`/`unbind_*`）；验收（真实按键重绑 + 重启恢复）未做 |
 | M6-32 | 配置缺失/损坏回退默认；版本迁移 | ☐ | | |
 
 ---
@@ -375,6 +377,7 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-11-26 | **按代码与回归重新核对**：状态快照改为 26 项 ☑（M1 1、M2 13、M4 9、M6 3，原 14 项为滞后计数）；M2 证据更新为动力学 14/14、车辆功能 65（S6 合计 79 未取证）、T2 11.67 s、T3 16.59 m；M3-20 与 M3-23 矛盾改为「`prison1` 端到端 PASS、人工试驾未做」；M4 自检数改为 UiSmoke 112 / GameHud 45 / Result 84；M6-01…03 统一 ☑，M6-11 补 Road/Prefab/Signs + E7 五页与 843 checks，M6-30/31 注明实现已落地仅验未做；M1-21 标注 `JunctionTerrainAligner` 死代码、M1-43/44 补「加载时应用、按站切换未实现」。 |
 | 2026-11-11 | **新增 Phase 1.5 原版用例对照口径**（用户反馈：道路含 railing/terrain 与 Building 生成仍与原版有差异）：M1-10/11/13/20/21/30 的原版对等证据改为原版导出用例 + 同机位基准 + 几何 JSON 容差判定，证据列填用例 ID 与日期，见 [original-map-parity-plan.md](original-map-parity-plan.md)；附录 D 增加原版 `.mbd`/同机位截图/Godot metrics/Ninja Ripper 资产条目。补充 2026-11-11 状态说明：UI M0–M5 已实施、运行时线路切片可用，但上方 2026-10-21 快照计数未重审，未新增勾选。 |
 | 2026-06-22 | 初版 |
 | 2026-06-28 | 补充「实现 vs 验收」说明；与 `roadmap.md` §2 对齐 |

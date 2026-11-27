@@ -5,7 +5,10 @@
 > 状态：**Phase 2 功能层第一版（2026-10-20）**——输入抽象、真实轮胎/动力/制动/辅助、车辆功能与仪表、
 > 无头动力学验收全部落地；物理层仍是"自定义刚体 + 逻辑轮"。
 
-纯电与混动扩展的参考取证、Bus Driver 适配边界及实施验收见 [新能源动力系统设计](electrified-powertrain-design.md)（2026-10-25，待实施方案，尚未修改当前柴油动力链）。
+纯电 / 并联混动、VVVF 牵引程序与能量账本已实施（2026-10-25 设计、2026-11 落地）：设计边界见
+[新能源动力系统设计](electrified-powertrain-design.md)，实现与验收见
+[electrified-powertrain-impl.md](electrified-powertrain-impl.md)；未绑定 `config/powertrain/profiles.json`
+的车辆仍走原版柴油链。
 
 ---
 
@@ -36,13 +39,16 @@
 VehicleController._PhysicsProcess
    1. 输入轮询；车门未关 → 油门清零（联锁）
    2. SteeringController.Update       → 各轮 SteerAngle（Ackermann、速度敏感、限速率）
-   3. Powertrain.Update               → 发动机 RPM/扭矩、变矩器、换挡、各驱动轮 MotorTorque
-   4. BrakeController.Update          → 空气压力模型 → 各轮 BrakeTorque（含比例阀/驻车弹簧）
-   5. VehicleDrivingSystems.Update    → ABS 逐轮调压、ASR 扭矩削减、ESC(可选)、缓速器、停车制动
-   6. WheelController.Step × N        → 地面检测、悬架、轮胎力（载荷敏感/松弛/滚动阻力）、反作用扭矩
-   7. 防倾杆、纵向载荷转移俯仰、空气阻力
-   8. 车门/雨刮/灯光状态机、遥测输出
-   9. 消费边沿命令（Commands.ClearEdges）
+   3. Electric/Hybrid.BeginStep       → HV/附件/温度 + 驱动/回收提案（柴油车无此步）
+   4. Powertrain.Update               → 发动机 RPM/扭矩、变矩器、换挡、各驱动轮 MotorTorque
+   5. BrakeController.Update          → 空气压力模型 → 各轮 BrakeTorque（含比例阀/驻车弹簧）
+   6. Electric/Hybrid.BlendServiceBrakes → 摩擦制动与回收融合（柴油车无此步）
+   7. VehicleDrivingSystems.Update    → ABS 逐轮调压、ASR 扭矩削减、ESC(可选)、缓速器、停车制动
+   8. WheelController.Step × N        → 地面检测、悬架、轮胎力（载荷敏感/松弛/滚动阻力）、反作用扭矩
+   9. Electric/Hybrid.CommitStep      → 按实际做功结算能量账本
+  10. 防倾杆、纵向载荷转移俯仰、空气阻力
+  11. 车门/雨刮/灯光状态机、遥测输出
+  12. 消费边沿命令（Commands.ClearEdges）
 ```
 
 对应文件：
@@ -53,12 +59,17 @@ VehicleController._PhysicsProcess
 | 整车控制 | `src/vehicle/physics/VehicleController.cs`、`VehicleAxle.cs`、`VehicleInputState.cs` |
 | 转向 | `physics/steering/SteeringController.cs` |
 | 轮胎/悬架 | `physics/wheel/`（`WheelController`、`Spring`、`Damper`、`AdaptiveGroundDetection`）、`config/WheelPreset.cs`、`config/TireModelPreset.cs`、`config/FrictionPreset.cs` |
-| 动力总成 | `physics/powertrain/`（`Powertrain`、`EngineComponent`、`TorqueConverterComponent`、`TransmissionComponent`、`ClutchComponent`、`DifferentialComponent`）、`config/EnginePreset.cs`、`config/TransmissionPreset.cs` |
+| 动力总成（legacy 回退） | `physics/powertrain/`（`Powertrain`、`EngineComponent`、`TorqueConverterComponent`、`TransmissionComponent`、`ClutchComponent`、`DifferentialComponent`）、`config/EnginePreset.cs`、`config/TransmissionPreset.cs` |
+| 物理变速（现行） | `src/core/vehicle/transmission/`（AT/AMT/DCT/CVT/单速、C0/同步器/PID/能量账本）+ `config/transmission/catalog.json` |
+| 电动化动力 | `physics/powertrain/ElectricPowertrain.cs`、`HybridPowertrain.cs`；`src/core/vehicle/powertrain/`（电池/电机/充电/热管理/VVVF）+ `config/powertrain/profiles.json` |
 | 制动/辅助 | `physics/brakes/BrakeController.cs`、`physics/aids/`（`VehicleDrivingSystems`、`DriverAidState`）、`config/BrakeSystemPreset.cs`、`config/DrivingAidsPreset.cs` |
 | 车辆功能 | `systems/`（`VehicleDoorSystem`、`WiperSystem`、`VehicleLightSystem`） |
 | 仪表 | `ui/`（`VehicleDashboardData`、`VehicleDashboardHud`） |
 | 整车预设 | `VehiclePreset.cs`、`AxlePreset`、`VehiclePresetFactory.cs`（代码内置 6×4 牵引车 / 半挂 / 城市巴士） |
 | SII 桥接 | `VehiclePresetBuilder.cs`、`VehiclePhysicsBridge.cs`、`VehicleLoader.cs` |
+| 声音 | `src/vehicle/audio/`（`VehicleAudioController`、`PlayerVehicleAudioSource`、`SiiVehicleSoundProfileBuilder`） |
+| 相机 | `src/vehicle/camera/`（`VehicleMultiViewCamera`、`VehicleCameraProfile`、`VehicleCameraBounds`） |
+| 车辆目录 | `src/vehicle/catalog/`（`VehicleCatalogService`、`VehicleConfigResolver`） |
 
 ---
 
@@ -244,6 +255,10 @@ public interface IVehicleInputSource {
 
 ## 5. 动力总成
 
+> **2026-10-31 起**：柴油/混动/纯电的变速由**物理变速系统**（`src/core/vehicle/transmission/`）接管；
+> 本节 §5.2/§5.3 描述的是装配失败时的 **legacy 回退链**（`TransmissionComponent` + `TorqueConverterComponent`），
+> 现行行为与验收见 §5.4 与文末、[transmission-impl.md](transmission-impl.md)。§5.1 的发动机/排气制动仍适用于柴油与混动。
+
 ### 5.1 发动机（`EnginePreset` / `EngineComponent`）
 
 - 重型柴油机外特性：怠速 55% → 峰值 (`PeakTorqueRpm`) 100% → 额定 70%，两段 smoothstep 连续可导；
@@ -281,7 +296,8 @@ public interface IVehicleInputSource {
 - **升挡后转速校验**：`rpmInNextGear` 的下限从 `downRpm + gap/2` 放宽为 `downRpm + max(25, gap*0.1)`。
   旧值在 1→2 这种大传动比跨度下会把升挡推到发动机限速器之后（发动机切扭、车速反降 → 永远够不到升挡转速）；
   放宽后仍保留小迟滞，不会产生升/降挡循环。
-- 无头验收中 0–50 km/h 只出现 2 次升挡、0 次抖动（`VehicleDynamicsTest` T2），且最长“转速平段”为 0.00 s。
+- 无头验收中 0–50 km/h 只出现 **1 次升挡**、0 次抖动（`VehicleDynamicsTest` T2，2026-11-26 复跑），
+  最长“转速平段”0.03 s。
 
 ### 5.4 手动挡熄火与起动（物理变速 `CoreEngine`）
 
@@ -419,6 +435,9 @@ public interface IVehicleInputSource {
   挡位标签只经 `TransmissionDisplayState.ToDriverDirection` 换算（物理枚举 `Neutral=0/Drive=1/Reverse=2`
   → 显示契约 `0/+1/-1`），因此 AT/AMT/DCT/CVT/单速 BEV/MT/混动全部一致：倒挡显示 `R`（CVT 为 `R CVT`），
   `Data.Gear` 为负值；`FromResult` 不再接受裸枚举，避免再次把 `Reverse=2` 当成 D。
+- `VehicleInfoCard`（`src/ui/Vehicle/`，V5 起常显的角落仪表卡）挂载于 `MapDriveTest` / `RouteDriveTest`，
+  与 `VehicleDashboardHud` 共用同一 `VehicleDashboardData` 快照；`VehicleSystemsTest` S5 含 3 项断言。
+  样式与布局见 [ui-hud-advisor-v5-impl.md](ui-hud-advisor-v5-impl.md)。
 - `VehicleDebugHud`（`BUSDRIVER_DEBUG_HUD=1` 打开）：逐轮 load/slip/grounded、相机模式等开发者数据。
 - `VehicleTelemetry`（`src/vehicle/physics/dev/VehicleTelemetry.cs`）：每物理帧采样（速度/加速度/yaw/
   roll/pitch/steer/rpm/gear/各轮 load+slip+grounded/ABS/TC/缓速器/驻车），可导出 JSON 摘要 + 全量样本 + CSV。
@@ -436,7 +455,7 @@ public interface IVehicleInputSource {
 
 - 代码内置 `CityBus2Axle`（无 base 数据依赖）、4000 m 平地、`ScriptedInputSource` 确定性输入；
   每项测试前传送回原点、清速度、回 1 挡/空挡、等 1 s 稳定。
-- **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 9 项约 2–3 s 跑完。
+- **`--fixed-fps 60` 必须**：让物理按固定步长快进而不等实时；全部 14 项仿真约 6–7 s 跑完（不含引擎启动）。
 - 退出前 `GC.Collect(); GC.WaitForPendingFinalizers()`：规避 Godot C# `Godot.Collections.Array`
   退出期 finalizer 崩溃（否则 PASS 也可能以非 0 退出码结束）。
 - 历史基线（2026-10-20，升级前 Godot 4.6.3，13.5 t 城市巴士，干沥青；不作为 4.8 复测结果）：
@@ -452,19 +471,26 @@ public interface IVehicleInputSource {
 | T7 | D 挡怠速蠕行 3 s | 0.247 m/s、0 次换挡 | ≤3 m/s、≤2 次换挡 |
 | T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 降速 >70%、横向 ≤3 m |
 
-- **当前基线（2026-10-28，液力变矩器模型改进后，Godot 4.8 beta1，9/9 PASS）**：
+- **当前基线（2026-11-26 复跑，Godot 4.8 beta1，14/14 PASS）**：
 
 | 测试 | 内容 | 实测 | 阈值 |
 |------|------|------|------|
-| T1 | 空挡静止 5 s | 位移 0.058 m、倾角 0.49° | 同左 |
-| T2 | 全油门 0→50 km/h | **12.55 s / 114.7 m / 2 次升挡 / RPM 729–2148 / 最长平段 0.00 s** | 8–20 s、≤8 次、无抖动、**平段 ≤0.4 s** |
-| T3 | 50→0 km/h 全力制动 | 16.45 m、ABS 触发、滑移峰值 0.343 | 14–25 m、横向 ≤2 m、ABS 证据 |
-| T4 | 30 km/h 稳态转向 0.4 | yaw −0.355 rad/s、横向 −35.0 m、roll 2.67°、四轮接地 | 同左 |
-| T5 | 40 km/h 阶跃转向 0.8 | 转向到达 0.517 s、roll 4.79°、yaw 0.706 | 同左 |
-| T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.707 vs 0.429 m/s² | 同左 |
-| T7 | D 挡怠速蠕行 3 s | 0.249 m/s、0 次换挡 | 同左 |
-| T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 同左 |
-| T9 | 变矩器锁止 | 0.5 油门锁止于 **23.7 km/h**（SR 0.901，2 挡）、刹停后释放（0.00）、全油门不锁止 | 锁止 12–40 km/h、SR ≥0.78、停车释放、WOT 不锁 |
+| T1 | 空挡静止 5 s | 位移 0.003 m、倾角 0.49° | 位移 ≤0.2 m、倾角 ≤1° |
+| T2 | 全油门 0→50 km/h | **11.67 s / 107.1 m / 1 次升挡 / RPM 622–2160 / 最长平段 0.03 s** | 8–20 s、≤8 次、无抖动、平段 ≤0.4 s |
+| T3 | 50→0 km/h 全力制动 | 16.59 m、ABS 触发、滑移峰值 0.316 | 14–25 m、横向 ≤2 m、ABS 证据 |
+| T4 | 30 km/h 稳态转向 0.4 | yaw −0.354 rad/s、横向 −35.08 m、roll 2.72°、四轮接地 | yaw 符号正确（右转 < 0）、roll ≤10° |
+| T5 | 40 km/h 阶跃转向 0.8 | 转向到达 0.517 s、roll 5.11°、yaw 0.749 | 到达 ≤0.75 s、roll ≤11.5° |
+| T6 | 50 km/h 缓速器 3 挡 vs 滑行 | 0.724 vs 0.458 m/s² | 0.4–1.5 且快 ≥0.2 m/s² |
+| T7 | D 挡怠速蠕行 3 s | 1.729 m/s、0 次换挡 | ≤3 m/s、≤2 次换挡 |
+| T8 | 20 km/h 手刹 | 5 s 内停住、无横滑 | 降速 >70%、横向 ≤3 m |
+| T9 | 变矩器锁止 | 0.5 油门锁止于 **22.4 km/h**（SR 1.000，1 挡）、刹停后释放（0.00）、全油门不锁止 | 锁止 12–40 km/h、SR ≥0.78、停车释放、WOT 不锁 |
+| T10 | 低速起步转向 | kinematic ratio 0.990、Ackermann 内外差 9.76° | ratio ≥0.45、内轮 > 外轮 ≥2° |
+| T11 | 左转刹停 | 最小 yaw −0.0079 rad/s、停后横向漂移 −0.025 m | 最小 yaw >−0.02、漂移 <0.15 m |
+| T12 | 键盘转向模型 | 静止卷绕 1.050 s 到 90%、高速保持 0.733（目标 0.745） | ≥0.5 s、误差 ≤0.15 |
+| T13 | 停车静摩擦 | 12 kN 前轴侧推位移 19.7 mm、\|yaw\| 5 mrad | <0.03 m、\|yaw\| <0.009 rad/s |
+| T14 | 服务制动刹停点头 | 最大俯仰 1.37°、角速度 0.051 rad/s、停稳瞬间 1.06° | <1.8°、<0.09 rad/s、<1.4° |
+
+> T13 位移受跑次影响（2026-11-26 两次：19.7 / 20.1 mm），阈值不变。
 
 - 环境变量：`BUSDRIVER_DYNAMICS_TESTS=T2,T3` 跑子集；`BUSDRIVER_DYNAMICS_JSON/_CSV=<path>` 导出遥测。
 
@@ -474,9 +500,10 @@ public interface IVehicleInputSource {
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-默认 **62 项断言**：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
-雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致（S5 含 `PEDALS` 踏板模块
-4 项：节点存在、行程随脚本输入、百分比文本、回到怠速；以及挂倒挡后 `GearLabel=R`、`Gear=-1` 的挡位槽断言）；
+默认 **65 项断言**（2026-11-26 实测）：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致（S5 含 `VehicleInfoCard`
+角落仪表 3 项：控件树、共享快照、跟随换车；`PEDALS` 踏板模块 4 项：节点存在、行程随脚本输入、
+百分比文本、回到怠速；以及挂倒挡后 `GearLabel=R`、`Gear=-1` 的挡位槽断言）；
 调试无联锁模式 S7（`CanOpen`/`CanDriveAway`/油门直通/车实际起步/恢复联锁后油门再次清零）；
 键盘踏板渐变 S8 17 项（见 §3.1：渐变/普通封顶/加速满行程/松开加速后回落到普通上限/松开渐变回零/
 刹车不拉满/离合仍分离/模拟直通/重置/`pedal_boost` 与 `rapid_action` 绑定 + 真实输入源的渐进/封顶/
@@ -489,13 +516,26 @@ $env:BUSDRIVER_DOOR_ANIM_SII='/vehicle/driveable/remark1.sii'
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-S6 额外 14 项断言（含 S6 时总计 **75 项**）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
+S6 额外 14 项断言（含 S6 时总计 **79 项**，S6 合计未实跑）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
 构出 `PmaRig` 骨骼层级并被动画复用（17 bones）；绑定后动画保持 idle（不再自播放）；停稳+驻车开门被接受；
 ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open` 后姿态保持（铰链骨 ~90° 不弹回）；
 关门后恢复约 0°。可选：`BUSDRIVER_DOOR_ANIM_DEBUG=1` 打印轨道/骨骼/蒙皮诊断；
 `BUSDRIVER_DOOR_ANIM_CAPTURE=<png 前缀>`（去掉 `--headless`）按 phase 截图
 （`closed/opening/open/closing/closed-again` × `side/front/close/threequarter`）；
 `BUSDRIVER_DOOR_ANIM_HIDE=1` 额外截一张隐藏 AnimatedParts 的对照图。
+
+### 9.3 其它车辆域无头回归
+
+| 场景 | 内容 | 开关/说明 |
+|------|------|-----------|
+| `TransmissionTest.tscn` | 物理变速 T1–T11（装配/起步/坡起/kickdown/jerk/P2/暂停/60-120 Hz/稳定/熄火/拖曳） | `BUSDRIVER_TRANSMISSION_TESTS`、`_JSON/_CSV`；`docs/transmission-impl.md` |
+| `ElectrifiedPowertrainTest.tscn` | 纯电 E1–E14 + 混动 H1–H6（回收/充电/热管理/配置绑定/VVVF） | `BUSDRIVER_ELECTRIC_TESTS`、`_JSON/_CSV`；`docs/electrified-powertrain-impl.md` |
+| `VvvfProgramTest.tscn` | VVVF 牵引程序 TP1–TP7（VFS 加载→调度→调制/声学映射） | `BUSDRIVER_VVVF_PROGRAM_SELFTEST`；`docs/vvvf-traction-program.md` |
+| `VehicleAudioTest.tscn` | 车辆声音 A1–A5（总线/引擎/电机/熄火静音） | `docs/vehicle-audio-p0.md` |
+| `VehicleLoadTest.tscn` | SII 车辆装配 + 手动挡熄火原地停车（`stall`） | `BUSDRIVER_LOAD_TEST_SELFTEST`；见 §5.4 |
+| `VehicleLowSpeedProbe.tscn` | 人工低速探针 P1–P12（逐帧 CSV） | `PROBE_VEHICLE`、`PROBE_ONLY_BRAKESTOP`；见 §4.1/§4.2 |
+
+断言数以 `AGENTS.md` 对应行为准（§9.1/§9.2 为 2026-11-26 复跑）。
 
 其它既有回归：`dotnet run --project tools/BusDriver.Smoke`（核心层）、`SignPhysicsTest`、`SignIdleAudit`、
 `VegetationAudit`（世界层）。
@@ -516,7 +556,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（62 项，S6 门动画需 base 时再加 14 项）
+7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（默认 65 项，S6 门动画需 base 时再加 14 项）
    防止回归。
 
 ### 10.1 已修正的历史坑（重要）
@@ -541,10 +581,12 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
   `DrivingAidsPreset` 全关 + 降低轮胎 μ/转向敏感度作为 Arcade 预设。
 - **ESC** 默认关闭，符号/增益需实车标定后再启用。
 - **挂车气路**：挂车使用虚拟空压机常充，未与牵引车储气筒耦合。
-- **SII 质量/轴荷**：`driveable_vehicle_data` 不含整备质量，当前用代码预设质量；后续可从 PMC/更多字段估算。
-- **蠕行标定**：默认 34 Nm 产生缓慢蠕行（3 s 约 0.25 m/s），如要 1.0–1.5 m/s 需继续增大并同步放宽
-  `VehicleDynamicsTest` T1（已改为空挡测量，不受影响）或 T7。
-- **音频**：发动机/制动/缓速器声音未接（Phase 4）。
+- **SII 质量**：`driveable_vehicle_data` 不含整备质量，质量仍用代码预设（电动化 profile 会再加电池/电机质量增量）；
+  质心已由 `AutoCenterOfMass` 从视觉 AABB / 轮位估算（`VehicleCenterOfMassEstimator`），无需手填。
+- **蠕行标定**：默认 34 Nm 经物理变速/变矩器产生怠速蠕行，3 s 实测约 1.7 m/s（T7 阈值 ≤3 m/s）；要更强可增大
+  `EnginePreset.IdleCreepTorque`。
+- **音频**：车辆引擎/电机声已接（`VehicleAudioController`，`VehicleLoader.cs:113` 加载时自动挂载，
+  `VehicleAudioTest` A1–A5）；制动/缓速器/风噪层仍未覆盖（Phase 4 剩余）。
 
 ---
 
@@ -555,13 +597,20 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 | [vehicle-physics.md](vehicle-physics.md) | 车辆物理层：坐标、悬架、轮胎、挂接、调试场景 |
 | [roadmap.md](roadmap.md) | Phase 2 车辆里程碑与验收状态 |
 | [parity-checklist.md](parity-checklist.md) | 对等验收清单（M2 车辆项） |
-| [vehicle-route-driving-design.md](vehicle-route-driving-design.md) | 下一阶段线路驾驶/站点玩法设计 |
+| [vehicle-route-driving-design.md](vehicle-route-driving-design.md) | 线路驾驶/站点玩法设计 |
+| [transmission-impl.md](transmission-impl.md) | 物理变速系统（AT/AMT/DCT/CVT/单速、熄火/起动机） |
+| [electrified-powertrain-impl.md](electrified-powertrain-impl.md) | 纯电/并联混动、VVVF、能量账本 |
+| [vehicle-audio-p0.md](vehicle-audio-p0.md) | 车辆声音（引擎/电机/总线） |
+| [vvvf-traction-program.md](vvvf-traction-program.md) | VVVF 牵引程序与声学 |
+| [vehicle-selection-design-and-development.md](vehicle-selection-design-and-development.md) | 车辆目录与选择 UI |
+| [ets2-coach-drive.md](ets2-coach-drive.md) | ETS2 客车在 bus1 上驾驶 |
 
 ## 物理变速系统（2026-10-31）
 
 §5.2/§5.3 描述的旧“变矩器 + 离散挡位/计时断扭”已被**物理变速系统**取代：`src/core/vehicle/transmission/`
 （直接约束求解、有界容量摩擦元件、行星排/同步器/PID/能量账本）与 `config/transmission/catalog.json`；
-柴油默认 `generic_bus_at`（CR-CR 4AT + 变矩器/TCC）、bydbus2 为 P2 AMT、bydbus1/3 为单速、DCT/CVT 为显式开发预设。
+柴油默认 `generic_bus_at`（CR-CR 4AT + 变矩器/TCC）、bydbus2 为 P2 AMT、bydbus1/3/4/5 为单速（3 为 dev 程序，
+4/5 为参考 VVVF A/B）、DCT/CVT 为显式开发预设。
 实现、台架/整车验收数字与已知限制见 [transmission-impl.md](transmission-impl.md)；旧 `TransmissionComponent` 仅作为
 装配失败时的明确 legacy 回退保留。
 

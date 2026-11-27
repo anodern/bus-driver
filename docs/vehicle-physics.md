@@ -32,7 +32,8 @@
 | 轴 | 方向 |
 |----|------|
 | **+Z** | 车头前方 |
-| **+X** | 右侧 |
+| **-X** | 右侧（物理/视觉右） |
+| **+X** | 左侧（代码历史把 +X 命名为 "right"，见下注） |
 | **+Y** | 向上 |
 
 - 车轴位置：`AxlePreset.PositionZ`（相对车身原点，米）
@@ -59,7 +60,13 @@
 ```
 src/vehicle/
 ├── VehiclePhysicsBridge.cs          # SII → VehiclePreset 桥接
-├── VehiclePresetBuilder.cs          # 代码预设 + SII 覆盖（单位标定）
+├── VehiclePresetBuilder.cs          # 代码预设 + SII 覆盖（单位标定、质量/悬架缩放）
+├── VehicleLoader.cs                 # SII 整车加载（PMG 视觉 + PMC 碰撞 + preset + 音频挂载）
+├── VehicleCenterOfMassEstimator.cs  # 由视觉 AABB / 轮位估算质心（AutoCenterOfMass）
+├── VehicleLights.cs                 # 灯光节点（大灯/尾灯/转向灯/倒车灯）
+├── VehicleCoordinateFix.cs / AxleGeometry.cs / VehicleLoadLog.cs
+├── TransmissionCatalogLoader.cs     # VFS 读 config/transmission/catalog.json
+├── PowertrainProfileCatalogLoader.cs# VFS 读 config/powertrain/profiles.json + drive_programs
 ├── input/                           # 输入抽象与离散命令
 │   ├── IVehicleInputSource.cs
 │   ├── GodotVehicleInputSource.cs   # 键盘 + 手柄（模拟转向/扳机）
@@ -69,35 +76,48 @@ src/vehicle/
 ├── systems/                         # 车辆功能状态机
 │   ├── VehicleDoorSystem.cs         # Closed/Opening/Open/Closing + 联锁 + PMA
 │   ├── WiperSystem.cs               # Off/Intermittent/Slow/Fast
-│   └── VehicleLightSystem.cs        # 大灯/转向灯/双闪/刹车灯/倒车灯
+│   ├── VehicleLightSystem.cs        # 大灯/转向灯/双闪/刹车灯/倒车灯
+│   └── dev/VehicleSystemsTestScene.cs
 ├── ui/                              # 仪表
 │   ├── VehicleDashboardData.cs
-│   └── VehicleDashboardHud.cs
+│   ├── VehicleDashboardHud.cs
+│   └── TransmissionDisplay.cs       # 物理变速 → 驾驶显示（D/N/R 契约）
+├── camera/                          # 多视角相机
+│   ├── VehicleMultiViewCamera.cs
+│   └── VehicleCameraProfile.cs / VehicleCameraBounds.cs
+├── audio/                           # 车辆声音（P0 引擎/电机）
+│   ├── VehicleAudioController.cs / PlayerVehicleAudioSource.cs
+│   ├── SiiVehicleSoundProfileBuilder.cs
+│   └── dev/VehicleAudioTestScene.cs
+├── catalog/                         # 车辆目录 / 换车与动力解析
+│   ├── VehicleCatalogService.cs
+│   └── VehicleConfigResolver.cs
 └── physics/
     ├── VehicleController.cs         # 根节点：RigidBody3D + 主循环 + 遥测
     ├── VehicleAxle.cs               # 运行时轴组（左右轮 + 防倾杆）
     ├── VehicleInputState.cs         # 归一化驾驶输入
-    ├── VehiclePresetFactory.cs      # 代码内置默认预设（6×4 / 半挂 / 城市巴士）
+    ├── VehiclePresetFactory.cs      # 代码内置默认预设（6×4 / 半挂 / 城市巴士 / 纯电 / 混动）
     ├── VehicleSpawnHelper.cs        # 静平衡生成高度
     ├── config/                      # Export Resource 预设
-    │   ├── VehiclePreset.cs         # 整车（含 TireModel/BrakeSystem/DrivingAids 引用）
+    │   ├── VehiclePreset.cs         # 整车（含 TireModel/BrakeSystem/DrivingAids/Electrified 引用）
     │   ├── AxlePreset.cs / WheelPreset.cs
     │   ├── EnginePreset.cs / TransmissionPreset.cs / FrictionPreset.cs
     │   ├── TireModelPreset.cs       # 载荷敏感/松弛长度/滚动阻力
     │   ├── BrakeSystemPreset.cs     # 气压制动系统
-    │   └── DrivingAidsPreset.cs     # ABS/ASR/ESC/缓速器/排气制动开关与参数
+    │   ├── DrivingAidsPreset.cs     # ABS/ASR/ESC/缓速器/排气制动开关与参数
+    │   └── ElectrifiedPowertrainPreset.cs / HybridPowertrainPreset.cs
     ├── wheel/                       # 单轮物理
     │   ├── WheelController.cs       # 核心：检测 / 悬架 / 轮胎（载荷敏感+松弛）/ 反作用扭矩
-    │   ├── AdaptiveGroundDetection.cs
+    │   ├── AdaptiveGroundDetection.cs / IGroundDetection.cs
     │   ├── Spring.cs / Damper.cs
     │   └── WheelHit.cs / WheelFrictionState.cs
-    ├── steering/SteeringController.cs
+    ├── steering/SteeringController.cs + SteeringInputMode.cs
     ├── brakes/BrakeController.cs    # bar 级气压模型 + 载荷感知分配 + 驻车弹簧
-    ├── powertrain/                  # 发动机 → 变矩器 → 变速箱 → 差速器 → 轮
-    │   ├── Powertrain.cs / EngineComponent.cs / TorqueConverterComponent.cs
-    │   ├── TransmissionComponent.cs / ClutchComponent.cs
-    │   ├── DifferentialComponent.cs / WheelComponent.cs
-    │   └── PowertrainComponent.cs
+    ├── powertrain/                  # 驱动力分配（legacy 链 + 电动化）
+    │   ├── Powertrain.cs / EngineComponent.cs / TorqueConverterComponent.cs   # legacy 回退链
+    │   ├── TransmissionComponent.cs / ClutchComponent.cs                      # legacy 回退链
+    │   ├── DifferentialComponent.cs / WheelComponent.cs / PowertrainComponent.cs
+    │   └── ElectricPowertrain.cs / HybridPowertrain.cs                        # 纯电 / 并联混动
     ├── aids/                        # 电子辅助
     │   ├── VehicleDrivingSystems.cs # ABS/ASR/ESC/缓速器/停车制动
     │   └── DriverAidState.cs
@@ -105,22 +125,35 @@ src/vehicle/
     │   ├── TrailerModule.cs         # 挂车 kingpin 标记
     │   └── TrailerHitchModule.cs    # 第五轮 + Generic6DOFJoint3D
     └── dev/                         # 调试场景与无头回归
-        ├── WheelPhysicsTestScene.cs
-        ├── TractorTrailerTestScene.cs
-        ├── VehicleTestWorld.cs
-        ├── VehicleDebugHud.cs
-        ├── VehicleDynamicsTestScene.cs   # T1–T9 无头动力学验收
+        ├── WheelPhysicsTestScene.cs / TractorTrailerTestScene.cs
+        ├── VehicleTestWorld.cs / VehicleDebugHud.cs / ChaseCamera.cs
+        ├── VehicleDynamicsTestScene.cs   # T1–T14 无头动力学验收
         ├── VehicleTelemetry.cs           # 逐帧遥测/JSON/CSV
-        ├── MapDriveTestScene.cs
-        └── ChaseCamera.cs
+        ├── MapDriveTestScene.cs / VehicleLoadTestScene.cs
+        ├── VehicleLowSpeedProbeScene.cs / VehicleRenderProbeScene.cs
+        ├── TransmissionTestScene.cs / ElectrifiedPowertrainTestScene.cs
+        └── VvvfProgramTestScene.cs
+```
+
+> 变速核心（AT/AMT/DCT/CVT/单速、C0/同步器/能量账本）在引擎无关层 `src/core/vehicle/transmission/`；
+> 电动化模型（电池/电机/充电/热管理/VVVF 牵引程序）在 `src/core/vehicle/powertrain/`；数据在
+> `config/transmission/catalog.json`、`config/powertrain/profiles.json`、`config/vehicle/driveable/*.sii`。
+
+```text
 
 scenes/dev/
-├── WheelPhysicsTest.tscn            # 单节 6×4 测试
+├── WheelPhysicsTest.tscn            # 单节 6×4 测试 + 仪表 HUD + 追逐相机
 ├── TractorTrailerTest.tscn          # 牵引车 + 半挂
-├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场
-├── MapDriveTest.tscn                # bus1 按范围流式加载（512/768 m）+ SII 巴士 + 仪表 HUD；全图模式 BUSDRIVER_MAP_LOAD_ALL=1
-├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T9）
-└── VehicleSystemsTest.tscn          # 无头车辆功能回归（61 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 14 项门动画）
+├── VehicleLoadTest.tscn             # SII 车辆 + 平坦测试场（LOAD_TEST_SELFTEST / stall）
+├── VehicleLowSpeedProbe.tscn        # 低速转向/轮胎/制动人工探针（P1–P12）
+├── VehicleRenderProbe.tscn          # 车辆渲染探针（截图用）
+├── VehicleAudioTest.tscn            # 车辆声音无头回归（A1–A5）
+├── TransmissionTest.tscn            # 物理变速无头验收（T1–T11）
+├── ElectrifiedPowertrainTest.tscn   # 纯电/混动无头回归（E1–E14 / H1–H6）
+├── VvvfProgramTest.tscn             # VVVF 牵引程序自检（TP1–TP7）
+├── MapDriveTest.tscn                # bus1 默认流式（512/768 m）+ SII 巴士 + 仪表 HUD；BUSDRIVER_MAP_LOAD_ALL=1 才全图
+├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T14）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（默认 65 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 S6 14 项 → 79）
 ```
 
 ---
@@ -129,10 +162,6 @@ scenes/dev/
 
 ```mermaid
 flowchart TB
-    subgraph input [输入]
-        VI[VehicleInputState]
-    end
-
     subgraph input [输入]
         SRC[IVehicleInputSource.Poll]
         VI[VehicleInputState]
@@ -171,6 +200,10 @@ flowchart TB
 11. 汇总 `_combinedLoad`、`_groundedWheelCount`（供下一帧使用）
 12. **车辆功能层**：车门/雨刮/灯光状态机；**遥测**：`SpeedKmh/YawRate/LatAccel/Roll/Pitch`
 13. 消费边沿输入：`ShiftUp/Down`、`Commands.ClearEdges()`
+
+> **电动化车辆**（`Preset.Electrified` 非空）在上述柴油流程上多三步钩子：`Electric/Hybrid.BeginStep`
+> （HV/附件/温度 + 驱动/回收提案，在建压与摩擦制动之前）→ `BlendServiceBrakes`（摩擦制动与回收融合，
+> 在驾驶辅助之前）→ `CommitStep`（轮步进之后结算能量账本），见 `VehicleController.cs:640-641,658-659,678-679`。
 
 ### 4.2 `WheelController.Step` 内部
 
@@ -212,7 +245,13 @@ flowchart TB
 | `DrivingAidsPreset` | ABS/ASR/ESC/排气制动/缓速器的开关与目标参数 |
 | `WheelController` | 单逻辑轮节点（`Node3D` 子节点，非刚体） |
 | `VehicleAxle` | 运行时：`Left` + `Right` + `Preset` |
-| `Powertrain` | 发动机 RPM 由轮速反推；经变矩器、档比、差速器分到驱动轴 |
+| `Powertrain` | 发动机 RPM 由轮速反推；经变矩器、档比、差速器分到驱动轴（legacy 回退链） |
+| `ElectricPowertrain` / `HybridPowertrain` | 纯电 / 并联混动：核心层控制器 + 回收融合 + 能量账本（`Hybrid` 内含 C0 与 AMT） |
+| `ElectrifiedPowertrainPreset` / `HybridPowertrainPreset` | 电动化 profile（电池/电机/充电/热管理/C0） |
+| `TransmissionCatalogLoader` / `PowertrainProfileCatalogLoader` | 经 `GamePaths.Vfs` 读 `config/transmission` 与 `config/powertrain` |
+| `VehicleCatalogService` | 车辆目录 / 换车与动力解析（`vehicle list`、车辆选择 UI） |
+| `VehicleCenterOfMassEstimator` | 由视觉 AABB / 轮位估算质心（`AutoCenterOfMass`） |
+| `VehicleAudioController` / `PlayerVehicleAudioSource` | 车辆引擎/电机声（`VehicleLoader` 加载时自动挂载） |
 | `TorqueConverterComponent` | 液力变矩器：失速扭矩比/容量因子/锁止离合器/倒拖衰减；失速转速由发动机曲线与容量因子解平衡，解锁目标随涡轮连续上升（无固定平台），锁止默认 SR≥0.80、车速≥6 m/s |
 | `VehicleDrivingSystems` | 电子辅助：ABS/ASR/ESC/缓速器/停车制动 |
 | `DriverAidState` | 辅助系统实时状态（HUD/遥测/测试读取） |
@@ -355,9 +394,16 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/WheelPhysicsTest.tscn` | `WheelPhysicsTestScene` | 单节 6×4 + 地面/坡道/路缘 + 仪表 HUD + 追逐相机 |
 | `scenes/dev/TractorTrailerTest.tscn` | `TractorTrailerTestScene` | 6×4 + 三轴半挂 + 自动挂接 |
 | `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
-| `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | 全图 `bus1.mbd` + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
-| `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 加速 / T3 制动 / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹；exit 0/1 |
-| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块）/ 调试无联锁 S7 / 键盘踏板渐变 S8，默认 61 项断言；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 75）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
+| `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | `bus1` 默认按范围流式加载（512/768 m，出生区块预加载后才生成车辆）；`BUSDRIVER_MAP_LOAD_ALL=1` 才全图 + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
+| `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 0–50 加速 / T3 50–0 制动+ABS / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹 / T9 变矩器锁止 / T10 低速起步转向 / T11 左转刹停 / T12 键盘转向模型 / T13 停车静摩擦 / T14 服务制动点头；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块、`VehicleInfoCard` 角落仪表、倒挡 `GearLabel=R`）/ 调试无联锁 S7 / 键盘踏板渐变 S8，默认 65 项断言（2026-11-26 实测）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 79，S6 合计数未实跑）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
+
+其它车辆域无头场景：`TransmissionTest`（物理变速 T1–T11）、`ElectrifiedPowertrainTest`（纯电/混动 E/H）、
+`VvvfProgramTest`（VVVF 牵引程序）、`VehicleAudioTest`（车辆声音 A1–A5）、`VehicleLowSpeedProbe`（人工低速探针），
+断言数与开关以 `AGENTS.md` 对应行为准。MapDriveTest 额外调试变量：`BUSDRIVER_MAP_VEHICLE`、`BUSDRIVER_MAP_YAW`、
+`BUSDRIVER_MAP_SPAWN_POS`、`BUSDRIVER_MAP_AUTODRIVE`、`BUSDRIVER_MAP_VEHICLE_GI_DISABLED`、`BUSDRIVER_MAP_CAPTURE(_FRAMES)`、
+`BUSDRIVER_BENCH_STREAMING`、`BUSDRIVER_BENCH_QUIT`（完整清单见 `docs/material-shader-contract.md`、
+`docs/performance-benchmark.md`）。
 
 无头回归运行方式见 [driving-simulation.md §9](driving-simulation.md#9-无头验收headless-regression)；
 `BUSDRIVER_DEBUG_HUD=1` 强制打开逐轮调试 HUD（`=0` 强制关闭；默认 VVVF 车辆打开、柴油/generic 关闭）。
@@ -377,21 +423,25 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 |----------|------|
 | `Tractor6x4()` | 8000 kg；前转向轴 + 2 驱动后轴；6 轮 |
 | `SemiTrailer()` | 15000 kg；3 轴无驱动；`IsTrailer = true` |
-| `CityBus2Axle()` | 13500 kg；前转向 + 后驱动 2 轴城市巴士（1600 Nm、5 挡自动、final 5.0、45° 转向、气压制动 + ABS/ASR/缓速器）；车身原点约 0.95 m 高、质心约 1.35 m |
+| `CityBus2Axle()` | 13500 kg；前转向 + 后驱动 2 轴城市巴士（1600 Nm、5 挡自动、final 5.0、45° 转向、气压制动 + ABS/ASR/缓速器）；车身原点约 0.95 m 高；质心由 `AutoCenterOfMass` 按视觉包围盒/轮位估算（`CenterOfMassHeightRatio = 0.42`） |
+| `BatteryElectricCityBus2Axle()` / `ParallelHybridCityBus2Axle()` | 纯电 / 并联混动版本（配合 `ElectrifiedPowertrainPreset`）；MapDrive/RouteDrive 经 `ResolveDevElectrifiedProfile()` 按 `BUSDRIVER_POWERTRAIN` 选动力 |
 
 所有工厂方法都会附上 `TireModelPreset` / `BrakeSystemPreset` / `DrivingAidsPreset`（`ApplySimulationPresets`），
-也可用 `.tres` 覆盖。完整驾驶系统调参见 [driving-simulation.md §10](driving-simulation.md#10-调参指南新车型--手感)。
+也可用 `.tres` 覆盖。电动化预设、目录绑定与 `config/powertrain/profiles.json` 的选择规则见
+[electrified-powertrain-impl.md](electrified-powertrain-impl.md)；完整驾驶系统调参见 [driving-simulation.md §10](driving-simulation.md#10-调参指南新车型--手感)。
 
 ### 9.2 关键调校字段
 
 **整车 `VehiclePreset`**
 
 - `Mass`, `CenterOfMass` — 质量与质心（质心偏后/偏低更稳）
+- `AutoCenterOfMass`（默认 true）、`CenterOfMassHeightRatio`（0.42）、`CenterOfMassLongitudinalRatio`（0.42）— 加载时由视觉 AABB / 轮位自动估算质心（`VehicleCenterOfMassEstimator`）；`AutoCenterOfMass = false` 时用预设值
 - `BodyColliderExtents/Offset` — 自动碰撞盒；**底面应高于轮胎接地点**，避免箱体先触地
 - `MaxSteerAngle`, `SteerRate`, `HighSpeedSteerFactor`, `SteerSpeedCurveExponent`, `SteerHighSpeedRate` — 转向
 - `MaxBrakeTorque`, `BrakeResponseTime` — 制动力矩（气压模型在 `BrakeSystemPreset`）
 - `DragArea` — 二次空气阻力
 - `TireModel`, `BrakeSystem`, `DrivingAids` — 真实驾驶子系统资源（可为空 = 用默认）
+- `Electrified` — 纯电/并联混动 profile（`ElectrifiedPowertrainPreset` / `HybridPowertrainPreset`，为空 = 柴油）
 
 **单轴 `AxlePreset`**
 
@@ -522,17 +572,18 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 2. `WheelController.cs` — 单轮物理核心（轮胎/悬架/载荷敏感）
 3. `VehiclePresetFactory.cs` — 默认数值参考
 4. `VehicleLoader.cs` — SII 整车加载（PMG + PMC + preset）
-5. `Powertrain.cs` / `TorqueConverterComponent.cs` — 驱动链与变矩器
+5. `Powertrain.cs` / `TorqueConverterComponent.cs`（legacy 回退）与 `src/core/vehicle/transmission/`、`ElectricPowertrain.cs` / `HybridPowertrain.cs` — 动力链
 6. `BrakeController.cs` / `VehicleDrivingSystems.cs` — 气压制动与 ABS/ASR/缓速器
 7. `MapDriveTestScene.cs` — 真实地图驾驶示例
 8. `TractorTrailerTestScene.cs` — 组合用法示例
 9. `VehiclePhysicsBridge.cs` — SII 集成
-10. `src/vehicle/input/` / `src/vehicle/systems/` / `src/vehicle/ui/` — 输入、车辆功能与仪表
+10. `src/vehicle/input/` / `src/vehicle/systems/` / `src/vehicle/ui/` / `src/vehicle/audio/` / `src/vehicle/camera/` / `src/vehicle/catalog/` — 输入、车辆功能、仪表、声音、相机与车辆目录
 11. `VehicleDynamicsTestScene.cs` / `VehicleSystemsTestScene.cs` — 无头回归
 
 ---
 
-*文档版本与代码同步至 2026-10-29（低速轮胎/转向修复）；若 API 变更请优先以源码 XML 注释为准。
+*文档版本与代码同步至 2026-11-26（电动化动力链/车辆声音/多视角相机/车辆目录并入；T1–T14、
+`VehicleSystemsTest` 默认 65 项、坐标 -X=右 校正）；若 API 变更请优先以源码 XML 注释为准。
 驾驶系统设计/调参/验收细节见 [driving-simulation.md](driving-simulation.md)。*
 
 > 2026-10-31：动力链变速箱部分已迁移到物理核心 `src/core/vehicle/transmission/`（AT/AMT/DCT/CVT/单速、

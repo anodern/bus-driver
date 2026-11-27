@@ -517,8 +517,11 @@ RouteDriveTest PASS
 10. **MapDriveTest 不是密度演示场景**：其巴士出生点距最近车道 111 m 且会驶离路网覆盖范围（见 §6.2）。
 11. **`LaneOccupants` 必须在所有回收路径释放**：`RequestRecycle`（立刻释放）与 `ReleaseCar(TrafficId)`
     （核 Retired 事件兜底）两条路径都要移除占用，否则 lane 会被永久标记为"已占"，生成配额全被拒绝。
-12. **任务评分还没有交通事件源**：`ScoreLedger` 已有 `TrafficViolation`（闯红灯 −200）/`TrafficRuleObeyed`
-    （绿灯 +30），但 `RouteDriveController` 尚未读取信号状态，所以任务里目前不会因 AI 交通/红灯加减分。
+12. **任务评分已接入交通事件源（2026-11-14）**：`RouteDriveController.OnVehicleBodyEntered` 对
+    `WorldPhysicsLayers.Traffic` 刚体按相对速度发 `0x0C`（−100；0.1 m/s 门槛、5 s actor 锁定）；
+    `RouteDriveTestScene` 用 `TrafficRuleApproachTable` + `TrafficSignalController.GetGroupState` 判定
+    停止线越线，发 `0x0E`（红灯 −200）/`0x0F`（绿灯 +30），自检打印 `approaches=379 plans=70 crossings=N`。
+    仍缺 `0x01/0x07/0x09/0x0B` 等 inference 事件的交通触发源（证据不足保持中立）。
 13. **任务场景车流密度受出生点约束**：schoolbus2 出生点距最近车道 23 m、airport1 55 m，稳态约 8 辆；
     这是 170–220 m 生成带 + 每 200 m ≤8 辆 + 每 lane ≤1 辆的人口政策（§4.1）决定的，调高
     `BUSDRIVER_TRAFFIC_MAX` 不会显著变密。

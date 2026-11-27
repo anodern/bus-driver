@@ -2,7 +2,7 @@
 
 > 当前运行环境（2026-10-24）：Godot 4.8 beta1 .NET 版，主工程 `Godot.NET.Sdk/4.8.0-beta.1`，Jolt Physics；主工程与独立 Smoke、MaterialCheck 工程统一为 `net10.0`，不再维护 .NET 8 兼容。场景命令使用 4.8 控制台，后文历史记录按各自日期和实际引擎版本解读。
 
-> 更新日期：2026-10-21。输入抽象、车门联锁/PMA、车辆功能与仪表已完成；引擎无关的任务/线路数据层（`src/core/game/`）已实现并通过无头验证；本文的任务状态机与 `RouteDriveTest` 仍为待实施设计。当前优先级见 [roadmap.md §2.7](roadmap.md#27-下一步执行顺序2026-10-21)。
+> 更新日期：2026-11-26。输入抽象、车门联锁/PMA、车辆功能与仪表已完成；引擎无关的任务/线路数据层（`src/core/game/`）与 Godot 运行时（`RouteDriveTest`/`RouteDriveController` + M4 结算/高分 UI）均已实现并端到端自检。本文保留设计说明；当前验收状态与优先级见 [roadmap.md](roadmap.md) 与 [parity-checklist.md](parity-checklist.md)。
 
 ## 1. 目标
 
@@ -18,7 +18,7 @@
 6. 关门发车后自动切换下一站。
 7. 跑完全线后显示时间与基础评分。
 
-首个版本只实现 `bus_lane_mission_ctrl`。监狱线（`prison_mission_ctrl`）自 2026-11-12 起可装配并验证评分策略，2026-11-13 起到站改为 checkpoint drive-through（见 §7.3 S4 更新），但直升机 quest item 等玩法差异仍未实现；AI 交通、3D 乘客、完整导航和原版评分对等放到后续阶段。
+首个版本只实现 `bus_lane_mission_ctrl`。监狱线（`prison_mission_ctrl`）自 2026-11-12 起可装配并验证评分策略，2026-11-13 起到站改为 checkpoint drive-through（见 §7.3 S4 更新），但直升机 quest item 等玩法差异仍未实现；AI 交通已于 2026-11-10 接入任务场景、2026-11-14 接入评分事件（`0x0C` 碰撞、`0x0E/0x0F` 信号）；3D 乘客、完整导航和原版评分对等放到后续阶段。
 
 ## 2. 现有基础与缺口
 
@@ -34,9 +34,9 @@
 
 ### 2.2 主要缺口
 
-- `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（135 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
-- Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板），场景 `scenes/dev/RouteDriveTest.tscn`。
-- 仍未实现：正式结算/任务选择 UI 之外的音频、AI 交通、监狱线专属玩法与专属结算；`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
+- `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（`--mission-tests` 226 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
+- Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板；M3 起为 `GameHudView` 薄包装），场景 `scenes/dev/RouteDriveTest.tscn`（默认线路 `schoolbus2`，`BUSDRIVER_ROUTE_MISSION` 可覆盖）。
+- 已实现（2026-11-26 复核）：正式任务选择/结算/高分榜 UI（M2–M4）、音频总线 + 车辆引擎声（M1）、AI 交通车流与任务评分事件源（2026-11-10/14）、监狱线专属结算行（2026-11-13，4/6 行）。仍未实现：`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收、3D 乘客/完整导航、监狱线直升机玩法；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
 - 监狱线 `prison_mission_ctrl` 数据管线自 2026-11-12 起支持装配（`prison1/3/4` 真实数据通过，稀疏 `entering_passengers` 补 0 属 inference）；到站流程已按 `FUN_004e27f0` 证据改为 checkpoint drive-through，直升机目标等玩法差异仍未实现。见 §7.3 S4 更新。
 - `WorldRegistry` 依赖区块实际生成后才收集 QuestPoint，不能作为线路权威数据源（数据层已验证不需要它）。
 
@@ -85,7 +85,7 @@ MissionCatalogEntry（任务目录行）
 |---|---|
 | `RouteDriveController` | 任务加载、地图初始化、车辆生成、线路推进（已实现；停靠检测/服务流程首版内联，未拆独立 adapter） |
 | `RouteDriveTestScene` | 开发场景：`RouteDefinition` 解析、环境/流加载/车辆生成/站点呈现与 `BUSDRIVER_ROUTE_SELFTEST` 无头自检（已实现）；默认线路 `schoolbus2`，`BUSDRIVER_ROUTE_MISSION` 覆盖、控制台 `route` 运行中换线（2026-10-26） |
-| `RouteHud` | 显示阶段、下一站、距离、计划/实际、乘客、车门和评分/结算面板（已实现；首版代码构建 UI） |
+| `RouteHud` | `GameHudView` 薄包装（M3 起）：保留阶段/下一站/距离/计划/实际/乘客/车门/评分等 8 行接口与自检；玩家 HUD 由 V5 角落仪表卡 + 建议条/小地图呈现，见 [ui-hud-advisor-v5-impl.md](ui-hud-advisor-v5-impl.md) |
 | `StopDetectorAdapter` / `StopServiceController` | 首版由 `RouteDriveController` 内联实现（半径+进站段方向+静止保持判定、`DockingReady` 后由玩家开门确认、停站计时）；服务点与联锁拆分待 P3 |
 | `RouteStopPresentation` | 已实现（2026-10-22）：地图区块流生成站点 plate/shelter/zone，`BusStopSpawner.SetPlateActive/IsPlateActive` 切换 active/inactive 站牌，`RouteDriveTestScene` 按 `RouteSession.NextStopIndex` 高亮目标站的橙色停车区域（见 §5.3）；2026-10-24 起按 PMD look 名 `active/inactive` 切换站亭的绿色/灰色表情，并在世界加载/区块生成阶段一次性应用（见 §5.4） |
 
@@ -269,7 +269,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - 全图 3 条监狱线路真实数据装配通过：`prison1` 13 站 / `prison3` 11 站 / `prison4` 8 站，车辆 `vehicle.jail1`，`driving_times`/`bus_stop_times` 均为 0 → `TimetableAvailable=false`（无分段倒计时）。
 - 数据异常（inference，来自 shipped 数据）：三条监狱线的 `entering_passengers` 只有 1 项、`max_leaving_passengers` 0 项，而时刻表声明 13/11/8 站；`ResolveStopIntArray(..., allowShort: prison)` 把缺失逐站项补 0（不复制、不猜总量），公交线保持严格逐站校验。原版监狱控制器（`0x4E27F0`）的乘客/停站语义未取证，待对等验收核对。
 - 策略端到端：真实线路 `RouteSession` 以 `Prison` 策略运行——错误站被拒且不扣分、到站以 `0x06` `+100`、`0x0C` 碰撞不扣分；`ScoringTests` 全事件扫描锁定接受集合 `{0x06, 0x0A, 0x0D, 0x10, 0x16}`。
-- 未完成：监狱线专属结算行与乘客/停站玩法差异（未取证，不臆造）。
+- 已实现（2026-11-13，按 `0x4E2EB0` 反编译证据）：Prison 结算面板省略乘客行（柴油 4 行 / 电动 6 行）。仍未完成：直升机 quest item 拾取玩法与 checkpoint 专属计分触发源（证据不足，不臆造）。
 - 端到端：`BUSDRIVER_ROUTE_MISSION=prison1` 跑 `RouteDriveTest` 自检 PASS（13 站服务、最终分 1200、`traffic rules approaches=379 crossings=4`，信号事件触发但被监狱白名单拒绝为 `accepted=False`）；监狱线能量/depot 断言按控制器跳过（原版监狱控制器无充电循环），`jail1` 出生位姿在地图网格前约 0.27 m 的已知问题记录于计划文档 §6.5。
 - 验证：`--mission-tests` 201 checks（新增真实监狱线路 66 项）、`--scoring-tests` 303 checks。
 
