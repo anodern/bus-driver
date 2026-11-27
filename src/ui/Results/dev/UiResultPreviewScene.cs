@@ -86,6 +86,11 @@ public partial class UiResultPreviewScene : Control {
         }
 
         _originalLocale = UiL10n.Locale;
+        // Self-test assertions are written against en_us; pin it so the result does not depend on
+        // the user's persisted g_lang. Capture keeps the user's locale (or its capture locale env).
+        if (selftest) {
+            UiL10n.SetLocale("en_us");
+        }
         _overlay.SaveRequested += OnSaveRequested;
         _overlay.HighScoresRequested += OnHighScoresRequested;
         _overlay.MainMenuRequested += OnMainMenuRequested;

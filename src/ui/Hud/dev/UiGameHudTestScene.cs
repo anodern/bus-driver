@@ -22,6 +22,7 @@ public partial class UiGameHudTestScene : Control {
     private const string SelftestEnv = "BUSDRIVER_UI_HUD_SELFTEST";
     private const string CaptureEnv = "BUSDRIVER_UI_CAPTURE";
     private const string CaptureFramesEnv = "BUSDRIVER_UI_CAPTURE_FRAMES";
+    private const string CaptureLocaleEnv = "BUSDRIVER_UI_CAPTURE_LOCALE";
     private const string SnapshotEnv = "BUSDRIVER_UI_HUD_SNAPSHOT";
     private const int DefaultCaptureFrame = 30;
 
@@ -33,6 +34,7 @@ public partial class UiGameHudTestScene : Control {
     private bool _captureSaved;
     private bool _captureFinish;
     private int _frame;
+    private string _originalLocale = string.Empty;
     private int _checks;
     private bool _finished;
     private readonly List<string> _failures = new();
@@ -90,6 +92,23 @@ public partial class UiGameHudTestScene : Control {
 
     private async Task RunAsync() {
         await NextFrames(4);
+
+        // Checks below expect en_us text. Pin the locale for the self-test only, so the result does
+        // not depend on the user's persisted g_lang in config.cfg; Finish() restores it. Capture mode
+        // keeps the user's locale.
+        if (_selftest) {
+            _originalLocale = UiL10n.Locale;
+            UiL10n.SetLocale("en_us");
+        }
+        else {
+            // Capture mode honours BUSDRIVER_UI_CAPTURE_LOCALE (like the other UI preview scenes);
+            // without it the user's persisted g_lang is used.
+            string captureLocale = System.Environment.GetEnvironmentVariable(CaptureLocaleEnv) ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(captureLocale)) {
+                _originalLocale = UiL10n.Locale;
+                UiL10n.SetLocale(captureLocale.Trim());
+            }
+        }
 
         if (_hud is null) {
             Fail("GameHudView was not created.");
@@ -384,6 +403,10 @@ public partial class UiGameHudTestScene : Control {
             return;
         }
         _finished = true;
+        if (!string.IsNullOrEmpty(_originalLocale) &&
+            !string.Equals(UiL10n.Locale, _originalLocale, StringComparison.OrdinalIgnoreCase)) {
+            UiL10n.SetLocale(_originalLocale);
+        }
         if (_failures.Count == 0) {
             GD.Print($"UiGameHudTest PASS ({_checks} checks)");
             GetTree().Quit(0);
