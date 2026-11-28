@@ -90,7 +90,7 @@
 | M1-40 | Modern：PBR 材质正确显示 | ☐ | | |
 | M1-41 | Classic：贴近原版简单光照 | ☐ | | |
 | M1-42 | 透明/镂空材质（栏杆等）正确 | ☐ | | |
-| M1-43 | 昼夜：`sun_idx` 驱动光照变化 | ☐ | | 已实现加载时按任务应用（`RouteDriveTestScene.cs:517`，airport1 sun13/sky0）；**按站切换日照未实现**，故未勾 |
+| M1-43 | 昼夜：`sun_idx` 驱动光照变化 | ☐ | | 已实现加载时按任务应用（airport1 sun13/sky0）与按站切换（`RouteDriveTestScene.ApplyStopEnvironment`，`long1` stop#2 实测 sun/sky=8）；站牌材质联动未做，故未勾 |
 | M1-44 | 天空：`sky_idx` 正确 | ☐ | | 同上：加载时应用 sky0；按站切换与视觉对照未做 |
 
 ---
@@ -99,7 +99,7 @@
 
 > **2026-10-20 说明**：按用户明确要求，驾驶层改为 **Simulation-first（更真实/更模拟化）**，不再以原版糟糕的
 > 驾驶手感为对等目标；M2-10 / M2-44 与原版对等目标冲突，保持 ☐ 并在备注记录偏差。新增的驾驶系统与无头
-> 验收（`VehicleDynamicsTest` T1–T14、`VehicleSystemsTest` 65 项；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 14 项共 79 项，S6 合跑本轮未取证）见 [driving-simulation.md](driving-simulation.md)。
+> 验收（`VehicleDynamicsTest` T1–T14、`VehicleSystemsTest` 83 项（2026-11-27，含 S9 后视镜 18 项）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 14 项共 97 项，S6 合跑为车辆侧实跑、验证侧待复跑）见 [driving-simulation.md](driving-simulation.md)。
 
 ### 2.1 车辆加载
 
@@ -128,7 +128,7 @@
 | M2-20 | 车门开关 | ☑ | VehicleSystemsTest S1：行驶中拒绝开门、停稳+驻车可开/关、开门油门清零且不能起步 | PMA `door_open/close` 有则驱动动画，无则 1 s 计时 |
 | M2-21 | 前/后灯光 | ☑ | VehicleSystemsTest S3/S4：大灯三档、转向灯/双闪、刹车灯；MapDriveTest 白天截图 | 夜间灯位沿用 `VehicleLights`（此前夜景已验证） |
 | M2-22 | 雨刷（如有） | ☑ | VehicleSystemsTest S2：四档循环 + SpeedFactor/StatusLine | PMA `wipers` 有则驱动动画 |
-| M2-23 | 后视镜可视 | ☐ | | 未实现 |
+| M2-23 | 后视镜可视 | ☐ | | 已落地：`VehicleMirrorRig`（双 SubViewport ghud PIP、层 8），默认 `Alternate`（每帧一侧 30 Hz，1080p +0.71/+0.65 ms；Full/HalfRes 超 1 ms 预算），`g_show_mirrors` + F9；`VehicleSystemsTest` S9 18 项 PASS，截图 `recon/mirror-hud/map-1920x1080.png`、`map-2560x1440.png`。未勾原因：`ghud.sii` 水平翻转规则仍 APPROX、左 PIP 下沿被 V5 角落仪表遮挡（层 8 < 9），需人工目视对等验收 |
 | M2-24 | 仪表盘信息正确 | ☑ | VehicleSystemsTest S5（速度/门/灯光/雨刷/HUD 一致）+ 1600×900 截图（速度/转速/挡位/气压/缓速器/警示灯） | `VehicleDashboardHud` |
 
 ### 2.4 相机
@@ -172,8 +172,8 @@
 | M3-08 | 下车乘客数量符合 `max_leaving_passengers` | ☐ | | |
 | M3-09 | 站点停靠时间计入评分 | ☐ | | S0（2026-11-12）：到站 `0x05/0x06` 已入账本；停靠时长本身仍未计入评分 |
 | M3-10 | 行驶时间/准点规则正确 | ☐ | | |
-| M3-11 | 违规罚分（冲站、撞车等）与原版一致 | ☐ | | S0：23 事件规则目录与监狱白名单已就绪；S1（2026-11-12）：错误站 `0x00`（每站计数 ×`−100`）、碰撞 `0x0C`（5 s 锁定）、信号违规 `0x0E`（`−200`：`TrafficRuleTracker` 路口 approach 越线 + `TrafficSignalController.GetGroupState` 相位）与遵守 `0x0F`（`+30`）均已接入并有断言；`0x03`（2026-11-14 按 `FUN_004f7290` 实现为撞击累积器，能量标定项目定义）已接入；`0x01/0x07/0x09/0x0B` 仍为 inference 未接线 |
-| M3-12 | 任务完成评分界面 | ☐ | | S0：结算面板/HUD 最终分显示已修复（统一用 `FinalScore`）；S1：HUD/结算对碰撞与误停给出提示；S2（2026-11-12）：结算新增 6 行分类明细（碰撞/违规/晚点/误停/里程/时限，12 语言）；S2（2026-11-13）：按原版实机结算截图重排为四行双列 + 总分，落地 `TotalScore = 乘客×50 + 准点×10 + (奖励−罚分)`，存档/榜单/结算用总分，评级按现有证据视为非玩家可见（截图无评级 UI、二进制无渲染点），本仓不显示 |
+| M3-11 | 违规罚分（冲站、撞车等）与原版一致 | ☐ | | S0：23 事件规则目录与监狱白名单已就绪；S1（2026-11-12）：错误站 `0x00`（每站计数 ×`−100`）、碰撞 `0x0C`（5 s 锁定）、信号违规 `0x0E`（`−200`：`TrafficRuleTracker` 路口 approach 越线 + `TrafficSignalController.GetGroupState` 相位）与遵守 `0x0F`（`+30`）均已接入并有断言；`0x03`（2026-11-14 按 `FUN_004f7290` 实现为撞击累积器，能量标定项目定义）已接入；2026-11-27 收口：冲站/容量遗留 `0x01`、信号 approach `0x07/0x09` 已接线（触发项目定义、分值 observed），`0x0B` 仍为 inference 未接线 |
+| M3-12 | 任务完成评分界面 | ☐ | | S0：结算面板/HUD 最终分显示已修复（统一用 `FinalScore`）；S1：HUD/结算对碰撞与误停给出提示；S2（2026-11-12）：结算新增 6 行分类明细（碰撞/违规/晚点/误停/里程/时限，12 语言）；S2（2026-11-13）：按原版实机结算截图重排为四行双列 + 总分，落地 `TotalScore = 乘客×50 + 准点×10 + (奖励−罚分)`，存档/榜单/结算用总分，评级按现有证据视为非玩家可见（截图无评级 UI、二进制无渲染点），本仓不显示；S3（2026-11-27）：结算分类明细由 6 行改为 7 行（新增 `ui_debrief_breakdown_skipped`：冲站/容量遗留），`UiResultPreview` 85 checks |
 | M3-13 | 分数与原版同任务对比偏差可接受 | ☐ | | 原版分：`schoolbus2` 实机存档 2420（无操作序列）；Godot 分：脚本化自检 220（不可直接比较）。S5（2026-11-12）：事件级对等报告 [`scoring-parity-report.md`](./scoring-parity-report.md) 已列出 23 事件证据与实现状态，逐事件金标比对仍缺原版录像/操作序列；2026-11-13 已获原版结算截图（m02237/m02238），总分公式 2379 = 1000 + 970 + 409 − 0 已坐实并实现；2026-11-14 改用原版进程运行时内存采样直接读取计分计数器（`0x02 −80`、`0x0E −200`、`0x0C −100`、`0x09 +10` 实测），逐事件 id 级金标仍缺，方法与限制见 `scoring-parity-report.md` §10.5 |
 
 ### 3.2 任务流程（监狱线）
@@ -218,8 +218,8 @@
 | M4-13 | 游戏内 HUD（速度、时间、乘客、下一站） | ☑ | `GameHudView`（ViewModel 驱动）+ `RouteHud` 薄包装；`UiGameHudTest PASS (45 checks)`、`RouteDriveTest PASS` | M3 完成（2026-11-11） |
 | M4-14 | 地图叠加 `UiMap` | ☑ | `RouteMapProjection`/`RouteMapOverlay`（`g_show_map`/M 键）；`UiMapPreview PASS (46 checks)` | M3 完成（2026-11-11） |
 | M4-15 | 暂停/选项菜单 | ☑ | `PauseMenuOverlay`（Esc/继续/选项/退出）+ M1 `OptionsScreen`；`UiPausePreview PASS (53 checks)`、`UiOptionsPreview PASS (26 checks)` | M3 完成（2026-11-11） |
-| M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (84 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
-| M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (84 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
+| M4-16 | 结算 → 高分榜 | ☑ | `ResultOverlay`（`ShowFor`、保存走 `SubmitPlayerName`）+ `HighScoreOverlay`（`FormatRows` 高亮行、`BUSDRIVER_SAVE_DIR`）；`UiResultPreview PASS (85 checks)`、`UiHighScorePreview PASS (44 checks)` | M4 完成（2026-11-11） |
+| M4-17 | 返回主菜单无泄漏/崩溃 | ☑ | `ResultOverlay.MainMenuRequested` → `ChangeToMainMenu()`（`SceneChangeOverride` seam 断言）；`UiResultPreview PASS (85 checks)`；主场景 headless exit 0 | M4 完成（2026-11-11）；真实完整驾车→返回主菜单留 M5 手动 QA |
 | M4-18 | UI 布局保留原版信息架构 | ☑ | 原版屏幕→移植实现映射：`main_menu.sii`→`MainMenuScreen`（开始/设置/退出/关于+制作人员）、`intro.sii`→`IntroScreen`（背景/brand/fader 跳过）、`mission_selection.sii`→`MissionSelectScreen`（任务卡/等级/排名/时限/车辆/地图，12/页分页）、`ghud.sii`→`GameHudView`（Route/NextStop/Parking/Schedule/Passengers/Doors/Score/Message 八行信息架构）、`options*.sii`→`OptionsScreen`（显示/音频/语言/操控四页）、`loading`→`LoadingScreen`、`pointer/scroll/tooltip` 由 Godot 焦点/滚动替代、`ui_map`→`RouteMapOverlay`、结算/高分榜→`ResultOverlay`/`HighScoreOverlay`；原版 3D portal/UiMap 贴图与 LED 位图字体未移植（记为偏差）。证据：M1–M4 各预览自检 + 截图矩阵（`recon/ui-notes/out/`） | M5 完成（2026-11-11） |
 
 ### 4.3 音频
