@@ -62,6 +62,7 @@ public partial class Ets2CoachDriveTestScene : Node3D {
     Camera3D? _camera;
     VehicleMultiViewCamera? _multiViewCamera;
     VehicleDashboardHud? _dashboard;
+    VehicleMirrorRig? _mirrorRig;
     bool _streaming;
     bool _selftest;
     string _capturePath = "";
@@ -166,6 +167,10 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         if (!capture) {
             _dashboard = new VehicleDashboardHud { Name = "Dashboard", Target = _vehicle };
             AddChild(_dashboard);
+
+            // M2-23 rear-view mirrors (same rig as MapDrive/RouteDrive; width comes from the coach AABB).
+            _mirrorRig = new VehicleMirrorRig { Name = "Mirrors", Target = _vehicle };
+            AddChild(_mirrorRig);
         }
 
         _ = PrintSummaryDeferredAsync(groundLayer, animation);
@@ -322,6 +327,17 @@ public partial class Ets2CoachDriveTestScene : Node3D {
         float restHeight = _vehicle.GlobalPosition.Y - _rig.GroundY;
         Check(Mathf.Abs(restHeight - _rig.BodyOriginHeight) < 0.6f,
             $"body origin rests at {_rig.BodyOriginHeight:F2} m above ground (got {restHeight:F2} m)");
+
+        // M2-23: the mirror cameras are placed from this coach's own body AABB, never a hard-coded
+        // bus width (Bus Driver original ~2.55 m body vs ETS2 coach here), so the PIP panes cannot
+        // sit inside the body on a wider vehicle.
+        Check(_mirrorRig != null && GodotObject.IsInstanceValid(_mirrorRig) && _mirrorRig.Hud != null,
+            "mirror rig attached to the ETS2 coach");
+        float coachHalfWidth = _mirrorRig?.BodyHalfWidth ?? 0f;
+        float coachSideOffset = _mirrorRig != null ? Mathf.Abs(_mirrorRig.LeftCameraLocalPosition.X) : 0f;
+        Check(coachHalfWidth > 1.0f && coachSideOffset > coachHalfWidth + 0.2f,
+            $"mirror cameras clear the coach body width (half={coachHalfWidth:F2} m, " +
+            $"side offset={coachSideOffset:F2} m)");
 
         Vector3 spawnPosition = _vehicle.GlobalPosition;
         float spawnYaw = _vehicle.Rotation.Y;

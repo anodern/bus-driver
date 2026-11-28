@@ -53,6 +53,7 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
     VehicleController? _vehicle;
     VehicleMultiViewCamera? _camera;
     VehicleInfoCard? _vehicleInfo;
+    VehicleMirrorRig? _mirrorRig;
     VehicleDebugHud? _debugHud;
     string _vehicleSiiPath = "";
     bool _streaming;
@@ -204,6 +205,15 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         };
         AddChild(_vehicleInfo);
 
+        // M2-23 rear-view mirrors: two live rear cameras in the original HUD PIP panes.
+        _mirrorRig = new VehicleMirrorRig { Name = "Mirrors", Target = _vehicle };
+        AddChild(_mirrorRig);
+
+        // Dev A/B frame-time probe (BUSDRIVER_MIRROR_PERF=1): mirrors off/on while stationary and moving.
+        if (System.Environment.GetEnvironmentVariable("BUSDRIVER_MIRROR_PERF") == "1") {
+            AddChild(new MirrorPerfProbe { Name = "MirrorPerf", Rig = _mirrorRig, Vehicle = _vehicle });
+        }
+
         // VVVF vehicles default to the text telemetry HUD (program/stage/carrier diagnostics);
         // diesel/generic vehicles keep the old opt-in behaviour. BUSDRIVER_DEBUG_HUD=0/1 overrides.
         SyncDebugHud(_vehicle, _camera);
@@ -336,6 +346,9 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
         }
         if (_vehicleInfo != null && GodotObject.IsInstanceValid(_vehicleInfo)) {
             _vehicleInfo.Target = newVehicle;
+        }
+        if (_mirrorRig != null && GodotObject.IsInstanceValid(_mirrorRig)) {
+            _mirrorRig.Target = newVehicle;
         }
         SyncDebugHud(newVehicle, _camera);
 

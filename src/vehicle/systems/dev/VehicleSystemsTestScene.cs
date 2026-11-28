@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using BusDriver.Core.Terminal;
 using BusDriver.Core.Vehicle.Input;
 using BusDriver.UI.Vehicle;
 using BusDriver.World;
@@ -44,6 +45,10 @@ namespace BusDriver.Vehicle;
 /// <item><b>S8</b> keyboard pedal ramps: a key press builds pedal travel gradually and stops short of
 ///   full travel, the boost modifier (Shift) ramps faster and allows 100%, releasing returns
 ///   gradually, gamepad analog travel bypasses the ramp, and the InputMap bindings stay as documented.</item>
+/// <item><b>S9</b> rear-view mirrors (M2-23): <see cref="VehicleMirrorRig"/> builds the two HUD PIP
+///   panes at the ghud.sii proportions, the cameras sit outside the body AABB and look backwards,
+///   <c>g_show_mirrors</c> / F9 and scene suppression hide the panes and disable their render targets,
+///   and the main viewport camera is never taken over.</item>
 /// </list>
 /// </summary>
 public partial class VehicleSystemsTestScene : Node3D {
@@ -110,6 +115,7 @@ public partial class VehicleSystemsTestScene : Node3D {
         await RunS6DoorAnimationAsync();
         await RunS7DebugInterlockAsync();
         await RunS8PedalRampAsync();
+        await RunS9MirrorsAsync();
     }
 
     // ---- world / vehicle ---------------------------------------------------------------------
@@ -1156,7 +1162,182 @@ public partial class VehicleSystemsTestScene : Node3D {
         await Frames(1);
     }
 
-    /// <summary>True when the InputMap action has an event bound to this physical key.</summary>
+    // ---- S9: rear-view mirrors ------------------------------------------------------------
+
+    /// S9: the M2-23 mirror rig. The panes follow the original <c>ghud.sii</c> PIP geometry; the
+    /// cameras are placed from the body AABB (never a hard-coded width) and look backwards; the cvar,
+    /// the F9 action and scene suppression all gate the panes *and* the render targets; and the main
+    /// viewport keeps its own camera.
+    private async Task RunS9MirrorsAsync() {
+        GD.Print("---- S9: rear-view mirrors ----");
+
+        ConsoleCvarStore? store = DebugConsole.Instance?.Session?.Cvars;
+        int savedCvar = store?.GetInt(VehicleMirrorRig.CvarName) ?? 1;
+
+        var mainCamera = new Camera3D {
+            Name = "S9MainCamera",
+            Position = new Vector3(0f, 4f, -14f),
+            Current = true,
+        };
+        AddChild(mainCamera);
+        await ProcessFrames(2);
+
+        var rig = new VehicleMirrorRig { Name = "S9Mirrors", Target = _vehicle };
+        AddChild(rig);
+        await ProcessFrames(8);
+
+        Check("S9", "mirror HUD built both panes",
+            GodotObject.IsInstanceValid(rig.Hud) && rig.LeftPane.Visible && rig.RightPane.Visible
+            && rig.LeftPane.Size.X >= 200f && rig.LeftPane.Size.Y >= 400f,
+            $"layer={rig.Hud.Layer} left={(int)rig.LeftPane.Size.X}x{(int)rig.LeftPane.Size.Y} "
+            + $"right={(int)rig.RightPane.Size.X}x{(int)rig.RightPane.Size.Y}");
+
+        // The panes must keep the ghud.sii 172:330 aspect (no stretch on 16:9 / 21:9).
+        float paneAspect = rig.LeftPane.Size.X / Mathf.Max(rig.LeftPane.Size.Y, 1f);
+        Check("S9", "pane keeps the ghud.sii 172:330 aspect ratio",
+            Mathf.Abs(paneAspect - 172f / 330f) < 0.01f,
+            $"aspect={paneAspect:F3} target={172f / 330f:F3} size={(int)rig.LeftPane.Size.X}x{(int)rig.LeftPane.Size.Y}");
+
+        Check("S9", "each pane renders its own viewport camera",
+            rig.LeftViewport.Size.X > 0 && rig.RightViewport.Size.X > 0
+            && rig.LeftViewport.GetChildCount() > 0 && rig.RightViewport.GetChildCount() > 0,
+            $"sizes={rig.LeftViewport.Size}/{rig.RightViewport.Size} showing={rig.Showing}");
+
+        // Cost ladder: the 1:1 panes measured ≈1.39 ms/frame at 1080p and half resolution still
+        // ≈1.28 ms (scene-pass bound), so the shipped default is the alternating step (one pane per
+        // frame, ≈0.67 ms); the next step is Off.
+        int paneW = Mathf.Max((int)rig.LeftPane.Size.X, 1);
+        int paneH = Mathf.Max((int)rig.LeftPane.Size.Y, 1);
+        Check("S9", "default quality is the alternating step",
+            rig.Quality == VehicleMirrorRig.MirrorQuality.Alternate
+            && Mathf.IsEqualApprox(rig.QualityResolutionScale, 1f)
+            && Mathf.Abs(rig.LeftViewport.Size.X - paneW) <= 1
+            && Mathf.Abs(rig.LeftViewport.Size.Y - paneH) <= 1,
+            $"quality={rig.Quality} scale={rig.QualityResolutionScale:F2} "
+            + $"viewport={rig.LeftViewport.Size} pane={paneW}x{paneH}");
+
+        rig.Quality = VehicleMirrorRig.MirrorQuality.HalfRes;
+        await ProcessFrames(4);
+        int halfW = Mathf.Max((int)(paneW * 0.5f), 1);
+        int halfH = Mathf.Max((int)(paneH * 0.5f), 1);
+        Check("S9", "half-res quality renders both panes at half size",
+            rig.LeftViewport.Size.X == halfW && rig.LeftViewport.Size.Y == halfH
+            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always,
+            $"viewport={rig.LeftViewport.Size} expected={halfW}x{halfH} "
+            + $"modes={rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
+
+        rig.Quality = VehicleMirrorRig.MirrorQuality.Alternate;
+        await ProcessFrames(4);
+        bool oneSide = (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+                        && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled)
+                       || (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+                           && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always);
+        Check("S9", "alternate quality updates one pane per frame",
+            oneSide,
+            $"left={rig.LeftViewport.RenderTargetUpdateMode} right={rig.RightViewport.RenderTargetUpdateMode}");
+
+        Check("S9", "left camera on physical +X, right on -X",
+            rig.LeftCameraLocalPosition.X > 1f && rig.RightCameraLocalPosition.X < -1f,
+            $"left={Format(rig.LeftCameraLocalPosition)} right={Format(rig.RightCameraLocalPosition)}");
+
+        float halfWidth = rig.BodyHalfWidth;
+        float leftBeyond = rig.LeftCameraLocalPosition.X - halfWidth;
+        float rightBeyond = -rig.RightCameraLocalPosition.X - halfWidth;
+        Check("S9", "mirror cameras sit outside the body AABB width",
+            halfWidth > 0.5f && leftBeyond > 0f && rightBeyond > 0f,
+            $"halfWidth={halfWidth:F3} leftBeyond={leftBeyond:F3} rightBeyond={rightBeyond:F3}");
+
+        Basis vehicleBasis = _vehicle.GlobalBasis;
+        float leftDot = rig.LeftCamera.GlobalBasis.Z.Dot(vehicleBasis.Z);
+        float rightDot = rig.RightCamera.GlobalBasis.Z.Dot(vehicleBasis.Z);
+        Check("S9", "mirror cameras look backwards",
+            leftDot > 0.85f && rightDot > 0.85f,
+            $"leftDot={leftDot:F3} rightDot={rightDot:F3} (camera +Z = view direction)");
+
+        VehicleCameraBounds.TryGetLocalBounds(_vehicle, out Aabb bounds);
+        bool nearFront = rig.LeftCameraLocalPosition.Z > bounds.Position.Z + bounds.Size.Z * 0.5f;
+        bool atHeight = rig.LeftCameraLocalPosition.Y > bounds.Position.Y + bounds.Size.Y * 0.35f;
+        Check("S9", "mirror cameras sit near the front, above the body centre line",
+            nearFront && atHeight,
+            $"z={rig.LeftCameraLocalPosition.Z:F2} (front={bounds.End.Z:F2}) "
+            + $"y={rig.LeftCameraLocalPosition.Y:F2} (top={bounds.End.Y:F2})");
+
+        Check("S9", "APPROX horizontal flip is applied to the pane texture",
+            rig.LeftTexture.FlipH && rig.RightTexture.FlipH,
+            $"flipH={rig.LeftTexture.FlipH}/{rig.RightTexture.FlipH} (original mirror:true flip rule unknown)");
+
+        Check("S9", "mirror layer stays below the V5 gauge, HUD and overlays",
+            rig.Hud.Layer == VehicleMirrorRig.HudLayer
+            && rig.Hud.Layer < VehicleInfoCard.CardLayer
+            && VehicleInfoCard.CardLayer < 10
+            && rig.Hud.Layer < 130,
+            $"mirror={rig.Hud.Layer} card={VehicleInfoCard.CardLayer} hud=10 overlays=130/140/150");
+
+        Check("S9", "F9 toggle action is bound",
+            ActionHasPhysicalKey(VehicleMirrorRig.ToggleAction, VehicleMirrorRig.ToggleKey),
+            $"action={VehicleMirrorRig.ToggleAction} key={VehicleMirrorRig.ToggleKey}");
+
+        // cvar off -> panes hidden and render targets disabled (no mirror render behind menus).
+        string cvarError = "";
+        bool wrote = store != null && store.SetString(VehicleMirrorRig.CvarName, "0", out cvarError);
+        await ProcessFrames(4);
+        Check("S9", "g_show_mirrors=0 hides the panes and stops rendering",
+            wrote && !rig.Hud.Visible && !rig.Showing
+            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled,
+            $"wrote={wrote} err=\"{cvarError}\" visible={rig.Hud.Visible} "
+            + $"mode={rig.LeftViewport.RenderTargetUpdateMode}");
+
+        store?.SetString(VehicleMirrorRig.CvarName, "1", out _);
+        await ProcessFrames(4);
+        bool anyAlways = rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+                         || rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always;
+        Check("S9", "g_show_mirrors=1 shows the panes again",
+            rig.Hud.Visible && rig.Showing && anyAlways,
+            $"visible={rig.Hud.Visible} modes={rig.LeftViewport.RenderTargetUpdateMode}/"
+            + $"{rig.RightViewport.RenderTargetUpdateMode}");
+
+        // Scene-side suppression (result / high-score) behaves like the pause gate.
+        rig.Suppressed = true;
+        await ProcessFrames(4);
+        bool suppressedHidden = !rig.Hud.Visible
+                                && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+                                && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled;
+        rig.Suppressed = false;
+        await ProcessFrames(4);
+        Check("S9", "scene suppression hides mirrors until cleared",
+            suppressedHidden && rig.Hud.Visible,
+            $"suppressedHidden={suppressedHidden} restored={rig.Hud.Visible}");
+
+        // Pause menu (Esc) pauses the SceneTree; the rig runs at ProcessMode=Always and must hide
+        // itself so no mirror pass is submitted behind the pause overlay.
+        GetTree().Paused = true;
+        await ProcessFrames(3);
+        bool pausedHidden = !rig.Hud.Visible
+                            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+                            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled;
+        GetTree().Paused = false;
+        await ProcessFrames(3);
+        Check("S9", "tree pause hides mirrors and stops rendering",
+            pausedHidden && rig.Hud.Visible && rig.Showing,
+            $"pausedHidden={pausedHidden} restored={rig.Hud.Visible}");
+
+        Check("S9", "main viewport camera is untouched by the mirror rig",
+            GetViewport().GetCamera3D() == mainCamera
+            && rig.LeftCamera.Current
+            && rig.RightCamera.Current,
+            $"mainCurrent={GetViewport().GetCamera3D()?.Name} leftInSub={rig.LeftCamera.Current}");
+
+        store?.SetString(VehicleMirrorRig.CvarName, savedCvar.ToString(), out _);
+        rig.QueueFree();
+        mainCamera.QueueFree();
+        await Frames(2);
+    }
+
+    private static string Format(Vector3 v) => $"({v.X:F2}, {v.Y:F2}, {v.Z:F2})";
+
+
     private static bool ActionHasPhysicalKey(string action, Key key) {
         if (!InputMap.HasAction(action)) {
             return false;
