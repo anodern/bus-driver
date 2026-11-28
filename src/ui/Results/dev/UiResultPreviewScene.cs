@@ -218,15 +218,17 @@ public partial class UiResultPreviewScene : Control {
 
         string[] expectedBreakdown = DebriefingText.BuildBreakdownLines(CreateDebriefing());
         Check(expectedBreakdown.Length == DebriefingText.BreakdownLineCount,
-            $"breakdown builder emits six rows (got {expectedBreakdown.Length})");
+            $"breakdown builder emits seven rows (got {expectedBreakdown.Length})");
         Check(_view.BreakdownLineCount == DebriefingText.BreakdownLineCount,
-            $"result shows six breakdown rows (got {_view.BreakdownLineCount})");
+            $"result shows seven breakdown rows (got {_view.BreakdownLineCount})");
         Check(_view.BreakdownText == string.Join("\n", expectedBreakdown),
             "breakdown block is rebuilt from the structured fields");
         Check(_view.BreakdownText.Contains("Collisions: 1 (-100)", StringComparison.Ordinal),
             "breakdown carries the collision row");
         Check(_view.BreakdownText.Contains("Wrong stops: 1 (-100)", StringComparison.Ordinal),
             "breakdown carries the wrong-stop row");
+        Check(_view.BreakdownText.Contains("Skipped stops: 1, left behind: 3 (-720)", StringComparison.Ordinal),
+            "breakdown carries the skipped-stop / left-behind row");
         Check(_view.BreakdownText.Contains("Time limit: +970", StringComparison.Ordinal),
             "breakdown carries the time-limit row");
 
@@ -462,6 +464,10 @@ public partial class UiResultPreviewScene : Control {
         ViolationPoints = -350,
         WrongStopCount = 1,
         WrongStopPoints = -100,
+        SkippedStopCount = 1,
+        SkippedStopPoints = -450,
+        LeftBehindPassengers = 3,
+        LeftBehindPoints = -270,
         LateSegmentPoints = 0,
         MileageBonusPoints = 340,
         Lines = [

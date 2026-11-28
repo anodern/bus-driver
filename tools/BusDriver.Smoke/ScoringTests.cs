@@ -37,9 +37,11 @@ internal static class ScoringTests {
         Checked("event sources: wrong stop", EventSourcesWrongStop);
         Checked("event sources: collision", EventSourcesCollision);
         Checked("settlement breakdown", SettlementBreakdown);
+        Checked("mission rating: observed thresholds, unknown mapping", RatingThresholds);
         Checked("retail debrief panel sample", RetailPanelSample);
         Checked("traffic rule: junction approach detection", TrafficRuleGeometry);
         Checked("traffic rule: session wiring", TrafficRuleSession);
+        Checked("traffic light approach: 0x07/0x09 detection", TrafficLightApproachGeometry);
         Checked("stop precision reward", StopPrecisionReward);
         Checked("prison off-route penalty", PrisonOffRoutePenalty);
         Checked("prison quest marker", PrisonQuestMarker);
@@ -1181,8 +1183,63 @@ internal static class ScoringTests {
             prison.Events.Any(e => e.Type == RouteSessionEventType.TrafficRuleViolated));
     }
 
-    // ---------------------------------------------------------------- builders
+    static void TrafficLightApproachGeometry() {
+        // Two lanes of the same signalised port (junction 7 / plan 0 / group 0) and one unrelated
+        // port: the tracker dedupes to two approach groups.
+        var approaches = new[] {
+            new TrafficRuleApproach(7, 0, 0, new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f)),
+            new TrafficRuleApproach(7, 0, 0, new Vec3(5f, 0f, 0f), new Vec3(0f, 0f, 1f)),
+            new TrafficRuleApproach(8, 1, 1, new Vec3(100f, 0f, 0f), new Vec3(1f, 0f, 0f)),
+        };
+        var tracker = new TrafficLightApproachTracker(approaches);
+        Check("approach tracker dedupes lanes", tracker.ApproachGroupCount == 2,
+            $"{tracker.ApproachGroupCount}");
 
+        Vec3 heading = new(0f, 0f, 1f);
+        TrafficLightApproachResult first = tracker.Observe(
+            new Vec3(0f, 0f, -20f), heading, static (_, _) => TrafficLightState.Red);
+        Check("approach first entry fires", first.Fired);
+        Check("approach red state", first.State == TrafficLightState.Red, $"{first.State}");
+        Check("approach junction id", first.JunctionId == 7, $"{first.JunctionId}");
+        Check("approach dedupe: same zone fires once",
+            !tracker.Observe(new Vec3(0f, 0f, -15f), heading, static (_, _) => TrafficLightState.Green).Fired);
+
+        // Leaving the approach (far behind or past the line) re-arms it.
+        Check("approach: far behind does not fire",
+            !tracker.Observe(new Vec3(0f, 0f, -100f), heading, static (_, _) => TrafficLightState.Green).Fired);
+        TrafficLightApproachResult second = tracker.Observe(
+            new Vec3(0f, 0f, -20f), heading, static (_, _) => TrafficLightState.Green);
+        Check("approach re-arms and fires green", second.Fired && second.State == TrafficLightState.Green,
+            $"{second.Fired}/{second.State}");
+
+        // Lateral offset beyond the lane tolerance and opposite heading are ignored.
+        var sideTracker = new TrafficLightApproachTracker(approaches);
+        Check("approach: too far laterally ignored",
+            !sideTracker.Observe(new Vec3(20f, 0f, -20f), heading,
+                static (_, _) => TrafficLightState.Red).Fired);
+        Check("approach: wrong heading ignored",
+            !sideTracker.Observe(new Vec3(0f, 0f, -20f), new Vec3(0f, 0f, -1f),
+                static (_, _) => TrafficLightState.Red).Fired);
+
+        // Yellow is reported but the session ignores it (retail transition slot emits nothing).
+        var yellowTracker = new TrafficLightApproachTracker(approaches);
+        TrafficLightApproachResult yellow = yellowTracker.Observe(
+            new Vec3(0f, 0f, -20f), heading, static (_, _) => TrafficLightState.Yellow);
+        Check("approach yellow reported", yellow.Fired && yellow.State == TrafficLightState.Yellow,
+            $"{yellow.Fired}/{yellow.State}");
+    }
+
+    static void RatingThresholds() {
+        Check("rating: four observed thresholds", MissionRating.ObservedThresholds.SequenceEqual([2, 20, 200, 2000]),
+            string.Join(",", MissionRating.ObservedThresholds));
+        Check("rating: mapping stays unknown", !MissionRating.MappingKnown);
+        bool mapped = MissionRating.TryEvaluate(9999, out int rating);
+        Check("rating: no fabricated evaluation", !mapped && rating == MissionRating.Unknown,
+            $"mapped={mapped} rating={rating}");
+        Check("rating: unknown sentinel is -1", MissionRating.Unknown == -1, $"{MissionRating.Unknown}");
+    }
+
+    // ---------------------------------------------------------------- builders
     static RouteDefinition SyntheticRoute(MissionControllerKind kind, int[] drive, int[] dwell) {
         int count = drive.Length;
         var stops = new RouteStopDefinition[count];

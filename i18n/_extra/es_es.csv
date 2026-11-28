@@ -172,6 +172,7 @@ ui_debrief_breakdown_violation,Infracciones de tráfico: {0} ({1})
 ui_debrief_breakdown_late,Tramos con retraso: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Paradas incorrectas: {0} ({1})
 ui_debrief_breakdown_mileage,Bonificación por kilometraje: {0} premios ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Límite de tiempo: {0}
 ui_hud_air,Air
 ui_hud_align_short,align

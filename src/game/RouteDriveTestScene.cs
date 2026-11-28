@@ -104,6 +104,7 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     WorldChunkManager _manager = null!;
     RouteDriveController _controller = null!;
     VehicleInfoCard? _vehicleInfo;
+    VehicleMirrorRig? _mirrorRig;
     VehicleDebugHud? _debugHud;
     string _vehicleSiiPath = "";
     /// <summary>Dev powertrain profile selected by BUSDRIVER_POWERTRAIN (null = diesel).</summary>
@@ -119,6 +120,13 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     VehicleMultiViewCamera? _vehicleCamera;
     Camera3D? _stopCamera;
     int _stopCameraStopIndex = -1;
+
+    // 6-second arrival presentation (observed ctrl+0x90 timer; walking pass is project-defined).
+    bool _presentationActive;
+    Node3D? _presentationCrowd;
+    Node3D? _presentationAlighters;
+    Vector3 _presentationCrowdStart;
+    Vector3 _presentationDoorPoint;
     readonly HashSet<uint> _servedStopIds = new();
     /// <summary>Task-scene AI traffic mount point (scene node "TrafficIntegration"), if present.</summary>
     TrafficMapAttachment? _traffic;
@@ -127,6 +135,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
     TrafficRuleTracker? _trafficRuleTracker;
     int _trafficRuleApproachCount;
     int _trafficRuleCrossings;
+
+    /// <summary>
+    /// Signal-approach scoring bridge (0x07 −10 / 0x09 +10), built from the same approach table:
+    /// one event per signalised approach group entry, red on entry → 0x07, green → 0x09.
+    /// </summary>
+    TrafficLightApproachTracker? _trafficLightApproachTracker;
+    int _trafficLightApproachGroups;
+    int _trafficLightApproachEvents;
 
     /// <summary>M3/M4 HUD (thin <see cref="RouteHud"/> wrapper around <c>GameHudView</c>).</summary>
     RouteHud? _routeHud;
@@ -326,6 +342,11 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         _vehicleInfo = new VehicleInfoCard { Name = "VehicleInfo", Target = _vehicle };
         AddChild(_vehicleInfo);
+
+        // M2-23 rear-view mirrors: live rear cameras in the original HUD PIP panes. Hidden and
+        // render-disabled once the mission is finished (result/high-score overlays take over).
+        _mirrorRig = new VehicleMirrorRig { Name = "Mirrors", Target = _vehicle };
+        AddChild(_mirrorRig);
         SyncDebugHud(_vehicle);
 
         _controller = new RouteDriveController { Name = "RouteDrive" };
@@ -442,13 +463,32 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
             _trafficRuleTracker = new TrafficRuleTracker(approaches);
             _trafficRuleApproachCount = approaches.Length;
+            _trafficLightApproachTracker = new TrafficLightApproachTracker(approaches);
+            _trafficLightApproachGroups = _trafficLightApproachTracker.ApproachGroupCount;
             GD.Print($"RouteDriveTest: traffic rule scoring armed approaches={approaches.Length} " +
-                     $"plans={director.SignalPlanCount} lanes={director.GraphLaneCount}");
+                     $"plans={director.SignalPlanCount} lanes={director.GraphLaneCount} " +
+                     $"approachGroups={_trafficLightApproachGroups}");
         }
 
         TrafficSignalController? signals = director.SignalController;
         if (signals == null || _vehicle == null) {
             return;
+        }
+
+        // 0x07 / 0x09: one event per signalised approach group entry, using the light state at
+        // entry (red → −10, green → +10, yellow ignored). Project-defined trigger, observed points.
+        if (_trafficLightApproachTracker != null) {
+            TrafficLightApproachResult approach = _trafficLightApproachTracker.Observe(
+                ToVec(_vehicle.GlobalPosition),
+                ToVec(_vehicle.GlobalTransform.Basis.Z.Normalized()),
+                (plan, group) => signals.GetGroupState(plan, group, director.SimTime));
+            if (approach.Fired && approach.State != TrafficLightState.Yellow) {
+                _trafficLightApproachEvents++;
+                bool lightAccepted = _controller.Session.ReportTrafficLightApproach(approach.State);
+                GD.Print($"RouteDriveTest: traffic light approach {approach.State} " +
+                         $"junction={approach.JunctionId} plan={approach.PlanIndex} group={approach.Group} " +
+                         $"accepted={lightAccepted} approaches={_trafficLightApproachEvents}");
+            }
         }
 
         TrafficRuleResult result = _trafficRuleTracker.Observe(
@@ -672,6 +712,9 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
         if (_vehicleInfo != null && GodotObject.IsInstanceValid(_vehicleInfo)) {
             _vehicleInfo.Target = newVehicle;
+        }
+        if (_mirrorRig != null && GodotObject.IsInstanceValid(_mirrorRig)) {
+            _mirrorRig.Target = newVehicle;
         }
         SyncDebugHud(newVehicle);
 
@@ -926,12 +969,29 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         return mesh;
     }
 
+    /// <summary>
+    /// M2-23: the mirror PIP is a driving HUD. Hide it (and its render targets) as soon as the mission
+    /// result owns the screen or a stop/cinematic camera replaces the driving camera; the pause menu
+    /// is covered by the tree pause inside <see cref="VehicleMirrorRig"/> itself.
+    /// </summary>
+    void UpdateMirrorSuppression() {
+        if (_mirrorRig == null || !GodotObject.IsInstanceValid(_mirrorRig)) {
+            return;
+        }
+
+        bool drivingCamera = _vehicleCamera != null
+                             && GodotObject.IsInstanceValid(_vehicleCamera)
+                             && _vehicleCamera.Current;
+        _mirrorRig.Suppressed = (_controller?.Finished ?? false) || !drivingCamera;
+    }
+
     public override void _Process(double delta) {
         UpdateTrafficRuleScoring();
         UpdateBeacons();
         UpdateTargetStopPlate();
         UpdateRouteStopCamera();
         MaybeShowResultOverlay();
+        UpdateMirrorSuppression();
 
         // Debug dock: hold the bus at the configured stop so a windowed capture shows the parking
         // accuracy readout (distance/angle/speed/hold) without driving the route by hand.
@@ -998,29 +1058,20 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
         RouteSession session = _controller.Session;
         int serving = session.Phase == RouteSessionPhase.AtStop ? session.NextStopIndex : -1;
+
         if (serving == _stopCameraStopIndex) {
+            if (serving >= 0 && session.ArrivalPresentationActive) {
+                UpdatePresentationPositions(session);
+            } else if (serving >= 0 && _presentationActive) {
+                // The observed 6-second arrival window is over: restore the driving camera and let
+                // the boarded crowd disappear even if the planned dwell/door closing still runs.
+                EndStopPresentation(serving, removeCrowd: true);
+            }
             return;
         }
 
         if (_stopCameraStopIndex >= 0) {
-            int served = _stopCameraStopIndex;
-            RouteStopDefinition servedStop = _route.Stops[served];
-            _servedStopIds.Add(servedStop.StopId);
-
-            Node3D? stopNode = FindMapStop(servedStop);
-            if (stopNode != null) {
-                BusStopSpawner.RemovePassengers(stopNode);
-            }
-
-            if (_stopCamera != null && GodotObject.IsInstanceValid(_stopCamera)) {
-                _stopCamera.QueueFree();
-            }
-            _stopCamera = null;
-            if (_vehicleCamera != null) {
-                _vehicleCamera.Current = true;
-            }
-            GD.Print($"RouteDriveTest: stop camera off, driving camera restored " +
-                     $"(stop #{served} crowd removed={stopNode != null})");
+            EndStopPresentation(_stopCameraStopIndex, removeCrowd: true);
         }
 
         _stopCameraStopIndex = serving;
@@ -1028,9 +1079,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             return;
         }
 
+        // Observed: the retail arrival handler compares the stop's sun_idx[]/sky_idx[] entry with the
+        // applied environment and applies it on arrival (docs/busdriver-exe-recon.md §3.14).
+        ApplyStopEnvironment(serving);
+        BeginStopPresentation(serving);
+
         RouteStopDefinition stop = _route.Stops[serving];
         if (_vehicleCamera == null) {
-            // Free/debug camera: serving still tracked (crowd removal), but no camera switch.
+            // Free/debug camera: serving still tracked (crowd animation), but no camera switch.
             return;
         }
 
@@ -1042,8 +1098,143 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         _stopCamera = CreateStopCamera(stop);
         AddChild(_stopCamera);
         _stopCamera.Current = true;
+        Vec3 cameraPosition = stop.CameraPlacement.Position;
         GD.Print($"RouteDriveTest: stop camera on for stop #{serving} ({_controller.StopLabel(serving)}) " +
-                 $"pos={stop.CameraPlacement.Position} distanceToStop={stop.CameraDistanceToStop:0.###} m");
+                 $"pos=({cameraPosition.x:0.##},{cameraPosition.y:0.##},{cameraPosition.z:0.##}) " +
+                 $"distanceToStop={stop.CameraDistanceToStop:0.###} m " +
+                 $"presentation={RouteSession.ArrivalPresentationSeconds:0.0} s");
+    }
+
+    /// <summary>
+    /// Applies the stop's per-stop <c>sun_idx[]</c>/<c>sky_idx[]</c> preset when it differs from the
+    /// one already in use. Retail evidence: the arrival handler writes the stop's entry into the
+    /// applied sun/sky fields before calling the environment update (docs/busdriver-exe-recon.md
+    /// §3.14). Only the sun/sky presets are switched here; already spawned lamp/decal nodes do not
+    /// re-light until the chunk reloads (known limitation recorded in docs/roadmap.md).
+    /// </summary>
+    void ApplyStopEnvironment(int stopIndex) {
+        if (!ApplyMissionEnvironment || _route.Suns.Length == 0 || _route.Skies.Length == 0) {
+            return;
+        }
+
+        int sun = _route.SunIndexForStop(stopIndex);
+        int sky = _route.SkyIndexForStop(stopIndex);
+        if (sun == _appliedSunIndex && sky == _appliedSkyIndex) {
+            return;
+        }
+
+        EnvironmentLighting.Apply(this, sun, sky);
+        _appliedSunIndex = sun;
+        _appliedSkyIndex = sky;
+        GD.Print($"RouteDriveTest: stop #{stopIndex} environment sun={sun} sky={sky} " +
+                 $"(per-stop sun_idx/sky_idx)");
+    }
+
+    /// <summary>
+    /// Starts the 6-second arrival presentation: the stop crowd walks towards the bus door and, when
+    /// passengers alight, a duplicate crowd walks from the door back to the shelter. The retail
+    /// 6-second timer is observed (<c>ctrl+0x90 = 6.0</c>); the walking path/duplicate is a
+    /// project-defined presentation because crowd.pmg is a single static mesh with no PMA animation.
+    /// </summary>
+    void BeginStopPresentation(int serving) {
+        _presentationActive = true;
+        _presentationCrowd = null;
+        _presentationAlighters = null;
+
+        RouteStopDefinition stop = _route.Stops[serving];
+        Node3D? stopNode = FindMapStop(stop);
+        if (stopNode == null) {
+            return;
+        }
+
+        Node3D? crowd = BusStopSpawner.GetPassengers(stopNode);
+        if (crowd == null) {
+            return;
+        }
+
+        _presentationCrowd = crowd;
+        _presentationCrowdStart = crowd.GlobalPosition;
+        _presentationDoorPoint = BusDoorPoint();
+
+        StopArrivalResult? arrival = _controller?.LastArrival;
+        if (arrival != null && arrival.PassengersLeaving > 0) {
+            var alighters = (Node3D)crowd.Duplicate();
+            alighters.Name = "alighters";
+            stopNode.AddChild(alighters);
+            alighters.GlobalPosition = _presentationDoorPoint;
+            _presentationAlighters = alighters;
+        }
+
+        GD.Print($"RouteDriveTest: stop presentation started for stop #{serving}: " +
+                 $"boarding={arrival?.PassengersBoarding ?? 0} leaving={arrival?.PassengersLeaving ?? 0} " +
+                 $"crowd={crowd.Name}");
+    }
+
+    /// <summary>Moves the presentation crowd/alighters along the 6-second window (eased, with a bob).</summary>
+    void UpdatePresentationPositions(RouteSession session) {
+        float progress = 1f - Mathf.Clamp(
+            session.ArrivalPresentationRemainingSeconds / RouteSession.ArrivalPresentationSeconds, 0f, 1f);
+        float eased = progress * progress * (3f - 2f * progress);
+
+        if (_presentationCrowd != null && GodotObject.IsInstanceValid(_presentationCrowd)) {
+            Vector3 position = _presentationCrowdStart.Lerp(_presentationDoorPoint, eased);
+            // Small vertical step so the walking crowd does not slide like a rigid block.
+            position.Y += 0.05f * Mathf.Abs(Mathf.Sin(progress * Mathf.Pi * 4f)) * (1f - progress);
+            _presentationCrowd.GlobalPosition = position;
+        }
+
+        if (_presentationAlighters != null && GodotObject.IsInstanceValid(_presentationAlighters)) {
+            _presentationAlighters.GlobalPosition =
+                _presentationDoorPoint.Lerp(_presentationCrowdStart, eased);
+        }
+    }
+
+    /// <summary>Restores the driving camera and removes the presentation crowd / alighter duplicate.</summary>
+    void EndStopPresentation(int served, bool removeCrowd) {
+        _presentationActive = false;
+
+        if (served >= 0 && served < _route.Stops.Length) {
+            RouteStopDefinition servedStop = _route.Stops[served];
+            _servedStopIds.Add(servedStop.StopId);
+
+            Node3D? stopNode = FindMapStop(servedStop);
+            if (removeCrowd && stopNode != null) {
+                BusStopSpawner.RemovePassengers(stopNode);
+            }
+        }
+
+        if (_presentationCrowd != null) {
+            _presentationCrowd = null;
+        }
+
+        if (_presentationAlighters != null && GodotObject.IsInstanceValid(_presentationAlighters)) {
+            _presentationAlighters.QueueFree();
+        }
+        _presentationAlighters = null;
+
+        bool hadCamera = _stopCamera != null;
+        if (_stopCamera != null && GodotObject.IsInstanceValid(_stopCamera)) {
+            _stopCamera.QueueFree();
+        }
+        _stopCamera = null;
+        if (hadCamera && _vehicleCamera != null) {
+            _vehicleCamera.Current = true;
+        }
+        if (hadCamera) {
+            GD.Print($"RouteDriveTest: stop presentation ended for stop #{served}; " +
+                     "driving camera restored" + (removeCrowd ? " (crowd removed)" : ""));
+        }
+    }
+
+    /// <summary>
+    /// Approximate bus-door point for the presentation walk: 1.6 m to the physical right (-X basis)
+    /// and 3.2 m forward of the body origin. Only cosmetic; the animation never feeds gameplay.
+    /// </summary>
+    Vector3 BusDoorPoint() {
+        Basis basis = _vehicle.GlobalTransform.Basis;
+        Vector3 point = _vehicle.GlobalPosition - basis.X * 1.6f + basis.Z * 3.2f;
+        point.Y = _vehicle.GlobalPosition.Y;
+        return point;
     }
 
     Camera3D CreateStopCamera(RouteStopDefinition stop) {
@@ -2071,6 +2262,32 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             bool expectsCrowd = !string.IsNullOrWhiteSpace(definition.PassengerModelPath);
             failures += CheckStopCamera(true, $"serving stop {stop}");
             failures += CheckStopPassengers(definition, expectsCrowd, $"serving stop {stop} crowd");
+
+            // 6-second arrival presentation (observed ctrl+0x90 = 6.0 at arrival): the stop camera and
+            // the walking crowd/alighter duplicate must be active on the arrival frame.
+            if (!_controller.Session.ArrivalPresentationActive) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} arrival presentation is not active " +
+                             $"(remaining={_controller.Session.ArrivalPresentationRemainingSeconds:0.00} s)");
+                failures++;
+            }
+            if (expectsCrowd && (_presentationCrowd == null ||
+                                 !GodotObject.IsInstanceValid(_presentationCrowd))) {
+                GD.PushError($"RouteDriveTest self-test: stop {stop} presentation crowd is not attached");
+                failures++;
+            }
+
+            // Per-stop sun_idx/sky_idx (observed arrival handler): the applied presets must match the
+            // stop's entries after the arrival frame.
+            if (ApplyMissionEnvironment && _route.Suns.Length > 0 && _route.Skies.Length > 0) {
+                int expectedSun = _route.SunIndexForStop(stop);
+                int expectedSky = _route.SkyIndexForStop(stop);
+                if (_appliedSunIndex != expectedSun || _appliedSkyIndex != expectedSky) {
+                    GD.PushError($"RouteDriveTest self-test: stop {stop} environment " +
+                                 $"sun={_appliedSunIndex}/sky={_appliedSkyIndex} != " +
+                                 $"route sun={expectedSun}/sky={expectedSky}");
+                    failures++;
+                }
+            }
             // The handbrake must stay applied for the whole stop service (stop camera / boarding /
             // door closing), including when the player only held the handbrake key to open the doors.
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -2158,6 +2375,20 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
 
             // S4: every prison checkpoint is a drive-through checkpoint (0x06/+100) and the result
             // panel drops the passengers row, so the driving bonus is the whole checkpoint total.
+            if (_route.ControllerKind != MissionControllerKind.Prison) {
+                // The self-test serves every stop, so neither the 0x01 skip trigger nor the capacity
+                // left-behind counter may fire on the happy path.
+                if (debriefing.SkippedStopCount != 0 || debriefing.SkippedStopPoints != 0) {
+                    GD.PushError($"RouteDriveTest self-test 0x01: skipped stops " +
+                                 $"{debriefing.SkippedStopCount}/{debriefing.SkippedStopPoints} on a fully served route");
+                    failures++;
+                }
+                if (debriefing.LeftBehindPassengers != 0 || debriefing.LeftBehindPoints != 0) {
+                    GD.PushError($"RouteDriveTest self-test 0x01: left-behind " +
+                                 $"{debriefing.LeftBehindPassengers}/{debriefing.LeftBehindPoints} on a fully served route");
+                    failures++;
+                }
+            }
             if (_route.ControllerKind == MissionControllerKind.Prison) {
                 int expectedCheckpoints = _route.StopCount - 1;
                 int checkpointEvents = _controller.Session.Score.GetEventCount(ScoreEvent.StopArrivedAlt);
@@ -2782,6 +3013,23 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         if (director.PhysicsBridge is null) {
             GD.PushError("RouteDriveTest self-test traffic: physics bridge missing (near AI cars would not collide)");
             failures++;
+        }
+
+        // 0x07/0x09 approach scoring bridge: built from the same approach table once the graph exists.
+        if (director.SignalPlanCount > 0) {
+            frames = 0;
+            while (frames < 120 && _trafficLightApproachGroups == 0) {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                frames++;
+            }
+            if (_trafficLightApproachGroups == 0) {
+                GD.PushError("RouteDriveTest self-test traffic: signal plans exist but the 0x07/0x09 " +
+                             "approach tracker has no groups");
+                failures++;
+            } else {
+                GD.Print($"RouteDriveTest self-test traffic: light approach groups={_trafficLightApproachGroups} " +
+                         $"plans={director.SignalPlanCount}");
+            }
         }
 
         float nearestLane = _traffic.MeasureNearestLaneDistance();

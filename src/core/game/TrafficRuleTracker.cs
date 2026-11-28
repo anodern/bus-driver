@@ -146,6 +146,115 @@ public sealed class TrafficRuleTracker {
     }
 }
 
+/// <summary>Result of <see cref="TrafficLightApproachTracker.Observe"/>.</summary>
+public readonly record struct TrafficLightApproachResult(
+    bool Fired,
+    TrafficLightState State,
+    int JunctionId,
+    int PlanIndex,
+    int Group) {
+    public static TrafficLightApproachResult None => new(false, TrafficLightState.Red, -1, -1, -1);
+}
+
+/// <summary>
+/// Engine-free detector for the original traffic events <c>0x07</c> (−10) and <c>0x09</c> (+10).
+///
+/// <para><b>Evidence</b>: <c>FUN_00476d10</c> / <c>FUN_004770c0</c> (<c>traffic.cpp</c>) run one
+/// per-approach comparison: the player's current signal object must be type 2, the distance to it is
+/// quantised into an approach index, the same index/signal is not scored twice, and a per-approach
+/// float at <c>+0xB0</c>/<c>+0xAC</c> decides the event — exactly <c>0.0</c> → 0x07, <c>&gt; 0</c> →
+/// 0x09 (docs/scoring-parity-report.md §10.7). The float's physical meaning is still unknown.</para>
+///
+/// <para><b>Project mapping (inference)</b>: this tracker fires once when the player enters the
+/// approach zone of a signalised port and passes the light state at that moment to the caller
+/// (red → 0x07, green → 0x09, yellow ignored). The retail screenshot shows 0x07 at a red light
+/// 0.9 s before the crossing 0x0E, which is consistent with this mapping; the trigger remains
+/// project-defined until the per-approach float is identified.</para>
+///
+/// <para>Approaches are deduplicated by <see cref="TrafficRuleApproach.PlanIndex"/>,
+/// <see cref="TrafficRuleApproach.JunctionId"/> and <see cref="TrafficRuleApproach.Group"/>, so the
+/// several lanes of one signalised port score once, like the retail per-index dedupe.</para>
+/// </summary>
+public sealed class TrafficLightApproachTracker {
+    /// <summary>Distance before the stop line that counts as "entering the approach" (m).</summary>
+    public const float DefaultApproachRadius = 30f;
+    /// <summary>Half-width around the approach centreline (m).</summary>
+    public const float DefaultLateralTolerance = 8f;
+    /// <summary>Minimum cosine between vehicle heading and approach direction.</summary>
+    public const float DefaultHeadingTolerance = 0.5f;
+
+    readonly TrafficRuleApproach[] _approaches;
+    readonly bool[] _notified;
+    readonly float _approachRadius;
+    readonly float _lateralTolerance;
+    readonly float _headingTolerance;
+
+    public TrafficLightApproachTracker(
+        IReadOnlyList<TrafficRuleApproach> approaches,
+        float approachRadius = DefaultApproachRadius,
+        float lateralTolerance = DefaultLateralTolerance,
+        float headingTolerance = DefaultHeadingTolerance) {
+        ArgumentNullException.ThrowIfNull(approaches);
+
+        var unique = new List<TrafficRuleApproach>(approaches.Count);
+        var seen = new HashSet<(int Plan, int Junction, int Group)>();
+        foreach (TrafficRuleApproach approach in approaches) {
+            if (seen.Add((approach.PlanIndex, approach.JunctionId, approach.Group))) {
+                unique.Add(approach);
+            }
+        }
+
+        _approaches = [.. unique];
+        _notified = new bool[_approaches.Length];
+        _approachRadius = MathF.Max(1f, approachRadius);
+        _lateralTolerance = MathF.Max(1f, lateralTolerance);
+        _headingTolerance = Math.Clamp(headingTolerance, 0f, 1f);
+    }
+
+    /// <summary>Distinct signalised approach groups (lane duplication removed).</summary>
+    public int ApproachGroupCount => _approaches.Length;
+
+    /// <summary>
+    /// Advances one observation. Returns the first approach group entered this frame (the caller
+    /// scores red/green through <see cref="RouteSession.ReportTrafficLightApproach"/>).
+    /// </summary>
+    public TrafficLightApproachResult Observe(
+        Vec3 position,
+        Vec3 heading,
+        Func<int, int, TrafficLightState> groupState) {
+        ArgumentNullException.ThrowIfNull(groupState);
+        Vec3 headingNormalized = GraphMath.NormalizeOr(heading, new Vec3(0f, 0f, 1f));
+
+        for (int i = 0; i < _approaches.Length; i++) {
+            TrafficRuleApproach approach = _approaches[i];
+            Vec3 relative = GraphMath.Sub(position, approach.StopLinePosition);
+            float along = GraphMath.Dot(relative, approach.Forward);
+            float lateral = GraphMath.Length(GraphMath.Sub(relative, GraphMath.Mul(approach.Forward, along)));
+
+            if (_notified[i]) {
+                // Re-arm only after leaving the approach completely (passed the junction or backed
+                // away), so a stopped/slow bus does not score the same approach again.
+                if (along > _approachRadius || along < -_approachRadius * 2f) {
+                    _notified[i] = false;
+                }
+                continue;
+            }
+
+            if (along > 0f || along < -_approachRadius || lateral > _lateralTolerance ||
+                GraphMath.Dot(headingNormalized, approach.Forward) < _headingTolerance) {
+                continue;
+            }
+
+            _notified[i] = true;
+            TrafficLightState state = groupState(approach.PlanIndex, approach.Group);
+            return new TrafficLightApproachResult(
+                true, state, approach.JunctionId, approach.PlanIndex, approach.Group);
+        }
+
+        return TrafficLightApproachResult.None;
+    }
+}
+
 /// <summary>
 /// Builds the approach table for a baked lane graph: every signalised port of every
 /// <see cref="TrafficSignalPlan"/> gets the stop line and direction of each road lane that feeds the

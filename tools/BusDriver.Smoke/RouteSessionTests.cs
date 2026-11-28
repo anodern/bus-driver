@@ -3,6 +3,7 @@ using System.Linq;
 using BusDriver.Core;
 using BusDriver.Core.Game;
 using BusDriver.Core.fs;
+using BusDriver.Core.traffic.simulation;
 
 namespace BusDriver.Smoke;
 
@@ -35,6 +36,11 @@ internal static class RouteSessionTests {
         Checked("session timetable flow", SessionTimetableFlow);
         Checked("session wrong stop", SessionWrongStop);
         Checked("session passengers/capacity", SessionPassengers);
+        Checked("session stop skip (0x01)", SessionStopSkip);
+        Checked("session left behind (0x01)", SessionLeftBehind);
+        Checked("arrival presentation window", ArrivalPresentation);
+        Checked("per-stop environment indices", PerStopEnvironment);
+        Checked("traffic light approach (0x07/0x09)", TrafficLightApproachSession);
         Checked("session no-timetable route", SessionNoTimetable);
         Checked("airport1 full run (real data)", Airport1FullRun);
 
@@ -213,8 +219,157 @@ internal static class RouteSessionTests {
         Check("empty stop accepted", r2.Accepted, r2.RejectReason);
     }
 
-    static void SessionNoTimetable() {
+    static void SessionStopSkip() {
         RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0, 0], dwell: [0, 0, 0],
+            entering: [0, 5, 0], leaving: [0, 0, 0]);
+        var session = new RouteSession(route, 20);
+        session.Start();
+
+        int points = session.ReportStopSkipped(1);
+        Check("skip: 0x01 points -450 (5 × -90)", points == -450, $"{points}");
+        Check("skip: penalty accumulator 450", session.Score.PenaltyPoints == 450,
+            $"{session.Score.PenaltyPoints}");
+        Check("skip: no arrival bonus", session.Score.BonusPoints == 0, $"{session.Score.BonusPoints}");
+        Check("skip: event accepted", session.Score.GetEventCount(ScoreEvent.MissedCheckpoint) == 1);
+        Check("skip: session event raised",
+            session.Events.Any(e => e.Type == RouteSessionEventType.StopSkipped));
+        Check("skip: advanced to next stop", session.NextStopIndex == 2, $"{session.NextStopIndex}");
+        Check("skip: phase enroute", session.Phase == RouteSessionPhase.EnRoute);
+        Check("skip: stop marked skipped", session.IsStopSkipped(1));
+        Check("skip: counter cleared", session.GetStopRemainingPassengers(1) == 0,
+            $"{session.GetStopRemainingPassengers(1)}");
+        Check("skip: wrong index refused", session.ReportStopSkipped(0) == 0);
+        Check("skip: skipped stop count", session.SkippedStopCount == 1, $"{session.SkippedStopCount}");
+        Check("skip: capacity left-behind stays 0", session.LeftBehindPassengers == 0,
+            $"{session.LeftBehindPassengers}");
+
+        Check("skip: final stop accepted", session.ArriveAtStop(2).Accepted);
+        session.CompleteStop();
+        RouteDebriefing debriefing = session.GetDebriefing();
+        Check("skip: debriefing skipped stop", debriefing.SkippedStopCount == 1,
+            $"{debriefing.SkippedStopCount}");
+        Check("skip: debriefing skipped points", debriefing.SkippedStopPoints == -450,
+            $"{debriefing.SkippedStopPoints}");
+        Check("skip: debriefing capacity left-behind 0", debriefing.LeftBehindPassengers == 0,
+            $"{debriefing.LeftBehindPassengers}");
+        Check("skip: debriefing capacity left-behind points 0", debriefing.LeftBehindPoints == 0,
+            $"{debriefing.LeftBehindPoints}");
+
+        // Prison policy filters 0x01 and the skip trigger does not advance checkpoints.
+        RouteDefinition prison = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 5], leaving: [0, 0]);
+        prison.MissionId = "synthetic-prison-skip";
+        prison.ControllerType = MissionControllerTypes.Prison;
+        prison.ControllerKind = MissionControllerKind.Prison;
+        var prisonSession = new RouteSession(prison, 20);
+        prisonSession.Start();
+        Check("skip: prison refused", prisonSession.ReportStopSkipped(1) == 0);
+        Check("skip: prison keeps target", prisonSession.NextStopIndex == 1,
+            $"{prisonSession.NextStopIndex}");
+        Check("skip: prison no penalty", prisonSession.Score.PenaltyPoints == 0,
+            $"{prisonSession.Score.PenaltyPoints}");
+    }
+
+    static void SessionLeftBehind() {
+        // Capacity 2 at a stop with 5 waiting: 2 board, the other 3 score 0x01 (-270).
+        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 5], leaving: [0, 0]);
+        var session = new RouteSession(route, passengerCapacity: 2);
+        session.Start();
+        StopArrivalResult arrival = session.ArriveAtStop(1);
+        Check("left behind: arrival accepted", arrival.Accepted, arrival.RejectReason);
+        Check("left behind: boarded 2", arrival.PassengersBoarding == 2, $"{arrival.PassengersBoarding}");
+        Check("left behind: 3 stayed", arrival.PassengersLeftBehind == 3,
+            $"{arrival.PassengersLeftBehind}");
+        Check("left behind: penalty 270", session.Score.PenaltyPoints == 270,
+            $"{session.Score.PenaltyPoints}");
+        Check("left behind: event count", session.Score.GetEventCount(ScoreEvent.MissedCheckpoint) == 1);
+        Check("left behind: session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.PassengersLeftBehind));
+        Check("left behind: counter cleared", session.GetStopRemainingPassengers(1) == 0,
+            $"{session.GetStopRemainingPassengers(1)}");
+        Check("left behind: skipped stop count is 0", session.SkippedStopCount == 0,
+            $"{session.SkippedStopCount}");
+        session.CompleteStop();
+        Check("left behind: no double penalty", session.Score.PenaltyPoints == 270,
+            $"{session.Score.PenaltyPoints}");
+    }
+
+    static void ArrivalPresentation() {
+        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 7],
+            entering: [0, 0], leaving: [0, 0]);
+        var session = new RouteSession(route, 10);
+        session.Start();
+        Check("presentation: idle at start", !session.ArrivalPresentationActive);
+        Check("presentation: no timer before arrival", session.ArrivalPresentationRemainingSeconds == 0f);
+
+        Check("presentation: arrival accepted", session.ArriveAtStop(1).Accepted);
+        CheckNear("presentation: starts at 6 s", RouteSession.ArrivalPresentationSeconds,
+            session.ArrivalPresentationRemainingSeconds, 1e-4f);
+        Check("presentation: active while serving", session.ArrivalPresentationActive);
+
+        session.Tick(2f, 0f);
+        CheckNear("presentation: 4 s left", 4f, session.ArrivalPresentationRemainingSeconds, 1e-3f);
+        session.Tick(2f, 0f);
+        CheckNear("presentation: 2 s left", 2f, session.ArrivalPresentationRemainingSeconds, 1e-3f);
+        session.Tick(2.5f, 0f);
+        Check("presentation: expired", !session.ArrivalPresentationActive);
+        Check("presentation: clamps to 0", session.ArrivalPresentationRemainingSeconds == 0f);
+        Check("presentation: still at stop after window", session.Phase == RouteSessionPhase.AtStop);
+    }
+
+    static void PerStopEnvironment() {
+        var route = new RouteDefinition {
+            MissionId = "synthetic-environment",
+            SunIndices = [4, 4, 8],
+            SkyIndices = [1, 2],
+        };
+        Check("environment: sun stop 0", route.SunIndexForStop(0) == 4, $"{route.SunIndexForStop(0)}");
+        Check("environment: sun stop 2", route.SunIndexForStop(2) == 8, $"{route.SunIndexForStop(2)}");
+        Check("environment: sun clamps to last", route.SunIndexForStop(9) == 8,
+            $"{route.SunIndexForStop(9)}");
+        Check("environment: sky stop 1", route.SkyIndexForStop(1) == 2, $"{route.SkyIndexForStop(1)}");
+        Check("environment: sky clamps to last", route.SkyIndexForStop(5) == 2,
+            $"{route.SkyIndexForStop(5)}");
+
+        var single = new RouteDefinition { SunIndices = [13], SkyIndices = [0] };
+        Check("environment: single entry every stop", single.SunIndexForStop(4) == 13,
+            $"{single.SunIndexForStop(4)}");
+        var empty = new RouteDefinition();
+        Check("environment: empty arrays fall back to 0", empty.SunIndexForStop(3) == 0);
+    }
+
+    static void TrafficLightApproachSession() {
+        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0], dwell: [0, 0],
+            entering: [0, 0], leaving: [0, 0]);
+        var session = new RouteSession(route, 10);
+        session.Start();
+
+        Check("approach: red scored", session.ReportTrafficLightApproach(TrafficLightState.Red));
+        Check("approach: red penalty 10", session.Score.PenaltyPoints == 10,
+            $"{session.Score.PenaltyPoints}");
+        Check("approach: 0x07 count", session.Score.GetEventCount(ScoreEvent.TrafficLightPenalty) == 1);
+        Check("approach: red session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.TrafficLightPenalty));
+
+        Check("approach: green scored", session.ReportTrafficLightApproach(TrafficLightState.Green));
+        Check("approach: green bonus 10", session.Score.BonusPoints == 10,
+            $"{session.Score.BonusPoints}");
+        Check("approach: 0x09 count", session.Score.GetEventCount(ScoreEvent.TrafficReward) == 1);
+        Check("approach: green session event",
+            session.Events.Any(e => e.Type == RouteSessionEventType.TrafficLightReward));
+
+        Check("approach: yellow ignored", !session.ReportTrafficLightApproach(TrafficLightState.Yellow));
+        Check("approach: yellow no points", session.Score.PenaltyPoints == 10 && session.Score.BonusPoints == 10,
+            $"{session.Score.PenaltyPoints}/{session.Score.BonusPoints}");
+
+        session.ArriveAtStop(1);
+        session.CompleteStop();
+        Check("approach: finished rejects",
+            !session.ReportTrafficLightApproach(TrafficLightState.Red));
+    }
+
+    static void SessionNoTimetable() {        RouteDefinition route = SyntheticRoute(timetable: false, drive: [0, 0, 0], dwell: [0, 0, 0],
             entering: [0, 0, 0], leaving: [0, 0, 0]);
         var session = new RouteSession(route, 10);
         session.Start();

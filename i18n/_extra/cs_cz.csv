@@ -242,6 +242,7 @@ ui_debrief_breakdown_violation,Dopravní přestupky: {0} ({1})
 ui_debrief_breakdown_late,Opožděné úseky: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Špatné zastávky: {0} ({1})
 ui_debrief_breakdown_mileage,Bonus za kilometry: {0} odměn ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Časový limit: {0}
 ui_hud_air,Air
 ui_hud_align_short,align

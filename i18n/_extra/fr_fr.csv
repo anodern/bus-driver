@@ -172,6 +172,7 @@ ui_debrief_breakdown_violation,Infractions routières : {0} ({1})
 ui_debrief_breakdown_late,Segments en retard : {0} ({1})
 ui_debrief_breakdown_wrong_stop,Arrêts incorrects : {0} ({1})
 ui_debrief_breakdown_mileage,Bonus kilométrique : {0} primes ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Limite de temps : {0}
 ui_hud_air,Air
 ui_hud_align_short,align

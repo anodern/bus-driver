@@ -53,7 +53,7 @@ design draft `docs/ui-hud-advisor-pilot.md` (untracked local draft; its file-nam
 |---|---|
 | `dotnet build "Bus Driver.csproj"` | 0 errors |
 | `UiGameHudTest` | PASS (45 checks; +4 advisor checks; locale now pinned to `en_us` for the self-test) |
-| `UiResultPreview` | PASS (84 checks; unchanged by V5, re-run 2026-11-26) |
+| `UiResultPreview` | PASS (85 checks; the 2026-11-27 breakdown row adds one check) |
 | `RouteDriveTest` | PASS |
 | `UiMapPreview` | PASS (46 checks) |
 | `UiSmokeTest` | PASS (112 checks) |

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BusDriver.Core;
+using BusDriver.Core.traffic.simulation;
 
 namespace BusDriver.Core.Game;
 
@@ -31,6 +32,18 @@ public enum RouteSessionEventType {
     StopPrecision,
     /// <summary>Hard-impact accumulator crossed its threshold (original event 0x03, -40).</summary>
     Impact,
+    /// <summary>
+    /// The bus drove past its target stop without serving it. Project-defined trigger: the retail
+    /// 0x01 emitter sits in the normal stop-service path, so a skipped stop is mapped onto the same
+    /// per-stop counter (see <see cref="RouteSession.ReportStopSkipped"/>).
+    /// </summary>
+    StopSkipped,
+    /// <summary>Waiting passengers could not board (capacity) and were left at the stop (0x01).</summary>
+    PassengersLeftBehind,
+    /// <summary>Signalised approach entered while the group was red (original event 0x07, -10).</summary>
+    TrafficLightPenalty,
+    /// <summary>Signalised approach entered while the group was green (original event 0x09, +10).</summary>
+    TrafficLightReward,
 }
 
 public sealed class RouteSessionEvent {
@@ -47,6 +60,8 @@ public sealed class StopArrivalResult {
     public int PassengersBoarding;
     public int PassengersOnBoard;
     public int PassengersTransported;
+    /// <summary>Waiting passengers that could not board because the bus was full (0x01).</summary>
+    public int PassengersLeftBehind;
     public bool SegmentWasLate;
     public string RejectReason = "";
 }
@@ -157,6 +172,16 @@ public sealed class RouteSession {
     public const float StopPrecisionHeadingZeroDegrees = 23f;
 
     /// <summary>
+    /// Arrival presentation window (seconds). Observed in the retail stop handler
+    /// <c>FUN_004e1720</c>: <c>ctrl+0x90</c> is set to <c>6.0</c> on arrival and counts down every
+    /// frame (<c>FUN_004e18b0</c>). Docs call the semantics "arrival stay timer" and note that the
+    /// 6-second window plus the <c>ctrl+0x94</c> handle belong to the same arrival batch; whether it
+    /// is exactly the boarding window remains an inference. This port uses it as the stop-camera /
+    /// passenger-exchange presentation window (project-defined presentation, observed duration).
+    /// </summary>
+    public const float ArrivalPresentationSeconds = 6f;
+
+    /// <summary>
     /// Debriefing total shown by the original result panel (observed sample:
     /// 20 passengers ×50 + 97% ×10 + (409 bonus − 0 penalty) = 2379). Kept as a public helper so
     /// the retail sample is covered by a direct assertion in the smoke tests.
@@ -199,6 +224,14 @@ public sealed class RouteSession {
     readonly List<RouteSessionEvent> _events = [];
     /// <summary>Wrong-stop reports per stop index; 0x00 scores -100 × this count (per-stop counter).</summary>
     readonly int[] _wrongStopCounts;
+    /// <summary>
+    /// Per-stop waiting-passenger counter (<c>mission_data+0xC8[stop]</c>). The retail value equals
+    /// <c>entering_passengers</c> and decreases while passengers board; a positive value left when
+    /// the stop is closed out scores event 0x01 (value × −90) and is then cleared.
+    /// </summary>
+    readonly int[] _stopRemainingPassengers;
+    /// <summary>Stops the bus drove past without serving (project-defined skip trigger).</summary>
+    readonly bool[] _stopSkipped;
     float _collisionLockRemaining;
     float _offRouteTimerSeconds = -PrisonOffRoutePenaltySeconds;
     float _offRouteAccumulator;
@@ -208,6 +241,11 @@ public sealed class RouteSession {
     float _questMarkerSpeed;
     bool _questMarkerInitialized;
     float _impactAccumulator;
+    float _arrivalPresentationRemaining;
+    int _leftBehindPassengers;
+    int _leftBehindPoints;
+    int _skippedStopCount;
+    int _skippedStopPoints;
 
     public RouteDefinition Route { get; }
     public RouteSessionPhase Phase { get; private set; } = RouteSessionPhase.Idle;
@@ -229,6 +267,34 @@ public sealed class RouteSession {
 
     /// <summary>Seconds left before another 0x0C collision can be scored (0 = unlocked).</summary>
     public float CollisionLockRemainingSeconds => _collisionLockRemaining;
+
+    /// <summary>
+    /// Seconds left in the 6-second arrival presentation (observed <c>ctrl+0x90</c> = 6.0 at arrival,
+    /// decremented every frame). 0 when not serving a stop or after the window.
+    /// </summary>
+    public float ArrivalPresentationRemainingSeconds => _arrivalPresentationRemaining;
+
+    /// <summary>True while the 6-second arrival presentation window is running.</summary>
+    public bool ArrivalPresentationActive =>
+        Phase == RouteSessionPhase.AtStop && _arrivalPresentationRemaining > 0f;
+
+    /// <summary>Passengers that could not board because the bus was full (capacity limit).</summary>
+    public int LeftBehindPassengers => _leftBehindPassengers;
+
+    /// <summary>Signed 0x01 points lost by capacity-limited passengers (negative, or 0 under prison policy).</summary>
+    public int LeftBehindPoints => _leftBehindPoints;
+
+    /// <summary>Number of stops the bus drove past without serving.</summary>
+    public int SkippedStopCount => _skippedStopCount;
+
+    /// <summary>Signed 0x01 points lost by skipped stops (negative, or 0 under prison policy).</summary>
+    public int SkippedStopPoints => _skippedStopPoints;
+
+    /// <summary>Waiting passengers still recorded for one stop (0 after service or skip).</summary>
+    public int GetStopRemainingPassengers(int stopIndex) =>
+        stopIndex >= 0 && stopIndex < _stopRemainingPassengers.Length
+            ? _stopRemainingPassengers[stopIndex]
+            : 0;
 
     /// <summary>
     /// Prison off-route timer (<c>ctrl+0x140</c>): starts at -10 s, advances while the player is more
@@ -285,6 +351,11 @@ public sealed class RouteSession {
         }
         PassengerCapacity = passengerCapacity is > 0 ? passengerCapacity.Value : Math.Max(route.VehicleCapacity, 0);
         _wrongStopCounts = new int[route.Stops.Length];
+        _stopRemainingPassengers = new int[route.Stops.Length];
+        _stopSkipped = new bool[route.Stops.Length];
+        for (int i = 0; i < route.Stops.Length; i++) {
+            _stopRemainingPassengers[i] = Math.Max(route.Stops[i].EnteringPassengers, 0);
+        }
         NextStopIndex = route.Stops.Length > 1 ? 1 : 0;
         // The original selects the add_score implementation from the mission controller type; the
         // prison controller filters most event ids before they reach the base dispatcher.
@@ -314,6 +385,9 @@ public sealed class RouteSession {
         Score.Tick(deltaSeconds, speedMetersPerSecond);
         if (_collisionLockRemaining > 0f) {
             _collisionLockRemaining = MathF.Max(0f, _collisionLockRemaining - deltaSeconds);
+        }
+        if (_arrivalPresentationRemaining > 0f) {
+            _arrivalPresentationRemaining = MathF.Max(0f, _arrivalPresentationRemaining - deltaSeconds);
         }
 
         if (Phase != RouteSessionPhase.EnRoute || !TimetableActive || SegmentRemainingSeconds <= 0f) {
@@ -370,20 +444,29 @@ public sealed class RouteSession {
         // Original passenger model: alight first (up to max_leaving_passengers) then board
         // entering_passengers, limited by the vehicle capacity (capacity_sitting + standing).
         int leaving = Math.Min(PassengersOnBoard, Math.Max(stop.MaxLeavingPassengers, 0));
-        int remaining = PassengersOnBoard - leaving;
+        int remainingOnBoard = PassengersOnBoard - leaving;
         int capacity = PassengerCapacity > 0 ? PassengerCapacity : int.MaxValue;
-        int boarding = Math.Clamp(stop.EnteringPassengers, 0, Math.Max(capacity - remaining, 0));
-        PassengersOnBoard = remaining + boarding;
+        int waiting = Math.Max(_stopRemainingPassengers[stopIndex], 0);
+        int boarding = Math.Clamp(waiting, 0, Math.Max(capacity - remainingOnBoard, 0));
+        int leftWaiting = waiting - boarding;
+        _stopRemainingPassengers[stopIndex] = leftWaiting;
+        PassengersOnBoard = remainingOnBoard + boarding;
         PassengersTransported += leaving;
         TotalBoarded += boarding;
+
+        // 0x01: the retail stop-service path emits the remaining per-stop counter (value × −90) and
+        // then clears it. A capacity-limited stop leaves passengers behind and uses the same shape.
+        ApplyLeftBehindPassengers(stopIndex, leftWaiting);
 
         result.Accepted = true;
         result.PassengersLeaving = leaving;
         result.PassengersBoarding = boarding;
         result.PassengersOnBoard = PassengersOnBoard;
         result.PassengersTransported = PassengersTransported;
+        result.PassengersLeftBehind = leftWaiting;
 
         Phase = RouteSessionPhase.AtStop;
+        _arrivalPresentationRemaining = ArrivalPresentationSeconds;
         // Bus-lane arrivals use 0x05; the prison controller's checkpoint path uses 0x06 (the only
         // arrival event its observed filter forwards).
         Score.AddEvent(Score.Policy == MissionScoringPolicy.Prison
@@ -587,6 +670,105 @@ public sealed class RouteSession {
     }
 
     /// <summary>
+    /// Reports entering the approach of a signalised junction, before its stop line. The retail pair
+    /// 0x07 (−10) / 0x09 (+10) is emitted from the traffic signal update: both read the same
+    /// per-approach float (<c>+0xB0</c>/<c>+0xAC</c>) and dedupe by approach index; the float is
+    /// exactly 0 → 0x07, &gt; 0 → 0x09 (docs/scoring-parity-report.md §10.7). The physical meaning of
+    /// that float is still unknown, so this port maps the observed pair onto the light state at
+    /// approach entry: red → 0x07, green → 0x09, yellow → no event (the retail transition slot emits
+    /// nothing for the crossing rule either). Trigger is project-defined; points are observed.
+    /// </summary>
+    /// <returns>True when the ledger accepted the event.</returns>
+    public bool ReportTrafficLightApproach(TrafficLightState state) {
+        if (Phase == RouteSessionPhase.Finished) {
+            return false;
+        }
+
+        if (state == TrafficLightState.Green) {
+            bool accepted = Score.AddEvent(ScoreEvent.TrafficReward, 0f);
+            Raise(RouteSessionEventType.TrafficLightReward, NextStopIndex,
+                accepted ? "接近信号路口：绿灯 +10" : "接近信号路口：本线路不计分");
+            return accepted;
+        }
+        if (state == TrafficLightState.Red) {
+            bool accepted = Score.AddEvent(ScoreEvent.TrafficLightPenalty, 0f);
+            Raise(RouteSessionEventType.TrafficLightPenalty, NextStopIndex,
+                accepted ? "接近信号路口：红灯 -10" : "接近信号路口：本线路不计分");
+            return accepted;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Reports that the bus drove past its current target stop without serving it ("冲站").
+    /// The retail 0x01 emitter sits in the normal stop-service path and scores the remaining
+    /// per-stop passenger counter (<c>mission_data+0xC8[stop]</c> × −90) before clearing it
+    /// (docs/scoring-parity-report.md §2). The retail skip behaviour itself is not evidenced, so
+    /// this trigger is project-defined: the stop's whole waiting count is scored with the observed
+    /// 0x01 shape, the stop is marked skipped, and the session advances to the next stop (the +100
+    /// arrival reward is forfeited).
+    /// </summary>
+    /// <returns>The signed 0x01 points applied (≤ 0; 0 under the prison policy).</returns>
+    public int ReportStopSkipped(int stopIndex) {
+        if (Phase != RouteSessionPhase.EnRoute || stopIndex != NextStopIndex ||
+            stopIndex < 0 || stopIndex >= Route.Stops.Length ||
+            Score.Policy == MissionScoringPolicy.Prison) {
+            return 0;
+        }
+
+        int waiting = Math.Max(_stopRemainingPassengers[stopIndex], 0);
+        int points = ApplyMissedStopCounter(stopIndex, waiting);
+        _stopSkipped[stopIndex] = true;
+        _skippedStopCount++;
+        _skippedStopPoints += points;
+        Raise(RouteSessionEventType.StopSkipped, stopIndex,
+            points != 0
+                ? $"冲站：未服务第 {stopIndex + 1}/{Route.StopCount} 站（遗留 {waiting} 人，{points} 分）"
+                : $"冲站：未服务第 {stopIndex + 1}/{Route.StopCount} 站");
+
+        if (stopIndex + 1 >= Route.Stops.Length) {
+            FinishMission();
+            return points;
+        }
+
+        NextStopIndex = stopIndex + 1;
+        Phase = RouteSessionPhase.EnRoute;
+        ResetSegmentCountdown(legFromStop: stopIndex);
+        return points;
+    }
+
+    /// <summary>True when the bus skipped this stop without serving it.</summary>
+    public bool IsStopSkipped(int stopIndex) =>
+        stopIndex >= 0 && stopIndex < _stopSkipped.Length && _stopSkipped[stopIndex];
+
+    /// <summary>
+    /// Scores the leftover waiting passengers of one stop with the original 0x01 shape
+    /// (per-stop counter × −90) and clears the counter. Returns the signed points (0 when the
+    /// counter is empty or the policy filters 0x01, e.g. prison).
+    /// </summary>
+    int ApplyMissedStopCounter(int stopIndex, int count) {
+        _stopRemainingPassengers[stopIndex] = 0;
+        if (count <= 0 || !Score.AddEvent(ScoreEvent.MissedCheckpoint, (float)count)) {
+            return 0;
+        }
+        return ScoreEventCatalog.Get(ScoreEvent.MissedCheckpoint).PointsFor(count);
+    }
+
+    /// <summary>Capacity-limited stop: passengers could not board and stay behind (0x01).</summary>
+    void ApplyLeftBehindPassengers(int stopIndex, int count) {
+        if (count <= 0) {
+            return;
+        }
+        int points = ApplyMissedStopCounter(stopIndex, count);
+        _leftBehindPassengers += count;
+        _leftBehindPoints += points;
+        Raise(RouteSessionEventType.PassengersLeftBehind, stopIndex,
+            points != 0
+                ? $"容量不足：{count} 名乘客未上车（{points} 分）"
+                : $"容量不足：{count} 名乘客未上车");
+    }
+
+    /// <summary>
     /// Reports how precisely the bus stopped relative to the next stop and applies the original
     /// event 0x15 (<c>value</c> = lateral/longitudinal/heading falloff sum, 0–60). The original emits
     /// it from the per-frame approach guidance (<c>FUN_004e1de0</c> → <c>FUN_004e2150</c>) while the
@@ -701,6 +883,10 @@ public sealed class RouteSession {
                 + Score.GetEventPoints(ScoreEvent.MileageNoOffence)
                 + Score.GetEventPoints(ScoreEvent.MileageNoUnhappy)
                 + Score.GetEventPoints(ScoreEvent.Mileage),
+            SkippedStopCount = _skippedStopCount,
+            SkippedStopPoints = _skippedStopPoints,
+            LeftBehindPassengers = _leftBehindPassengers,
+            LeftBehindPoints = _leftBehindPoints,
         };
         var lines = new List<string>();
         if (!prisonRows) {

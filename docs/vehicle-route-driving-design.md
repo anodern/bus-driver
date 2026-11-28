@@ -36,7 +36,7 @@
 
 - `src/core/game/` 数据层已实现：任务目录扫描、`airport1` 线路装配、数组/资源/引用校验、`--dump-missions` / `--dump-route airport1` 与 `MissionDataTests`（`--mission-tests` 226 项）。运行时核心也已实现：`RouteSession`（状态机、分段倒计时、乘客上下车、错误站拒绝）、`ScoreLedger`（原版事件子集、质量分、准点分、里程奖励）、`RouteDebriefing`（结算行）。
 - Godot 适配层已实现首版：`RouteDriveTestScene`（按 `RouteDefinition` 加载地图/车辆/spawn/环境/站点/流加载）、`RouteDriveController`（逐帧推进、按进站段方向的停靠判定、开门确认/停站计时、错误站提示、结算）、`RouteHud`（线路/下一站/停车准确性/时刻表/乘客/车门/评分/结算面板；M3 起为 `GameHudView` 薄包装），场景 `scenes/dev/RouteDriveTest.tscn`（默认线路 `schoolbus2`，`BUSDRIVER_ROUTE_MISSION` 可覆盖）。
-- 已实现（2026-11-26 复核）：正式任务选择/结算/高分榜 UI（M2–M4）、音频总线 + 车辆引擎声（M1）、AI 交通车流与任务评分事件源（2026-11-10/14）、监狱线专属结算行（2026-11-13，4/6 行）。仍未实现：`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收、3D 乘客/完整导航、监狱线直升机玩法；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
+- 已实现（2026-11-26 复核）：正式任务选择/结算/高分榜 UI（M2–M4）、音频总线 + 车辆引擎声（M1）、AI 交通车流与任务评分事件源（2026-11-10/14）、监狱线专属结算行（2026-11-13，4/6 行）、冲站 `0x01`/信号 approach `0x07/0x09`/6 秒到站演出/按站 sun-sky 切换（2026-11-27）。仍未实现：`DoorServicePoint` 与驻车制动联锁停靠、冲站记录、评级阈值映射、交互式（非自检）实车驾驶验收、3D 乘客/完整导航、监狱线直升机玩法；任务状态跨区块卸载保留只由引擎无关 `RouteSession` 结构保证，尚未做卸载/重载回归。
 - 监狱线 `prison_mission_ctrl` 数据管线自 2026-11-12 起支持装配（`prison1/3/4` 真实数据通过，稀疏 `entering_passengers` 补 0 属 inference）；到站流程已按 `FUN_004e27f0` 证据改为 checkpoint drive-through，直升机目标等玩法差异仍未实现。见 §7.3 S4 更新。
 - `WorldRegistry` 依赖区块实际生成后才收集 QuestPoint，不能作为线路权威数据源（数据层已验证不需要它）。
 
@@ -164,7 +164,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 - `RouteDriveTestScene._Process` 跟踪 `RouteSession.NextStopIndex`：目标站变化时熄灭上一站、点亮新目标站；任务完成时全部熄灭；区块卸载导致节点释放时跳过，重新流入后自动重亮。
 - 地面高度：站点 MBD 节点的 Y 低于路面（`airport1` 站 0/1 节点 y=-0.5，实测路面约 -0.21），active plate 平面若按节点高度放置会被路面深度遮挡。原版材质是 decal（`bus.dif.decal.add.fx`），推测由引擎贴花/深度偏移贴到路面；首版未改材质管线，改为对地面做 `VehicleGroundMask` 射线并抬高 `plate_pivot`（命中点 +0.02 m；无命中回退局部 +0.35 m）。
 - 站牌模型构成（`ground_sign_road_active.pmd`，`--stop-plate-probe` 临时探针实测后已删除）：3 个网格 / 2 个材质——4 顶点平面 quad（`bus.dif.decal.add.fx`，`signs_02a.dds` 橙色停车区域 5×15.2 m，法线朝上）+ 两侧竖向发光面（`bus.dif_lum.add.fx`，`signs_01a.dds` 黄色箭头）；inactive 只有 1 个 `bus.dif.a.decal.over.fx` 平面（`ground_title_01`）。材质分类：平面 quad 走 `pbr_decal_add`；竖向发光面 `bus.dif_lum.add.fx` 在原版是 `depth{write:false} + blend(src_alpha, one)`（`x_xxxxx_add.rs`），2026-10-22 起改走新增的 `pbr_emissive_add`——此前落到不透明 `pbr_emissive`，会把贴图 α=0 的黑底画成不透明黑面，导致激活停车区域整块发黑（见 `docs/material-p1-status.md` §3.10）。
-- 未做：错站/冲站时的站牌状态、`sun_idx/sky_idx` 到站切换时的站牌联动、原版 `bus_stop_item` transform 消费点（`FUN_0052eee0` 只解析字段）仍未定位；本轮不改地图站点视觉朝向。
+- 未做：错站/冲站时的站牌状态、`sun_idx/sky_idx` 到站切换时的站牌联动（日照切换本身已于 2026-11-27 实现，站牌材质未联动）、原版 `bus_stop_item` transform 消费点（`FUN_0052eee0` 只解析字段）仍未定位；本轮不改地图站点视觉朝向。
 
 ### 5.4 站点站亭外观变体（绿色 / 灰色表情，2026-10-24 实现）
 
@@ -285,7 +285,7 @@ dotnet run --project tools/BusDriver.Smoke -- --mission-tests
 **S2 更新（2026-11-12，结算分类明细·部分）**：
 
 - `RouteDebriefing` 增加分类字段（`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`），结算时从账本事件累计读回。
-- `DebriefingText.BuildBreakdownLines` 生成 6 行本地化明细（碰撞/违规/晚点/误停/里程/时限），`ResultView` 在正文下方展示；12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 与 `--ui-i18n-extract` 合并。
+- `DebriefingText.BuildBreakdownLines` 生成 7 行本地化明细（碰撞/违规/晚点/误停/里程/时限/冲站与容量遗留），`ResultView` 在正文下方展示；12 语言键 `ui_debrief_breakdown_*` 经 `i18n/_extra` 与 `--ui-i18n-extract` 合并。
 - 评级未实现：原版 `{2, 20, 200, 2000}` 阈值语义未取证，不伪造映射。
 - 验证：`--scoring-tests` 301 checks、`--route-session-tests` 89、`--i18n-tests` PASS (214)、`UiResultPreview` PASS (81)、`UiGameHudTest` PASS (41)。
 

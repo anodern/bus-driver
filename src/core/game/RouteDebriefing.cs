@@ -67,6 +67,14 @@ public sealed class RouteDebriefing {
     public int LateSegmentPoints;
     /// <summary>Signed points applied by mileage awards (score events 0x11–0x14).</summary>
     public int MileageBonusPoints;
+    /// <summary>Stops the bus drove past without serving (project-defined skip trigger, 0x01 shape).</summary>
+    public int SkippedStopCount;
+    /// <summary>Signed points applied by skipped stops (negative, or 0 under the prison policy).</summary>
+    public int SkippedStopPoints;
+    /// <summary>Waiting passengers left at stops because the bus was full (0x01).</summary>
+    public int LeftBehindPassengers;
+    /// <summary>Signed points applied by left-behind passengers (negative, or 0 under the prison policy).</summary>
+    public int LeftBehindPoints;
 
     // ---- P3 electrified energy summary (zero on diesel missions) --------------------------------
     /// <summary>True when the mission vehicle had an electrified powertrain (BEV or parallel hybrid).</summary>

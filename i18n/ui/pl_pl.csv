@@ -394,6 +394,7 @@ ui_credits_about,CREDITS
 ui_debrief_breakdown_collision,Kolizje: {0} ({1})
 ui_debrief_breakdown_late,Opóźnione odcinki: {0} ({1})
 ui_debrief_breakdown_mileage,Premia za kilometry: {0} nagród ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Limit czasu: {0}
 ui_debrief_breakdown_violation,Naruszenia przepisów drogowych: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Błędne przystanki: {0} ({1})

@@ -41,6 +41,13 @@ public partial class RouteDriveController : Node {
     /// <summary>Debriefing summary, available after the last stop.</summary>
     public RouteDebriefing? Debriefing { get; private set; }
 
+    /// <summary>
+    /// Result of the last accepted stop arrival (passengers leaving/boarding/left behind). The route
+    /// scene uses it to drive the 6-second stop presentation / passenger-exchange animation without
+    /// re-deriving the exchange from the session totals.
+    /// </summary>
+    public StopArrivalResult? LastArrival { get; private set; }
+
     /// <summary>Save file written with the mission result (temporary program-directory location), or null.</summary>
     public string? SavePath { get; private set; }
 
@@ -106,6 +113,11 @@ public partial class RouteDriveController : Node {
     bool _closingDoors;
     bool _serviceParkingBrakeOwned;
     VehicleController? _contactVehicle;
+
+    // Stop-skip detection ("冲站"): arm once the bus has been on the approach side of the target
+    // stop, then score the skip when it is more than ArrivalRadius past the stop on the same lane.
+    int _skipArmStop = -1;
+    bool _skipArmed;
 
     /// <summary>
     /// Beacon that follows the prison quest marker (helicopter waypoint, FUN_004e3730). The retail
@@ -427,6 +439,40 @@ public partial class RouteDriveController : Node {
             return;
         }
 
+        // 冲站 (project-defined trigger): the retail 0x01 emitter sits in the normal stop-service
+        // path, so driving past the target stop without serving it scores that stop's waiting
+        // passengers with the same per-stop rule and advances to the next stop (the +100 arrival
+        // reward is forfeited). Retail skip behaviour is not evidenced; see RouteSession.
+        Vector3 skipForward = ToGodot(stop.ApproachForward);
+        skipForward.Y = 0f;
+        if (skipForward.LengthSquared() > 1e-6f) {
+            skipForward = skipForward.Normalized();
+            Vector3 offset = position - targetPosition;
+            offset.Y = 0f;
+            float along = offset.Dot(skipForward);
+            float lateral = (offset - skipForward * along).Length();
+
+            if (_skipArmStop != target) {
+                _skipArmStop = target;
+                _skipArmed = false;
+            }
+            if (!_skipArmed && along < 0f && along > -60f && lateral <= ArrivalRadius * 2.5f) {
+                _skipArmed = true;
+            }
+            if (_skipArmed && along > ArrivalRadius && lateral <= ArrivalRadius * 1.5f) {
+                int points = Session.ReportStopSkipped(target);
+                LastMessage = points != 0
+                    ? $"Drove past stop #{stop.Order} without serving it: {points} ({StopLabel(target)})"
+                    : $"Drove past stop #{stop.Order} without serving it ({StopLabel(target)})";
+                GD.Print($"RouteDriveController: {LastMessage} (next stop {Session.NextStopIndex})");
+                _skipArmed = false;
+                _skipArmStop = -1;
+                _stoppedTimer = 0f;
+                DockingReady = false;
+                return;
+            }
+        }
+
         // A not-yet-served stop other than the target is a wrong stop: report it (the session refuses
         // it and raises WrongStop) but never advance the mission or award points.
         if (_wrongStopCooldown <= 0f) {
@@ -490,6 +536,7 @@ public partial class RouteDriveController : Node {
             LastMessage = arrival.RejectReason;
             return;
         }
+        LastArrival = arrival;
 
         // Original 0x15: precision reward for stopping close to the marker and aligned with the
         // approach direction (decompiled FUN_004e2150: lateral 0.25→0.5 m, longitudinal 1.0→2.5 m,
@@ -567,6 +614,7 @@ public partial class RouteDriveController : Node {
             LastMessage = arrival.RejectReason;
             return;
         }
+        LastArrival = arrival;
 
         LastMessage = $"Checkpoint #{stop.Order} cleared ({StopLabel(target)})";
         GD.Print($"RouteDriveController: {LastMessage}");

@@ -242,6 +242,7 @@ ui_debrief_breakdown_violation,Forgalmi szabálysértések: {0} ({1})
 ui_debrief_breakdown_late,Késedelmes szakaszok: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Hibás megállók: {0} ({1})
 ui_debrief_breakdown_mileage,Kilométerbónusz: {0} jutalom ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Időkorlát: {0}
 ui_hud_air,Air
 ui_hud_align_short,align

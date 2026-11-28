@@ -396,6 +396,7 @@ ui_credits_about,CREDITS
 ui_debrief_breakdown_collision,Collisions: {0} ({1})
 ui_debrief_breakdown_late,Late segments: {0} ({1})
 ui_debrief_breakdown_mileage,Mileage bonus: {0} awards ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Time limit: {0}
 ui_debrief_breakdown_violation,Traffic violations: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Wrong stops: {0} ({1})

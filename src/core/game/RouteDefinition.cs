@@ -65,6 +65,24 @@ public sealed class RouteDefinition {
     public SunDef[] Suns = [];
     public SkyDef[] Skies = [];
 
+    /// <summary>
+    /// Sun preset applied when the bus arrives at <paramref name="stopIndex"/>. The retail stop
+    /// handler compares the per-stop <c>sun_idx[]</c> entry with the currently applied preset
+    /// (docs/busdriver-exe-recon.md §3.14). Most shipped routes carry a single entry; a route with
+    /// fewer entries than stops clamps to the last one (shipped long1 has 4 entries for 5 stops).
+    /// </summary>
+    public int SunIndexForStop(int stopIndex) => ResolveEnvironmentIndex(SunIndices, stopIndex);
+
+    /// <summary>Sky preset for <paramref name="stopIndex"/> (same clamping rule as sun).</summary>
+    public int SkyIndexForStop(int stopIndex) => ResolveEnvironmentIndex(SkyIndices, stopIndex);
+
+    static int ResolveEnvironmentIndex(int[] indices, int stopIndex) {
+        if (indices.Length == 0) {
+            return 0;
+        }
+        return indices[Math.Clamp(stopIndex, 0, indices.Length - 1)];
+    }
+
     // Mission-level arrays (not per stop).
     public string[] Icons = [];
     public string[] PassengerModels = [];

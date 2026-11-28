@@ -1,6 +1,6 @@
 # 评分系统开发计划（Scoring System Development Plan）
 
-> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x07/0x09` 的发出已由 `add_score` 钩子实测、`0x03` 撞击累积器已按反汇编接入（标定项目定义）、`0x0B` 等 inference 事件保持中立；`0x15` 停靠精度奖励已按 `FUN_004e2150`/`FUN_004e20f0` 反编译落地（到站触发，项目定义））；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入、监狱偏航 `0x0A` 罚分已按 `FUN_004e35d0` 证据落地（200 m / 10 s，`prison1` 自检总分 2190）；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出；2026-11-14 起用原版进程内存采样直接读取计分计数器，并进一步用 `add_score` 钩子取得 id 级事件证据（`0x01/0x03/0x05/0x07/0x09/0x0C/0x0D/0x10/0x11/0x12/0x14/0x15/0x16` 实测发出；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点 `0x49A0DD`/`0x4E231A`/`0x4E241E`）；逐事件金标比对、`0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证仍缺金标；方法与限制见 `scoring-parity-report.md` §10.5/§10.6）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
+> 状态：**S0 已完成；S1 基本完成（错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；`0x01/0x07/0x09` 已于 2026-11-27 接入运行时触发源（`0x01` 冲站/容量遗留、`0x07/0x09` 信号 approach；触发为项目定义、分值 observed）、`0x03` 撞击累积器已按反汇编接入（标定项目定义）、`0x0B` 等 inference 事件保持中立；`0x15` 停靠精度奖励已按 `FUN_004e2150`/`FUN_004e20f0` 反编译落地（到站触发，项目定义））；S2 部分完成（结算分类明细 + 按原版实机结算截图落地的 5/7 行面板与总分公式；评级仍 unknown）；S3 已完成（旧档兼容与 `time` 语义按实机样本定案，存档格式不扩展）；S4 部分完成（prison 线路可装配、策略端到端验证、`prison1` Godot 端到端自检通过、监狱专属结算行已按反编译证据落地、checkpoint drive-through 到站流程已按 `FUN_004e27f0` 证据接入、监狱偏航 `0x0A` 罚分已按 `FUN_004e35d0` 证据落地（200 m / 10 s，`prison1` 自检总分 2190）；直升机 quest item 数据已装配（拾取玩法未做）等差异未做）；S5 部分完成（事件级对等报告已产出；2026-11-14 起用原版进程内存采样直接读取计分计数器，并进一步用 `add_score` 钩子取得 id 级事件证据（`0x01/0x03/0x05/0x07/0x09/0x0C/0x0D/0x10/0x11/0x12/0x14/0x15/0x16` 实测发出；2026-11-14 返回地址钩子定位 `0x05/0x15/0x16` 发出点 `0x49A0DD`/`0x4E231A`/`0x4E241E`）；逐事件金标比对、`0x0B` 触发语义、监狱 quest 拾取玩法与监狱结算行验证仍缺金标；方法与限制见 `scoring-parity-report.md` §10.5/§10.6）**（2026-11-14 更新）。本文描述评分系统的目标、现状、目标架构与里程碑；文中列出的验收项在真正跑通前不得视为已完成。
 > 基线：Godot 4.8 beta1、Godot.NET.Sdk/4.8.0-beta.1、.NET 10、Jolt；遵守根目录 `AGENTS.md`，尤其是「`src/core/` 禁止 `using Godot`」与「逆向取证只写事实/地址/常量，不粘贴原版伪代码」。
 > 关联文档：
 > - [`docs/scoring-events-exe-recon.md`](./scoring-events-exe-recon.md)：23 个 `add_score` 事件号的原版取证（发出点、条件、比例）。
@@ -105,15 +105,15 @@
 | event | 分值 | 附加行为（比例 / 冷却 / 一次性 / 条件） | 原版发出点（VA） | 情形证据 |
 |---|---|---|---|---|
 | `0x00` | `参数 × −100` | 变量罚分 | `0x49A313`（`FUN_0049a240`） | inference（中） |
-| `0x01` | `value × −90` | 每站一次；用后清零该站 `mission_data+0xC8` 元素 | `0x49A3DB`（`FUN_0049a240`） | observed（2026-11-14 钩子实测值 8.67/10.63） |
+| `0x01` | `value × −90` | 每站一次；用后清零该站 `mission_data+0xC8` 元素 | `0x49A3DB`（`FUN_0049a240`） | observed（分值）；2026-11-27 已接线：冲站/容量遗留（项目定义触发） |
 | `0x02` | `−80` | 分段倒计时 `+0xE8` 归零时发 | `0x49A415`（`FUN_0049a240`） | inference（中高） |
 | `0x03` | `−40` | 撞击累积器：`[damage+0x20] += 平方接触量度 × 全局缩放`，> 0.5 发一次并重置 −10 | `0x4F72FF`（`FUN_004f7290`，由 `FUN_004801e0@0x480765` 调用） | observed（机制）/ 标定项目定义 |
 | `0x04` | `+100` | — | **未发现发出点** | unknown |
 | `0x05` | `+100` | 格式化为到站文案 `@@ui_great_next_stop_name@@` | `0x49A0DD`（`0x499EC0` 尾段） | inference（中） |
 | `0x06` | `+100` | 换站 / 检查点；发前先做站点进度归一化 | `0x4E336E`（`FUN_004e31a0`） | inference（中高） |
-| `0x07` | `−10` | 无冷却（2026-11-14 钩子实测两次相隔 0.9 s 均落分；反汇编 `[ctrl+0x6C] < 0` 后置 5.0 的语义仍未解释） | `0x47707C`（`traffic.cpp`） | observed（分值）/ inference（语义） |
+| `0x07` | `−10` | 无冷却（2026-11-14 钩子实测两次相隔 0.9 s 均落分；反汇编 `[ctrl+0x6C] < 0` 后置 5.0 的语义仍未解释） | `0x47707C`（`traffic.cpp`） | observed（分值）/ inference（语义）；2026-11-27 已接线：红灯 approach（项目定义触发） |
 | `0x08` | `+20` | 同一 actor 只发一次（`actor+0x1A4` 记忆） | `0x4DF2D7`（`game_actor.cpp`） | inference（中） |
-| `0x09` | `+10` | 与 `mission_data+0xAC` 的浮点比较成立才发 | `0x477217`（`traffic.cpp`） | inference（低） |
+| `0x09` | `+10` | 与 `mission_data+0xAC` 的浮点比较成立才发 | `0x477217`（`traffic.cpp`） | inference（低）；2026-11-27 已接线：绿灯 approach（项目定义触发） |
 | `0x0A` | `−10` | 监狱控制器每帧 tick（`FUN_004e3e00`）按 200 m 半径 / 10 s 偏航计时发 | `0x4E36F3`（`FUN_004e35d0`） | observed（静态）；已实现（项目定义 waypoint = 到下一 checkpoint 距离） |
 | `0x0B` | `−5` | 轻罚；`[actor+0x64] == 0` 且控制器 `vtable +0x48` 返回 false | `0x4DE8F4`（`game_actor.cpp`） | inference（中） |
 | `0x0C` | `−100` | 比例 `0.2/0.4`；碰撞后写入 `actor+0x1A8 = −5.0`（5 s 锁定） | `0x4DD43C`（`FUN_004dd050`） | inference（中） |
@@ -192,7 +192,7 @@ RouteDebriefing（FinalScore + 分类明细）──► HUD / 结算 / 存档 / 
 | 里程碑 | 主题 | 状态 | 关键产出 |
 |---|---|---|---|
 | S0 | 规则目录与账本重构、UI 最终分修复 | **已完成**（2026-11-12） | 事件目录、策略、日志、`ScoringTests`、本文档 |
-| S1 | 事件源接入 | **基本完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；2026-11-14 `add_score` 钩子实测 `0x01/0x03/0x07/0x09` 实际发出，仍未接线；`0x0B` 保持中立） | 碰撞 / 错误站端到端触发 + 5 s 锁定；路口越线检测 + 场景接线（bus1 `approaches=379`） |
+| S1 | 事件源接入 | **基本完成**（2026-11-12：错误站 `0x00`、碰撞 `0x0C`、信号违规 `0x0E`、遵守规则 `0x0F` 已接入；2026-11-14 `add_score` 钩子实测 `0x01/0x03/0x07/0x09` 实际发出；2026-11-27 `0x01/0x07/0x09` 已接线（项目定义触发：冲站/容量遗留 → 0x01，信号 approach 红/绿 → 0x07/0x09）；`0x0B` 保持中立） | 碰撞 / 错误站端到端触发 + 5 s 锁定；路口越线检测 + 场景接线（bus1 `approaches=379`） |
 | S2 | 结算与评级 | **部分完成**（2026-11-13：分类明细 + 按实机截图落地的四行双列/总分面板与总分公式；评级仍 unknown） | 分类明细字段、`BuildBreakdownLines`、`TotalScore`、`ResultView` 明细行 |
 | S3 | 存档 / 榜单完善 | **已完成**（2026-11-12：旧档变体兼容、`time` 空串按实机样本定案、格式不扩展） | `--save-tests` 94 checks、原版形状文件写入保持旧行 |
 | S4 | 监狱线评测 | **部分完成**（2026-11-13：prison1/3/4 装配 + 策略端到端 + `prison1` Godot 端到端自检 PASS + 监狱结算行省略乘客行 + checkpoint drive-through；直升机玩法差异未做） | `RouteAssembler` 支持 prison、稀疏板上客数组补 0、真实数据断言、策略白名单扫描、`RouteDriveTest` 监狱端到端、`DebriefingText` 监狱 4/6 行、checkpoint drive-through |
@@ -309,7 +309,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 **已落地：分类明细**
 
 - `RouteDebriefing` 增加分类字段：`WrongStopCount/Points`、`CollisionCount/Points`、`ViolationCount/Points`、`LateSegmentPoints`、`MileageBonusPoints`；`RouteSession.CreateDebriefing` 从账本每事件累计（`GetEventCount` / `GetEventPoints`）读回，误差为零、不重复计分。
-- `DebriefingText.BuildBreakdownLines`（`src/ui/Common`）生成固定 6 行：碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限；分值为带符号文本（`+N` / `-N` / `0`），无时刻表时时限行显示 `n/a`（2026-11-13 起时限行显示准点积分 = 百分比×10）。行数恒为 `DebriefingText.BreakdownLineCount = 6`，布局稳定。
+- `DebriefingText.BuildBreakdownLines`（`src/ui/Common`）生成固定 7 行：碰撞 / 违规 / 晚点 / 误停 / 里程 / 时限 / 冲站与容量遗留；分值为带符号文本（`+N` / `-N` / `0`），无时刻表时时限行显示 `n/a`（2026-11-13 起时限行显示准点积分 = 百分比×10）。行数恒为 `DebriefingText.BreakdownLineCount = 7`，布局稳定。
 - `ResultView` 在结算正文下方新增 `ResultBreakdown` 标签（`BreakdownText` / `BreakdownLineCount` 自检口），随 `Refresh()` 重建；`ResultOverlay` 预览路径同样生效。
 - 12 语言文案：`ui_debrief_breakdown_{collision,violation,late,wrong_stop,mileage,time}` 加入 `i18n/_extra/<locale>.csv`，用 `--ui-i18n-extract` 合并进 `i18n/ui/*.csv`；占位符集合与 en_us 一致。
 
@@ -328,11 +328,11 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 - `RouteDriveController.TotalScore`、`ResultView`、`GameHudView` 结算快照与 `CompleteMission` 存档分改为 `TotalScore`；HUD 运行中分数仍为 `FinalScore`（对应原版顶栏 409）。
 - `DebriefingText`：柴油 5 行 / 电动 7 行（+2 能量），新增键 `ui_debrief_punctuality`、`ui_debrief_total`，乘客/奖励/罚分改为双占位；删除旧键 `ui_debrief_mission_time` / `ui_debrief_score` / `ui_debrief_time_bonus` / `ui_debrief_time_bonus_na`；`--ui-i18n-extract` 重新生成 `i18n/ui/*.csv`。
 - 原版结算数据行来源（observed，反编译）仍记录：基类/公交线 `0x49A100` 写乘客（人数, ×50）/用时（`FUN_004e1cd0` 值, ×10）/奖励（分, 次数）/罚分（分, 次数）；监狱线 `0x4E2EB0` 省略乘客行——监狱「无乘客行」差异已于 2026-11-13 落地（Prison 面板 4/6 行）。
-- 结果面板排版（移植侧）：左列 5 行 + 6 行明细（`Collisions`/`Traffic violations`/`Late segments`/`Wrong stops`/`Mileage bonus`/`Time limit`，其中时限制行显示准点积分）、右列高分榜；1920×1080（en_us）与 1280×720（zh_cn）截图核对，全部行（含时限制行）可见、无截断（2026-11-13）。
+- 结果面板排版（移植侧）：左列 5 行 + 7 行明细（`Collisions`/`Traffic violations`/`Late segments`/`Wrong stops`/`Mileage bonus`/`Time limit`/`Skipped stops`，其中时限制行显示准点积分）、右列高分榜；1920×1080（en_us）与 1280×720（zh_cn）截图核对，全部行（含时限制行）可见、无截断（2026-11-13）。
 
 **未实现：评级**
 
-- 原版 `vtable +0x40` → `FUN_004e06e0` 写入的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0`、`FUN_004e4890` 与调用者 `0x4E2EB0`（结算列表构建），确认这四个值被写入结算数据单元（`base_mission_ctrl_u`）并与乘客/用时/奖励/罚分四类行同批生成，但**没有找到与最终分/质量分比较或渲染的代码**（名字指针 `0x69CF88` 只有写入处与哈希初始化处引用，哈希 `0x900290e2` 写入 `[0x70DEEC]` 后无读取者），实机结算截图也没有评级/星级 UI；因此按现有证据把评级视为**非玩家可见**（二进制无渲染点 + 实机面板无评级行），本仓不实现、不显示评级；若后续找到渲染点再补。评级数值语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射。
+- 原版 `vtable +0x40` → `FUN_004e06e0` 写入的 `{2, 20, 200, 2000}`：已反编译 `FUN_004e06e0`、`FUN_004e4890` 与调用者 `0x4E2EB0`（结算列表构建），确认这四个值被写入结算数据单元（`base_mission_ctrl_u`）并与乘客/用时/奖励/罚分四类行同批生成，但**没有找到与最终分/质量分比较或渲染的代码**（名字指针 `0x69CF88` 只有写入处与哈希初始化处引用，哈希 `0x900290e2` 写入 `[0x70DEEC]` 后无读取者），实机结算截图也没有评级/星级 UI；因此按现有证据把评级视为**非玩家可见**（二进制无渲染点 + 实机面板无评级行），本仓不实现、不显示评级；若后续找到渲染点再补。评级数值语义仍为 unknown（风险 R1），按非目标约定**不伪造**评级映射。2026-11-27：四个 observed 常量已收进 `src/core/game/MissionRating.cs`（`ObservedThresholds = {2,20,200,2000}`，`MappingKnown=false`、`TryEvaluate` 恒返回 unknown），并有 `--scoring-tests` 断言；**不用于 UI、不落盘**，等找到读取结算数据单元的比较/渲染点再接。
 
 **验收结果（2026-11-13，全部实跑）**
 
@@ -343,7 +343,7 @@ $env:BUSDRIVER_ROUTE_SELFTEST=1
 | 线路会话回归 | `--route-session-tests` | `checks=91, failures=0`，PASS |
 | 默认 Smoke | 无参数 | MissionData 201 / RouteSession 91 / Scoring 350 / SaveData 94 全 PASS，`FsSmokeRunner OK` |
 | 国际化校验 | `--i18n-tests i18n` | `I18nTest PASS (215 checks)` |
-| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (84 checks)`（含准点率行、总分行、公式断言） |
+| 结算 UI | `BUSDRIVER_UI_RESULT_SELFTEST=1` + headless `UiResultPreview.tscn` | `UiResultPreview PASS (85 checks)`（含准点率行、总分行、冲站行、公式断言） |
 | 游戏 HUD | `BUSDRIVER_UI_HUD_SELFTEST=1` + headless `UiGameHudTest.tscn` | `UiGameHudTest PASS (45 checks)`（自检固定 `en_us`，不依赖用户 `g_lang`） |
 | 端到端 | `BUSDRIVER_ROUTE_SELFTEST=1` + headless `RouteDriveTest.tscn` | `RouteDriveTest PASS`；`final score 1960 (passengers 1000 + punctuality 740 + driving 220)` |
 
@@ -473,3 +473,4 @@ dotnet build "Bus Driver.csproj"
 | 2026-11-14 | S1（0x07/0x09 现场证据） | 反编译复核 `FUN_00476d10`/`FUN_004770c0`：`0x07` 用 `ctrl+0x904C/0x9054` 去重、`actor+0x28` 的 `+0xB0/+0xAC` per-approach float 必须为 0、`|FUN_00593d80|` 距离门限；`0x09` 用 `ctrl+0x905C` 倒计时（重置 `+0x9058`）、float > 0 发 +10。原版 schoolbus2 自动演示 5 张 0x07 现场截图（事件时刻 34.82/44.36/45.15/56.29/67.03 s）：红灯路口画面 HUD 显示「扣分 -10」，0.9 s 后触发 0x0E（−200）；触发条件仍未取证，保持不接线 |
 | 2026-11-14 | S1（撞击累积 0x03） | 反编译 `FUN_004f7290`/`FUN_004801e0` 确认 `0x03` 为撞击累积器（平方接触量度累加、超 0.5 发 −40 并重置 −10，非周期计时器）；`RouteSession.ReportImpact` + 场景碰撞接线，能量尺度 `speed² × 0.01` 为项目定义标定；`--scoring-tests` 449→463 |
 | 2026-11-26 | S1（复核） | 复核 AI 交通 → 任务评分链路：`RouteDriveController.OnVehicleBodyEntered` 的 `0x0C`、`RouteDriveTestScene` 的 `0x0E/0x0F`（`approaches=379 plans=70`）均在位；V5 新增 11 个 `ui_hud_*` 键补进 12 语言与 `i18n/_extra`，`--i18n-tests` PASS (215)、0 缺键；HUD/Result 自检固定 `en_us`，在用户 `g_lang=zh_cn` 下 `UiGameHudTest PASS (45)`、`UiResultPreview PASS (84)`；`Roadmap/AGENTS/parity` 文档已同步 |
+| 2026-11-27 | S1/S2（玩法收口） | 接入 `0x01`（冲站/容量遗留，`RouteSession.ReportStopSkipped`/`ApplyLeftBehindPassengers`）、`0x07/0x09`（`TrafficLightApproachTracker` + 场景 delta）、6 秒到站演出（observed `ctrl+0x90=6.0`）与按站 `sun_idx/sky_idx` 切换；结算明细新增第 7 行 `ui_debrief_breakdown_skipped`（12 语言）；评级四常量收进 `MissionRating`（映射仍 unknown）；`--route-session-tests` 148、`--scoring-tests` 477、`--mission-tests` 226、`--save-tests` 94、`--i18n-tests` 215、`UiResultPreview` 85 全 PASS；`RouteDriveTest` schoolbus2 PASS、long1（`BUSDRIVER_TRAFFIC=0`）PASS 并实测 stop#2 sun/sky=8 |

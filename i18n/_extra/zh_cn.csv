@@ -179,6 +179,7 @@ ui_debrief_breakdown_violation,交通违规: {0} ({1})
 ui_debrief_breakdown_late,晚点路段: {0} ({1})
 ui_debrief_breakdown_wrong_stop,误停站点: {0} ({1})
 ui_debrief_breakdown_mileage,里程奖励: {0} 次 ({1})
+ui_debrief_breakdown_skipped,冲站 {0} 站，未上车 {1} 人（{2}）
 ui_debrief_breakdown_time,时限: {0}
 ui_hud_air,气量
 ui_hud_align_short,对准

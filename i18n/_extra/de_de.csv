@@ -172,6 +172,7 @@ ui_debrief_breakdown_violation,Verkehrsverstöße: {0} ({1})
 ui_debrief_breakdown_late,Verspätete Abschnitte: {0} ({1})
 ui_debrief_breakdown_wrong_stop,Falsche Haltestellen: {0} ({1})
 ui_debrief_breakdown_mileage,Kilometerbonus: {0} Prämien ({1})
+ui_debrief_breakdown_skipped,"Skipped stops: {0}, left behind: {1} ({2})"
 ui_debrief_breakdown_time,Zeitlimit: {0}
 ui_hud_air,Air
 ui_hud_align_short,align

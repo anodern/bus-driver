@@ -34,6 +34,7 @@ public static class DebriefingText {
     public const string KeyBreakdownWrongStop = "ui_debrief_breakdown_wrong_stop";
     public const string KeyBreakdownMileage = "ui_debrief_breakdown_mileage";
     public const string KeyBreakdownTime = "ui_debrief_breakdown_time";
+    public const string KeyBreakdownSkipped = "ui_debrief_breakdown_skipped";
 
     public const string FallbackPassengers = "Passengers transported: {0} ({1} points)";
     public const string FallbackPunctuality = "Punctuality: {0}% ({1} points)";
@@ -48,12 +49,13 @@ public static class DebriefingText {
     public const string FallbackBreakdownWrongStop = "Wrong stops: {0} ({1})";
     public const string FallbackBreakdownMileage = "Mileage bonus: {0} awards ({1})";
     public const string FallbackBreakdownTime = "Time limit: {0}";
+    public const string FallbackBreakdownSkipped = "Skipped stops: {0}, left behind: {1} ({2})";
 
     /// <summary>Placeholder for a breakdown row whose score source is unavailable.</summary>
     public const string BreakdownNotAvailable = "n/a";
 
-    /// <summary>Number of scoring-breakdown rows (collision, violation, late, wrong stop, mileage, time).</summary>
-    public const int BreakdownLineCount = 6;
+    /// <summary>Number of scoring-breakdown rows (collision, violation, late, wrong stop, mileage, time, skipped stops).</summary>
+    public const int BreakdownLineCount = 7;
 
     /// <summary>Placeholder used when the route data has no planned mission duration.</summary>
     public const string PlannedNotAvailable = "n/a";
@@ -129,10 +131,11 @@ public static class DebriefingText {
     }
 
     /// <summary>
-    /// Builds the six scoring-breakdown rows (S2): collisions, traffic violations, late segments,
-    /// wrong stops, mileage awards and the time-limit bonus. Every row is always present so the
-    /// panel layout is stable; a row with no events reports <c>0 (+0)</c>, and the time row reports
-    /// <see cref="BreakdownNotAvailable"/> when the route has no timetable.
+    /// Builds the seven scoring-breakdown rows (S2): collisions, traffic violations, late segments,
+    /// wrong stops, mileage awards, the time-limit bonus and skipped stops / capacity left-behind.
+    /// Every row is always present so the panel layout is stable; a row with no events reports
+    /// <c>0 (+0)</c>, and the time row reports <see cref="BreakdownNotAvailable"/> when the route has
+    /// no timetable.
     /// </summary>
     public static string[] BuildBreakdownLines(RouteDebriefing? debriefing) {
         if (debriefing is null) {
@@ -152,6 +155,10 @@ public static class DebriefingText {
                 Integer(debriefing.MileageBonusCount), Signed(debriefing.MileageBonusPoints)),
             Format(KeyBreakdownTime, FallbackBreakdownTime,
                 debriefing.TimetableAvailable ? Signed(debriefing.PunctualityPoints) : BreakdownNotAvailable),
+            Format(KeyBreakdownSkipped, FallbackBreakdownSkipped,
+                Integer(debriefing.SkippedStopCount),
+                Integer(debriefing.LeftBehindPassengers),
+                Signed(debriefing.SkippedStopPoints + debriefing.LeftBehindPoints)),
         ];
     }
 
