@@ -39,11 +39,6 @@ project/assembly_name="Bus Driver"
 
 fps=true
 
-[internationalization]
-
-locale/fallback="en_us"
-locale/include_text_server_data=true
-
 [input]
 
 console_toggle={
@@ -1310,7 +1305,6 @@ engine_start={
 "script": null
 )]
 }
-
 mirror_toggle={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,
@@ -1332,6 +1326,12 @@ mirror_toggle={
 "script": null
 )]
 }
+
+[internationalization]
+
+locale/include_text_server_data=true
+locale/fallback="en_us"
+
 [layer_names]
 
 3d_physics/layer_1="road"
