@@ -36,13 +36,13 @@ public partial class HighScoreView : Control {
     public const string HintFallback = "ESC: back";
 
     // Layout in 1920×1080 design pixels (§3.1): scaled through UiMetrics.Px.
-    const float PanelWidthDesign = 1240f;
-    const float PanelHeightDesign = 820f;
-    const float MissionColumnWidthDesign = 470f;
-    const float MissionRowHeightDesign = 56f;
-    const float TableRowHeightDesign = 46f;
-    const float BackButtonWidthDesign = 220f;
-    const float BackButtonHeightDesign = 64f;
+    const float PanelWidthDesign = 1040f;
+    const float PanelHeightDesign = 680f;
+    const float MissionColumnWidthDesign = 380f;
+    const float MissionRowHeightDesign = 46f;
+    const float TableRowHeightDesign = 48f;
+    const float BackButtonWidthDesign = 160f;
+    const float BackButtonHeightDesign = 46f;
 
     static readonly int TableCapacity = HighScoreTable.Capacity;
 
@@ -293,7 +293,7 @@ public partial class HighScoreView : Control {
 
         var backdrop = new ColorRect {
             Name = "HighScoreBackdrop",
-            Color = UiPalette.WithAlpha(UiPalette.Backdrop, 0.88f),
+            Color = UiPalette.Scrim,
             MouseFilter = MouseFilterEnum.Ignore,
         };
         backdrop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -303,17 +303,17 @@ public partial class HighScoreView : Control {
         center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(center);
 
-        _panel = UiChrome.MakePanel(textures, _metrics, UiChromeFlavor.Dialog);
+        _panel = UiChrome.MakePanel(textures, _metrics, UiChromeFlavor.Dialog, accentTop: true);
         _panel.Name = "HighScorePanel";
         _panel.CustomMinimumSize = _metrics.PxSize(PanelWidthDesign, PanelHeightDesign);
         center.AddChild(_panel);
 
-        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 34, 16);
+        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 28, 16);
         body.Name = "HighScoreBody";
         _panel.AddChild(body);
 
         PanelContainer banner = UiChrome.MakeBanner(_metrics, Tr(TitleKey, TitleFallback),
-            HorizontalAlignment.Center, primary: true);
+            HorizontalAlignment.Left, primary: true);
         banner.Name = "HighScoreTitleBanner";
         body.AddChild(banner);
         _titleLabel = banner.GetChild(0) as Label;
@@ -323,17 +323,23 @@ public partial class HighScoreView : Control {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        content.AddThemeConstantOverride("separation", _metrics.Px(26));
+        content.AddThemeConstantOverride("separation", _metrics.Px(18));
         body.AddChild(content);
 
         // Left: missions that already have a score file.
+        PanelContainer leftCard = UiChrome.MakeCard(_metrics, 16, 14, inset: true);
+        leftCard.Name = "MissionColumnCard";
+        leftCard.SizeFlagsVertical = SizeFlags.ExpandFill;
+        leftCard.CustomMinimumSize = _metrics.PxSize(MissionColumnWidthDesign, 0f);
+        content.AddChild(leftCard);
+
         var left = new VBoxContainer {
             Name = "MissionColumn",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            CustomMinimumSize = _metrics.PxSize(MissionColumnWidthDesign, 0f),
         };
         left.AddThemeConstantOverride("separation", _metrics.Px(10));
-        content.AddChild(left);
+        leftCard.AddChild(left);
 
         _missionsHeader = MakeSectionLabel("MissionsHeader", Tr(MissionsKey, MissionsFallback));
         left.AddChild(_missionsHeader);
@@ -350,20 +356,28 @@ public partial class HighScoreView : Control {
             Name = "MissionList",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        _missionList.AddThemeConstantOverride("separation", _metrics.Px(8));
+        _missionList.AddThemeConstantOverride("separation", _metrics.Px(6));
         _missionScroll.AddChild(_missionList);
 
         // Right: the selected mission's six-row table.
+        PanelContainer rightCard = UiChrome.MakeCard(_metrics, 20, 14, inset: true);
+        rightCard.Name = "TableColumnCard";
+        rightCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        rightCard.SizeFlagsVertical = SizeFlags.ExpandFill;
+        content.AddChild(rightCard);
+
         var right = new VBoxContainer {
             Name = "TableColumn",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
         right.AddThemeConstantOverride("separation", _metrics.Px(10));
-        content.AddChild(right);
+        rightCard.AddChild(right);
 
         _selectedHeader = MakeSectionLabel("SelectedMissionHeader", string.Empty);
         right.AddChild(_selectedHeader);
+
+        right.AddChild(new HSeparator { Name = "TableRule" });
 
         var table = new VBoxContainer {
             Name = "TableLines",
@@ -379,7 +393,7 @@ public partial class HighScoreView : Control {
                 CustomMinimumSize = new Vector2(0f, _metrics.Px(TableRowHeightDesign)),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
-            row.AddThemeStyleboxOverride("panel", MakeRowStyle(highlighted: false));
+            row.AddThemeStyleboxOverride("panel", MakeRowStyle(highlighted: false, alternate: i % 2 == 1));
 
             var label = new Label {
                 Name = $"TableLine{i}",
@@ -388,6 +402,7 @@ public partial class HighScoreView : Control {
                 AutowrapMode = TextServer.AutowrapMode.Off,
                 MouseFilter = MouseFilterEnum.Ignore,
             };
+            label.AddThemeFontOverride("font", UiThemeFactory.TabularFont);
             label.AddThemeFontSizeOverride("font_size", _metrics.BodyFontSize);
             label.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
             row.AddChild(label);
@@ -411,24 +426,27 @@ public partial class HighScoreView : Control {
         _emptyLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
         right.AddChild(_emptyLabel);
 
+        var footer = new HBoxContainer {
+            Name = "HighScoreFooter",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        footer.AddThemeConstantOverride("separation", _metrics.Px(14));
+        body.AddChild(footer);
+
         _hintLabel = new Label {
             Name = "HighScoreHint",
             Text = Tr(HintKey, HintFallback),
-            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
             AutowrapMode = TextServer.AutowrapMode.Word,
             MouseFilter = MouseFilterEnum.Ignore,
         };
         _hintLabel.AddThemeFontSizeOverride("font_size", _metrics.SmallFontSize);
         _hintLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
-        right.AddChild(_hintLabel);
+        footer.AddChild(_hintLabel);
 
-        var footer = new HBoxContainer {
-            Name = "HighScoreFooter",
-            Alignment = BoxContainer.AlignmentMode.End,
-        };
-        body.AddChild(footer);
-
-        _backButton = UiChrome.MakeButton(textures, _metrics, Tr(BackKey, BackFallback));
+        _backButton = UiChrome.MakeGhostButton(_metrics, Tr(BackKey, BackFallback));
         _backButton.Name = "BackButton";
         _backButton.CustomMinimumSize = _metrics.PxSize(BackButtonWidthDesign, BackButtonHeightDesign);
         _backButton.Pressed += OnBackPressed;
@@ -443,21 +461,29 @@ public partial class HighScoreView : Control {
             VerticalAlignment = VerticalAlignment.Center,
             MouseFilter = MouseFilterEnum.Ignore,
         };
-        label.AddThemeFontSizeOverride("font_size", _metrics.TitleFontSize);
-        label.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        label.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        label.AddThemeFontSizeOverride("font_size", _metrics.SmallFontSize);
+        label.AddThemeColorOverride("font_color", UiPalette.Accent);
         return label;
     }
 
-    StyleBoxFlat MakeRowStyle(bool highlighted) {
+    StyleBoxFlat MakeRowStyle(bool highlighted, bool alternate = false) {
+        int b1 = Mathf.Max(1, _metrics.Px(1));
         var box = new StyleBoxFlat {
-            BgColor = highlighted ? UiPalette.HudBar : Colors.Transparent,
-            DrawCenter = highlighted,
+            BgColor = highlighted
+                ? UiPalette.AccentWash
+                : alternate ? UiPalette.SurfaceCard : UiPalette.WithAlpha(UiPalette.SurfaceCard, 0.45f),
+            BorderColor = highlighted ? UiPalette.Accent : UiPalette.BorderDivider,
+            BorderWidthLeft = highlighted ? Mathf.Max(3, _metrics.Px(3)) : b1,
+            BorderWidthTop = b1,
+            BorderWidthRight = b1,
+            BorderWidthBottom = b1,
         };
-        box.SetCornerRadiusAll(_metrics.Px(4));
-        box.ContentMarginLeft = _metrics.Px(12);
-        box.ContentMarginRight = _metrics.Px(12);
-        box.ContentMarginTop = _metrics.Px(4);
-        box.ContentMarginBottom = _metrics.Px(4);
+        box.SetCornerRadiusAll(_metrics.Px(6));
+        box.ContentMarginLeft = _metrics.Px(14);
+        box.ContentMarginRight = _metrics.Px(14);
+        box.ContentMarginTop = _metrics.Px(6);
+        box.ContentMarginBottom = _metrics.Px(6);
         return box;
     }
 
@@ -542,9 +568,19 @@ public partial class HighScoreView : Control {
         bool empty = IsEmpty;
         for (int i = 0; i < _tableRows.Count; i++) {
             bool hasLine = i < lines.Length;
-            _tableLabels[i].Text = hasLine ? lines[i] : string.Empty;
+            string line = hasLine ? lines[i] : string.Empty;
+            bool isHighlighted = hasLine && i == _highlightRow;
+            bool isEmptySlot = line.Contains(HighScoreBoard.EmptyPlayerName, StringComparison.Ordinal);
+
+            _tableLabels[i].Text = line;
+            _tableLabels[i].AddThemeFontOverride("font",
+                isHighlighted ? UiThemeFactory.BoldTabularFont : UiThemeFactory.TabularFont);
+            _tableLabels[i].AddThemeColorOverride("font_color",
+                isHighlighted
+                    ? UiPalette.AccentStrong
+                    : isEmptySlot ? UiPalette.TextMuted : UiPalette.TextPrimary);
             _tableRows[i].Visible = !empty;
-            _tableRows[i].AddThemeStyleboxOverride("panel", MakeRowStyle(hasLine && i == _highlightRow));
+            _tableRows[i].AddThemeStyleboxOverride("panel", MakeRowStyle(isHighlighted, alternate: i % 2 == 1));
         }
 
         if (_emptyLabel != null) {

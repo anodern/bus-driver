@@ -55,13 +55,10 @@ public partial class ResultView : Control {
     public const int NameMaxLength = 24;
 
     // Layout in 1920x1080 design pixels (§3.1); scaled through UiMetrics.Px.
-    const float PanelWidthDesign = 1180f;
-    const float PanelHeightDesign = 920f;
-    // Tall enough for the observed five-row debriefing (six visual lines once the passenger line
-    // wraps) plus the six settlement detail rows, and for pseudo-localised text (1.35x) before
-    // scrolling; the scroll container remains the safety net for extreme text growth.
-    const float ScrollHeightDesign = 440f;
-    const float ButtonWidthDesign = 250f;
+    const float PanelWidthDesign = 1040f;
+    const float PanelHeightDesign = 780f;
+    const float ScrollHeightDesign = 340f;
+    const float ButtonWidthDesign = 200f;
 
     readonly UiMetrics _metrics = new();
 
@@ -342,7 +339,7 @@ public partial class ResultView : Control {
 
         _backdrop = new ColorRect {
             Name = "ResultBackdrop",
-            Color = UiPalette.WithAlpha(UiPalette.Backdrop, 0.9f),
+            Color = UiPalette.Scrim,
             MouseFilter = MouseFilterEnum.Stop,
         };
         _backdrop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -361,81 +358,129 @@ public partial class ResultView : Control {
     }
 
     void BuildPanel(Container parent) {
-        _panel = UiChrome.MakePanel(null, _metrics, UiChromeFlavor.Menu);
+        _panel = UiChrome.MakePanel(null, _metrics, UiChromeFlavor.Dialog, accentTop: true);
         _panel.Name = "ResultPanel";
         parent.AddChild(_panel);
 
-        _body = UiChrome.MakePanelBody(_metrics, 32, 14);
+        _body = UiChrome.MakePanelBody(_metrics, 28, 16);
         _body.Name = "ResultBody";
         _panel.AddChild(_body);
 
-        PanelContainer banner = UiChrome.MakeBanner(_metrics, Tr(KeyFinished, FallbackFinished),
-            HorizontalAlignment.Center, primary: true);
-        banner.Name = "ResultTitleBanner";
-        _titleLabel = banner.GetChildCount() > 0 ? banner.GetChild(0) as Label : null;
-        _body.AddChild(banner);
+        // Hero header strip: mission finished + mission id on left, hero score + rank on right.
+        PanelContainer heroCard = UiChrome.MakeCard(_metrics, 22, 16, inset: false);
+        heroCard.Name = "ResultHeroCard";
+        _body.AddChild(heroCard);
 
-        _missionLabel = MakeViewLabel("ResultMission", _metrics.SmallFontSize, HorizontalAlignment.Center);
-        _body.AddChild(_missionLabel);
+        var heroRow = new HBoxContainer { Name = "ResultHeroRow" };
+        heroRow.AddThemeConstantOverride("separation", _metrics.Px(20));
+        heroCard.AddChild(heroRow);
 
-        _scoreLabel = MakeViewLabel("ResultScore", _metrics.HeadingFontSize, HorizontalAlignment.Center);
-        _scoreLabel.AddThemeColorOverride("font_color", UiPalette.AccentStrong);
-        _body.AddChild(_scoreLabel);
+        var heroLeft = new VBoxContainer {
+            Name = "ResultHeroLeft",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+        };
+        heroLeft.AddThemeConstantOverride("separation", _metrics.Px(4));
+        heroRow.AddChild(heroLeft);
 
-        _rankLabel = MakeViewLabel("ResultRank", _metrics.BodyFontSize, HorizontalAlignment.Center);
-        _body.AddChild(_rankLabel);
+        _titleLabel = MakeViewLabel("ResultTitle", _metrics.HeadingFontSize, HorizontalAlignment.Left);
+        _titleLabel.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        _titleLabel.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        heroLeft.AddChild(_titleLabel);
+
+        _missionLabel = MakeViewLabel("ResultMission", _metrics.SmallFontSize, HorizontalAlignment.Left);
+        _missionLabel.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        heroLeft.AddChild(_missionLabel);
+
+        var heroRight = new VBoxContainer {
+            Name = "ResultHeroRight",
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+        };
+        heroRight.AddThemeConstantOverride("separation", _metrics.Px(2));
+        heroRow.AddChild(heroRight);
+
+        _scoreLabel = MakeViewLabel("ResultScore", _metrics.HeroFontSize, HorizontalAlignment.Right);
+        _scoreLabel.AutowrapMode = TextServer.AutowrapMode.Off;
+        _scoreLabel.AddThemeFontOverride("font", UiThemeFactory.BoldTabularFont);
+        _scoreLabel.AddThemeColorOverride("font_color", UiPalette.Accent);
+        heroRight.AddChild(_scoreLabel);
+
+        _rankLabel = MakeViewLabel("ResultRank", _metrics.SmallFontSize, HorizontalAlignment.Right);
+        _rankLabel.AutowrapMode = TextServer.AutowrapMode.Off;
+        _rankLabel.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        _rankLabel.AddThemeColorOverride("font_color", UiPalette.Success);
+        heroRight.AddChild(_rankLabel);
 
         var middle = new HBoxContainer {
             Name = "ResultMiddle",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        middle.AddThemeConstantOverride("separation", _metrics.Px(20));
+        middle.AddThemeConstantOverride("separation", _metrics.Px(16));
         _body.AddChild(middle);
+
+        PanelContainer debriefCard = UiChrome.MakeCard(_metrics, 18, 14, inset: true);
+        debriefCard.Name = "ResultDebriefCard";
+        debriefCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        debriefCard.SizeFlagsVertical = SizeFlags.ExpandFill;
+        debriefCard.SizeFlagsStretchRatio = 1.45f;
+        middle.AddChild(debriefCard);
 
         _scroll = new ScrollContainer {
             Name = "ResultScroll",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            // Wider than the high-score column: the debriefing rows carry whole sentences and the
-            // observed retail layout shows them on one line (the scores column only needs digits).
-            SizeFlagsStretchRatio = 1.5f,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
-        middle.AddChild(_scroll);
+        debriefCard.AddChild(_scroll);
 
         var scrollBody = new VBoxContainer {
             Name = "ResultScrollBody",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        scrollBody.AddThemeConstantOverride("separation", _metrics.Px(8));
+        scrollBody.AddThemeConstantOverride("separation", _metrics.Px(10));
         _scroll.AddChild(scrollBody);
 
         _linesLabel = MakeViewLabel("ResultDebriefing", _metrics.BodyFontSize, HorizontalAlignment.Left);
+        _linesLabel.AddThemeFontOverride("font", UiThemeFactory.TabularFont);
         _linesLabel.AutowrapMode = TextServer.AutowrapMode.Word;
         _linesLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scrollBody.AddChild(_linesLabel);
 
+        scrollBody.AddChild(new HSeparator { Name = "BreakdownRule" });
+
         _breakdownLabel = MakeViewLabel("ResultBreakdown", _metrics.SmallFontSize, HorizontalAlignment.Left);
+        _breakdownLabel.AddThemeFontOverride("font", UiThemeFactory.TabularFont);
+        _breakdownLabel.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
         _breakdownLabel.AutowrapMode = TextServer.AutowrapMode.Word;
         _breakdownLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scrollBody.AddChild(_breakdownLabel);
 
+        PanelContainer scoresCard = UiChrome.MakeCard(_metrics, 18, 14, inset: true);
+        scoresCard.Name = "ResultScoresCard";
+        scoresCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scoresCard.SizeFlagsVertical = SizeFlags.ExpandFill;
+        scoresCard.SizeFlagsStretchRatio = 1f;
+        middle.AddChild(scoresCard);
+
         var scoresColumn = new VBoxContainer {
             Name = "ResultScoresColumn",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ShrinkBegin,
-            SizeFlagsStretchRatio = 1f,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
         };
         scoresColumn.AddThemeConstantOverride("separation", _metrics.Px(8));
-        middle.AddChild(scoresColumn);
+        scoresCard.AddChild(scoresColumn);
 
-        _scoresHeader = MakeViewLabel("ResultScoresHeader", _metrics.BodyFontSize, HorizontalAlignment.Left);
-        _scoresHeader.AddThemeColorOverride("font_color", UiPalette.AccentStrong);
+        _scoresHeader = MakeViewLabel("ResultScoresHeader", _metrics.SmallFontSize, HorizontalAlignment.Left);
+        _scoresHeader.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        _scoresHeader.AddThemeColorOverride("font_color", UiPalette.Accent);
         scoresColumn.AddChild(_scoresHeader);
 
+        scoresColumn.AddChild(new HSeparator { Name = "ScoresRule" });
+
         _scoresLabel = MakeViewLabel("ResultScores", _metrics.SmallFontSize, HorizontalAlignment.Left);
+        _scoresLabel.AddThemeFontOverride("font", UiThemeFactory.TabularFont);
         _scoresLabel.AutowrapMode = TextServer.AutowrapMode.Off;
         _scoresLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scoresColumn.AddChild(_scoresLabel);
@@ -444,14 +489,14 @@ public partial class ResultView : Control {
             Name = "ResultNameRow",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        _nameRow.AddThemeConstantOverride("separation", _metrics.Px(14));
+        _nameRow.AddThemeConstantOverride("separation", _metrics.Px(12));
         _body.AddChild(_nameRow);
 
         _nameInput = new LineEdit {
             Name = "ResultNameInput",
             MaxLength = NameMaxLength,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, _metrics.Px(64)),
+            CustomMinimumSize = new Vector2(0, _metrics.Px(48)),
             CaretBlink = true,
         };
         SkinLineEdit(_nameInput);
@@ -459,7 +504,7 @@ public partial class ResultView : Control {
 
         _saveButton = UiChrome.MakeButton(null, _metrics, Tr(KeySave, FallbackSave), primary: true);
         _saveButton.Name = "ResultSaveButton";
-        _saveButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(ButtonWidthDesign), _metrics.PxFloat(72));
+        _saveButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(ButtonWidthDesign), _metrics.PxFloat(48));
         _saveButton.Pressed += OnSavePressed;
         _nameRow.AddChild(_saveButton);
 
@@ -467,7 +512,7 @@ public partial class ResultView : Control {
             Name = "ResultButtons",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        buttons.AddThemeConstantOverride("separation", _metrics.Px(16));
+        buttons.AddThemeConstantOverride("separation", _metrics.Px(12));
         _body.AddChild(buttons);
 
         _highScoresButton = UiChrome.MakeButton(null, _metrics, Tr(KeyHighScores, FallbackHighScores));
@@ -483,11 +528,12 @@ public partial class ResultView : Control {
         buttons.AddChild(_mainMenuButton);
 
         _statusLabel = MakeViewLabel("ResultStatus", _metrics.SmallFontSize, HorizontalAlignment.Center);
-        _statusLabel.AddThemeColorOverride("font_color", UiPalette.AccentStrong);
+        _statusLabel.AddThemeColorOverride("font_color", UiPalette.Success);
         _statusLabel.Visible = false;
         _body.AddChild(_statusLabel);
 
         _escHint = MakeViewLabel("ResultEscHint", _metrics.SmallFontSize, HorizontalAlignment.Center);
+        _escHint.AddThemeColorOverride("font_color", UiPalette.TextMuted);
         _body.AddChild(_escHint);
     }
 
@@ -500,32 +546,32 @@ public partial class ResultView : Control {
             AutowrapMode = TextServer.AutowrapMode.Word,
         };
         label.AddThemeFontSizeOverride("font_size", fontSize);
-        label.AddThemeColorOverride("font_color", UiPalette.TextOnDark);
+        label.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
         return label;
     }
 
     void SkinLineEdit(LineEdit field) {
         var normal = new StyleBoxFlat {
-            BgColor = UiPalette.MenuButtonNormal,
-            BorderColor = UiPalette.Menu,
-            ContentMarginLeft = _metrics.Px(16),
-            ContentMarginRight = _metrics.Px(16),
+            BgColor = UiPalette.SurfaceInset,
+            BorderColor = UiPalette.BorderStrong,
+            ContentMarginLeft = _metrics.Px(14),
+            ContentMarginRight = _metrics.Px(14),
             ContentMarginTop = _metrics.Px(8),
             ContentMarginBottom = _metrics.Px(8),
         };
-        normal.SetBorderWidthAll(_metrics.Px(2));
-        normal.SetCornerRadiusAll(_metrics.Px(4));
+        normal.SetBorderWidthAll(Mathf.Max(1, _metrics.Px(1)));
+        normal.SetCornerRadiusAll(_metrics.Px(6));
 
         var focus = (StyleBoxFlat)normal.Duplicate();
-        focus.BorderColor = UiPalette.AccentStrong;
-        focus.SetBorderWidthAll(_metrics.Px(3));
+        focus.BorderColor = UiPalette.Accent;
+        focus.SetBorderWidthAll(Mathf.Max(2, _metrics.Px(2)));
 
         field.AddThemeStyleboxOverride("normal", normal);
         field.AddThemeStyleboxOverride("focus", focus);
         field.AddThemeStyleboxOverride("read_only", normal);
         field.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
         field.AddThemeColorOverride("font_placeholder_color", UiPalette.TextMuted);
-        field.AddThemeColorOverride("caret_color", UiPalette.TextPrimary);
+        field.AddThemeColorOverride("caret_color", UiPalette.Accent);
         field.AddThemeFontSizeOverride("font_size", _metrics.BodyFontSize);
     }
 
@@ -669,12 +715,12 @@ public partial class ResultView : Control {
         }
 
         if (_nameInput != null) {
-            _nameInput.CustomMinimumSize = new Vector2(0, _metrics.PxFloat(64));
+            _nameInput.CustomMinimumSize = new Vector2(0, _metrics.PxFloat(48));
         }
 
         if (_saveButton != null) {
             _saveButton.CustomMinimumSize =
-                new Vector2(_metrics.PxFloat(ButtonWidthDesign), _metrics.PxFloat(72));
+                new Vector2(_metrics.PxFloat(ButtonWidthDesign), _metrics.PxFloat(48));
         }
     }
 

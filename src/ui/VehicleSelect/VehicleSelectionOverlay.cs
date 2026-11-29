@@ -635,7 +635,17 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
 
     void BuildTitleRow() {
         var row = new HBoxContainer { Name = "VehicleSelectionTitleRow" };
-        row.AddThemeConstantOverride("separation", _metrics.Px(14));
+        row.AddThemeConstantOverride("separation", _metrics.Px(12));
+
+        var pip = new ColorRect {
+            Name = "TitlePip",
+            Color = UiPalette.Accent,
+            CustomMinimumSize = new Vector2(_metrics.Px(4), _metrics.Px(26)),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        row.AddChild(pip);
+
         _titleLabel = MakeLabel(Tr("ui_vehicle_select_title", "Select vehicle"), "MenuTitle");
         _titleLabel.Name = "VehicleSelectionTitle";
         _titleLabel.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
@@ -646,11 +656,12 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
         _currentLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _currentLabel.HorizontalAlignment = HorizontalAlignment.Right;
         _currentLabel.VerticalAlignment = VerticalAlignment.Center;
+        _currentLabel.AddThemeColorOverride("font_color", UiPalette.Accent);
         row.AddChild(_currentLabel);
 
-        _titleCloseButton = UiChrome.MakeButton(UiRoot.Instance?.Textures, _metrics, "×");
+        _titleCloseButton = UiChrome.MakeGhostButton(_metrics, "×");
         _titleCloseButton.Name = "VehicleSelectionClose";
-        _titleCloseButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(54f), _metrics.PxFloat(54f));
+        _titleCloseButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(40f), _metrics.PxFloat(40f));
         _titleCloseButton.FocusMode = Control.FocusModeEnum.Click;
         _titleCloseButton.Pressed += Close;
         row.AddChild(_titleCloseButton);
@@ -773,10 +784,10 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
         _previewLabel.MouseFilter = Control.MouseFilterEnum.Ignore;
         area.AddChild(_previewLabel);
 
-        _previewCaption = MakeLabel(Tr("ui_vehicle_preview", "Static preview"), "SmallLabel");
+        _previewCaption = MakeLabel(Tr("ui_vehicle_preview", "Static preview"), "MicroLabel");
         _previewCaption.Name = "VehicleSelectionPreviewCaption";
         _previewCaption.Position = new Vector2(_metrics.PxFloat(14f), _metrics.PxFloat(10f));
-        _previewCaption.AddThemeColorOverride("font_color", UiPalette.TextOnDark);
+        _previewCaption.AddThemeColorOverride("font_color", UiPalette.WithAlpha(UiPalette.TextSecondary, 0.72f));
         _previewCaption.MouseFilter = Control.MouseFilterEnum.Ignore;
         area.AddChild(_previewCaption);
     }
@@ -798,7 +809,7 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
         };
-        body.AddThemeConstantOverride("separation", _metrics.Px(6));
+        body.AddThemeConstantOverride("separation", _metrics.Px(8));
         panel.AddChild(body);
 
         var tabs = new HBoxContainer { Name = "VehicleSelectionTabs" };
@@ -835,15 +846,8 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
     }
 
     Button MakeTab(string name, string key, string fallback, VehicleDetailTab tab, ButtonGroup group) {
-        var button = new Button {
-            Name = name,
-            Text = Tr(key, fallback),
-            ToggleMode = true,
-            ButtonGroup = group,
-            FocusMode = Control.FocusModeEnum.All,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            Alignment = HorizontalAlignment.Center,
-        };
+        Button button = UiChrome.MakeTabButton(_metrics, Tr(key, fallback), group);
+        button.Name = name;
         button.Pressed += () => SelectTab(tab);
         return button;
     }
@@ -1189,9 +1193,11 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
     }
 
     void AddGroupTitle(string title, string fallback) {
-        var label = MakeLabel(title.Length > 0 ? title : fallback, "MenuSubtitle");
+        var label = MakeLabel(title.Length > 0 ? title : fallback, "SmallLabel");
         label.Name = "VehicleSelectionGroup";
-        label.AddThemeFontSizeOverride("font_size", _metrics.TitleFontSize);
+        label.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        label.AddThemeFontSizeOverride("font_size", _metrics.SmallFontSize);
+        label.AddThemeColorOverride("font_color", UiPalette.Accent);
         _detailBox!.AddChild(label);
     }
 
@@ -1200,33 +1206,41 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
             Name = "VehicleParam_" + parameter.Key,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
         };
-        row.AddThemeConstantOverride("separation", _metrics.Px(1));
+        row.AddThemeConstantOverride("separation", _metrics.Px(2));
 
         var line = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         line.AddThemeConstantOverride("separation", _metrics.Px(10));
-        var name = MakeLabel(Tr("vehicle_param_" + parameter.Key, parameter.Label));
-        name.CustomMinimumSize = new Vector2(_metrics.PxFloat(250f), 0f);
+        var name = MakeLabel(Tr("vehicle_param_" + parameter.Key, parameter.Label), "SmallLabel");
+        name.CustomMinimumSize = new Vector2(_metrics.PxFloat(210f), 0f);
         name.AutowrapMode = TextServer.AutowrapMode.Word;
+        name.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
         line.AddChild(name);
 
         var value = MakeLabel(FormatParameter(parameter));
         value.Name = "Value";
         value.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         value.AutowrapMode = TextServer.AutowrapMode.Word;
+        value.AddThemeFontOverride("font", UiThemeFactory.BoldTabularFont);
+        value.AddThemeFontSizeOverride("font_size", _metrics.SmallFontSize);
+        value.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
         line.AddChild(value);
 
         string status = ParameterStatusText(parameter.Status);
         if (status.Length > 0) {
-            var statusLabel = MakeLabel(status, "SmallLabel");
-            statusLabel.AddThemeColorOverride("font_color",
-                parameter.Status == VehicleParameterStatus.Error ? UiPalette.Danger : UiPalette.TextMuted);
-            line.AddChild(statusLabel);
+            Color pillColor = parameter.Status == VehicleParameterStatus.Error
+                ? UiPalette.Danger
+                : parameter.Status == VehicleParameterStatus.ProjectCalibration
+                    ? UiPalette.Info
+                    : UiPalette.TextMuted;
+            PanelContainer statusPill = UiChrome.MakeBadge(_metrics, status, pillColor, filled: false);
+            line.AddChild(statusPill);
         }
         row.AddChild(line);
 
         if (!string.IsNullOrWhiteSpace(parameter.Note)) {
-            var note = MakeLabel(parameter.Note, "SmallLabel");
+            var note = MakeLabel(parameter.Note, "MicroLabel");
             note.AutowrapMode = TextServer.AutowrapMode.Word;
+            note.AddThemeColorOverride("font_color", UiPalette.TextMuted);
             row.AddChild(note);
         }
         _detailBox!.AddChild(row);
@@ -1497,32 +1511,34 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
     }
 
     StyleBoxFlat RowStyle(bool selected) {
+        int b1 = Mathf.Max(1, _metrics.Px(1));
         var style = new StyleBoxFlat {
-            BgColor = selected ? UiPalette.WithAlpha(UiPalette.Accent, 0.28f) : Colors.Transparent,
-            BorderColor = selected ? UiPalette.AccentStrong : UiPalette.WithAlpha(UiPalette.PanelBorder, 0.22f),
-            ContentMarginLeft = _metrics.Px(10),
+            BgColor = selected ? UiPalette.SurfaceCardHover : UiPalette.SurfaceCard,
+            BorderColor = selected ? UiPalette.Accent : UiPalette.BorderSubtle,
+            BorderWidthLeft = selected ? Mathf.Max(3, _metrics.Px(3)) : b1,
+            BorderWidthTop = b1,
+            BorderWidthRight = b1,
+            BorderWidthBottom = b1,
+            ContentMarginLeft = _metrics.Px(12),
             ContentMarginRight = _metrics.Px(10),
-            ContentMarginTop = _metrics.Px(5),
-            ContentMarginBottom = _metrics.Px(5),
+            ContentMarginTop = _metrics.Px(7),
+            ContentMarginBottom = _metrics.Px(7),
         };
-        style.SetBorderWidthAll(_metrics.Px(selected ? 2 : 1));
-        style.SetCornerRadiusAll(_metrics.Px(4));
+        style.SetCornerRadiusAll(_metrics.Px(6));
         return style;
     }
 
     void ApplyRowButtonSkin(Button button) {
         var empty = new StyleBoxEmpty();
         var hover = new StyleBoxFlat {
-            BgColor = UiPalette.WithAlpha(UiPalette.Accent, 0.10f),
+            BgColor = UiPalette.WithAlpha(UiPalette.Accent, 0.08f),
         };
-        hover.SetCornerRadiusAll(_metrics.Px(4));
+        hover.SetCornerRadiusAll(_metrics.Px(6));
         var focus = new StyleBoxFlat {
-            BgColor = Colors.Transparent,
-            DrawCenter = false,
+            BgColor = UiPalette.WithAlpha(UiPalette.Accent, 0.06f),
+            DrawCenter = true,
         };
-        focus.SetBorderWidthAll(_metrics.Px(2));
-        focus.BorderColor = UiPalette.AccentStrong;
-        focus.SetCornerRadiusAll(_metrics.Px(4));
+        focus.SetCornerRadiusAll(_metrics.Px(6));
         button.AddThemeStyleboxOverride("normal", empty);
         button.AddThemeStyleboxOverride("pressed", empty);
         button.AddThemeStyleboxOverride("hover", hover);
@@ -1532,29 +1548,29 @@ public sealed partial class VehicleSelectionOverlay : CanvasLayer {
 
     StyleBoxFlat PreviewPanelStyle() {
         var style = new StyleBoxFlat {
-            BgColor = new Color(0.09f, 0.10f, 0.115f),
-            BorderColor = UiPalette.WithAlpha(UiPalette.HudBar, 0.55f),
-            ContentMarginLeft = _metrics.Px(8),
-            ContentMarginRight = _metrics.Px(8),
-            ContentMarginTop = _metrics.Px(8),
-            ContentMarginBottom = _metrics.Px(8),
+            BgColor = UiPalette.SurfaceInset,
+            BorderColor = UiPalette.BorderSubtle,
+            ContentMarginLeft = _metrics.Px(6),
+            ContentMarginRight = _metrics.Px(6),
+            ContentMarginTop = _metrics.Px(6),
+            ContentMarginBottom = _metrics.Px(6),
         };
-        style.SetBorderWidthAll(_metrics.Px(2));
-        style.SetCornerRadiusAll(_metrics.Px(6));
+        style.SetBorderWidthAll(Mathf.Max(1, _metrics.Px(1)));
+        style.SetCornerRadiusAll(_metrics.Px(8));
         return style;
     }
 
     StyleBoxFlat DetailsPanelStyle() {
         var style = new StyleBoxFlat {
-            BgColor = new Color(0.965f, 0.945f, 0.90f),
-            BorderColor = UiPalette.WithAlpha(UiPalette.PanelBorder, 0.35f),
-            ContentMarginLeft = _metrics.Px(14),
-            ContentMarginRight = _metrics.Px(14),
-            ContentMarginTop = _metrics.Px(10),
-            ContentMarginBottom = _metrics.Px(10),
+            BgColor = UiPalette.SurfaceCard,
+            BorderColor = UiPalette.BorderSubtle,
+            ContentMarginLeft = _metrics.Px(16),
+            ContentMarginRight = _metrics.Px(16),
+            ContentMarginTop = _metrics.Px(12),
+            ContentMarginBottom = _metrics.Px(12),
         };
-        style.SetBorderWidthAll(_metrics.Px(1));
-        style.SetCornerRadiusAll(_metrics.Px(6));
+        style.SetBorderWidthAll(Mathf.Max(1, _metrics.Px(1)));
+        style.SetCornerRadiusAll(_metrics.Px(8));
         return style;
     }
 }

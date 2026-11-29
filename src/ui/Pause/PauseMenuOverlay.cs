@@ -463,7 +463,7 @@ public partial class PauseMenuOverlay : CanvasLayer {
 
         var backdrop = new ColorRect {
             Name = "PauseBackdrop",
-            Color = UiPalette.WithAlpha(UiPalette.Backdrop, 0.82f),
+            Color = UiPalette.Scrim,
             MouseFilter = Control.MouseFilterEnum.Stop,
         };
         backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
@@ -485,29 +485,28 @@ public partial class PauseMenuOverlay : CanvasLayer {
     }
 
     void BuildPausePanel(Container parent) {
-        _pausePanel = UiChrome.MakePanel(UiRoot.Instance?.Textures, _metrics, UiChromeFlavor.Menu);
+        _pausePanel = UiChrome.MakePanel(UiRoot.Instance?.Textures, _metrics, UiChromeFlavor.Dialog, accentTop: true);
         _pausePanel.Name = "PausePanel";
-        _pausePanel.CustomMinimumSize = _metrics.PxSize(920f, 660f);
+        _pausePanel.CustomMinimumSize = _metrics.PxSize(460f, 380f);
         parent.AddChild(_pausePanel);
 
-        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 44, 24);
+        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 30, 18);
         body.Name = "PauseBody";
         _pausePanel.AddChild(body);
 
         PanelContainer banner = UiChrome.MakeBanner(_metrics, Tr("ui_pause_title", "PAUSED"),
-            HorizontalAlignment.Center, primary: true);
+            HorizontalAlignment.Left, primary: true);
         banner.Name = "PauseTitleBanner";
         _titleLabel = banner.GetChildCount() > 0 ? banner.GetChild(0) as Label : null;
         body.AddChild(banner);
 
         var buttons = new VBoxContainer {
             Name = "PauseButtons",
-            SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(_metrics.PxFloat(600f), 0f),
             Alignment = BoxContainer.AlignmentMode.Center,
         };
-        buttons.AddThemeConstantOverride("separation", _metrics.Px(20));
+        buttons.AddThemeConstantOverride("separation", _metrics.Px(12));
         body.AddChild(buttons);
 
         _resumeButton = MakeActionButton("ResumeButton", "ui_pause_resume", "RESUME", Resume, primary: true);
@@ -519,6 +518,8 @@ public partial class PauseMenuOverlay : CanvasLayer {
         _quitButton = MakeActionButton("QuitButton", "ui_pause_quit", "QUIT TO MAIN MENU", QuitToMainMenu);
         buttons.AddChild(_quitButton);
 
+        body.AddChild(new HSeparator { Name = "PauseRule" });
+
         _hintLabel = UiChrome.MakeCaption(_metrics, Tr("ui_pause_hint", "Press Esc to resume"));
         _hintLabel.Name = "PauseHint";
         _hintLabel.HorizontalAlignment = HorizontalAlignment.Center;
@@ -526,18 +527,18 @@ public partial class PauseMenuOverlay : CanvasLayer {
     }
 
     void BuildOptionsPanel(Container parent) {
-        _optionsPanel = UiChrome.MakePanel(UiRoot.Instance?.Textures, _metrics, UiChromeFlavor.Dialog);
+        _optionsPanel = UiChrome.MakePanel(UiRoot.Instance?.Textures, _metrics, UiChromeFlavor.Dialog, accentTop: true);
         _optionsPanel.Name = "PauseOptionsPanel";
-        _optionsPanel.CustomMinimumSize = _metrics.PxSize(1180f, 860f);
+        _optionsPanel.CustomMinimumSize = _metrics.PxSize(960f, 680f);
         _optionsPanel.Visible = false;
         parent.AddChild(_optionsPanel);
 
-        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 36, 16);
+        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 28, 14);
         body.Name = "PauseOptionsBody";
         _optionsPanel.AddChild(body);
 
         PanelContainer banner = UiChrome.MakeBanner(_metrics, Tr("ui_pause_options_title", "OPTIONS"),
-            HorizontalAlignment.Center, primary: true);
+            HorizontalAlignment.Left, primary: true);
         banner.Name = "PauseOptionsTitleBanner";
         _optionsTitleLabel = banner.GetChildCount() > 0 ? banner.GetChild(0) as Label : null;
         body.AddChild(banner);
@@ -546,7 +547,7 @@ public partial class PauseMenuOverlay : CanvasLayer {
             Name = "PauseTabBar",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
         };
-        tabBar.AddThemeConstantOverride("separation", _metrics.Px(10));
+        tabBar.AddThemeConstantOverride("separation", _metrics.Px(6));
         body.AddChild(tabBar);
 
         var group = new ButtonGroup();
@@ -556,16 +557,9 @@ public partial class PauseMenuOverlay : CanvasLayer {
         };
         for (int i = 0; i < _tabButtons.Length; i++) {
             var tab = i;
-            var button = new Button {
-                Name = $"PauseTab{(PauseOptionsTab)tab}",
-                Text = tabTexts[i],
-                ToggleMode = true,
-                ButtonGroup = group,
-                ButtonPressed = tab == (int)_activeTab,
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0f, _metrics.Px(56f)),
-                FocusMode = Control.FocusModeEnum.All,
-            };
+            Button button = UiChrome.MakeTabButton(_metrics, tabTexts[i], group);
+            button.Name = $"PauseTab{(PauseOptionsTab)tab}";
+            button.ButtonPressed = tab == (int)_activeTab;
             button.Pressed += () => SelectTab((PauseOptionsTab)tab);
             _tabButtons[i] = button;
             tabBar.AddChild(button);
@@ -591,12 +585,12 @@ public partial class PauseMenuOverlay : CanvasLayer {
             Name = "PauseOptionsFooter",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
         };
-        footer.AddThemeConstantOverride("separation", _metrics.Px(18));
+        footer.AddThemeConstantOverride("separation", _metrics.Px(16));
         body.AddChild(footer);
 
-        _optionsBackButton = UiChrome.MakeButton(UiRoot.Instance?.Textures, _metrics, Tr("ui_back", "BACK"));
+        _optionsBackButton = UiChrome.MakeGhostButton(_metrics, Tr("ui_back", "BACK"));
         _optionsBackButton.Name = "OptionsBackButton";
-        _optionsBackButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(260f), _metrics.PxFloat(64f));
+        _optionsBackButton.CustomMinimumSize = new Vector2(_metrics.PxFloat(160f), _metrics.PxFloat(46f));
         _optionsBackButton.Pressed += CloseOptions;
         footer.AddChild(_optionsBackButton);
 
@@ -608,6 +602,7 @@ public partial class PauseMenuOverlay : CanvasLayer {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             Text = string.Empty,
         };
+        _statusLabel.AddThemeColorOverride("font_color", UiPalette.Accent);
         footer.AddChild(_statusLabel);
     }
 
@@ -615,7 +610,7 @@ public partial class PauseMenuOverlay : CanvasLayer {
         Button button = UiChrome.MakeButton(UiRoot.Instance?.Textures, _metrics, Tr(key, fallback), primary);
         button.Name = name;
         button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        button.CustomMinimumSize = new Vector2(0f, _metrics.Px(76f));
+        button.CustomMinimumSize = new Vector2(0f, _metrics.Px(52f));
         button.Pressed += onPressed;
         return button;
     }
@@ -709,11 +704,11 @@ public partial class PauseMenuOverlay : CanvasLayer {
 
         var grid = new GridContainer {
             Name = "PauseLanguageGrid",
-            Columns = 2,
+            Columns = 3,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
         };
-        grid.AddThemeConstantOverride("h_separation", _metrics.Px(14));
-        grid.AddThemeConstantOverride("v_separation", _metrics.Px(12));
+        grid.AddThemeConstantOverride("h_separation", _metrics.Px(10));
+        grid.AddThemeConstantOverride("v_separation", _metrics.Px(10));
         parent.AddChild(grid);
 
         string current = UiLocales.Normalize(UiL10n.Locale);
@@ -729,8 +724,9 @@ public partial class PauseMenuOverlay : CanvasLayer {
                 ButtonPressed = selected,
                 Alignment = HorizontalAlignment.Left,
                 SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0f, _metrics.Px(64f)),
+                CustomMinimumSize = new Vector2(0f, _metrics.Px(50f)),
                 FocusMode = Control.FocusModeEnum.All,
+                MouseDefaultCursorShape = Control.CursorShape.PointingHand,
             };
             button.Pressed += () => OnLanguageSelected(code);
             grid.AddChild(button);
@@ -748,7 +744,7 @@ public partial class PauseMenuOverlay : CanvasLayer {
             "Key bindings are read-only here. Rebinding arrives with the controls editor."));
 
         foreach ((string action, string key, string fallback) in ControlActions) {
-            parent.AddChild(OptionsRow.Value(_metrics, key, fallback, OptionsScreen.FormatBindings(action)));
+            parent.AddChild(OptionsRow.Value(_metrics, key, fallback, OptionsScreen.FormatBindings(action), keycap: true));
         }
     }
 

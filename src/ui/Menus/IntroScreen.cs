@@ -4,16 +4,15 @@ using Godot;
 namespace BusDriver.UI.Menus;
 
 /// <summary>
-/// M1 intro splash (docs/ui-development-plan.md §5 M1): the original intro artwork plus the "press any key"
-/// prompt, auto-advancing to the main menu after a couple of seconds. It never blocks startup — the screen
-/// registry decides whether the intro is shown before <see cref="MainMenuScreen"/> — and every visual asset
-/// goes through <see cref="UiTextureCache.LoadMaterialTexture"/> so a missing VFS simply skips that layer.
+/// Intro splash screen: atmospheric Transit Cockpit dark backdrop + original title artwork (when
+/// mounted) + clean bottom "press any key" prompt with subtle fade-in, auto-advancing to the main
+/// menu. Never blocks startup when VFS art is absent.
 /// </summary>
 public partial class IntroScreen : UiScreen {
     /// <summary>Stable screen id used by the router/console registry.</summary>
     public const string ScreenKey = "intro";
 
-    /// <summary>Registers the lazy factory with the shared router (called by the M1 screen registry).</summary>
+    /// <summary>Registers the lazy factory with the shared router.</summary>
     public static void RegisterInto(UiRouter router) {
         ArgumentNullException.ThrowIfNull(router);
         router.Register(ScreenKey, static () => new IntroScreen());
@@ -21,8 +20,6 @@ public partial class IntroScreen : UiScreen {
 
     const string KeyPressAnyKey = "ui_press_any_key";
     const string FallbackPressAnyKey = "Press any key to continue.";
-    const string KeyBack = "ui_back";
-    const string FallbackBack = "BACK";
 
     const string BackgroundMaterial = "/material/ui/intro/background.mat";
     const string TitleBusMaterial = "/material/ui/intro/title_bus.mat";
@@ -30,7 +27,6 @@ public partial class IntroScreen : UiScreen {
     const float AutoAdvanceSeconds = 2.6f;
 
     Label? _promptLabel;
-    Label? _skipHint;
     float _elapsed;
     bool _advanced;
 
@@ -42,42 +38,34 @@ public partial class IntroScreen : UiScreen {
         base.BuildUi();
         Name = "IntroScreen";
 
-        var backdrop = new ColorRect {
-            Name = "Backdrop",
-            Color = UiPalette.Backdrop,
+        UiChrome.AddBackdrop(this, Textures, BackgroundMaterial, artworkOpacity: 0.42f);
+
+        // Soft bottom vignette so the prompt reads cleanly over any artwork.
+        var bottomVignette = new TextureRect {
+            Name = "BottomVignette",
+            Texture = new GradientTexture2D {
+                Gradient = new Gradient {
+                    Colors = [Colors.Transparent, UiPalette.WithAlpha(UiPalette.SurfaceBase, 0.88f)],
+                    Offsets = [0.45f, 1f],
+                },
+                Width = 16,
+                Height = 256,
+                FillFrom = new Vector2(0.5f, 0f),
+                FillTo = new Vector2(0.5f, 1f),
+            },
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
             MouseFilter = MouseFilterEnum.Ignore,
         };
-        backdrop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        AddChild(backdrop);
-
-        Texture2D? background = Textures?.LoadMaterialTexture(BackgroundMaterial);
-        if (background != null) {
-            var backgroundImage = new TextureRect {
-                Name = "Background",
-                Texture = background,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                MouseFilter = MouseFilterEnum.Ignore,
-            };
-            backgroundImage.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-            AddChild(backgroundImage);
-        }
-
-        // Keep the prompt legible over any artwork.
-        var scrim = new ColorRect {
-            Name = "Scrim",
-            Color = UiPalette.WithAlpha(Colors.Black, 0.22f),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        scrim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        AddChild(scrim);
+        bottomVignette.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(bottomVignette);
 
         var center = new CenterContainer { Name = "Center", MouseFilter = MouseFilterEnum.Ignore };
         center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(center);
 
         var column = new VBoxContainer { Name = "Column" };
-        column.AddThemeConstantOverride("separation", Metrics.Px(18));
+        column.AddThemeConstantOverride("separation", Metrics.Px(14));
         center.AddChild(column);
 
         Texture2D? titleBus = Textures?.LoadMaterialTexture(TitleBusMaterial);
@@ -87,7 +75,7 @@ public partial class IntroScreen : UiScreen {
                 Texture = titleBus,
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                CustomMinimumSize = new Vector2(Metrics.Px(520), Metrics.Px(180)),
+                CustomMinimumSize = new Vector2(Metrics.Px(460), Metrics.Px(150)),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             column.AddChild(busTitle);
@@ -100,42 +88,59 @@ public partial class IntroScreen : UiScreen {
                 Texture = titleDriver,
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                CustomMinimumSize = new Vector2(Metrics.Px(760), Metrics.Px(170)),
+                CustomMinimumSize = new Vector2(Metrics.Px(680), Metrics.Px(148)),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             column.AddChild(driverTitle);
         }
 
         if (titleBus == null && titleDriver == null) {
-            Label title = MakeLabel(UiL10n.Tr("game_name", "Bus Driver"), "MenuTitle", HorizontalAlignment.Center);
+            Label title = MakeLabel(UiL10n.Tr("game_name", "Bus Driver"), "HeroNumber", HorizontalAlignment.Center);
             title.Name = "TitleFallback";
-            title.AddThemeFontSizeOverride("font_size", Metrics.HeadingFontSize);
-            title.AddThemeColorOverride("font_color", UiPalette.HudBar);
+            title.AddThemeFontSizeOverride("font_size", Metrics.Px(56));
+            title.AddThemeColorOverride("font_color", UiPalette.Accent);
             column.AddChild(title);
         }
 
-        TextureRect? brand = UiChrome.TryMakeBrand(Textures, Metrics, 96f);
+        TextureRect? brand = UiChrome.TryMakeBrand(Textures, Metrics, 72f);
         if (brand != null) {
             brand.Name = "Brand";
             brand.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
             column.AddChild(brand);
         }
 
-        column.AddChild(new Control {
-            Name = "PromptSpacer",
-            CustomMinimumSize = new Vector2(0, Metrics.Px(80)),
+        // Bottom prompt anchored cleanly near the lower edge.
+        var promptHost = new MarginContainer {
+            Name = "PromptHost",
             MouseFilter = MouseFilterEnum.Ignore,
-        });
+        };
+        promptHost.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
+        promptHost.OffsetTop = -Metrics.Px(120);
+        promptHost.AddThemeConstantOverride("margin_bottom", Metrics.Px(48));
+        AddChild(promptHost);
+
+        var promptBox = new VBoxContainer {
+            Name = "PromptBox",
+            MouseFilter = MouseFilterEnum.Ignore,
+            Alignment = BoxContainer.AlignmentMode.Center,
+        };
+        promptBox.AddThemeConstantOverride("separation", Metrics.Px(10));
+        promptHost.AddChild(promptBox);
+
+        var divider = new ColorRect {
+            Name = "AccentRule",
+            Color = UiPalette.WithAlpha(UiPalette.Accent, 0.55f),
+            CustomMinimumSize = new Vector2(Metrics.Px(88), Mathf.Max(2, Metrics.Px(2))),
+            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        promptBox.AddChild(divider);
 
         _promptLabel = MakeLabel(string.Empty, "MenuSubtitle", HorizontalAlignment.Center);
         _promptLabel.Name = "Prompt";
-        _promptLabel.AddThemeColorOverride("font_color", UiPalette.TextOnDark);
-        column.AddChild(_promptLabel);
-
-        _skipHint = UiChrome.MakeCaption(Metrics, string.Empty);
-        _skipHint.Name = "SkipHint";
-        _skipHint.HorizontalAlignment = HorizontalAlignment.Center;
-        column.AddChild(_skipHint);
+        _promptLabel.AddThemeFontSizeOverride("font_size", Metrics.BodyFontSize);
+        _promptLabel.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        promptBox.AddChild(_promptLabel);
 
         RefreshTexts();
     }
@@ -145,9 +150,7 @@ public partial class IntroScreen : UiScreen {
         _elapsed = 0f;
         _advanced = false;
         Modulate = Colors.White;
-        // Fade in from black so the splash does not pop when the scene switches.
-        Tween tween = CreateTween();
-        tween.TweenProperty(this, "modulate:a", 1f, 0.35f).From(0f);
+        UiChrome.AnimateFadeIn(this, 0.30f);
         RefreshTexts();
     }
 
@@ -166,46 +169,38 @@ public partial class IntroScreen : UiScreen {
     }
 
     /// <inheritdoc />
-    public override void _UnhandledInput(InputEvent @event) {
+    public override void _Input(InputEvent @event) {
         if (!Visible || _advanced) {
             return;
         }
         bool advance = @event switch {
-            InputEventKey key => key.Pressed && !key.Echo,
-            InputEventMouseButton mouse => mouse.Pressed,
-            InputEventJoypadButton joypad => joypad.Pressed,
+            InputEventKey { Pressed: true, Echo: false } => true,
+            InputEventMouseButton { Pressed: true } => true,
+            InputEventJoypadButton { Pressed: true } => true,
             _ => false,
         };
-        if (!advance) {
-            return;
+        if (advance) {
+            GetViewport().SetInputAsHandled();
+            Advance();
         }
-        GetViewport().SetInputAsHandled();
-        Advance();
     }
 
-    /// <summary>Leaves the splash for the main menu (registered factory first, direct screen as fallback).</summary>
     void Advance() {
         if (_advanced) {
             return;
         }
         _advanced = true;
         if (Router == null) {
-            Hide();
             return;
         }
-        if (Router.ShowByName(MainMenuScreen.ScreenKey)) {
-            return;
+        if (!Router.ShowByName(MainMenuScreen.ScreenKey)) {
+            Router.Back();
         }
-        // The registry normally registers "main"; standalone previews fall back to a fresh menu screen.
-        Router.Show(new MainMenuScreen());
     }
 
     void RefreshTexts() {
         if (_promptLabel != null) {
             _promptLabel.Text = UiL10n.Tr(KeyPressAnyKey, FallbackPressAnyKey);
-        }
-        if (_skipHint != null) {
-            _skipHint.Text = "ESC / " + UiL10n.Tr(KeyBack, FallbackBack);
         }
     }
 }

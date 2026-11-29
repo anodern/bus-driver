@@ -29,12 +29,12 @@ namespace BusDriver.UI.Map;
 /// controller assigned (menu, loading) nothing is drawn.</para>
 /// </summary>
 public partial class RouteMapOverlay : CanvasLayer {
-    static readonly Color DarkPanel = new(0.051f, 0.063f, 0.075f, 0.95f);
-    static readonly Color DarkBorder = new("2c3239");
-    static readonly Color DarkInset = new("07090c");
-    static readonly Color DarkText = new("d8dde2");
-    static readonly Color DarkMuted = new("8f979f");
-    static readonly Color DarkGold = new("e7c15c");
+    static Color DarkPanel => UiPalette.SurfacePanel;
+    static Color DarkBorder => UiPalette.BorderStrong;
+    static Color DarkInset => UiPalette.SurfaceInset;
+    static Color DarkText => UiPalette.TextPrimary;
+    static Color DarkMuted => UiPalette.TextSecondary;
+    static Color DarkGold => UiPalette.Accent;
 
     /// <summary>Canvas layer used by the overlay (the mission HUD is 10; the loading overlay is 120).</summary>
     public const int OverlayLayer = 20;
@@ -388,12 +388,13 @@ public partial class RouteMapOverlay : CanvasLayer {
         _metrics.Update(viewport);
         float s = Mathf.Max(_metrics.Scale, 0.0001f);
 
-        // Top-right panel: 520×380 design px, shrunk on narrow viewports.
-        float panelWidth = Mathf.Min(520f * s, Mathf.Max(260f * s, viewport.X * 0.45f));
-        float panelHeight = Mathf.Min(380f * s, Mathf.Max(220f * s, viewport.Y * 0.58f));
-        float margin = 24f * s;
-        float panelX = Mathf.Max(margin, viewport.X - panelWidth - margin);
-        _panelRect = new Rect2(panelX, margin, panelWidth, panelHeight);
+        // Centered Transit Cockpit route map modal (880×560 design px, gracefully clamped).
+        float margin = 36f * s;
+        float panelWidth = Mathf.Min(880f * s, Mathf.Max(320f * s, viewport.X - margin * 2f));
+        float panelHeight = Mathf.Min(560f * s, Mathf.Max(260f * s, viewport.Y - margin * 2f));
+        float panelX = Mathf.Max(margin, (viewport.X - panelWidth) * 0.5f);
+        float panelY = Mathf.Max(margin, (viewport.Y - panelHeight) * 0.46f);
+        _panelRect = new Rect2(panelX, panelY, panelWidth, panelHeight);
 
         float headerHeight = 52f * s;
         _headerRect = new Rect2(_panelRect.Position, new Vector2(_panelRect.Size.X, headerHeight));

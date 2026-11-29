@@ -685,11 +685,17 @@ public partial class GameHudView : CanvasLayer {
         }
 
         var toastStyle = new StyleBoxFlat {
-            BgColor = new Color(0.051f, 0.063f, 0.075f, 0.82f),
-            BorderColor = new Color("2c3239"),
+            BgColor = UiPalette.SurfacePanel,
+            BorderColor = UiPalette.Accent,
+            BorderWidthLeft = Mathf.Max(3, Metrics.Px(3f)),
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            ShadowColor = UiPalette.Shadow,
+            ShadowSize = Metrics.Px(14f),
+            ShadowOffset = new Vector2(0, Metrics.Px(4f)),
         };
-        toastStyle.SetCornerRadiusAll(Metrics.Px(4f));
-        toastStyle.SetBorderWidthAll(Mathf.Max(1, Metrics.Px(1f)));
+        toastStyle.SetCornerRadiusAll(Metrics.Px(6f));
         _messageBackdrop = new Panel {
             Name = "MessageBackdrop",
             Visible = false,
@@ -700,10 +706,10 @@ public partial class GameHudView : CanvasLayer {
         _messageBackdrop.AnchorTop = 0f;
         _messageBackdrop.AnchorRight = 0.5f;
         _messageBackdrop.AnchorBottom = 0f;
-        _messageBackdrop.OffsetLeft = -Metrics.Px(360f);
-        _messageBackdrop.OffsetTop = Metrics.Px(50f);
-        _messageBackdrop.OffsetRight = Metrics.Px(360f);
-        _messageBackdrop.OffsetBottom = Metrics.Px(92f);
+        _messageBackdrop.OffsetLeft = -Metrics.Px(340f);
+        _messageBackdrop.OffsetTop = Metrics.Px(26f);
+        _messageBackdrop.OffsetRight = Metrics.Px(340f);
+        _messageBackdrop.OffsetBottom = Metrics.Px(68f);
         HudRoot.AddChild(_messageBackdrop);
 
         _messageLabel = new Label {
@@ -715,16 +721,17 @@ public partial class GameHudView : CanvasLayer {
             AutowrapMode = TextServer.AutowrapMode.Off,
         };
         ApplyHudTextStyle(_messageLabel, UiPalette.AccentStrong);
-        _messageLabel.AddThemeFontSizeOverride("font_size", Metrics.Px(18f));
-        _messageLabel.AddThemeConstantOverride("outline_size", Metrics.Px(4f));
+        _messageLabel.AddThemeFontOverride("font", UiThemeFactory.BoldFont);
+        _messageLabel.AddThemeFontSizeOverride("font_size", Metrics.Px(16f));
+        _messageLabel.AddThemeConstantOverride("outline_size", Metrics.Px(2f));
         _messageLabel.AnchorLeft = 0f;
         _messageLabel.AnchorTop = 0f;
         _messageLabel.AnchorRight = 1f;
         _messageLabel.AnchorBottom = 0f;
         _messageLabel.OffsetLeft = Metrics.Px(260f);
-        _messageLabel.OffsetTop = Metrics.Px(52f);
+        _messageLabel.OffsetTop = Metrics.Px(28f);
         _messageLabel.OffsetRight = -Metrics.Px(260f);
-        _messageLabel.OffsetBottom = Metrics.Px(86f);
+        _messageLabel.OffsetBottom = Metrics.Px(66f);
         HudRoot.AddChild(_messageLabel);
 
         BuildFinishPanel();

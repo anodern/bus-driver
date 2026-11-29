@@ -3,25 +3,24 @@ using Godot;
 namespace BusDriver.UI.Menus;
 
 /// <summary>
-/// Modal "About / Credits" panel of the M1 main menu (the original menu carried the credits block next to
-/// the buttons; the port shows it as an overlay so it can be dismissed with Esc/Back). Built lazily on first
-/// <see cref="Open"/> from the shared <see cref="UiTextureCache"/> chrome, with the same flat fallback as the
-/// rest of the menus when the original art is unavailable.
+/// Modal "About / Credits" card opened from the main menu. Built lazily on first <see cref="Open"/>
+/// using the unified Transit Cockpit dark dialog chrome.
 /// </summary>
 public partial class CreditsOverlay : Control {
     UiMetrics _metrics = new();
     UiTextureCache? _textures;
     bool _built;
+    Label? _titleLabel;
     RichTextLabel? _text;
     Button? _closeButton;
 
-    /// <summary>Raised after the overlay was closed (kept for callers that want to restore focus).</summary>
+    /// <summary>Raised after the overlay was closed.</summary>
     public event System.Action? Closed;
 
     /// <summary>True while the overlay is visible.</summary>
     public bool IsOpen => Visible;
 
-    /// <summary>Injects the shared metrics/skin cache; safe to call before the node is in the tree.</summary>
+    /// <summary>Injects the shared metrics/skin cache.</summary>
     public void Initialize(UiMetrics metrics, UiTextureCache? textures) {
         _metrics = metrics ?? new UiMetrics();
         _textures = textures;
@@ -32,6 +31,7 @@ public partial class CreditsOverlay : Control {
         EnsureBuilt();
         Visible = true;
         RefreshTexts();
+        UiChrome.AnimateFadeIn(this, 0.14f);
         _closeButton?.GrabFocus();
     }
 
@@ -44,8 +44,11 @@ public partial class CreditsOverlay : Control {
         Closed?.Invoke();
     }
 
-    /// <summary>Re-localises the cached credits text (called by the menu on locale changes).</summary>
+    /// <summary>Re-localises the cached credits text.</summary>
     public void RefreshTexts() {
+        if (_titleLabel != null) {
+            _titleLabel.Text = UiL10n.Tr("ui_credits", "CREDITS");
+        }
         if (_text != null) {
             _text.Text = MainMenuScreen.CreditsBody();
         }
@@ -65,7 +68,6 @@ public partial class CreditsOverlay : Control {
         MouseFilter = MouseFilterEnum.Stop;
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
 
-        // Full-screen scrim: clicking outside the panel closes the overlay.
         var scrim = new Button {
             Name = "Scrim",
             Flat = true,
@@ -86,35 +88,43 @@ public partial class CreditsOverlay : Control {
 
         Panel panel = UiChrome.MakePanel(_textures, _metrics, UiChromeFlavor.Dialog);
         panel.Name = "CreditsPanel";
-        panel.CustomMinimumSize = new Vector2(_metrics.Px(780), _metrics.Px(560));
+        panel.CustomMinimumSize = new Vector2(_metrics.Px(620), _metrics.Px(440));
         center.AddChild(panel);
 
-        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 36, 18);
+        VBoxContainer body = UiChrome.MakePanelBody(_metrics, 28, 16);
         panel.AddChild(body);
 
         PanelContainer banner = UiChrome.MakeBanner(_metrics, UiL10n.Tr("ui_credits", "CREDITS"),
-            HorizontalAlignment.Center);
+            HorizontalAlignment.Left, primary: true);
         banner.Name = "Banner";
+        _titleLabel = banner.GetChildCount() > 0 ? banner.GetChild<Label>(0) : null;
         body.AddChild(banner);
+
+        PanelContainer card = UiChrome.MakeCard(_metrics, 20, 16, inset: true);
+        card.SizeFlagsVertical = SizeFlags.ExpandFill;
+        body.AddChild(card);
 
         _text = new RichTextLabel {
             Name = "CreditsText",
             BbcodeEnabled = false,
             FitContent = false,
-            ScrollActive = false,
+            ScrollActive = true,
             SelectionEnabled = false,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             MouseFilter = MouseFilterEnum.Ignore,
         };
         _text.AddThemeFontSizeOverride("normal_font_size", _metrics.BodyFontSize);
-        _text.AddThemeColorOverride("default_color", UiPalette.TextOnDark);
-        body.AddChild(_text);
+        _text.AddThemeColorOverride("default_color", UiPalette.TextPrimary);
+        card.AddChild(_text);
 
-        _closeButton = UiChrome.MakeButton(_textures, _metrics, UiL10n.Tr("ui_back", "BACK"));
+        var footerRow = new HBoxContainer { Name = "FooterRow" };
+        footerRow.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore });
+
+        _closeButton = UiChrome.MakeButton(_textures, _metrics, UiL10n.Tr("ui_back", "BACK"), primary: false);
         _closeButton.Name = "CloseButton";
-        _closeButton.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
-        _closeButton.CustomMinimumSize = new Vector2(_metrics.Px(260), _metrics.Px(64));
+        _closeButton.CustomMinimumSize = new Vector2(_metrics.Px(160), _metrics.Px(46));
         _closeButton.Pressed += Close;
-        body.AddChild(_closeButton);
+        footerRow.AddChild(_closeButton);
+        body.AddChild(footerRow);
     }
 }

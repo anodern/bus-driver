@@ -34,16 +34,16 @@ public partial class RouteAdvisorView : Control {
     public const string AlignKey = "ui_hud_align_short";
     public const string AlignFallback = "align";
 
-    static readonly Color Panel = new(0.051f, 0.063f, 0.075f, 0.91f);
-    static readonly Color Border = new("2c3239");
-    static readonly Color Text = new("d8dde2");
-    static readonly Color TextMuted = new("8f979f");
-    static readonly Color TextDim = new("687078");
-    static readonly Color Gold = new("e7c15c");
-    static readonly Color Green = new("74c46b");
-    static readonly Color Red = new("e05a5a");
-    static readonly Color Track = new("333a41");
-    static readonly Color White = new("eef1f4");
+    static Color Panel => UiPalette.SurfacePanel;
+    static Color Border => UiPalette.BorderSubtle;
+    static Color Text => UiPalette.TextPrimary;
+    static Color TextMuted => UiPalette.TextSecondary;
+    static Color TextDim => UiPalette.TextMuted;
+    static Color Gold => UiPalette.Accent;
+    static Color Green => UiPalette.Success;
+    static Color Red => UiPalette.Danger;
+    static Color Track => UiPalette.Track;
+    static Color White => UiPalette.TextPrimary;
 
     readonly UiMetrics _metrics;
     HudMiniMap _map = null!;
@@ -68,8 +68,11 @@ public partial class RouteAdvisorView : Control {
         _panelStyle = new StyleBoxFlat {
             BgColor = Panel,
             BorderColor = Border,
+            ShadowColor = UiPalette.Shadow,
+            ShadowSize = _metrics.Px(14),
+            ShadowOffset = new Vector2(0, _metrics.Px(4)),
         };
-        _panelStyle.SetCornerRadiusAll(_metrics.Px(3));
+        _panelStyle.SetCornerRadiusAll(_metrics.Px(8));
         _panelStyle.SetBorderWidthAll(Mathf.Max(1, _metrics.Px(1)));
 
         _map = new HudMiniMap(_metrics) { Name = "MiniMap" };
@@ -225,7 +228,7 @@ public partial class RouteAdvisorView : Control {
         DrawText(font, new Vector2(288 * s - size.X, 320 * s), remaining, small, TextDim);
     }
 
-    int Font(float s, int designSize) => Mathf.Max(7, Mathf.RoundToInt(designSize * s));
+    int Font(float s, int designSize) => Mathf.Max(9, Mathf.RoundToInt(designSize * s));
 
     void DrawText(Font font, Vector2 baselineLeft, string text, int size, Color color) {
         DrawString(font, baselineLeft, text, HorizontalAlignment.Left, -1, size, color);

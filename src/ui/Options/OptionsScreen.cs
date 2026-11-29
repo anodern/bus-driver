@@ -179,17 +179,16 @@ public partial class OptionsScreen : UiScreen {
         base.BuildUi();
         Name = "OptionsScreen";
 
+        UiChrome.AddBackdrop(this, Textures);
+
         var outer = new MarginContainer { Name = "OuterMargin" };
         outer.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        // Narrow viewports (e.g. 1024×768) render at the 0.75 minimum scale, so the fixed 120-design
-        // side margins would leave less width than the page's row minimum and push the screen a few
-        // pixels past the right edge (M5 capture matrix). Tighten the gutters below 1500 design px.
         float designWidth = Metrics.ViewportSize.X / Mathf.Max(Metrics.Scale, 0.01f);
-        int sideMargin = designWidth < 1500f ? 64 : 120;
+        int sideMargin = designWidth < 1500f ? 48 : 96;
         outer.AddThemeConstantOverride("margin_left", Metrics.Px(sideMargin));
         outer.AddThemeConstantOverride("margin_right", Metrics.Px(sideMargin));
-        outer.AddThemeConstantOverride("margin_top", Metrics.Px(56f));
-        outer.AddThemeConstantOverride("margin_bottom", Metrics.Px(48f));
+        outer.AddThemeConstantOverride("margin_top", Metrics.Px(36f));
+        outer.AddThemeConstantOverride("margin_bottom", Metrics.Px(32f));
         AddChild(outer);
 
         var column = new VBoxContainer {
@@ -197,7 +196,7 @@ public partial class OptionsScreen : UiScreen {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        column.AddThemeConstantOverride("separation", Metrics.Px(18f));
+        column.AddThemeConstantOverride("separation", Metrics.Px(16f));
         outer.AddChild(column);
 
         BuildHeader(column);
@@ -211,24 +210,30 @@ public partial class OptionsScreen : UiScreen {
 
     void BuildHeader(Container parent) {
         var header = new HBoxContainer { Name = "Header" };
-        // The theme variations inherit their sizes from UiThemeFactory, but their colours are tuned
-        // for panels; the header sits on the dark backdrop, so lift the title to the accent gold and
-        // keep the secondary caption readable.
+        header.AddThemeConstantOverride("separation", Metrics.Px(14));
+
+        var pip = new ColorRect {
+            Name = "TitlePip",
+            Color = UiPalette.Accent,
+            CustomMinimumSize = new Vector2(Metrics.Px(4), Metrics.Px(28)),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        header.AddChild(pip);
+
         Label title = MakeLabel(UiL10n.Tr("ui_options", "OPTIONS"), "MenuTitle");
         title.Name = "Title";
-        // MakeLabel defaults to word autowrap; CJK headings have no spaces and would wrap one glyph per
-        // line inside the HBox, so keep headings on a single line (the bar has a spacer for the rest).
         title.AutowrapMode = TextServer.AutowrapMode.Off;
-        title.AddThemeColorOverride("font_color", UiPalette.AccentStrong);
+        title.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
         _titleLabel = title;
         header.AddChild(title);
         var spacer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         header.AddChild(spacer);
-        Label caption = MakeLabel(UiL10n.Tr("ui_settings", "SETTINGS"), "MenuSubtitle",
+        Label caption = MakeLabel(UiL10n.Tr("ui_settings", "SETTINGS"), "SmallLabel",
             HorizontalAlignment.Right);
         caption.Name = "Caption";
         caption.AutowrapMode = TextServer.AutowrapMode.Off;
-        caption.AddThemeColorOverride("font_color", UiPalette.WithAlpha(UiPalette.TextOnDark, 0.65f));
+        caption.AddThemeColorOverride("font_color", UiPalette.TextMuted);
         _captionLabel = caption;
         header.AddChild(caption);
         parent.AddChild(header);
@@ -236,19 +241,12 @@ public partial class OptionsScreen : UiScreen {
 
     void BuildTabBar(Container parent) {
         var tabBar = new HBoxContainer { Name = "TabBar" };
-        tabBar.AddThemeConstantOverride("separation", Metrics.Px(12f));
+        tabBar.AddThemeConstantOverride("separation", Metrics.Px(6f));
         var group = new ButtonGroup();
         for (int i = 0; i < _tabButtons.Length; i++) {
             var tab = (OptionsTab)i;
-            var button = new Button {
-                Name = $"Tab{tab}",
-                ToggleMode = true,
-                ButtonGroup = group,
-                Alignment = HorizontalAlignment.Center,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0f, Metrics.Px(58f)),
-                FocusMode = FocusModeEnum.All,
-            };
+            Button button = UiChrome.MakeTabButton(Metrics, string.Empty, group);
+            button.Name = $"Tab{tab}";
             button.Pressed += () => SelectTab(tab);
             tabBar.AddChild(button);
             _tabButtons[i] = button;
@@ -270,7 +268,7 @@ public partial class OptionsScreen : UiScreen {
             SizeFlagsVertical = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
         };
-        scroll.AddThemeConstantOverride("separation", Metrics.Px(10f));
+        scroll.AddThemeConstantOverride("separation", Metrics.Px(8f));
         panel.AddChild(scroll);
 
         _content = new VBoxContainer {
@@ -284,28 +282,31 @@ public partial class OptionsScreen : UiScreen {
 
     void BuildFooter(Container parent) {
         var footer = new HBoxContainer { Name = "Footer" };
-        footer.AddThemeConstantOverride("separation", Metrics.Px(16f));
+        footer.AddThemeConstantOverride("separation", Metrics.Px(12f));
         parent.AddChild(footer);
 
-        _backButton = MakeButton("ui_back", OnBackPressed, "BACK");
+        _backButton = UiChrome.MakeGhostButton(Metrics, UiL10n.Tr("ui_back", "BACK"));
         _backButton.Name = "BackButton";
-        _backButton.CustomMinimumSize = new Vector2(Metrics.Px(220f), Metrics.Px(60f));
+        _backButton.CustomMinimumSize = new Vector2(Metrics.Px(150f), Metrics.Px(48f));
+        _backButton.Pressed += OnBackPressed;
         footer.AddChild(_backButton);
 
         _status = MakeLabel(string.Empty, "SmallLabel", HorizontalAlignment.Center);
         _status.Name = "StatusLabel";
         _status.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _status.AddThemeColorOverride("font_color", UiPalette.WithAlpha(UiPalette.TextOnDark, 0.85f));
+        _status.AddThemeColorOverride("font_color", UiPalette.Accent);
         footer.AddChild(_status);
 
-        _defaultButton = MakeButton("ui_default", OnDefaultPressed, "DEFAULT");
+        _defaultButton = UiChrome.MakeButton(Textures, Metrics, UiL10n.Tr("ui_default", "DEFAULT"), primary: false);
         _defaultButton.Name = "DefaultButton";
-        _defaultButton.CustomMinimumSize = new Vector2(Metrics.Px(220f), Metrics.Px(60f));
+        _defaultButton.CustomMinimumSize = new Vector2(Metrics.Px(160f), Metrics.Px(48f));
+        _defaultButton.Pressed += OnDefaultPressed;
         footer.AddChild(_defaultButton);
 
-        _applyButton = MakeButton("ui_apply", OnApplyPressed, "APPLY");
+        _applyButton = UiChrome.MakeButton(Textures, Metrics, UiL10n.Tr("ui_apply", "APPLY"), primary: true);
         _applyButton.Name = "ApplyButton";
-        _applyButton.CustomMinimumSize = new Vector2(Metrics.Px(220f), Metrics.Px(60f));
+        _applyButton.CustomMinimumSize = new Vector2(Metrics.Px(170f), Metrics.Px(48f));
+        _applyButton.Pressed += OnApplyPressed;
         footer.AddChild(_applyButton);
     }
 
@@ -523,11 +524,11 @@ public partial class OptionsScreen : UiScreen {
 
         var grid = new GridContainer {
             Name = "LanguageGrid",
-            Columns = 2,
+            Columns = 3,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        grid.AddThemeConstantOverride("h_separation", Metrics.Px(14f));
-        grid.AddThemeConstantOverride("v_separation", Metrics.Px(12f));
+        grid.AddThemeConstantOverride("h_separation", Metrics.Px(10f));
+        grid.AddThemeConstantOverride("v_separation", Metrics.Px(10f));
         parent.AddChild(grid);
 
         string current = UiLocales.Normalize(UiL10n.Locale);
@@ -543,8 +544,9 @@ public partial class OptionsScreen : UiScreen {
                 ButtonPressed = selected,
                 Alignment = HorizontalAlignment.Left,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0f, Metrics.Px(64f)),
+                CustomMinimumSize = new Vector2(0f, Metrics.Px(50f)),
                 FocusMode = FocusModeEnum.All,
+                MouseDefaultCursorShape = CursorShape.PointingHand,
             };
             button.Pressed += () => OnLanguageSelected(code);
             grid.AddChild(button);
@@ -560,7 +562,7 @@ public partial class OptionsScreen : UiScreen {
             "Key bindings are read-only in this build. Rebinding arrives with the M3 controls editor."));
 
         foreach ((string action, string key, string fallback) in ControlActions) {
-            parent.AddChild(OptionsRow.Value(Metrics, key, fallback, FormatBindings(action)));
+            parent.AddChild(OptionsRow.Value(Metrics, key, fallback, FormatBindings(action), keycap: true));
         }
     }
 
