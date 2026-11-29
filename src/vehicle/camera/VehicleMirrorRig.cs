@@ -117,7 +117,11 @@ public partial class VehicleMirrorRig : Node3D {
     const float DesignHeight = 768f;
     const float PaneLeft = 9f;
     const float PaneRight = 843f;
-    const float PaneTop = 303f;
+    // M2-23 PIP layout fix (approved 2026-11-29): the original ghud.sii top is 303, but the project's
+    // V5 gauge (top 684 @1080p) and route advisor (top 720) cover the lower part of both panes.
+    // Keeping x/width/height/172:330 unchanged, the panes move up so their bottom (486 design) clears
+    // both: 1080p y 219..683, 1440p y 293..911. Only the y anchor differs from ghud (documented).
+    const float PaneTop = 156f;
     const float PaneWidth = 172f;
     const float PaneHeight = 330f;
 
