@@ -144,6 +144,23 @@ public partial class VehicleMirrorRig : Node3D {
     /// </summary>
     public bool FlipHorizontal = true;
 
+    /// <summary>
+    /// Per-side visibility after the gating rules (F9 override &gt; indicator/hazard &gt; off).
+    /// Hidden sides keep their SubViewport at <c>UpdateMode.Disabled</c>.
+    /// </summary>
+    public bool LeftVisible { get; private set; }
+    public bool RightVisible { get; private set; }
+
+    /// <summary>
+    /// True when <c>BUSDRIVER_MIRROR_LEGACY_ENV=1</c> reused the shared world environment (A/B
+    /// baseline for the perf probe); the shipped path gives each mirror camera its own slim
+    /// <see cref="Environment"/>.
+    /// </summary>
+    public bool LegacyEnvironment => _legacyEnvironment;
+
+    bool _legacyEnvironment;
+    Godot.Environment? _mirrorEnvironment;
+
     /// <summary>True when the panes are visible and rendering this frame.</summary>
     public bool Showing { get; private set; }
 
@@ -169,16 +186,27 @@ public partial class VehicleMirrorRig : Node3D {
     Vector2I _lastViewportSize = new(-1, -1);
     ConsoleCvarStore? _store;
     bool _cvarSubscribed;
-    bool _cvarVisible = true;
+    // F9 override, persisted in g_show_mirrors. Default off (2026-11-29): mirrors appear only when
+    // the stalk is active or the player turns the override on.
+    bool _cvarVisible;
 
     public override void _Ready() {
         ProcessMode = ProcessModeEnum.Always;
+
+        _legacyEnvironment =
+            System.Environment.GetEnvironmentVariable("BUSDRIVER_MIRROR_LEGACY_ENV") == "1";
+        if (!_legacyEnvironment) {
+            _mirrorEnvironment = CreateMirrorEnvironment();
+        }
 
         BuildHud();
         TrySubscribeCvar();
         SyncFromCvar();
         UpdatePose();
         ApplyState();
+        GD.Print($"[mirror] ready visible={Showing} override={_cvarVisible} " +
+                 $"cvar={_store?.GetInt(CvarName) ?? -1} sessionOnly={_store?.Find(CvarName)?.Saved == false} " +
+                 $"modes={LeftViewport.RenderTargetUpdateMode}/{RightViewport.RenderTargetUpdateMode}");
     }
 
     public override void _ExitTree() {
@@ -196,18 +224,57 @@ public partial class VehicleMirrorRig : Node3D {
         ApplyState();
     }
 
-    /// <summary>Flips visibility and writes the new state back to <see cref="CvarName"/>.</summary>
+    /// <summary>
+    /// F9 shortcut: toggles the session-only override. It deliberately does NOT write
+    /// <see cref="CvarName"/> — F9 is not a persisted preference, and writing it used to leave
+    /// <c>uset g_show_mirrors "1"</c> in config.cfg so the mirrors came back on every launch.
+    /// </summary>
     /// <returns>True when the mirrors are now visible.</returns>
     public bool ToggleVisible() {
-        bool next = !_cvarVisible;
-        _cvarVisible = next;
-        _store?.SetString(CvarName, next ? "1" : "0", out _);
+        _cvarVisible = !_cvarVisible;
         ApplyState();
-        return next;
+        return _cvarVisible;
     }
 
     /// <summary>Direct visibility override that does not touch the cvar (tests / cutscenes).</summary>
     public void SetVisibleWanted(bool visible) => _cvarVisible = visible;
+
+    // ---------------------------------------------------------------------------------------------
+    // Mirror-only environment (2026-11-29): a shared-world SubViewport otherwise re-runs the main
+    // WorldEnvironment's SDFGI/SSAO/SSIL/SSR/glow/volumetric fog/DOF in each 241x464 pane, which was
+    // the main cause of the stutter. Each mirror camera gets this slim Environment instead; the main
+    // viewport keeps its own environment untouched. Sky is shared (its radiance is cached) so the
+    // mirror still shows the same sky; reflections and all screen-space effects are off.
+    // ---------------------------------------------------------------------------------------------
+
+    Godot.Environment CreateMirrorEnvironment() {
+        var environment = new Godot.Environment {
+            BackgroundMode = Godot.Environment.BGMode.Sky,
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.52f, 0.56f, 0.60f),
+            AmbientLightEnergy = 0.55f,
+            ReflectedLightSource = Godot.Environment.ReflectionSource.Disabled,
+            TonemapMode = Godot.Environment.ToneMapper.Filmic,
+            GlowEnabled = false,
+            FogEnabled = false,
+            VolumetricFogEnabled = false,
+            SsaoEnabled = false,
+            SsilEnabled = false,
+            SdfgiEnabled = false,
+            SsrEnabled = false,
+        };
+
+        Godot.Environment? main = GetViewport()?.FindWorld3D()?.Environment;
+        if (main?.Sky != null) {
+            environment.Sky = main.Sky;
+        } else {
+            // No sky in this world (dev scenes): fall back to a flat sky-blue background.
+            environment.BackgroundMode = Godot.Environment.BGMode.Color;
+            environment.BackgroundColor = new Color(0.58f, 0.66f, 0.76f);
+        }
+
+        return environment;
+    }
 
     // ---------------------------------------------------------------------------------------------
     // HUD construction
@@ -251,10 +318,15 @@ public partial class VehicleMirrorRig : Node3D {
             Name = "MirrorCamera",
             Fov = MirrorFov,
             Near = 0.05f,
-            Far = 500f,
+            // A mirror never needs the whole 2 km draw distance; 300 m keeps the far vegetation and
+            // skyline out of the two extra passes without visibly shortening the rear view.
+            Far = 300f,
             KeepAspect = Camera3D.KeepAspectEnum.Height,
             Current = true,
         };
+        if (!_legacyEnvironment && _mirrorEnvironment != null) {
+            camera.Environment = _mirrorEnvironment;
+        }
         viewport.AddChild(camera);
 
         var texture = new TextureRect {
@@ -375,30 +447,57 @@ public partial class VehicleMirrorRig : Node3D {
 
     void ApplyState() {
         bool paused = GetTree()?.Paused ?? false;
-        bool visible = Enabled && _cvarVisible && !Suppressed && !paused
-                       && Quality != MirrorQuality.Off
-                       && LeftPane.Visible && RightPane.Visible;
-        Showing = visible;
-        Hud.Visible = visible;
+        bool gated = Enabled && !Suppressed && !paused && Quality != MirrorQuality.Off;
+        bool panesFit = LeftPane.Size.X >= 1f && LeftPane.Size.Y >= 1f
+                        && RightPane.Size.X >= 1f && RightPane.Size.Y >= 1f;
 
-        if (!visible) {
+        // Visibility priority (2026-11-29): F9 override > turn signal / hazard > off.
+        //   F9 on            -> both sides always;
+        //   hazard           -> both sides;
+        //   indicator left   -> left only, indicator right -> right only;
+        //   otherwise        -> hidden (zero render cost).
+        bool overrideOn = _cvarVisible;
+        VehicleLightSystem? lights = Target?.Lights;
+        bool hazard = lights?.Hazard ?? false;
+        bool leftSignal = lights?.IndicatorLeft ?? false;
+        bool rightSignal = lights?.IndicatorRight ?? false;
+
+        LeftVisible = gated && panesFit && (overrideOn || hazard || leftSignal);
+        RightVisible = gated && panesFit && (overrideOn || hazard || rightSignal);
+        Showing = LeftVisible || RightVisible;
+        Hud.Visible = Showing;
+        LeftPane.Visible = LeftVisible;
+        RightPane.Visible = RightVisible;
+
+        if (!LeftVisible) {
             SetUpdateMode(LeftViewport, SubViewport.UpdateMode.Disabled);
+        }
+        if (!RightVisible) {
             SetUpdateMode(RightViewport, SubViewport.UpdateMode.Disabled);
+        }
+
+        if (LeftVisible && RightVisible) {
+            if (Quality == MirrorQuality.Alternate) {
+                // Both sides visible: keep the cost ladder's alternating step (30 Hz per side).
+                _alternateLeft = !_alternateLeft;
+                SetUpdateMode(LeftViewport,
+                    _alternateLeft ? SubViewport.UpdateMode.Always : SubViewport.UpdateMode.Disabled);
+                SetUpdateMode(RightViewport,
+                    _alternateLeft ? SubViewport.UpdateMode.Disabled : SubViewport.UpdateMode.Always);
+            } else {
+                SetUpdateMode(LeftViewport, SubViewport.UpdateMode.Always);
+                SetUpdateMode(RightViewport, SubViewport.UpdateMode.Always);
+            }
             return;
         }
 
-        if (Quality == MirrorQuality.Alternate) {
-            // One pane per frame: each side still gets 30 Hz at 60 fps, at half the per-frame cost.
-            _alternateLeft = !_alternateLeft;
-            SetUpdateMode(LeftViewport,
-                _alternateLeft ? SubViewport.UpdateMode.Always : SubViewport.UpdateMode.Disabled);
-            SetUpdateMode(RightViewport,
-                _alternateLeft ? SubViewport.UpdateMode.Disabled : SubViewport.UpdateMode.Always);
-            return;
+        // A single visible side renders every frame (no point alternating with itself).
+        if (LeftVisible) {
+            SetUpdateMode(LeftViewport, SubViewport.UpdateMode.Always);
         }
-
-        SetUpdateMode(LeftViewport, SubViewport.UpdateMode.Always);
-        SetUpdateMode(RightViewport, SubViewport.UpdateMode.Always);
+        if (RightVisible) {
+            SetUpdateMode(RightViewport, SubViewport.UpdateMode.Always);
+        }
     }
 
     static void SetUpdateMode(SubViewport viewport, SubViewport.UpdateMode mode) {
@@ -447,7 +546,7 @@ public partial class VehicleMirrorRig : Node3D {
     }
 
     void SyncFromCvar() {
-        _cvarVisible = (_store?.GetInt(CvarName) ?? 1) != 0;
+        _cvarVisible = (_store?.GetInt(CvarName) ?? 0) != 0;
         ApplyState();
     }
 

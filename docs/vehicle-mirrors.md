@@ -56,7 +56,9 @@
 | 朝外偏航 | 16° | 直朝后会被车身玻璃填满，真实后视镜看到的是后方外侧车道 |
 | 俯角 | 8° | |
 | 垂直 FOV | 55°（`KeepAspect=Height`） | 面板 172:330 很窄，水平 FOV ≈ 30° |
+| 远裁剪 | 300 m（`Camera3D.Far`） | 镜面不需要 2 km 视距；把远景植被/天际线排除在额外两趟渲染之外 |
 | 水平翻转 | 开（`TextureRect.FlipH`） | **近似**：ghud 只说 `mirror: true`，翻转规则未取证；翻转后读起来像真实后视镜 |
+| 镜内 Environment | 每相机独立瘦身环境（`Camera3D.Environment`） | 关 SDFGI/SSAO/SSIL/SSR/glow/体积雾/DOF；共享主 `Sky`，仅保留颜色环境光。见 §2.7 |
 
 ### 2.3 布局与自适应
 
@@ -93,26 +95,30 @@ y 219..683，1440p 落到 293..911，底边正好清开两个新 HUD（684 / 720
   - 结算/高分榜：`RouteDriveTestScene.UpdateMirrorSuppression()` 在 `_controller.Finished` 或
     停车/过场相机接管时置 `Suppressed`；
   - 主菜单/UI 场景不创建 rig。
-- 开关：cvar `g_show_mirrors`（默认 1，进 `config.cfg`）+ `mirror_toggle` 输入动作（F9）。
+- 开关与可见性（2026-11-29）：`g_show_mirrors` 是**会话级 cvar**（默认 0，不读旧配置、不写盘；
+  F9 只改内存，见 §2.8），语义是 F9 持久覆盖；优先级为 **F9 覆盖 > 转向灯/双闪 > 关闭**，不再有
+  第二个互相打架的开关：
+  - F9 覆盖 ON → 两镜常显；
+  - 左/右转向灯 → 只开 HUD 对应侧，单侧每帧渲染（不与空侧交替）；
+  - 双闪 → 两镜都开；
+  - 其余（默认）→ 两镜隐藏，两个 `SubViewport` 都 `Disabled`，零渲染成本。
   订阅 `ConsoleCvarStore.Changed`，与 `g_show_map` 同一套路；控制台打开时 F9 不生效
   （`ConsoleInputLock`）。
 
 ### 2.5 成本阶梯（实测超预算后的降级）
 
-1080p 实测（`BUSDRIVER_MIRROR_PERF=1`，vsync off、解除项目 `max_fps=60`；mirrors-off 基线 180 帧 +
-每个质量档 180 帧，见 §3.2）：
-两块 1:1 双相机 ≈1.42–1.53 ms；半分辨率（像素 1/4）≈1.30–1.49 ms——成本主要来自两次额外场景
-pass 的 draw call，而不是像素；左右交替（每帧只更新一侧，各 30 Hz）≈0.71–0.85 ms。因此按
-「≤1 ms」预算把发货默认档设为 **Alternate**，并保留完整阶梯：
+2026-11-29 镜内 Environment 瘦身后，1080p 实测（`BUSDRIVER_MIRROR_PERF=1`，vsync off、解除项目
+`max_fps=60`；mirrors-off 基线 180 帧 + 每个质量档 180 帧，见 §3.2）：
 
 | `MirrorQuality` | 行为 | 1080p Δmean（静止 / 行驶） |
 |---|---|---|
-| `Full` | 两块每帧 1:1 渲染 | 1.42 / 1.53 ms |
-| `HalfRes` | 两块每帧半分辨率（1/4 像素），纹理上采样 | 1.30 / 1.49 ms |
-| `Alternate`（默认） | 每帧只更新一侧，各 30 Hz | 0.71 / 0.85 ms |
-| `Off` | 不显示、不渲染（低端机器/回退） | 0 ms |
+| `Full` | 两块每帧 1:1 渲染 | 0.29 / 0.42 ms |
+| `HalfRes` | 两块每帧半分辨率（1/4 像素），纹理上采样 | 0.26 / 0.25 ms |
+| `Alternate`（默认） | 每帧只更新一侧，各 30 Hz | 0.16 / 0.23 ms |
+| `Off` | 不显示、不渲染（默认状态，F9/转向灯按需打开） | 0 ms |
 
-`rig.Quality` 可运行时切换；cvar `g_show_mirrors=0` 与 F9 仍是最外层的用户开关。
+瘦身后 Full 也在 1 ms 预算内，但默认仍保留 `Alternate`（更省，且开启时左右镜 30 Hz 足够）；
+`rig.Quality` 可运行时切换。`BUSDRIVER_MIRROR_LEGACY_ENV=1` 可退回共用主环境做 A/B 对照。
 
 ### 2.6 与 `VehicleMultiViewCamera` 的关系
 
@@ -120,16 +126,58 @@ pass 的 draw call，而不是像素；左右交替（每帧只更新一侧，�
 位姿；只读取 `Target.GlobalTransform` 与车体 AABB。换车时场景把 `Target` 重绑（MapDrive /
 RouteDrive 的 `vehicle` 控制台换车路径已接）。
 
+### 2.7 镜内 Environment 瘦身（2026-11-29）
+
+`SubViewport` 共享主 `World3D` 时，主 `WorldEnvironment` 的 SDFGI/SSAO/SSIL/SSR/glow/体积雾/DOF
+会在每个 241×464 的小窗里再算一遍，是卡顿主因。现在每台镜面相机通过 `Camera3D.Environment` 指向
+同一个专用 `Godot.Environment`（`VehicleMirrorRig.CreateMirrorEnvironment`）：
+
+- 背景：`BGMode.Sky` 并复用主 `World3D` 的 `Sky`（radiance 缓存，不额外重算）；无天空的 dev 场景
+  回退为纯色天空蓝。
+- 关闭：`SdfgiEnabled`、`SsaoEnabled`、`SsilEnabled`、`SsrEnabled`、`GlowEnabled`、`FogEnabled`、
+  `VolumetricFogEnabled`；`ReflectedLightSource = Disabled`（不做实时反射）。
+- 保留：颜色环境光（`AmbientSource.Color`，能量 0.55）、Filmic tonemap、`Camera3D.Far = 300 m`
+  （镜子看不到 2 km 外的植被）；单一方向光阴影仍由共享世界提供。
+- 主视图的 `WorldEnvironment` 与画质设置完全不动，影响仅限两块镜面。
+
+A/B：`BUSDRIVER_MIRROR_LEGACY_ENV=1` 让镜面退回共用主环境（仅 perf 探针对照用）。1080p 行驶实测
+`Full` 1.50 → **0.42 ms**、`Alternate` 0.72 → **0.23 ms**（§3.2），用户体感的镜面卡顿随之消失；
+默认关闭时两块 viewport 均为 `Disabled`，成本为 0。
+
+### 2.8 F9 会话内与配置迁移（2026-11-29）
+
+用户反馈“升级后后视镜仍默认开启”。根因不是默认值，而是旧版 `ToggleVisible()` 把 F9 状态写进
+`g_show_mirrors` 并标脏，退出时落盘成 `uset g_show_mirrors "1"`；下次启动经 `base/autoexec.cfg`
+的 `exec /home/config.cfg` 回放后又把它打回开启。修复：
+
+- **F9 只改内存**：`VehicleMirrorRig.ToggleVisible()` 只翻转 `_cvarVisible`，不写 cvar、不
+  `MarkDirty`，退出不会因 F9 落盘。
+- **`g_show_mirrors` 是会话级 cvar**：`ConsoleCvarDefaults` 里不带 `Saved` 标志（`src/core/console/ConsoleCvarDefaults.cs:56`）；
+  `ConsoleConfigFile.Load` 只恢复带 `Saved` 的 cvar（`ConsoleFiles.cs` 的 `!cvar.Saved` 分支），
+  因此旧配置里的 `"1"` 在加载阶段被忽略，值保持默认 `"0"`。
+- **autoexec 回放也忽略**：`base/autoexec.cfg` 会执行 `exec /home/config.cfg`，那是控制台命令路径，
+  不是 `ConfigFile.Load`。`ConsoleBuiltins.UseSet` 对 `!cvar.Saved` 且 `Source == ExecFile` 的命令
+  直接跳过；`ConsoleCommands.ExecuteCvarFallback`（不带 `uset` 的裸 cvar 行）同规则。交互式
+  `uset g_show_mirrors 1` 仍可在本会话生效，但不会持久化。
+- **旧键清理**：下一次正常保存 config 时，保存器只写带 `Saved` 的 cvar，旧的
+  `uset g_show_mirrors "1"` 行会被移除；即使不保存，它也不会再生效。
+- 验证：模拟带旧行的配置启动 → `[mirror] ready visible=False override=False cvar=0 sessionOnly=True
+  modes=Disabled/Disabled`（2026-11-29 实跑）；随后按 F9（`BUSDRIVER_MAP_MIRROR=toggle`）两次启动
+  前后 `config.cfg` SHA256 完全相同（`5F6D6C76…7FF189155`），且文件中不再出现该键。截图：
+  `recon/mirror-hud/mirror-fix-stale-default.png`（默认无镜）、`mirror-fix-f9-toggle.png`（F9 两镜）。
+
 ## 3. 验证
 
 ### 3.1 无头自检
 
-- `VehicleSystemsTest` 新增 **S9（18 checks）**：总数 **65 → 83**（设 `BUSDRIVER_DOOR_ANIM_SII` 的
-  S6 14 项后为 97）。覆盖：两块面板按 172:330 建出、每块独立 SubViewport 相机、默认 `Alternate`
-  质量档（视口=面板像素）、`HalfRes` 两块半尺寸且都在渲染、`Alternate` 每帧只启用一侧、左右相机在
-  物理 +X/−X 且超出车体半宽、视方向朝后（点乘 0.952）、位于车头附近且高于车身中线、`FlipH` 近似
-  生效、层号低于 V5/HUD/覆盖层、F9 绑定、`g_show_mirrors=0/1` 切换面板与渲染模式、`Suppressed`
-  隐藏、树暂停隐藏、主视口相机不变。
+- `VehicleSystemsTest` 新增 **S9（24 checks）**：总数 **65 → 89**（设 `BUSDRIVER_DOOR_ANIM_SII` 的
+  S6 14 项后为 103）。覆盖：两块面板按 172:330 建出、**默认（F9=0 且无转向灯）两镜隐藏且 viewport
+  Disabled**、`g_show_mirrors` 为会话级 cvar、**F9 只在内存生效且不写 cvar/不标脏**、**autoexec
+  回放旧配置不能重新打开**、每块独立 SubViewport 相机、默认 `Alternate` 质量档（视口=面板像素）、
+  左转灯只开左镜、双闪开两镜、显式 `uset g_show_mirrors 1` 开两镜、取消回落隐藏、`HalfRes` 两块
+  半尺寸且都在渲染、`Alternate` 每帧只启用一侧、左右相机在物理 +X/−X 且超出车体半宽、视方向朝后
+  （点乘 0.952）、位于车头附近且高于车身中线、`FlipH` 近似生效、层号低于 V5/HUD/覆盖层、F9 绑定、
+  `Suppressed` 隐藏、树暂停隐藏、主视口相机不变。
 - `Ets2CoachDriveTest` 新增 **2 checks（35 → 37）**：ETS2 客车（宽体）上 rig 存在，且相机侧向
   偏移 > 车体半宽 + 0.2 m —— 证明宽度来自 AABB 而非写死。
 - `VehicleDynamicsTest` 14/14 PASS（未改物理，作为兜底）。
@@ -137,36 +185,41 @@ RouteDrive 的 `vehicle` 控制台换车路径已接）。
 ### 3.2 性能（1080p，MapDrive 出生点 / 行驶）
 
 `BUSDRIVER_MIRROR_PERF=1` 运行 `MapDriveTest`（vsync off + `Engine.MaxFps=0` 解除项目 60 帧上限；
-off 基线各 1 块、每个质量档各 1 块 ×180 帧，Settle 30 帧）：
+off 基线各 1 块、每个质量档各 1 块 ×180 帧，Settle 30 帧）。**默认（关闭）时两块 viewport 都是
+`Disabled`，Δ=0**；下表是 F9 打开后的成本，slim = 每相机专用 Environment，legacy =
+`BUSDRIVER_MIRROR_LEGACY_ENV=1` 共用主环境：
 
-| 场景 | 质量档 | off mean | on mean | Δmean | Δp95 | draw calls 增量 |
-|------|--------|----------|---------|-------|-------|-----------------|
-| 出生点静止 | `Full` | 2.84 ms | 4.26 ms | **+1.42 ms** | +0.87 | +228 |
-| 出生点静止 | `HalfRes` | 2.84 ms | 4.14 ms | **+1.30 ms** | +0.77 | +249 |
-| 出生点静止 | `Alternate`（默认） | 2.84 ms | 3.55 ms | **+0.71 ms** | +0.13 | +140 |
-| 行驶中 | `Full` | 2.72 ms | 4.25 ms | **+1.53 ms** | +1.71 | +254 |
-| 行驶中 | `HalfRes` | 2.72 ms | 4.21 ms | **+1.49 ms** | +1.63 | +237 |
-| 行驶中 | `Alternate`（默认） | 2.72 ms | 3.56 ms | **+0.85 ms** | +0.75 | +116 |
+| 场景 | 质量档 | slim Δmean / Δp95 | legacy Δmean / Δp95 | slim draws 增量 |
+|------|--------|-------------------|---------------------|-----------------|
+| 出生点静止 | `Full` | **+0.29 / −0.11 ms** | +1.53 / +1.03 ms | +155 |
+| 出生点静止 | `HalfRes` | **+0.26 / +0.08 ms** | +0.98 / +0.21 ms | +160 |
+| 出生点静止 | `Alternate`（默认） | **+0.16 / −0.17 ms** | +0.45 / −0.10 ms | +93 |
+| 行驶中 | `Full` | **+0.42 / +0.50 ms** | +1.50 / +1.56 ms | +187 |
+| 行驶中 | `HalfRes` | **+0.25 / +0.10 ms** | +1.42 / +1.77 ms | +185 |
+| 行驶中 | `Alternate`（默认） | **+0.23 / +0.12 ms** | +0.72 / +0.56 ms | +97 |
 
-结论：PIP 上移（§2.3.1）不改变渲染量，分档与上移前同量级（Alternate 0.71/0.85 ms；`Full`/`HalfRes`
-仍超 1 ms）。默认仍为 `Alternate`；`Off` 作为低端回退不参与默认。日志：
-`artifacts/pip-up-perf-1080.log`（上移前：`artifacts/mirror-perf-1080.log`）。
+结论：镜内 Environment 瘦身把行驶 `Full` 从 1.50 ms 压到 **0.42 ms**、`Alternate` 从 0.72 ms 压到
+**0.23 ms**（约 −72%），原先「打开后视镜就卡」的主因（小窗重跑 SDFGI/SSAO/SSIL/SSR/glow/体积雾）
+已消除；默认关闭时为 0。日志：`artifacts/mirror-slim-perf-1080.log`、
+`artifacts/mirror-legacy-perf-1080.log`。
 
-### 3.3 截图
+### 3.3 截图（1080p，`BUSDRIVER_MAP_MIRROR` 控制状态）
 
-- `recon/mirror-hud/map-pip-up-1920x1080.png`（1920×1080，MapDrive 出生点；PIP y 219..683）
-- `recon/mirror-hud/map-pip-up-2560x1440.png`（2560×1440，同一机位；PIP y 293..911）
+- `recon/mirror-hud/mirror-slim-default-1920x1080.png`：默认（无镜）
+- `recon/mirror-hud/mirror-slim-left-1920x1080.png`：打左转向灯（只开左镜）
+- `recon/mirror-hud/mirror-slim-both-1920x1080.png`：F9 覆盖（两镜）
 
-两张都是 `BUSDRIVER_MAP_CAPTURE` 在第 600 帧存图、默认 `Alternate` 质量档；上移后左面板完整露出，
-不再被 V5 角落仪表压住；右面板同样清开路线顾问区域。上移前的对照图仍保留：
-`map-1920x1080.png` / `map-2560x1440.png`。
+三张都是 `BUSDRIVER_MAP_CAPTURE` 第 600 帧、默认 `Alternate` 质量档；镜内天空/环境光与主视图一致，
+无 SSAO/SDFGI/glow 的二次处理。PIP 上移的对照图仍保留：`map-pip-up-1920x1080.png` /
+`map-pip-up-2560x1440.png`。
 
 ## 4. 已知限制
 
 - 相机位姿/FOV/翻转是近似，不是原版参数（§1.3）。
 - **PIP 的 y 锚点与原版不同**：ghud 为 303（1024×768 基准），本项目为 156，以便让出 V5 仪表
   （1080p 顶边 684）与路线顾问（720）；x、尺寸、172:330 比例与层号均保持原版/批准值（§2.3.1）。
-- 默认 `Alternate` 每侧 30 Hz（每帧更新一侧），快速变道/转弯时镜面最多滞后 1 帧；`Full` 可消除
-  但 1080p 实测 +1.4 ms，超预算。
-- 镜面里能看到本车车身（真实后视镜也如此）；没有做逐车型镜面外壳网格遮挡。
-- 暂停时镜面停止更新（符合“不该有镜面在渲染”）；`Quality=Off` 时完全关闭。
+- **默认关闭**：只有 F9 覆盖或转向灯/双闪时出现；两镜同时可见时默认 `Alternate`（各 30 Hz，
+  快速变道最多滞后 1 帧）；单侧可见时该侧每帧渲染。`Full` 已降到 0.42 ms（行驶），如需要可用
+  `rig.Quality` 切换。
+- 镜里能看到本车车身（真实后视镜也如此）；没有做逐车型镜面外壳网格遮挡。
+- 暂停时镜面停止更新（符合“不该有镜面在渲染”）；`Quality=Off` 或默认状态下完全关闭。

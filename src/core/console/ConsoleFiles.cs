@@ -172,6 +172,12 @@ public static class ConsoleConfigFile {
             if (cvar.ReadOnly) {
                 continue;
             }
+            // Only persisted cvars are restored. Session-only cvars (g_show_mirrors) deliberately keep
+            // their default even if an older build left a stale "uset g_show_mirrors 1" in config.cfg.
+            // (base/autoexec.cfg replays the file through `uset`; that path is gated in UseSet too.)
+            if (!cvar.Saved) {
+                continue;
+            }
             cvar.Value = value;
             cvar.Modified = false;
         }

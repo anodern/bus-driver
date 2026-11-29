@@ -257,6 +257,12 @@ public static class ConsoleBuiltins {
         string value = ctx.Arg(2);
         ConsoleCvar? cvar = ctx.Session.Cvars.Find(name);
         if (cvar != null) {
+            // base/autoexec.cfg replays `exec /home/config.cfg` as console lines on every boot. A
+            // session-only cvar (g_show_mirrors) must not be restored by that replay, otherwise an old
+            // F9-written value overrides the default again. Explicit interactive `uset` still works.
+            if (!cvar.Saved && ctx.Source == ConsoleSource.ExecFile) {
+                return -2;
+            }
             if (!ctx.Session.Cvars.SetString(name, value, out string error)) {
                 ctx.Session.Log.Add($"[cvar] {error}", ConsoleLineType.Error);
                 return -3;
@@ -268,7 +274,10 @@ public static class ConsoleBuiltins {
             cvar.Value = value;
             cvar.Modified = true;
         }
-        ctx.Session.MarkDirty();
+        // Session-only cvars apply to this session only and must not dirty config.cfg.
+        if (cvar.Saved) {
+            ctx.Session.MarkDirty();
+        }
         return -2;
     }
 

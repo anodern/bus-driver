@@ -155,7 +155,7 @@ scenes/dev/
 ├── VvvfProgramTest.tscn             # VVVF 牵引程序自检（TP1–TP7）
 ├── MapDriveTest.tscn                # bus1 默认流式（512/768 m）+ SII 巴士 + 仪表 HUD；BUSDRIVER_MAP_LOAD_ALL=1 才全图
 ├── VehicleDynamicsTest.tscn         # 无头动力学回归（T1–T14）
-└── VehicleSystemsTest.tscn          # 无头车辆功能回归（默认 82 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 S6 14 项 → 96）
+└── VehicleSystemsTest.tscn          # 无头车辆功能回归（默认 89 项；设 BUSDRIVER_DOOR_ANIM_SII 追加 S6 14 项 → 103）
 ```
 
 ---
@@ -380,7 +380,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `parking_brake_toggle` | M | 驻车制动开关 |
 | `engine_start` | I | 起动机：手动挡熄火后踩离合（踏板 ≥0.6）或空挡才接受；柴油/天然气发动机状态机 `Stalled → Cranking → Running` |
 | `camera_first`…`camera_start` | 1–7、0 | 多视角相机切换 |
-| `mirror_toggle` | F9 | 后视镜 PIP 开关（写入/读取 `g_show_mirrors`） |
+| `mirror_toggle` | F9 | 后视镜覆盖开关（默认关；会话内 `g_show_mirrors`，不落盘；转向灯会自动按侧开镜） |
 
 > 键盘踏板不是开关：`throttle`/`brake`/`clutch` 的 action 强度先经过
 > `KeyboardPedalRamp`（`src/core/vehicle/input/KeyboardPedalRamp.cs`），按住逐渐加深、松开逐渐
@@ -399,7 +399,7 @@ vehicle.Input.ShiftUp = true;  // 边沿，帧末会被清零
 | `scenes/dev/VehicleLoadTest.tscn` | `VehicleLoadTestScene` | 平面测试场 + SII 车辆 + 仪表 HUD |
 | `scenes/dev/MapDriveTest.tscn` | `MapDriveTestScene` | `bus1` 默认按范围流式加载（512/768 m，出生区块预加载后才生成车辆）；`BUSDRIVER_MAP_LOAD_ALL=1` 才全图 + SII 巴士在道路碰撞上驾驶 + 仪表 HUD |
 | `scenes/dev/VehicleDynamicsTest.tscn` | `VehicleDynamicsTestScene` | **无头动力学回归**：T1 静止 / T2 0–50 加速 / T3 50–0 制动+ABS / T4 稳态转向 / T5 阶跃转向 / T6 缓速器 / T7 蠕行 / T8 手刹 / T9 变矩器锁止 / T10 低速起步转向 / T11 左转刹停 / T12 键盘转向模型 / T13 停车静摩擦 / T14 服务制动点头；exit 0/1 |
-| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块、`VehicleInfoCard` 角落仪表、倒挡 `GearLabel=R`）/ 调试无联锁 S7 / 键盘踏板渐变 S8 / 后视镜 S9（18 项），默认 83 项断言（2026-11-27 实测）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 97，2026-11-27 实测）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
+| `scenes/dev/VehicleSystemsTest.tscn` | `VehicleSystemsTestScene` | **无头功能回归**：车门联锁 / 雨刮 / 灯光 / 刹车灯 / HUD 一致性（含 PEDALS 踏板模块、`VehicleInfoCard` 角落仪表、倒挡 `GearLabel=R`）/ 调试无联锁 S7 / 键盘踏板渐变 S8 / 后视镜 S9（24 项：默认隐藏、转向灯按侧、双闪两镜、F9 会话内覆盖且不落盘、autoexec 回放旧配置不重开、暂停/结算抑制），默认 89 项断言（2026-11-29 实测）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 车门 PMA 动画 14 项（共 103）；`BUSDRIVER_DOOR_ANIM_DEBUG/CAPTURE` 可选；exit 0/1 |
 
 其它车辆域无头场景：`TransmissionTest`（物理变速 T1–T11）、`ElectrifiedPowertrainTest`（纯电/混动 E/H）、
 `VvvfProgramTest`（VVVF 牵引程序）、`VehicleAudioTest`（车辆声音 A1–A5）、`VehicleLowSpeedProbe`（人工低速探针），
@@ -586,7 +586,7 @@ VehicleSpawnHelper.PlaceAtRest(vehicle, groundY: 0f);
 ---
 
 *文档版本与代码同步至 2026-11-26（电动化动力链/车辆声音/多视角相机/车辆目录并入；T1–T14、
-`VehicleSystemsTest` 默认 83 项（S6 时 97）、坐标 -X=右 校正）；若 API 变更请优先以源码 XML 注释为准。
+`VehicleSystemsTest` 默认 89 项（S6 时 103）、坐标 -X=右 校正）；若 API 变更请优先以源码 XML 注释为准。
 驾驶系统设计/调参/验收细节见 [driving-simulation.md](driving-simulation.md)。*
 
 > 2026-10-31：动力链变速箱部分已迁移到物理核心 `src/core/vehicle/transmission/`（AT/AMT/DCT/CVT/单速、

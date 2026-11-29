@@ -1172,7 +1172,12 @@ public partial class VehicleSystemsTestScene : Node3D {
         GD.Print("---- S9: rear-view mirrors ----");
 
         ConsoleCvarStore? store = DebugConsole.Instance?.Session?.Cvars;
-        int savedCvar = store?.GetInt(VehicleMirrorRig.CvarName) ?? 1;
+        ConsoleSession? session = DebugConsole.Instance?.Session;
+        int savedCvar = store?.GetInt(VehicleMirrorRig.CvarName) ?? 0;
+        // Deterministic starting point: F9 override off, no indicator/hazard active.
+        store?.SetString(VehicleMirrorRig.CvarName, "0", out _);
+        _vehicle.Lights.SetIndicators(false, false);
+        _vehicle.Lights.SetHazard(false);
 
         var mainCamera = new Camera3D {
             Name = "S9MainCamera",
@@ -1187,10 +1192,48 @@ public partial class VehicleSystemsTestScene : Node3D {
         await ProcessFrames(8);
 
         Check("S9", "mirror HUD built both panes",
-            GodotObject.IsInstanceValid(rig.Hud) && rig.LeftPane.Visible && rig.RightPane.Visible
-            && rig.LeftPane.Size.X >= 200f && rig.LeftPane.Size.Y >= 400f,
+            GodotObject.IsInstanceValid(rig.Hud)
+            && rig.LeftPane.Size.X >= 200f && rig.LeftPane.Size.Y >= 400f
+            && rig.RightPane.Size.X >= 200f && rig.RightPane.Size.Y >= 400f,
             $"layer={rig.Hud.Layer} left={(int)rig.LeftPane.Size.X}x{(int)rig.LeftPane.Size.Y} "
-            + $"right={(int)rig.RightPane.Size.X}x{(int)rig.RightPane.Size.Y}");
+            + $"right={(int)rig.RightPane.Size.X}x{(int)rig.RightPane.Size.Y} showing={rig.Showing}");
+
+        // Default (2026-11-29): g_show_mirrors=0 and no turn signal -> both panes hidden and both
+        // render targets disabled, so a stationary or straight-driving bus pays zero mirror cost.
+        Check("S9", "mirrors are off by default (no F9, no indicator)",
+            !rig.Showing && !rig.Hud.Visible && !rig.LeftVisible && !rig.RightVisible
+            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled,
+            $"showing={rig.Showing} left={rig.LeftVisible} right={rig.RightVisible} "
+            + $"modes={rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
+
+        // g_show_mirrors is session-only: an old F9-written "1" in config.cfg must not win on load,
+        // and F9 itself must not write the value back (that was the "mirrors on every launch" bug).
+        var mirrorCvar = store?.Find(VehicleMirrorRig.CvarName);
+        Check("S9", "g_show_mirrors is a session-only cvar",
+            mirrorCvar != null && !mirrorCvar.Saved,
+            $"found={mirrorCvar != null} saved={mirrorCvar?.Saved} default={mirrorCvar?.DefaultValue}");
+
+        int storeBeforeF9 = store?.GetInt(VehicleMirrorRig.CvarName) ?? -1;
+        bool dirtyBeforeF9 = session?.Dirty ?? false;
+        bool f9Visible = rig.ToggleVisible();
+        await ProcessFrames(4);
+        int storeAfterF9 = store?.GetInt(VehicleMirrorRig.CvarName) ?? -1;
+        Check("S9", "F9 opens both panes without persisting the cvar",
+            f9Visible && rig.LeftVisible && rig.RightVisible && rig.Hud.Visible
+            && storeAfterF9 == storeBeforeF9 && (session?.Dirty ?? false) == dirtyBeforeF9,
+            $"storeBefore={storeBeforeF9} storeAfter={storeAfterF9} dirty={dirtyBeforeF9}->"
+            + $"{session?.Dirty} visible={f9Visible} left={rig.LeftVisible} right={rig.RightVisible}");
+        rig.ToggleVisible();
+        await ProcessFrames(4);
+
+        // base/autoexec.cfg replays `exec /home/config.cfg` as console lines; an old written
+        // `uset g_show_mirrors 1` must not re-enable the mirrors through that path.
+        session?.Execute($"uset {VehicleMirrorRig.CvarName} \"1\"", ConsoleSource.ExecFile);
+        await ProcessFrames(2);
+        Check("S9", "config replay (exec) cannot re-enable mirrors",
+            (store?.GetInt(VehicleMirrorRig.CvarName) ?? -1) == 0 && !rig.Showing,
+            $"cvar={store?.GetInt(VehicleMirrorRig.CvarName)} showing={rig.Showing}");
 
         // The panes must keep the ghud.sii 172:330 aspect (no stretch on 16:9 / 21:9).
         float paneAspect = rig.LeftPane.Size.X / Mathf.Max(rig.LeftPane.Size.Y, 1f);
@@ -1203,9 +1246,7 @@ public partial class VehicleSystemsTestScene : Node3D {
             && rig.LeftViewport.GetChildCount() > 0 && rig.RightViewport.GetChildCount() > 0,
             $"sizes={rig.LeftViewport.Size}/{rig.RightViewport.Size} showing={rig.Showing}");
 
-        // Cost ladder: the 1:1 panes measured ≈1.39 ms/frame at 1080p and half resolution still
-        // ≈1.28 ms (scene-pass bound), so the shipped default is the alternating step (one pane per
-        // frame, ≈0.67 ms); the next step is Off.
+        // Cost ladder: the shipped default is the alternating step (one pane per frame, ≈0.67 ms).
         int paneW = Mathf.Max((int)rig.LeftPane.Size.X, 1);
         int paneH = Mathf.Max((int)rig.LeftPane.Size.Y, 1);
         Check("S9", "default quality is the alternating step",
@@ -1215,27 +1256,6 @@ public partial class VehicleSystemsTestScene : Node3D {
             && Mathf.Abs(rig.LeftViewport.Size.Y - paneH) <= 1,
             $"quality={rig.Quality} scale={rig.QualityResolutionScale:F2} "
             + $"viewport={rig.LeftViewport.Size} pane={paneW}x{paneH}");
-
-        rig.Quality = VehicleMirrorRig.MirrorQuality.HalfRes;
-        await ProcessFrames(4);
-        int halfW = Mathf.Max((int)(paneW * 0.5f), 1);
-        int halfH = Mathf.Max((int)(paneH * 0.5f), 1);
-        Check("S9", "half-res quality renders both panes at half size",
-            rig.LeftViewport.Size.X == halfW && rig.LeftViewport.Size.Y == halfH
-            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
-            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always,
-            $"viewport={rig.LeftViewport.Size} expected={halfW}x{halfH} "
-            + $"modes={rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
-
-        rig.Quality = VehicleMirrorRig.MirrorQuality.Alternate;
-        await ProcessFrames(4);
-        bool oneSide = (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
-                        && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled)
-                       || (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
-                           && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always);
-        Check("S9", "alternate quality updates one pane per frame",
-            oneSide,
-            $"left={rig.LeftViewport.RenderTargetUpdateMode} right={rig.RightViewport.RenderTargetUpdateMode}");
 
         Check("S9", "left camera on physical +X, right on -X",
             rig.LeftCameraLocalPosition.X > 1f && rig.RightCameraLocalPosition.X < -1f,
@@ -1278,25 +1298,68 @@ public partial class VehicleSystemsTestScene : Node3D {
             ActionHasPhysicalKey(VehicleMirrorRig.ToggleAction, VehicleMirrorRig.ToggleKey),
             $"action={VehicleMirrorRig.ToggleAction} key={VehicleMirrorRig.ToggleKey}");
 
-        // cvar off -> panes hidden and render targets disabled (no mirror render behind menus).
-        string cvarError = "";
-        bool wrote = store != null && store.SetString(VehicleMirrorRig.CvarName, "0", out cvarError);
+        // Left turn signal -> the left pane only (single side renders every frame).
+        _vehicle.Lights.SetIndicators(true, false);
         await ProcessFrames(4);
-        Check("S9", "g_show_mirrors=0 hides the panes and stops rendering",
-            wrote && !rig.Hud.Visible && !rig.Showing
+        Check("S9", "left indicator opens only the left pane",
+            rig.LeftVisible && !rig.RightVisible && rig.Hud.Visible
+            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled,
+            $"left={rig.LeftVisible} right={rig.RightVisible} "
+            + $"modes={rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
+
+        // Hazard -> both panes.
+        _vehicle.Lights.SetHazard(true);
+        await ProcessFrames(4);
+        Check("S9", "hazard lights open both panes",
+            rig.LeftVisible && rig.RightVisible && rig.Hud.Visible
+            && rig.LeftPane.Visible && rig.RightPane.Visible,
+            $"left={rig.LeftVisible} right={rig.RightVisible} hazard={_vehicle.Lights.Hazard}");
+
+        // Explicit console `uset g_show_mirrors 1` (user choice, session-only) -> both panes.
+        _vehicle.Lights.SetHazard(false);
+        _vehicle.Lights.SetIndicators(false, false);
+        session?.Execute($"uset {VehicleMirrorRig.CvarName} 1");
+        await ProcessFrames(4);
+        Check("S9", "explicit uset g_show_mirrors=1 opens both panes",
+            rig.LeftVisible && rig.RightVisible && rig.Hud.Visible
+            && (rig.LeftViewport.RenderTargetUpdateMode != SubViewport.UpdateMode.Disabled
+                || rig.RightViewport.RenderTargetUpdateMode != SubViewport.UpdateMode.Disabled),
+            $"left={rig.LeftVisible} right={rig.RightVisible} modes="
+            + $"{rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
+
+        // Removing the explicit value with no signal falls back to hidden/zero render.
+        session?.Execute($"uset {VehicleMirrorRig.CvarName} 0");
+        await ProcessFrames(4);
+        Check("S9", "clearing g_show_mirrors falls back to hidden",
+            !rig.Showing && !rig.Hud.Visible && !rig.LeftVisible && !rig.RightVisible
             && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
             && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled,
-            $"wrote={wrote} err=\"{cvarError}\" visible={rig.Hud.Visible} "
-            + $"mode={rig.LeftViewport.RenderTargetUpdateMode}");
-
-        store?.SetString(VehicleMirrorRig.CvarName, "1", out _);
-        await ProcessFrames(4);
-        bool anyAlways = rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
-                         || rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always;
-        Check("S9", "g_show_mirrors=1 shows the panes again",
-            rig.Hud.Visible && rig.Showing && anyAlways,
-            $"visible={rig.Hud.Visible} modes={rig.LeftViewport.RenderTargetUpdateMode}/"
+            $"showing={rig.Showing} modes={rig.LeftViewport.RenderTargetUpdateMode}/"
             + $"{rig.RightViewport.RenderTargetUpdateMode}");
+
+        // Quality ladder still applies while both sides are visible via the override.
+        store?.SetString(VehicleMirrorRig.CvarName, "1", out _);
+        rig.Quality = VehicleMirrorRig.MirrorQuality.HalfRes;
+        await ProcessFrames(4);
+        int halfW = Mathf.Max((int)(paneW * 0.5f), 1);
+        int halfH = Mathf.Max((int)(paneH * 0.5f), 1);
+        Check("S9", "half-res quality renders both panes at half size",
+            rig.LeftViewport.Size.X == halfW && rig.LeftViewport.Size.Y == halfH
+            && rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+            && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always,
+            $"viewport={rig.LeftViewport.Size} expected={halfW}x{halfH} "
+            + $"modes={rig.LeftViewport.RenderTargetUpdateMode}/{rig.RightViewport.RenderTargetUpdateMode}");
+
+        rig.Quality = VehicleMirrorRig.MirrorQuality.Alternate;
+        await ProcessFrames(4);
+        bool oneSide = (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always
+                        && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled)
+                       || (rig.LeftViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled
+                           && rig.RightViewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Always);
+        Check("S9", "alternate quality updates one pane per frame",
+            oneSide && rig.LeftVisible && rig.RightVisible,
+            $"left={rig.LeftViewport.RenderTargetUpdateMode} right={rig.RightViewport.RenderTargetUpdateMode}");
 
         // Scene-side suppression (result / high-score) behaves like the pause gate.
         rig.Suppressed = true;
@@ -1307,7 +1370,7 @@ public partial class VehicleSystemsTestScene : Node3D {
         rig.Suppressed = false;
         await ProcessFrames(4);
         Check("S9", "scene suppression hides mirrors until cleared",
-            suppressedHidden && rig.Hud.Visible,
+            suppressedHidden && rig.Hud.Visible && rig.Showing,
             $"suppressedHidden={suppressedHidden} restored={rig.Hud.Visible}");
 
         // Pause menu (Esc) pauses the SceneTree; the rig runs at ProcessMode=Always and must hide
@@ -1330,6 +1393,8 @@ public partial class VehicleSystemsTestScene : Node3D {
             $"mainCurrent={GetViewport().GetCamera3D()?.Name} leftInSub={rig.LeftCamera.Current}");
 
         store?.SetString(VehicleMirrorRig.CvarName, savedCvar.ToString(), out _);
+        _vehicle.Lights.SetIndicators(false, false);
+        _vehicle.Lights.SetHazard(false);
         rig.QueueFree();
         mainCamera.QueueFree();
         await Frames(2);

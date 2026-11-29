@@ -438,9 +438,10 @@ public interface IVehicleInputSource {
 - `VehicleInfoCard`（`src/ui/Vehicle/`，V5 起常显的角落仪表卡）挂载于 `MapDriveTest` / `RouteDriveTest`，
   与 `VehicleDashboardHud` 共用同一 `VehicleDashboardData` 快照；`VehicleSystemsTest` S5 含 3 项断言。
   样式与布局见 [ui-hud-advisor-v5-impl.md](ui-hud-advisor-v5-impl.md)。
-- `VehicleMirrorRig`（`src/vehicle/camera/`，CanvasLayer 8）在 HUD 左右下角画两块后视 PIP，
-  `g_show_mirrors`（默认 1）/ F9 切换，暂停/结算/菜单期间隐藏并停渲染；成本阶梯与截图见
-  [vehicle-mirrors.md](vehicle-mirrors.md)。
+- `VehicleMirrorRig`（`src/vehicle/camera/`，CanvasLayer 8）在 HUD 左右下角画两块后视 PIP：
+  **默认关闭**（`g_show_mirrors=0`），F9 覆盖两镜、左/右转向灯只开对应侧、双闪开两镜；暂停/结算/
+  菜单期间隐藏并停渲染。镜内使用专用瘦身 Environment（see §8 与
+  [vehicle-mirrors.md](vehicle-mirrors.md)），成本与截图见该文档。
 - `VehicleDebugHud`（`BUSDRIVER_DEBUG_HUD=1` 打开）：逐轮 load/slip/grounded、相机模式等开发者数据。
 - `VehicleTelemetry`（`src/vehicle/physics/dev/VehicleTelemetry.cs`）：每物理帧采样（速度/加速度/yaw/
   roll/pitch/steer/rpm/gear/各轮 load+slip+grounded/ABS/TC/缓速器/驻车），可导出 JSON 摘要 + 全量样本 + CSV。
@@ -503,7 +504,7 @@ public interface IVehicleInputSource {
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-默认 **83 项断言**（2026-11-27 实测，含 S9 后视镜 18 项）：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
+默认 **89 项断言**（2026-11-29 实测，含 S9 后视镜 24 项）：车门联锁（行驶中拒绝开门、停稳+驻车可开、开门油门清零、开门不能起步、关门恢复）；
 雨刮 4 档；灯光三档/转向灯/双闪/闪烁相位；刹车灯；HUD 数据与系统状态一致（S5 含 `VehicleInfoCard`
 角落仪表 3 项：控件树、共享快照、跟随换车；`PEDALS` 踏板模块 4 项：节点存在、行程随脚本输入、
 百分比文本、回到怠速；以及挂倒挡后 `GearLabel=R`、`Gear=-1` 的挡位槽断言）；
@@ -511,9 +512,9 @@ public interface IVehicleInputSource {
 键盘踏板渐变 S8 17 项（见 §3.1：渐变/普通封顶/加速满行程/松开加速后回落到普通上限/松开渐变回零/
 刹车不拉满/离合仍分离/模拟直通/重置/`pedal_boost` 与 `rapid_action` 绑定 + 真实输入源的渐进/封顶/
 加速/松开）。
-后视镜 S9 18 项（`VehicleMirrorRig`）：两块 ghud PIP、默认 `Alternate` 档、`HalfRes`/`Alternate`
-行为、车宽取 AABB、朝后视向、`FlipH` 近似、层级、F9/cvar/场景抑制、主相机不变；
-实现、成本阶梯与截图见 [vehicle-mirrors.md](vehicle-mirrors.md)。
+后视镜 S9 24 项（`VehicleMirrorRig`）：默认隐藏、左/右转向灯只开对应侧、双闪开两镜、F9 会话内覆盖（不落盘）、autoexec 回放旧配置不能重开
+两镜、取消回落、`HalfRes`/`Alternate` 行为、车宽取 AABB、朝后视向、`FlipH` 近似、层级、
+暂停/结算抑制、主相机不变；镜内专用 Environment 瘦身与 perf 见 [vehicle-mirrors.md](vehicle-mirrors.md)。
 
 **S6 车门动画回归**（需要 base 数据，默认跳过）：
 
@@ -522,7 +523,7 @@ $env:BUSDRIVER_DOOR_ANIM_SII='/vehicle/driveable/remark1.sii'
 ...console.exe --path . --headless --fixed-fps 60 scenes/dev/VehicleSystemsTest.tscn
 ```
 
-S6 额外 14 项断言（含 S6 时总计 **97 项**，2026-11-27 实测）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
+S6 额外 14 项断言（含 S6 时总计 **103 项**，2026-11-29 实测）：SII 车辆声明 `door_open`/`door_close`；`traffic` 组已在可驾驶车辆上隐藏；`animated_model`
 构出 `PmaRig` 骨骼层级并被动画复用（17 bones）；绑定后动画保持 idle（不再自播放）；停稳+驻车开门被接受；
 ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open` 后姿态保持（铰链骨 ~90° 不弹回）；
 关门后恢复约 0°。可选：`BUSDRIVER_DOOR_ANIM_DEBUG=1` 打印轨道/骨骼/蒙皮诊断；
@@ -562,7 +563,7 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
    `SteerRate`/`SteerHighSpeedRate`、键盘模式各字段。
 6. **底盘**：`PitchTransferGain`（俯仰重量转移）、`AxlePreset.AntiRollBarForce`（防倾杆，注意符号：
    **压缩侧受力向上**）、`DragArea`。
-7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（默认 83 项，S6 门动画需 base 时再加 14 项）
+7. 每次调参后跑 `VehicleDynamicsTest`（14 项）+ `VehicleSystemsTest`（默认 89 项，S6 门动画需 base 时再加 14 项）
    防止回归。
 
 ### 10.1 已修正的历史坑（重要）
@@ -580,10 +581,12 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 
 ## 11. 已知差距与后续
 
-- **后视镜**（M2-23）：已实现 `VehicleMirrorRig`（两块 SubViewport → 原版 ghud PIP，默认 `Alternate`
-  档 ≈0.7–0.85 ms@1080p；PIP y 锚点按批准上移，相机位姿/FOV/FlipH 为 APPROX），见
-  [vehicle-mirrors.md](vehicle-mirrors.md)；仍未做逐车型镜面外壳遮挡，`HalfRes`/`Full`/`Off` 可通过
-  `rig.Quality` 切换。
+- **后视镜**（M2-23）：已实现 `VehicleMirrorRig`（两块 SubViewport → 原版 ghud PIP，PIP y 锚点按
+  批准上移；相机位姿/FOV/FlipH 为 APPROX）。**默认关闭**（会话级 `g_show_mirrors=0`，F9 不落盘），优先级
+  F9 覆盖 > 左/右转向灯（只开对应侧）> 双闪（两镜）> 关闭；镜内每相机使用瘦身后处理 Environment
+  （关 SDFGI/SSAO/SSIL/SSR/glow/体积雾/DOF，`Far=300`），1080p 行驶 Full 约 0.42 ms、默认
+  `Alternate` 约 0.23 ms。见 [vehicle-mirrors.md](vehicle-mirrors.md)；仍未做逐车型镜面外壳遮挡，
+  `HalfRes`/`Full`/`Off` 可通过 `rig.Quality` 切换。
 - **方向盘设备后端**：`WheelInputSource` 接口/FFB 扭矩已预留，尚未接 HID/DirectInput。
 - **手柄实机验证**：InputMap 已加摇杆/扳机/按钮映射，未用实物手柄验收（M2-41）。
 - **Classic/原版手感切换**（M2-44）：当前 Simulation-first，未做"原版手感"开关；如需要可把

@@ -758,12 +758,64 @@ public partial class MapDriveTestScene : Node3D, IVehicleConsoleHost {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
 
+        ApplyCaptureMirrorState();
+        for (int i = 0; i < 4; i++) {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
         Image image = GetViewport().GetTexture().GetImage();
         Error error = image.SavePng(capturePath);
         GD.Print($"MAP_CAPTURE path={capturePath} error={error} chunks={_manager?.LoadedChunkCount ?? 0} " +
                  $"origins={_manager?.LoadedOriginCount ?? 0} materials_shader={MaterialConverter.CreatedCount} " +
                  $"materials_fallback={MaterialConverter.FallbackCount}");
         GetTree().Quit(error == Error.Ok ? 0 : 1);
+    }
+
+    /// <summary>
+    /// Dev-only mirror state for screenshots: <c>BUSDRIVER_MAP_MIRROR=off|left|right|hazard|both</c>.
+    /// Default (unset) leaves the rig's normal rules (off unless the stalk is on or F9 is held).
+    /// </summary>
+    void ApplyCaptureMirrorState() {
+        if (_mirrorRig == null || !GodotObject.IsInstanceValid(_mirrorRig) || _vehicle == null) {
+            return;
+        }
+
+        string state = (System.Environment.GetEnvironmentVariable("BUSDRIVER_MAP_MIRROR") ?? "")
+            .Trim().ToLowerInvariant();
+        switch (state) {
+            case "left":
+                _mirrorRig.SetVisibleWanted(false);
+                _vehicle.Lights.SetHazard(false);
+                _vehicle.Lights.SetIndicators(true, false);
+                break;
+            case "right":
+                _mirrorRig.SetVisibleWanted(false);
+                _vehicle.Lights.SetHazard(false);
+                _vehicle.Lights.SetIndicators(false, true);
+                break;
+            case "hazard":
+                _mirrorRig.SetVisibleWanted(false);
+                _vehicle.Lights.SetHazard(true);
+                break;
+            case "both":
+                _vehicle.Lights.SetHazard(false);
+                _vehicle.Lights.SetIndicators(false, false);
+                _mirrorRig.SetVisibleWanted(true);
+                break;
+            case "toggle":
+                // Same path as F9 (session-only override, must not dirty/persist the cvar).
+                _mirrorRig.ToggleVisible();
+                break;
+            case "off":
+                _mirrorRig.SetVisibleWanted(false);
+                _vehicle.Lights.SetHazard(false);
+                _vehicle.Lights.SetIndicators(false, false);
+                break;
+        }
+
+        GD.Print($"[mirror] capture state=\"{state}\" override={(state == "both" ? "on" : "off")} " +
+                 $"leftIndicator={_vehicle.Lights.IndicatorLeft} rightIndicator={_vehicle.Lights.IndicatorRight} " +
+                 $"hazard={_vehicle.Lights.Hazard}");
     }
 
     static int ParseEnvInt(string name, int fallback) {

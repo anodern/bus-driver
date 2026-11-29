@@ -59,7 +59,7 @@ public partial class MirrorPerfProbe : Node {
             // exactly 16.67 ms and the A/B delta is meaningless.
             Engine.MaxFps = 0;
             GD.Print($"[MIRROR-PERF] window={GetViewport().GetVisibleRect().Size} vsync=off maxFps=0 " +
-                     $"pane={Rig.LeftPane.Size} quality={Rig.Quality}");
+                     $"pane={Rig.LeftPane.Size} quality={Rig.Quality} legacyEnv={Rig.LegacyEnvironment}");
 
             await Frames(WarmupFrames);
             await MeasurePhaseAsync("still", drive: false);
@@ -68,7 +68,7 @@ public partial class MirrorPerfProbe : Node {
             await MeasurePhaseAsync("moving", drive: true);
 
             Rig.Quality = VehicleMirrorRig.MirrorQuality.Alternate;
-            Rig.Enabled = true;
+            Rig.SetVisibleWanted(false);
             Engine.MaxFps = 60;
         } catch (Exception e) {
             GD.PrintErr($"[MIRROR-PERF] failed: {e}");
@@ -99,14 +99,14 @@ public partial class MirrorPerfProbe : Node {
     }
 
     async Task MeasurePhaseAsync(string phase, bool drive) {
-        Rig!.Enabled = false;
+        Rig!.SetVisibleWanted(false);
         await Frames(SettleFrames);
         Block off = await BlockAsync(phase, "off", drive);
         Report(phase, "off", off, 0, 0);
 
         foreach (VehicleMirrorRig.MirrorQuality quality in Qualities) {
             Rig.Quality = quality;
-            Rig.Enabled = true;
+            Rig.SetVisibleWanted(true);
             await Frames(SettleFrames);
             Block on = await BlockAsync(phase, quality.ToString(), drive);
             Report(phase, quality.ToString(), on, off.Mean, off.P95);
@@ -115,7 +115,7 @@ public partial class MirrorPerfProbe : Node {
                      $"viewport={Rig.LeftViewport.Size}");
         }
 
-        Rig.Enabled = false;
+        Rig.SetVisibleWanted(false);
         await Frames(SettleFrames);
     }
 

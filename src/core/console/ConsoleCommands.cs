@@ -111,7 +111,7 @@ public sealed class ConsoleExecutor {
 
         ConsoleCommandDefinition? command = _session.Commands.Find(tokens.Tokens[0]);
         if (command == null) {
-            return ExecuteCvarFallback(tokens.Tokens);
+            return ExecuteCvarFallback(tokens.Tokens, source);
         }
 
         if (command.Privileged && !privileged) {
@@ -129,7 +129,7 @@ public sealed class ConsoleExecutor {
         }
     }
 
-    int ExecuteCvarFallback(IReadOnlyList<string> tokens) {
+    int ExecuteCvarFallback(IReadOnlyList<string> tokens, ConsoleSource source) {
         string name = tokens[0];
         ConsoleCvar? cvar = _session.Cvars.Find(name);
         if (cvar == null) {
@@ -142,12 +142,20 @@ public sealed class ConsoleExecutor {
             return -2;
         }
 
+        // Same config-replay gate as `uset`: a stale session-only line must not win on boot.
+        if (!cvar.Saved && source == ConsoleSource.ExecFile) {
+            return -2;
+        }
+
         // The original fallback only looks at argv[1] and ignores the rest of the line.
         if (!_session.Cvars.SetString(name, tokens[1], out string error)) {
             _session.Log.Add($"[cvar] {error}", ConsoleLineType.Error);
             return -3;
         }
-        _session.MarkDirty();
+        // Session-only cvars (g_show_mirrors) apply in memory but never dirty config.cfg.
+        if (cvar.Saved) {
+            _session.MarkDirty();
+        }
         return -2;
     }
 
