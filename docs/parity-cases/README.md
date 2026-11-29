@@ -2,7 +2,7 @@
 
 道路/护栏/地形/Building 生成逻辑的**原版用例对照**清单目录。完整流程、四步闭环、用例矩阵、容差与门禁见 [../original-map-parity-plan.md](../original-map-parity-plan.md)。
 
-**状态（2026-11-11）：** 立项，尚无真实用例——等待首批原版地图导出（R1、R8、T2、B3）。本目录只提交我们自己编写的 manifest，不提交任何原版地图/截图/OBJ。
+**状态（2026-11-29）：** 立项，尚无真实用例——等待首批原版地图导出（R1、R8、T2、B3）。本目录只提交我们自己编写的 manifest，不提交任何原版地图/截图/OBJ。**P0 建图步骤已细化到 [authoring-sheet.md](authoring-sheet.md)**（用户确认原版编辑器可新建 Road/Building/Prefab；不使用遗留小图；噪声表走运行时内存 dump）。
 
 ## 文件命名
 
@@ -61,6 +61,8 @@ recon/parity/cases/<case-id>/
 ```
 
 ## 用户导出清单（每例）
+
+P0 的具体建图步骤、字段期望值与“先解析后截图”流程见 [authoring-sheet.md](authoring-sheet.md)。通用步骤：
 
 1. 原版编辑器新建最小图（一图只验证一类元素），放好元素后 `Save Map`，得到 `.mbd`。
 2. 记录编辑器俯视机位（重开同一图应能复现）并截图（俯视）。

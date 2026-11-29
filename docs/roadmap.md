@@ -30,8 +30,8 @@
 |--------|------|----------|------------------------|
 | **M0** | 工程就绪 | VFS 挂载 `base/`；headless 烟雾测试通过 | **代码完成、清单 0/7**：VFS 与核心 smoke 可用，2026-10-21 复跑 exit 0；清单七项仍待逐项记录证据 |
 | **M1** | 世界可视 | 指定地图全部 Origin 渲染；无明显空洞；可自由浏览 | **进行中、验收 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 14 有效族（`MaterialFamily` 15 值含 Unknown，`shaders/materials/` 20 个 `.gdshader`）、天空三档、夜灯均已实现；剩余缺口见 §2.2 / §2.3；道路/护栏/地形/Building 的生成逻辑对照于 2026-11-11 立项（Phase 1.5），见 §2.8 与 [original-map-parity-plan.md](original-map-parity-plan.md) |
-| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **功能层大部分完成、清单 13/26**：输入抽象 + Simulation-first 驾驶系统（载荷敏感轮胎/松弛、液力变矩器+自动换挡、气压制动+ABS/ASR/缓速器、转向手感）、车门/雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）；2026-11-27 复跑 `VehicleDynamicsTest` 14/14（T1–T14）+ `VehicleSystemsTest` 83 PASS（S6 门动画 14 项合计 97，车辆侧实跑）；按既定要求不以原版驾驶手感为对等目标；剩余：手柄实物验收、相机叠比、上下坡断言（后视镜已落地，见 §2.2）；Classic 手感为已记录偏差，不阻塞首条线路 |
-| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **首个公交线垂直切片运行时已实现、验收仍未完成（0/21）**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 226）；引擎无关 `RouteSession` / `ScoreLedger` / `RouteDebriefing`；`src/ui/` 主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜 + `src/game/` `RouteDriveTestScene`/`RouteDriveController` 已接入 `RouteDriveTest.tscn`，`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。2026-11-27 收口：冲站/容量遗留 `0x01`、信号 approach `0x07/0x09`、上下客演出（6 秒 observed 窗口）、按站 `sun_idx/sky_idx` 切换已补（`long1` stop#2 实测 sun/sky=8），结算明细 7 行；剩余：评级阈值映射（四常量已收 `MissionRating`，语义 unknown）、`0x0B` 触发源、原版金标录像与 21 项逐项验收 |
+| **M2** | 可驾驶 | SII 车辆在真实道路碰撞上行驶；多视角镜头与原版一致 | **功能层大部分完成、清单 13/26**：输入抽象 + Simulation-first 驾驶系统（载荷敏感轮胎/松弛、液力变矩器+自动换挡、气压制动+ABS/ASR/缓速器、转向手感）、车门/雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）；2026-11-29 复跑 `VehicleDynamicsTest` 14/14（T1–T14）+ `VehicleSystemsTest` 89 PASS（S9 后视镜 24 项；S6 门动画 14 项合计 103，车辆侧实跑）；按既定要求不以原版驾驶手感为对等目标；剩余：手柄实物验收、相机叠比、上下坡断言（后视镜已落地，见 §2.2）；Classic 手感为已记录偏差，不阻塞首条线路 |
+| **M3** | 单任务可玩 | 任选一条公交线：选关 → 发车 → 停靠 → 上下客 → 评分 | **首个公交线垂直切片运行时已实现、验收仍未完成（0/21）**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 232）；引擎无关 `RouteSession` / `ScoreLedger` / `RouteDebriefing`；`src/ui/` 主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜 + `src/game/` `RouteDriveTestScene`/`RouteDriveController` 已接入 `RouteDriveTest.tscn`，`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。2026-11-27 收口：冲站/容量遗留 `0x01`、信号 approach `0x07/0x09`、上下客演出（6 秒 observed 窗口）、按站 `sun_idx/sky_idx` 切换已补（`long1` stop#2 实测 sun/sky=8），结算明细 7 行；剩余：评级阈值映射（四常量已收 `MissionRating`，语义 unknown）、`0x0B` 触发源、原版金标录像与 21 项逐项验收 |
 | **M4** | 全内容 | 全部公交任务 + 监狱线；主菜单到结算完整闭环 | **主流程闭环已实现、验收 9/24（依赖 M3 逐项收口）**：M4-10…18 已勾（启动→主菜单→任务选择→HUD→地图→暂停/选项→结算→高分榜→返回主菜单）；全部任务启动/监狱线全量/3 任务稳定性/30 min 内存未验收 |
 | **M5** | 增强版 | PBR/操控/UI/音频增强可切换；不破坏 M4 玩法对等 | **进行中（验收 0/16）**：PBR/天空/夜灯/12 语言/伪本地化已落地；Classic 仅环境变量、无 Options 入口；发布与多平台未开始 |
 | **M6** | 原版工具与持久化 | 反引号调试控制台可用；地图可加载/编辑/保存/导入（MBD 往返保真、原版可再打开）；任务结果/高分/进度存档跨重启保留；设置与按键绑定持久化 | **首批已落地、验收 3/16**：控制台 M6-01…03 ✅（37 命令/cvar/历史/补全，`--console-tests` 20 + `DebugConsoleTest` 28）；高分存档写读榜（`--save-tests` 94）；地图编辑器 E1–E7（843 + 81 + 749 checks）；`save_meta_data`/`finished_missions`/剪贴板/Import/31 键/Options 全量绑定未做 |
@@ -58,8 +58,8 @@
 > - **总体阶段：从 M1/M2 基础能力转入 M3 玩法闭环。** M3 主循环（选关→发车→停靠→上下客→评分→结算→高分榜）已可玩；M4 的 UI/音频基础层与 M6 的调试控制台/存档/编辑器首批能力已提前落地，验收项按 `parity-checklist.md` 逐条补证据。
 > - **M0 代码完成、清单 0/7**：`dotnet build` 0 error；默认 smoke 全 PASS（MissionData 226 / RouteSession 91 / Scoring 463 / Save 94 / HashFs 62 等）。
 > - **M1 世界管线可用、清单 1/25**：13 类 Origin handler、道路/地形/碰撞/标线、Building、BusStop、Prefab PMD、Mover 与 `.pma` 动画、sign、植被、材质 14 有效族（`MaterialFamily` 15 值含 Unknown，20 个 `.gdshader`）、天空三档、夜灯已实现。缺口：路口实车接缝/坡道验收、行驶帧时、任务光照接线、原版画面对照；PDD 逐车道网格与拓扑未完成；流加载测试退出仍报资源未释放。
-> - **M2 功能层大部分完成、清单 13/26**：Simulation-first 驾驶系统、输入抽象、车门联锁/PMA、雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）已实现；2026-11-27 复跑动力学 14/14、车辆功能 83/83 PASS（S6 门动画合计 97）；后视镜 `VehicleMirrorRig` 已落地（默认 `Alternate`，`g_show_mirrors` + F9）。手柄实物验收、相机叠比、上下坡断言仍缺；方向盘仅接口预留。
-> - **M3 首个垂直切片运行时已实现、验收 0/21**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 226）+ 引擎无关 `RouteSession`/`ScoreLedger`/`RouteDebriefing`；`src/ui/`（主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜/车辆选择）与 `src/game/` 接入 `RouteDriveTest.tscn`；`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。2026-11-27 补上冲站/容量遗留 `0x01`、信号 approach `0x07/0x09`、上下客演出（6 秒 observed 窗口，整组人群平移）与按站日照切换；仍缺评级映射（`src/core/game/MissionRating.cs` 四常量，语义 unknown）、`0x0B` 触发源、原版金标与逐项验收。
+> - **M2 功能层大部分完成、清单 13/26**：Simulation-first 驾驶系统、输入抽象、车门联锁/PMA、雨刷/灯光状态机、仪表 HUD、电动化动力（BEV/混动/VVVF）已实现；2026-11-29 复跑动力学 14/14、车辆功能 89/89 PASS（S9 后视镜 24 项，S6 合计 103）；后视镜 `VehicleMirrorRig` 已落地且**默认关闭**（F9 覆盖 > 转向灯按侧 > 关；镜内专用 Environment，只保留 Sky/环境光/Filmic/方向光阴影）。手柄实物验收、相机叠比、上下坡断言仍缺；方向盘仅接口预留。
+> - **M3 首个垂直切片运行时已实现、验收 0/21**：`src/core/game/` 数据层（42 条路线、`airport1` 5 站、MissionDataTests 232）+ 引擎无关 `RouteSession`/`ScoreLedger`/`RouteDebriefing`；`src/ui/`（主菜单/选关/Loading/HUD/暂停/地图/结算/高分榜/车辆选择）与 `src/game/` 接入 `RouteDriveTest.tscn`；`BUSDRIVER_ROUTE_SELFTEST=1` PASS（schoolbus2 总分 2140）；监狱线 `prison1/3/4` 可装配并端到端 PASS。2026-11-27 补上冲站/容量遗留 `0x01`、信号 approach `0x07/0x09`、上下客演出（6 秒 observed 窗口，整组人群平移）与按站日照切换；仍缺评级映射（`src/core/game/MissionRating.cs` 四常量，语义 unknown）、`0x0B` 触发源、原版金标与逐项验收。
 > - **M4 主流程闭环已落地、验收 9/24**：M4-10…18 已勾；音频总线与 3D 车辆声已接（`src/audio/`），完整音乐/环境层与 3 任务/30 min 稳定性未验收。
 > - **M5 部分增强提前落地、验收 0/16**：PBR/天空/夜灯/12 语言 i18n 已实现；Classic 仅环境变量切换；发布与多平台未开始。
 > - **M6 首批工具已落地、验收 3/16**：调试控制台（M6-01…03 ✅；`--console-tests` 20 + `DebugConsoleTest` 28）、高分存档写读榜（`--save-tests` 94）、地图编辑器 E1–E7（`MapEditorTest` 843、`--mbd-editor-tests` 81+749）、`config.cfg`/`controls.def` 持久化；`save_meta_data`/`finished_missions`/剪贴板/Import/31 键/Options 全量绑定仍缺。
@@ -76,7 +76,7 @@
 | Headless / Godot 烟雾测试 | `FsSmokeRunner`、`FsSmokeTest` | 完整 |
 | PMD/PMG/PMC/MAT/DDS/TOBJ 解析 | `src/core/fs/` | 完整 |
 | SiiNunit（40+ Unit 数据类） | `src/core/fs/SiiNunit.cs` | 解析框架与数据类可用；已拆 `IUnitFactory`（core/Godot 双工厂）支持无头，`Mission.LoadAll()`、`BusLineData/BusLineDataTable.Init()` 已实现并有 `MissionDataTests` 覆盖，见 §2.7 |
-| 任务目录与线路数据装配 | `src/core/game/` | 完整（2026-11-26 复跑）：`MissionCatalogLoader` / `RouteAssembler` / `RouteDefinition`；42 条路线目录 0 错误、`airport1` 5 站装配与 `MissionDataTests` 226 项 PASS；运行时首版已实现（`RouteSession` + `src/game/`，见 `vehicle-route-driving-design.md`） |
+| 任务目录与线路数据装配 | `src/core/game/` | 完整（2026-11-29 复跑）：`MissionCatalogLoader` / `RouteAssembler` / `RouteDefinition`；42 条路线目录 0 错误、`airport1` 5 站装配与 `MissionDataTests` 232 项 PASS；运行时首版已实现（`RouteSession` + `src/game/`，见 `vehicle-route-driving-design.md`） |
 | MBD 二进制解析 | `src/core/fs/MbdFile.cs` | 完整 |
 | 分块流式加载 + Origin Handler（原版共 13 种类型） | `src/world/WorldChunkManager.cs` | 可用（13 个 Handler，含 `0x05 mission_point`；`MapDriveTest` 默认按范围流式加载 512/768 m，全图模式 `BUSDRIVER_MAP_LOAD_ALL=1`；退出资源释放待查，见 §2.5） |
 | 道路/路肩/人行道/护栏贝塞尔网格 | `src/roads/RoadMeshGenerator.cs` | 完整 |
@@ -97,8 +97,8 @@
 | 真实驾驶系统（Simulation-first） | `physics/{wheel,powertrain,brakes,aids}` + `config/{TireModel,BrakeSystem,DrivingAids}Preset` | 可用（载荷敏感轮胎+松弛+滚动阻力、液力变矩器+油门相关自动换挡、气压制动+逐轮 ABS/ASR/多挡缓速器；见 `driving-simulation.md`） |
 | 车辆功能状态机 | `src/vehicle/systems/` | 完整（车门联锁+PMA、雨刮、大灯/转向灯/双闪/刹车灯/倒车灯） |
 | 仪表 HUD | `src/vehicle/ui/` | 可用（速度/转速/挡位/气压/缓速器/ABS/ASR/车门/灯光；MapDriveTest 等已挂载） |
-| 后视镜 | `src/vehicle/camera/VehicleMirrorRig.cs` | 可用：双 SubViewport（共享主 World3D→ghud PIP，层 8），默认 `Alternate`（每帧一侧、各 30 Hz，1080p +0.71/+0.65 ms）；`g_show_mirrors` + F9；无真实反射/镜面几何，翻转规则 APPROX |
-| 无头车辆回归 | `VehicleDynamicsTest` / `VehicleSystemsTest` | **14/14 + 83 PASS**（2026-11-27；`--headless --fixed-fps 60`；S6 门动画 14 项合计 97 为车辆侧实跑） |
+| 后视镜 | `src/vehicle/camera/VehicleMirrorRig.cs` | 可用：双 SubViewport（共享主 World3D→ghud PIP，层 8），**默认关闭且为会话级 cvar**（`g_show_mirrors=0`：不读旧 `config.cfg`、不写盘；**F9 只改内存**不落盘；`base/autoexec.cfg` 的 `exec /home/config.cfg` 回放跳过它）；可见性优先级 F9 覆盖 > 双闪/左右转向灯 > 关（左灯只开左镜、右灯只开右镜、双闪两镜；单侧 `Always`、双侧 `Alternate`、全关 `Disabled` 零成本）；镜内专用 `Environment`（关 SDFGI/SSAO/SSIL/SSR/glow/雾/体积雾、反射 Disabled、`Far=300`），行驶 1080p Alternate +0.23/+0.12 ms、Full +0.42/+0.50 ms；无真实反射/镜面几何，翻转规则 APPROX |
+| 无头车辆回归 | `VehicleDynamicsTest` / `VehicleSystemsTest` | **14/14 + 89 PASS**（2026-11-29；`--headless --fixed-fps 60`；S9 后视镜 24 项；S6 门动画 14 项合计 103 为车辆侧实跑） |
 | PDD 数据解析；简化程序化路面 | `src/core/fs/PddFile.cs`、`src/world/PrefabMeshBuilder.cs` | PDD 全量解析；几何仅有默认关闭的 7 m 条带 debug 实现 |
 | Godot UI 层 | `src/ui/`、`scenes/ui/UiRoot.tscn` | 完整：主菜单/Intro/选关/Loading/HUD/暂停/选项/线路地图/结算/高分榜/车辆选择 + 12 语言与伪本地化；见 `ui-development-plan.md` |
 | 音频 | `src/audio/`、`src/core/audio/`、`default_bus_layout.tres` | 可用：`Master`/`Music`/`SFX` 总线、菜单音乐占位、车辆 3D 引擎声（`AudioBusTest` 43 checks）；Mover 声音与完整音乐/环境层未接 |
@@ -136,7 +136,7 @@
 - 监狱线玩法差异：`prison1/3/4` 已可装配、checkpoint 计分与专属结算行已落地；直升机拾取玩法未实现
 - AI 交通：任务场景已接入且碰撞 `0x0C`、信号 `0x0E/0x0F` 已接评分（见 [ai-traffic-p4-integration.md](ai-traffic-p4-integration.md) §6.3）；仍缺车流密度/长时演示验收与 `NoTraffic` 区域证据
 - 音频完整层：总线/菜单音乐/车辆 3D 引擎声已实现；Mover 声音、完整音乐/环境层与 3 任务稳定性未验收
-- 后视镜尾项（M2-23 已落地）：`VehicleMirrorRig` 双 SubViewport（层 8），默认 `Alternate`；1080p 实测 off 2.62 ms → Full +1.39/1.41、HalfRes +1.26/1.30、Alternate +0.71/0.65 ms（Full/HalfRes 超 1 ms 预算，故默认 Alternate，`Off` 留低端回退）；未做：真实反射/镜面几何、`ghud.sii` 水平翻转规则取证（现 `FlipH` 标 APPROX）、左 PIP 下沿被 V5 角落仪表遮挡（层 8 < 9），见 `vehicle-mirrors.md` §4
+- 后视镜尾项（M2-23 已落地）：`VehicleMirrorRig` 双 SubViewport（层 8），**默认关闭、会话级 cvar（F9 只改内存不落盘；旧配置里的 F9 写入值自动失效）**，可见性优先 F9 覆盖 > 双闪/转向灯按侧 > 关；镜内专用 `Environment` 瘦身后行驶 1080p Full +0.42/+0.50、Alternate +0.23/+0.12 ms（旧实现 Full +1.50/+1.56、Alternate +0.72/+0.56），全关 0 成本；未做：真实反射/镜面几何、`ghud.sii` 水平翻转规则取证（现 `FlipH` 标 APPROX），见 `vehicle-mirrors.md`
 - 方向盘设备后端（`WheelInputSource` 接口/FFB 已预留，未接 HID/DirectInput）
 - Classic/原版手感开关（当前 Simulation-first 为默认，Classic 仅环境变量 `BUSDRIVER_GRAPHICS_PROFILE`，见 `driving-simulation.md` §11）
 - 设置持久化尾项：`config.cfg` 读写与 `controls.def` 绑定已落地；Options 画质/按键重绑定与版本迁移未做
@@ -168,7 +168,7 @@
 | 评分 | `--scoring-tests` | PASS，checks=463 |
 | 控制台（core） | `--console-tests` | PASS（20 checks） |
 | 动力学 | `VehicleDynamicsTest.tscn`，`--headless --fixed-fps 60` | PASS 14/14：T2 11.67 s / T3 16.59 m / T13 19.7 mm |
-| 车辆功能 | `VehicleSystemsTest.tscn` | PASS（83 checks，含 S9 后视镜 18 项；S6 门动画 14 项合计 97 为车辆侧实跑） |
+| 车辆功能 | `VehicleSystemsTest.tscn` | PASS（89 checks，含 S9 后视镜 24 项；S6 门动画 14 项合计 103 为车辆侧实跑） |
 | 线路驾驶 | `BUSDRIVER_ROUTE_SELFTEST=1` 跑 `RouteDriveTest.tscn` | PASS，66 条 self-test 行；schoolbus2 总分 2140，energy 存档 round-trip OK |
 | 地图编辑器 | `BUSDRIVER_EDITOR_SELFTEST=1` 跑 `MapEditorTest.tscn` | PASS（843 checks） |
 | 地图编辑器 core | `--mbd-editor-tests` | PASS（81 + 749 checks） |
@@ -501,8 +501,8 @@ public interface IVehicleInputSource {
 | # | 任务 | 状态 |
 |---|------|------|
 | 2.1 | `DriveableVehicleData` 字段全覆盖 | ⏳ 数据类全字段解析；`VehiclePhysicsBridge` 已桥接发动机/变速箱/制动/底盘/Pacejka（含单位标定），质量/轴荷仍用预设 |
-| 2.2 | 车门/灯光/雨刷 | ✅ 状态机完成：车门联锁+PMA、雨刮四档、大灯三档/转向灯/双闪/刹车灯/倒车灯；`VehicleSystemsTest` 83 项（S6 时 97 项）PASS |
-| 2.3 | 后视镜 | ✅ 已落地：`VehicleMirrorRig` 双 SubViewport（ghud PIP，层 8），默认 `Alternate`（每帧一侧 30 Hz），`g_show_mirrors` + F9；1080p +0.71/+0.65 ms；翻转规则 APPROX、无真实反射（见 `vehicle-mirrors.md`） |
+| 2.2 | 车门/灯光/雨刷 | ✅ 状态机完成：车门联锁+PMA、雨刮四档、大灯三档/转向灯/双闪/刹车灯/倒车灯；`VehicleSystemsTest` 89 项（S6 时 103 项）PASS |
+| 2.3 | 后视镜 | ✅ 已落地：`VehicleMirrorRig` 双 SubViewport（ghud PIP，层 8），**默认关闭、会话级 cvar**（`g_show_mirrors=0`，F9 不落盘），可见性 F9 覆盖 > 转向灯按侧 > 关；镜内专用 Environment（关 SDFGI/SSAO/SSIL/SSR/glow/雾，`Far=300`），行驶 1080p Alternate +0.23 / Full +0.42 ms（全关 0 成本）；翻转规则 APPROX、无真实反射（见 `vehicle-mirrors.md`） |
 | 2.4 | 镜头对等验证 | ⏳ `VehicleMultiViewCamera` 8 模式可用，未与原版叠比 |
 | 2.5 | `IVehicleInputSource` | ✅ 键盘+手柄 / 脚本 / 方向盘预留；`GodotVehicleInputSource` 为默认 |
 | 2.6 | `WheelInput` 预留 | ✅ `WheelInputSource`（角度→转向、踏板、FFB 扭矩回填、`SteerWheelRangeDegrees`） |
@@ -772,6 +772,9 @@ P3（发布形态）
 
 | 日期 | 变更 |
 |------|------|
+| 2026-11-29 | **非目标站误显示橙色停车区修复（用户反馈：任务所属站点在非下一站也显示停车区域）**：根因是 `BusStopDefLoader.ResolvePlatePmdPath(active:false)` 在 def 没有 inactive 站牌时回退到 active 路径——`NOPLATE-*`（model 10/13/16/19/27）和 `A_invisible-route-*`（22/26）只定义 active 站牌，区块流 `AttachTo` 因此把 `ground_sign_road_active.pmd`（橙色停车区）挂到所有此类站（含任务线上未到的未来站），离站/任务完成后 `SetPlateActive(false)` 又因回退挂回。修复：inactive 缺失返回空；`BusStopSpawner.SetPlateActive` 对没有对应变体的状态移除实例并清 `plate_active`/`plate_pmd` meta，`AttachPlate` 记录实际挂载 PMD 并提供 `CurrentPlatePmdPath`；`RouteDriveTest` 自检改为断言实际站牌路径（不再只看 meta）并扫描已加载的非目标站。`--mission-tests` 226→**232**（新增 plate variants 6 项）；`RouteDriveTest` schoolbus2 PASS（2140）、long1（`BUSDRIVER_TRAFFIC=0`）PASS，终点（model26 / NOPLATE-hotel）完成后 plate 为空。 |
+| 2026-11-29 | **后视镜「默认开启」根因修复（会话级 cvar）**：`g_show_mirrors` 改为会话级 cvar——`ConsoleCvarDefaults.cs:56` 不带 `Saved` 标志、`ConsoleFiles.cs:178` 加载只恢复 `Saved`、`ConsoleBuiltins.cs:263/278` 与 `ConsoleCommands.cs:146/156` 令 `ExecFile` 回放与 `uset` 不再标脏、`VehicleMirrorRig.cs:233` 的 F9 只改内存。根因链：F9 → `_store.SetString` → cvar 标脏 → 退出 `SaveConfigIfDirty` 落盘 → 下次启动 `base/autoexec.cfg` 的 `exec /home/config.cfg` 把旧 `uset g_show_mirrors "1"` 当命令回放，绕过 `ConfigFile.Load` 的会话级过滤。实测旧配置副本启动即 `[mirror] ready visible=False cvar=0 sessionOnly=True`，F9 前后 config SHA 恒为 `5F6D6C76…F189155`。§2.1/§2.3/§2.5/§4 计数 86→89（S6 100→103、S9 21→24）。 |
+| 2026-11-29 | **后视镜瘦身 + 默认关闭回写（车辆域，跨范围由本域改）**：§2.1「后视镜」行与 §2.3 尾项改为「**默认关闭**（`g_show_mirrors=0`）、可见性 F9 覆盖 > 双闪/转向灯按侧 > 关、单侧 Always/双侧 Alternate/全关 Disabled、镜内专用 `Environment`（关 SDFGI/SSAO/SSIL/SSR/glow/雾/体积雾、反射 Disabled、`Far=300`）」；成本改为行驶 1080p Alternate +0.23/+0.12 ms、Full +0.42/+0.50 ms（旧实现 +0.72/+0.56、+1.50/+1.56），全关 0；2026-11-27 行里「左 PIP 被 V5 角落仪表遮挡」的原因作废（PIP 已上移 + 默认关）；§1.2 M2、§2 快照、§2.1 无头车辆回归、§2.5 车辆功能、§4 Phase 2.2/2.3 计数改 83→86（S6 97→100、S9 18→21）。车辆域 `vehicle-mirrors.md`/`driving-simulation.md`/`vehicle-physics.md` 由 车辆 改。 |
 | 2026-11-27 | **后视镜 M2-23 落地回写（车辆域，跨范围由本域改）**：§2.1 新增「后视镜」行（`VehicleMirrorRig` 双 SubViewport ghud PIP、层 8、默认 `Alternate` +0.71/+0.65 ms、`g_show_mirrors`+F9）；§2.3 的「后视镜（M2-23）」未实现条目改为尾项（无真实反射、`ghud.sii` 翻转规则 APPROX、左 PIP 被 V5 角落仪表遮挡，层 8<9）；§1.2 M2 与 §2 快照、§2.1 无头车辆回归、§2.5 车辆功能改 83（S6 97）；§4 Phase 2.2/2.3 表改 83/97、后视镜 ✅。车辆域文档 `vehicle-mirrors.md`、`vehicle-physics.md`、`driving-simulation.md` 由 车辆 改。 |
 | 2026-11-27 | **玩法 M3/M4 收口回写**：§1.2 M3 行与 §2 快照删除「冲站/`0x01/0x07/0x09`/6 秒到站演出/按站日照」缺项，改为已补 + 剩余评级映射/`0x0B`/原版金标；§2.3 玩法收口条目同口径（评级四常量收 `src/core/game/MissionRating.cs`，映射 unknown）；§2.5 结算覆盖层 84 → 85；§5 评分进度段「仍缺」去掉 `0x01/0x07/0x09` 并追加 2026-11-27 收口段（`--route-session-tests` 148、`--scoring-tests` 477、`UiResultPreview` 85、schoolbus2 2140、long1 stop#2 sun/sky=8）。 |
 | 2026-11-27 | **i18n 与 UI 自检语言依赖修复后回写**：§2.1 i18n 行由「12/215 FAIL」改为「PASS（215 checks），12 语言 0 缺键，`ui`/`_extra` 各 593 键」；§2.3 的 i18n 回归条目改为「覆盖率报告重生成」尾项（`i18n/_reports/coverage.txt` 仍是旧口径 en_us ui=459，需挂载完整 `base.scs` 的环境重生成，本机抽取会丢 123 键）；§2.5 实跑表补 i18n 门禁 215、`UiGameHudTest` 45、`UiResultPreview` 84 三行，已知问题删掉 i18n/语言依赖两条、保留退出期 RID/Jolt 未取证。依据 `验证` 复跑（11 键 ×12 语言补齐，22 文件 +242 行；两个自检内固定 `en_us` 并在收尾还原）。 |

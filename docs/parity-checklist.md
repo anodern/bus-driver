@@ -99,7 +99,7 @@
 
 > **2026-10-20 说明**：按用户明确要求，驾驶层改为 **Simulation-first（更真实/更模拟化）**，不再以原版糟糕的
 > 驾驶手感为对等目标；M2-10 / M2-44 与原版对等目标冲突，保持 ☐ 并在备注记录偏差。新增的驾驶系统与无头
-> 验收（`VehicleDynamicsTest` T1–T14、`VehicleSystemsTest` 83 项（2026-11-27，含 S9 后视镜 18 项）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 14 项共 97 项，S6 合跑为车辆侧实跑、验证侧待复跑）见 [driving-simulation.md](driving-simulation.md)。
+> 验收（`VehicleDynamicsTest` T1–T14、`VehicleSystemsTest` 89 项（2026-11-29，含 S9 后视镜 24 项）；设 `BUSDRIVER_DOOR_ANIM_SII` 追加 S6 门动画 14 项共 103 项，S6 合跑为车辆侧实跑、验证侧待复跑）见 [driving-simulation.md](driving-simulation.md)。
 
 ### 2.1 车辆加载
 
@@ -128,7 +128,7 @@
 | M2-20 | 车门开关 | ☑ | VehicleSystemsTest S1：行驶中拒绝开门、停稳+驻车可开/关、开门油门清零且不能起步 | PMA `door_open/close` 有则驱动动画，无则 1 s 计时 |
 | M2-21 | 前/后灯光 | ☑ | VehicleSystemsTest S3/S4：大灯三档、转向灯/双闪、刹车灯；MapDriveTest 白天截图 | 夜间灯位沿用 `VehicleLights`（此前夜景已验证） |
 | M2-22 | 雨刷（如有） | ☑ | VehicleSystemsTest S2：四档循环 + SpeedFactor/StatusLine | PMA `wipers` 有则驱动动画 |
-| M2-23 | 后视镜可视 | ☐ | | 已落地：`VehicleMirrorRig`（双 SubViewport ghud PIP、层 8），默认 `Alternate`（每帧一侧 30 Hz，1080p +0.71/+0.65 ms；Full/HalfRes 超 1 ms 预算），`g_show_mirrors` + F9；`VehicleSystemsTest` S9 18 项 PASS，截图 `recon/mirror-hud/map-1920x1080.png`、`map-2560x1440.png`。未勾原因：`ghud.sii` 水平翻转规则仍 APPROX、左 PIP 下沿被 V5 角落仪表遮挡（层 8 < 9），需人工目视对等验收 |
+| M2-23 | 后视镜可视 | ☐ | | 已落地：`VehicleMirrorRig`（双 SubViewport ghud PIP、层 8），**默认关闭且为会话级 cvar**（`g_show_mirrors=0`：不读旧 `config.cfg`、不写盘；**F9 只改内存**不落盘，旧 F9 写入值自动失效；`base/autoexec.cfg` 的 `exec /home/config.cfg` 回放被跳过）；可见性优先级 **F9 覆盖 > 双闪/左右转向灯 > 关**（左灯只开左镜、右灯只开右镜、双闪两镜；单侧 `Always`、双侧 `Alternate`、全关 `Disabled`＝0 渲染）；镜内专用 `Environment`（关 SDFGI/SSAO/SSIL/SSR/glow/雾/体积雾、反射 Disabled、`Far=300`），行驶 1080p Alternate +0.23/+0.12 ms、Full +0.42/+0.50 ms（旧实现 +0.72/+0.56、+1.50/+1.56）；`VehicleSystemsTest` S9 24 项 PASS（总数 89，带 S6 时 103）；截图 `recon/mirror-hud/mirror-slim-default-1920x1080.png`、`mirror-slim-left-1920x1080.png`、`mirror-slim-both-1920x1080.png`。未勾原因：`ghud.sii` 水平翻转规则仍 APPROX、无真实反射/镜面几何，需人工目视对等验收 |
 | M2-24 | 仪表盘信息正确 | ☑ | VehicleSystemsTest S5（速度/门/灯光/雨刷/HUD 一致）+ 1600×900 截图（速度/转速/挡位/气压/缓速器/警示灯） | `VehicleDashboardHud` |
 
 ### 2.4 相机
