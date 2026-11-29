@@ -1643,13 +1643,22 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
         }
 
         bool active = BusStopSpawner.IsPlateActive(node);
-        if (active != expectedActive) {
+        string platePath = BusStopSpawner.CurrentPlatePmdPath(node);
+        string activePath = BusStopDefLoader.GetModel(stop.StopNum)?.ResolvePlatePmdPath(active: true) ?? "";
+        // Assert the attached mesh, not just the plate_active meta: defs without an inactive plate
+        // (NOPLATE-*) used to fall back to the active mesh while the flag still said inactive.
+        bool attachesActivePlate = !string.IsNullOrEmpty(activePath) &&
+                                   string.Equals(platePath, activePath, StringComparison.Ordinal);
+        bool pathOk = expectedActive ? attachesActivePlate : !attachesActivePlate;
+        if (active != expectedActive || !pathOk) {
             GD.PushError($"RouteDriveTest self-test plate: stop {stop.Order} ({StopNodeName(stop)}) " +
-                         $"active={active} expected={expectedActive} ({label})");
+                         $"active={active} expected={expectedActive} plate='{platePath}' " +
+                         $"activePlate='{activePath}' ({label})");
             return 1;
         }
 
-        GD.Print($"RouteDriveTest self-test plate: stop {stop.Order} ({StopNodeName(stop)}) active={active} [{label}]");
+        GD.Print($"RouteDriveTest self-test plate: stop {stop.Order} ({StopNodeName(stop)}) active={active} " +
+                 $"plate='{platePath}' [{label}]");
         return 0;
     }
 
@@ -2132,6 +2141,14 @@ public partial class RouteDriveTestScene : Node3D, IVehicleConsoleHost, IWorldCo
             } else {
                 failures += CheckStopPlate(_route.Stops[1], true, "initial target");
                 failures += CheckStopPlate(_route.Stops[0], false, "start stop", allowMissing: true);
+                // Every other loaded route stop is dormant: NOPLATE defs must not fall back to the
+                // orange target plate just because the map chunk spawned them.
+                for (int index = 0; index < _route.StopCount; index++) {
+                    if (index != 1) {
+                        failures += CheckStopPlate(_route.Stops[index], false,
+                            $"initial non-target stop {index}", allowMissing: true);
+                    }
+                }
                 failures += CheckStopLook(_route.Stops[1], true, "initial target look");
                 failures += CheckStopLook(_route.Stops[0], true, "start stop look", allowMissing: true);
                 // Route crowds are load-time data: stop #1 defines passengers[1]=crowd.pmd and must have

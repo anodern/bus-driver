@@ -19,14 +19,19 @@ public sealed class BusStopDefEntry {
     public bool HasModel => HasPath(ModelPmdPath);
     public bool HasCollisionPmc => HasPath(CollisionPmcPath);
 
+    /// <summary>
+    /// Ground-sign plate used for a stop state. The map spawner builds the inactive variant by
+    /// default and the route scene swaps in the active one (the orange stop area) only for the
+    /// current target. A def that carries no inactive plate ("NOPLATE-*" and "A_invisible-route-*"
+    /// only define an active plate) must stay plate-less until it is the target: probing the
+    /// inactive state must never fall back to the active path, or every such stop wears the orange
+    /// stop area for its whole lifetime (and keeps it after its service ends).
+    /// </summary>
     public string ResolvePlatePmdPath(bool active) {
         if (active) {
             return HasPath(ActivePlatePmdPath) ? ActivePlatePmdPath : "";
         }
-        if (HasPath(InactivePlatePmdPath)) {
-            return InactivePlatePmdPath;
-        }
-        return HasPath(ActivePlatePmdPath) ? ActivePlatePmdPath : "";
+        return HasPath(InactivePlatePmdPath) ? InactivePlatePmdPath : "";
     }
 
     static bool HasPath(string path) =>

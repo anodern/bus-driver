@@ -68,6 +68,9 @@ public static class BusStopSpawner {
             return;
         }
 
+        // Defs without an inactive plate ("NOPLATE-*", the invisible route markers) spawn with no
+        // plate at all; the route scene attaches the active orange plate only while the stop is the
+        // current target.
         if (!string.IsNullOrWhiteSpace(entry.ResolvePlatePmdPath(active: false))) {
             AttachPlate(root, entry, active: false);
         }
@@ -284,8 +287,9 @@ public static class BusStopSpawner {
 
     /// <summary>
     /// Switches the ground plate of an already spawned bus stop between its active (orange stop
-    /// area) and inactive variants. The original swaps these variants per target stop; the map
-    /// spawner always builds the inactive one so the route scene can highlight the next stop.
+    /// area) and inactive variants (or removes it when the def has no plate for the requested state).
+    /// The original swaps these variants per target stop; the map spawner always builds the inactive
+    /// one so the route scene can highlight the next stop.
     /// </summary>
     public static bool SetPlateActive(Node3D stopRoot, bool active) {
         if (!GodotObject.IsInstanceValid(stopRoot) || !stopRoot.HasMeta(StopNumMeta)) {
@@ -302,8 +306,28 @@ public static class BusStopSpawner {
         bool hasInstance = platePivot != null && FindPlateInstance(platePivot) != null;
         bool currentlyActive = platePivot != null && platePivot.HasMeta(PlateActiveMeta)
             && platePivot.GetMeta(PlateActiveMeta).AsBool();
-        if (hasInstance && currentlyActive == active) {
+        // The state flag alone is not enough: a stale active mesh from an older fallback must still
+        // be replaced even when the flag already says inactive.
+        if (hasInstance && currentlyActive == active &&
+            string.Equals(CurrentPlatePmdPath(stopRoot), entry.ResolvePlatePmdPath(active),
+                StringComparison.Ordinal)) {
             return true;
+        }
+
+        // A def without the requested variant has no plate in that state (e.g. "NOPLATE-*" stops
+        // only define the active plate). Remove any stale instance instead of reusing the other
+        // variant: falling back to the active plate here would leave the orange stop area on a
+        // stop that is no longer the target (and on every future NOPLATE stop at spawn time).
+        if (string.IsNullOrWhiteSpace(entry.ResolvePlatePmdPath(active))) {
+            if (platePivot != null) {
+                RemovePlateInstance(platePivot, FindPlateInstance(platePivot));
+                platePivot.SetMeta(PlateActiveMeta, false);
+                if (platePivot.HasMeta(PlatePmdMeta)) {
+                    platePivot.RemoveMeta(PlatePmdMeta);
+                }
+                platePivot.Position = Vector3.Zero;
+            }
+            return false;
         }
 
         return AttachPlate(stopRoot, entry, active);
@@ -320,10 +344,29 @@ public static class BusStopSpawner {
             && platePivot.GetMeta(PlateActiveMeta).AsBool();
     }
 
+    /// <summary>
+    /// PMD path of the ground plate currently attached to the stop (empty when the stop has no plate
+    /// in its current state). The route self-test uses it to tell the active/inactive meshes apart
+    /// instead of trusting the <c>plate_active</c> flag alone.
+    /// </summary>
+    public static string CurrentPlatePmdPath(Node3D stopRoot) {
+        if (!GodotObject.IsInstanceValid(stopRoot)) {
+            return "";
+        }
+
+        Node3D? platePivot = stopRoot.GetNodeOrNull<Node3D>("plate_pivot");
+        if (platePivot == null || FindPlateInstance(platePivot) == null) {
+            return "";
+        }
+
+        return platePivot.HasMeta(PlatePmdMeta) ? platePivot.GetMeta(PlatePmdMeta).AsString() : "";
+    }
+
     const string StopNumMeta = "bus_stop_num";
     const string StopOriginMeta = "bus_stop_origin";
     const string StopLookActiveMeta = "stop_look_active";
     const string PlateActiveMeta = "plate_active";
+    const string PlatePmdMeta = "plate_pmd";
     const string PlateInstanceName = "plate_instance";
     const string PassengersNodeName = "passengers";
     const string CrowdMeshName = "crowd_mesh";
@@ -383,6 +426,10 @@ public static class BusStopSpawner {
         if (string.IsNullOrWhiteSpace(platePath)) {
             RemovePlateInstance(platePivot, existing);
             platePivot.SetMeta(PlateActiveMeta, false);
+            if (platePivot.HasMeta(PlatePmdMeta)) {
+                platePivot.RemoveMeta(PlatePmdMeta);
+            }
+            platePivot.Position = Vector3.Zero;
             return false;
         }
 
@@ -390,6 +437,15 @@ public static class BusStopSpawner {
         bool attached = TryAttachMesh(platePivot, platePath, lookIndex: 0, includeCollision: false,
             PlateInstanceName, out _);
         platePivot.SetMeta(PlateActiveMeta, attached && active);
+        if (attached) {
+            platePivot.SetMeta(PlatePmdMeta, platePath);
+        } else if (platePivot.HasMeta(PlatePmdMeta)) {
+            platePivot.RemoveMeta(PlatePmdMeta);
+        }
+        if (!attached) {
+            platePivot.Position = Vector3.Zero;
+            return false;
+        }
         if (active) {
             // The stop node's stored Y is below the road surface (the original projects the plate as a
             // decal); lift the pivot onto the ground so the orange area is not hidden under the road.
@@ -397,7 +453,7 @@ public static class BusStopSpawner {
         } else {
             platePivot.Position = Vector3.Zero;
         }
-        return attached;
+        return true;
     }
 
     static void AlignPlateToGround(Node3D stopRoot, Node3D platePivot) {

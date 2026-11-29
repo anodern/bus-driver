@@ -42,3 +42,21 @@
 
 同一组命令在合流 commit 上复跑，与上表逐项对比；差异列写清“变好/变坏/仅波动”，
 任何 FAIL 或关键数字越界都单独列出并交回对应 Bot。
+
+---
+
+## 2026-11-29 非目标站橙色停车区修复
+
+场景：用户反馈「任务所属的站点在非下一站时也显示停车区域」。根因是 `bus_stop.def` 站牌解析在
+def 没有 inactive 站牌时回退到 active 路径（`NOPLATE-*` / `A_invisible-route-*` 只有 active），
+区块流生成站点时即挂上橙色 `ground_sign_road_active.pmd`；离站/任务完成后又挂回。
+
+| 检查 | 命令 / 入口 | 结果 | 关键数字 |
+|------|-------------|------|----------|
+| C# 构建 | `dotnet build "Bus Driver.csproj" --nologo` | PASS（exit 0） | 0 error / 500 warning，8.77 s |
+| 任务数据管线 | `--mission-tests` | PASS（exit 0） | checks=232（新增 plate variants 6 项），failures=0 |
+| 线路驾驶 schoolbus2 | `BUSDRIVER_ROUTE_SELFTEST=1` + `RouteDriveTest.tscn` | PASS（exit 0） | 总分 2140；目标站 `ground_sign_road_active.pmd`，终点 model26 完成后 `active=False plate=''` |
+| 线路驾驶 long1 | `BUSDRIVER_ROUTE_MISSION=long1 BUSDRIVER_TRAFFIC=0 BUSDRIVER_ROUTE_SELFTEST=1` + `RouteDriveTest.tscn` | PASS（exit 0） | 4 站；NOPLATE-hotel 到站时 active，任务完成后 `active=False plate=''` |
+
+已知噪声：与 2026-11-27 基线一致（退出期 RID / ObjectDB 泄漏告警，exit 0；XMQ6127 缺失材质兜底）。
+日志：`%TEMP%\route_selftest_schoolbus2.log`、`%TEMP%\route_selftest_long1.log`（本次会话临时目录，不入库）。

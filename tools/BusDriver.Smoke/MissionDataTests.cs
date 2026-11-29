@@ -40,6 +40,7 @@ internal static class MissionDataTests {
         Checked("route menu filtering (real data)", MenuFiltering);
         Checked("airport1 assembly (real data)", RealAirport1);
         Checked("prison routes assembly (real data)", RealPrisonRoutes);
+        Checked("bus stop plate variants (real data)", RealBusStopPlates);
         Checked("synthetic positive route", SyntheticPositive);
         Checked("synthetic: missing timetable = no countdown", SyntheticNoTimetable);
         Checked("synthetic: data_table count mismatch", NegativeDataTableCountMismatch);
@@ -315,6 +316,41 @@ internal static class MissionDataTests {
             Check($"{id} collision filtered", !session.ReportCollision(5f));
             Check($"{id} collision not charged", session.Score.PenaltyPoints == 0, $"{session.Score.PenaltyPoints}");
         }
+    }
+
+    // ---------------------------------------------------------------- real data: bus stop plates
+
+    /// <summary>
+    /// bus_stop.def plate variants: the map spawner builds the inactive variant by default and the
+    /// route scene swaps in the active one (the orange stop area) only for the current target. Defs
+    /// without an inactive plate ("NOPLATE-*" and "A_invisible-route-*") must resolve to "" in the
+    /// inactive state; the old fallback to the active path attached the orange plate to every such
+    /// stop at spawn time, regardless of whether it was the next stop.
+    /// </summary>
+    static void RealBusStopPlates() {
+        BusStopDefEntry? noplate = BusStopDefLoader.GetModel(16); // NOPLATE-hotel
+        Check("bus stop 16 is NOPLATE-hotel", noplate != null && noplate.Name == "NOPLATE-hotel",
+            noplate?.Name);
+        Check("NOPLATE stop has no inactive plate",
+            noplate != null && noplate.ResolvePlatePmdPath(active: false) == "",
+            noplate?.ResolvePlatePmdPath(active: false));
+        Check("NOPLATE stop keeps its active target plate",
+            noplate != null && noplate.ResolvePlatePmdPath(active: true).EndsWith(
+                "ground_sign_road_active.pmd", StringComparison.Ordinal),
+            noplate?.ResolvePlatePmdPath(active: true));
+
+        BusStopDefEntry? regular = BusStopDefLoader.GetModel(3); // ROAD-busstop1: both variants
+        Check("regular stop has an inactive plate",
+            regular != null && regular.ResolvePlatePmdPath(active: false).EndsWith(
+                "ground_sign_road_inactive.pmd", StringComparison.Ordinal),
+            regular?.ResolvePlatePmdPath(active: false));
+        Check("regular stop active and inactive differ",
+            regular != null && regular.ResolvePlatePmdPath(active: true) != regular.ResolvePlatePmdPath(active: false));
+
+        BusStopDefEntry? routeStart = BusStopDefLoader.GetModel(22); // A_invisible-route-start
+        Check("invisible route start has no inactive plate",
+            routeStart != null && routeStart.ResolvePlatePmdPath(active: false) == "",
+            routeStart?.ResolvePlatePmdPath(active: false));
     }
 
     // ---------------------------------------------------------------- synthetic positive
