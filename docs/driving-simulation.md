@@ -581,8 +581,9 @@ ramp 由 PMA 驱动（时长 0.92 s）；可见车门网格确实位移；`Open`
 ## 11. 已知差距与后续
 
 - **后视镜**（M2-23）：已实现 `VehicleMirrorRig`（两块 SubViewport → 原版 ghud PIP，默认 `Alternate`
-  档 0.65–0.71 ms@1080p；相机位姿/FOV/FlipH 为 APPROX），见 [vehicle-mirrors.md](vehicle-mirrors.md)；
-  仍未做逐车型镜面外壳遮挡，`HalfRes`/`Full`/`Off` 可通过 `rig.Quality` 切换。
+  档 ≈0.7–0.85 ms@1080p；PIP y 锚点按批准上移，相机位姿/FOV/FlipH 为 APPROX），见
+  [vehicle-mirrors.md](vehicle-mirrors.md)；仍未做逐车型镜面外壳遮挡，`HalfRes`/`Full`/`Off` 可通过
+  `rig.Quality` 切换。
 - **方向盘设备后端**：`WheelInputSource` 接口/FFB 扭矩已预留，尚未接 HID/DirectInput。
 - **手柄实机验证**：InputMap 已加摇杆/扳机/按钮映射，未用实物手柄验收（M2-41）。
 - **Classic/原版手感切换**（M2-44）：当前 Simulation-first，未做"原版手感"开关；如需要可把
